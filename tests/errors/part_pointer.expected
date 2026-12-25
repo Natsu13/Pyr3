@@ -1,0 +1,2 @@
+part_pointer.pyr:9
+Pointer doesn't know its end, it must be behind '..'

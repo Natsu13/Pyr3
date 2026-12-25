@@ -1,0 +1,38 @@
+//a[1..2] and for *it
+Point :: struct { x: s64; y: s64; }
+Numbers :: #import "array" (T = s64);
+sum :: (list: s64[]) -> s64 { result := 0; for it: list { result += it; } return result; }
+quick_sort :: (list: s64[]) {
+	if list.count < 2 { return; }
+	middle := list[list.count / 2];
+	i := 0; j := list.count - 1;
+	while i <= j {
+		while list[i] < middle { i++; }
+		while list[j] > middle { j--; }
+		if i <= j { list[i], list[j] = list[j], list[i]; i++; j--; }
+	}
+	quick_sort(list[..j]); quick_sort(list[i..]);
+}
+rest :: (list: s64[]) -> s64[] { return list[1..]; }
+global: s64[4] = { 1, 2, 3, 4 };
+from_global :: () -> s64[] { return global[1..2]; }
+
+main :: () {
+	a: s64[] = { 5, 3, 9, 1, 7 };
+	println(a[1..3]); println(a[2..]); println(a[..1]); println(a[3..2]); println(a[5..]); println(sum(a[1..2]));
+	part := a[1..3]; part[0] = 100; println(a[1]); println(part[1..]); println(part[1..][1]); println(part.count);
+	quick_sort(a); println(a); println(rest(a)); println(from_global());
+	pointer: *s64 = a; println(pointer[1..2]);
+	from := 1; to := 3; println(a[from..to]); println(a[from + 1..to - 1]);
+	text := "hello world"; println(text[6..]); println(text[..4]); println(text[1..3]); print("[%s]\n", text[3..2]);
+	numbers: Numbers.Array; for i: 1..5 { Numbers.add(&numbers, i); } println(Numbers.list(numbers)[1..3]);
+
+	points: Point[3];
+	for *it, i: points { it.x = i; it.y = i * i; }
+	println(points);
+	for *it: points[1..2] { it.x = 0; }
+	println(points);
+	for *it: a { *it *= 2; } println(a);
+	view: s64[] = a; for *number, index: view { *number += index; } println(a);
+	for *it: a { if *it > 10 { break; } print(*it); print(" "); } println();
+}

@@ -1,1360 +1,1251 @@
-#pragma once
-
 #include "Parser.h"
-#include "Headers.h"
-#include "Utils.h"
-#include "Lexer.h"
-#include "Interpret.h"
+#include "AsmEncoder.h"
 
-Parser::Parser(Interpret* interpret, Lexer* lexer, TypeResolver* type_resolver) {
+Parser::Parser(Interpret* interpret, Lexer* lexer) {
 	this->interpret = interpret;
 	this->lexer = lexer;
-	this->type_resolver = type_resolver;
 }
 
-AST_Block* Parser::parse() {
-	current_scope = AST_NEW(AST_Block);
-	current_scope->flags |= AST_BLOCK_FLAG_MAIN_BLOCK;	
-
-	main_scope = current_scope;
-
-	return parse_block();
+Token* Parser::eat() {
+	Token* eaten = token();
+	lexer->eat_token();
+	return eaten;
 }
 
-AST_Block* Parser::parse_block(bool new_scope) {
-	AST_Block* scope = current_scope;
-	if (new_scope) {
-		current_scope = AST_NEW(AST_Block);
-	}
-	AST_Block* save_scope = current_scope;
-
-	while (lexer->peek_next_token()->type != TOKEN_EOF && lexer->peek_next_token()->type != '}') {
-		if (lexer->peek_next_token()->type == ';') {
-			lexer->eat_token();
-			continue;
-		}
-
-		AST_Expression* expression = parse_primary();
-		if (expression == NULL) return save_scope;
-
-		if (expression->type == AST_OPERATOR) { //all operators go to main scope!
-			main_scope->expressions.push_back(expression);
-		}
-		else {
-			save_scope->expressions.push_back(expression);
-		}
-	}
-	if (new_scope) {
-		current_scope = scope;
-		return save_scope;
-	}
-	return scope;
-}
-
-AST_Expression* Parser::parse_primary_without_paramlist() {
-	auto saved_disable_paramlist = disable_paramlist;
-	disable_paramlist = true;
-	auto primary = parse_primary();
-	disable_paramlist = saved_disable_paramlist;
-	return primary;
-}
-
-AST_Expression* Parser::parse_primary() {
-	return parse_primary(0);
-}
-
-AST_Expression* Parser::parse_primary(int prec) {
-	AST_Expression* left = NULL;
-	auto token = lexer->peek_next_token();
-
-	while (left == NULL || token->type == ',') {
-		if (token->type == ',') lexer->eat_token();
-
-		AST_Expression* expr = parse_expression();
-
-		if (expr == NULL)
-			return NULL;
-
-		token = lexer->peek_next_token();
-
-		if (token->type == ';' || token->type == '}' || token->type == ')') {
-			if ((expr->type == AST_PROCEDURE && token->type == '}')) {
-				lexer->eat_token();
-			}
-
-			if(left == NULL || disable_paramlist)
-				return expr;
-
-			assign_to_ident_or_paramlist(left, expr);
-			return left;
-		}
-
-		expr = parse_binop(prec, expr);
-
-		if (disable_paramlist)
-			return expr;
-
-		assign_to_ident_or_paramlist(left, expr);
-
-		token = lexer->peek_next_token();
-	}
-
-	return left;
-}
-
-AST_Expression* Parser::parse_expression() {
-	Token* token = lexer->peek_next_token();
-
-	if (token->type == TOKEN_MUL || token->type == TOKEN_BAND || token->type == TOKEN_IDENT
-		|| token->type == TOKEN_INCREMENT || token->type == TOKEN_DECREMENT) { // *test (pointer to) &test (address of)
-		return parse_ident();
-	}
-	else if (token->type == TOKEN_STRING) {
-		return parse_string();
-	}
-	else if (token->type == TOKEN_NUMBER) {
-		return parse_number();
-	}
-	else if (token->type == TOKEN_DIRECTIVE) {
-		return parse_directive();
-	}
-	else if (token->type == TOKEN_KEYWORD_IF) {
-		return parse_condition();
-	}
-	else if (token->type == TOKEN_KEYWORD_RETURN) {
-		return parse_return();
-	}
-	else if (token->type == TOKEN_KEYWORD_STRUCT) {
-		return parse_struct();
-	}
-	else if (token->type == TOKEN_KEYWORD_UNION) {
-		return parse_union();
-	}
-	else if (token->type == TOKEN_KEYWORD_ENUM) {
-		return parse_enum();
-	}
-	else if (token->type == TOKEN_KEYWORD_CAST) {
-		return parse_cast();
-	}
-	else if (token->type == TOKEN_KEYWORD_TYPEOF || token->type == TOKEN_KEYWORD_SIZEOF) {
-		return parse_typesizeof();
-	}
-	else if (token->type == TOKEN_KEYWORD_WHILE) {
-		return parse_while();
-	}
-	else if (token->type == TOKEN_KEYWORD_OPERATOR) {
-		return parse_operator();
-	}
-	else if (token->type == TOKEN_KEYWORD_FOR) {
-		return parse_for();
-	}
-	else if (token->type == TOKEN_KEYWORD_TRUE || token->type == TOKEN_KEYWORD_FALSE) {
-		this->lexer->eat_token();
-
-		AST_Literal* num = AST_NEW(AST_Literal);
-		num->flags |= TOKEN_NUMBER_FLAG_INT;
-		num->value_type = LITERAL_NUMBER;
-		num->integer_value = token->type == TOKEN_KEYWORD_TRUE? 1: 0;
-		return num;
-	}
-	else if(token->type == '(') {
-		lexer->eat_token();
-		return parse_param_or_function();
-	}
-	else if (is_typedef_keyword()) {
-		return parse_type();
-	}
-
-	interpret->report_error(token, "Unexpected token type '%s'", token_to_string(token->type));
-	return NULL;
-}
-
-bool Parser::expect_and_eat_bracket(bool simple) {
-	auto token = lexer->peek_next_token();
-
-	if (simple) { // ()
-		if (token->type != '(' && token->type != ')') {
-			interpret->report_error(token, "You need to put the expression inside bracket (expr)");
-			return false;
-		}
-	}
-	else { // {}
-		if (token->type != '{' && token->type != '}') {
-			interpret->report_error(token, "You need to put the expressions inside bracket {expr}");
-			return false;
-		}
-	}
-
+bool Parser::eat_if(int type) {
+	if (!is(type)) return false;
 	lexer->eat_token();
 	return true;
 }
 
-AST_TypeSizeOf* Parser::parse_typesizeof() {
-	auto token = lexer->peek_next_token();
-	lexer->eat_token(); //eat typeof,sizeof
-
-	AST_TypeSizeOf* ast = AST_NEW(AST_TypeSizeOf);
-	if (token->type == TOKEN_KEYWORD_TYPEOF) {
-		ast->flags |= AST_TYPESIZEOF_IS_TYPEOF;
+Token* Parser::expect(int type, const char* where) {
+	if (!is(type)) {
+		interpret->fail(token(), "Expected '%s' %s but found '%s'",
+			token_to_string(type).c_str(), where, token_to_string(token()->type).c_str());
 	}
-	else if (token->type == TOKEN_KEYWORD_SIZEOF) {
-		ast->flags |= AST_TYPESIZEOF_IS_SIZEOF;
-	}
-
-	if (ast->flags == 0) {
-		delete ast;
-		interpret->report_error(token, "Unexpected token type '%s' for sizeof, typeof", token_to_string(token->type));
-		assert(false && "Unkown token");
-	}
-
-	expect_and_eat_bracket();
-
-	ast->of = parse_expression();
-
-	expect_and_eat_bracket();
-
-	return ast;
+	return eat();
 }
 
-AST_Operator* Parser::parse_operator() {
-	lexer->eat_token(); //eat operator
+AST_Block* Parser::parse(AST_Block* main_block) {
+	main_scope = main_block != NULL ? main_block : make<AST_Block>(token());
+	main_scope->flags |= AST_BLOCK_FLAG_MAIN_BLOCK;
+	current_scope = main_scope;
 
-	AST_Operator* op = AST_NEW(AST_Operator);
-	if (lexer->peek_next_token()->type == TOKEN_LBRACKET) { //handle [] operator
-		op->op = lexer->peek_next_token();
-		op->op->type = TOKEN_EMPTY_INDEX;
+	parse_statements(main_scope);
+	if (!is(TOKEN_EOF)) interpret->fail(token(), "Unexpected '}', there is no open block");
 
-		lexer->eat_token();
-		assert(lexer->peek_next_token()->type == TOKEN_RBRACKET);		
-	}
-	else {
-		op->op = lexer->peek_next_token();
-	}
-
-	lexer->eat_token();
-
-	assert(lexer->peek_next_token()->type == ':');
-	lexer->eat_token();
-	assert(lexer->peek_next_token()->type == ':');
-	lexer->eat_token();
-
-	assert(lexer->peek_next_token()->type == '(');
-	lexer->eat_token();
-
-	op->procedure = parse_param_or_function();
-
-	return op;
+	return main_scope;
 }
 
-AST_For* Parser::parse_for() {
-	lexer->eat_token(); //eat for
-
-	AST_For* ast_for = AST_NEW(AST_For);
-
-	/*  for value, key: 0..5 {
-	 *  for value: 0..5 {
-	 *  for 0..5 {
-	 */
-
-	int i = 0;
-	bool comma = false;
-	bool colon = false;
-	Token* token = lexer->peek_token(i);
-	while (token != NULL && token->type != '{' && token->type != TOKEN_EOF) {
-		if (token->type == TOKEN_COMMA) comma = true;
-		if (token->type == TOKEN_COLON)	colon = true;
-
-		i++;
-		token = lexer->peek_token(i);
-	}
-
-	AST_Ident* value = NULL;
-	AST_Ident* key = NULL;
-	if (comma || colon) {
-		value = create_ident_from_current_token();
-
-		token = lexer->peek_next_token();
-		if (comma && token->type == ',') {
-			lexer->eat_token(); //eat ,
-			key = create_ident_from_current_token();
-		}
-		else if(comma) {
-			interpret->report_error(token, "We expected comma here");
-		}
-	}
-
-	if (value != NULL) {
-		auto decl_from = AST_NEW(AST_Declaration);
-		decl_from->ident = (AST_Ident*)value;
-		decl_from->assigmet_type = interpret->type_s64; //todo: just for now!
-		ast_for->value = decl_from;
-	}
-	if (key != NULL) {
-		auto decl_to = AST_NEW(AST_Declaration);
-		decl_to->ident = (AST_Ident*)key;
-		decl_to->assigmet_type = interpret->type_s64; //todo: just for now!
-		ast_for->key = decl_to;
-	}
-
-	token = lexer->peek_next_token();
-	if (token->type == TOKEN_COLON) { // :
-		lexer->eat_token();
-	}
-
-	ast_for->each = parse_primary();
-
-	token = lexer->peek_next_token();
-	if (token->type == TOKEN_RANGE) { // ..
-		auto range = AST_NEW(AST_Range);
-
-		range->from = ast_for->each;
-		lexer->eat_token();
-		range->to = parse_primary();
-
-		ast_for->each = range;
-	}
-
-	auto exp = parse_block_or_expression();
-
-	if (exp->type == AST_BLOCK) {
-		ast_for->block = (AST_Block*)exp;
-	}
-	else {
-		ast_for->block = AST_NEW(AST_Block);
-		ast_for->block->expressions.push_back(exp);
-	}
-
-	if (ast_for->block != NULL) {
-		ast_for->block->belongs_to = AST_BLOCK_BELONGS_TO_FOR;
-		ast_for->block->belongs_to_for = ast_for;
-	}
-
-	ast_for->header = AST_NEW(AST_Block);
-
-	return ast_for;
+//print :: (value: $T) #intrinsic;   was needed in old programs, now it's normal procedure in prelude
+static bool is_old_intrinsic(AST_Expression* expression) {
+	if (expression->type != AST_DECLARATION || strcmp(expression->token->file_name, "builtins") == 0) return false;
+	auto value = ((AST_Declaration*)expression)->value;
+	return value != NULL && value->type == AST_PROCEDURE && (value->flags & AST_PROCEDURE_FLAG_INTRINSIC);
 }
 
-AST_While* Parser::parse_while() {
-	lexer->eat_token(); //eat while
+void Parser::parse_statements(AST_Block* block) {
+	AST_Block* saved = current_scope;
+	current_scope = block;
 
-	AST_While* ast_while = AST_NEW(AST_While);
+	while (!is(TOKEN_EOF) && !is('}')) {
+		if (eat_if(';')) continue;
 
-	ast_while->condition = parse_expression();
-	auto exp = parse_block_or_expression();
-
-	if (exp->type == AST_BLOCK) {
-		ast_while->block = (AST_Block*)exp;
-	}
-	else {
-		ast_while->block = AST_NEW(AST_Block);
-		ast_while->block->expressions.push_back(exp);
+		AST_Expression* expression = parse_statement();
+		if (expression->type == AST_OPERATOR)
+			main_scope->expressions.push_back(expression); //all operators go to main scope!
+		else if (!is_old_intrinsic(expression))
+			block->expressions.push_back(expression);
 	}
 
-	return ast_while;
+	current_scope = saved;
 }
 
-AST_Cast* Parser::parse_cast() {
-	lexer->eat_token(); //eat cast
-
-	AST_Cast* cst = AST_NEW(AST_Cast);
-
-	Token* token = lexer->peek_next_token();
-	while (token->type == ',') {
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		if (token->type == TOKEN_KEYWORD_STATIC) {
-			cst->flags |= CAST_STATIC;
-		}
-		else if (token->type == TOKEN_KEYWORD_NOCHECK) {
-			cst->flags |= CAST_NOCHECK;
-		}
-		else {
-			interpret->report_error(token, "Unexpected cast operator '%s'", token_to_string(token->type));
-			return NULL;
-		}
-
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-	}
-
-	assert(token->type == '(');
-	lexer->eat_token();
-	cst->cast_to = parse_typedefinition_or_ident();
-	assert(lexer->peek_next_token()->type == ')');
-	lexer->eat_token();
-
-	cst->cast_expression = parse_primary();
-
-	return cst;
-}
-
-void Parser::parse_member_enum(AST_Enum* _enum) {
-	lexer->eat_token(); //eat {
-	Token* token = lexer->peek_next_token();
-
-	_enum->members = AST_NEW(AST_Block);
-	_enum->index = 0;
-
-	while (token->type != '}' && token->type != TOKEN_EOF) {
-		if (token->type == '#') {
-
-		}
-		else {
-			auto primary = parse_expression();
-			AST_Declaration* declaration = NULL;
-			bool report_error = false;
-			if (primary->type == AST_IDENT) {
-				declaration = AST_NEW(AST_Declaration);
-				declaration->ident = (AST_Ident*)primary;
-				declaration->flags |= AST_DECLARATION_FLAG_CONSTANT;				
-			}
-			else if (primary->type == AST_DECLARATION) {
-				declaration = (AST_Declaration*)primary;
-
-				if (!(declaration->flags & AST_DECLARATION_FLAG_CONSTANT)) {
-					report_error = true;
-				}
-			}
-			else {
-				report_error = true;
-			}
-
-			if (report_error) {
-				interpret->report_error(primary->token, "Enum can by only ident or static declaration");
-			}
-			else {
-				_enum->members->expressions.push_back(declaration);
-			}
-		}
-
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		if (token->type == ';') {
-			lexer->eat_token();
-			token = lexer->peek_next_token();
-		}
-	}
-
-	assert(token->type == '}');
-}
-
-AST_Enum* Parser::parse_enum() {
-	lexer->eat_token();
-	Token* token = lexer->peek_next_token();
-
-	AST_Expression* type = NULL;
-	if (token->type != '{') {
-		type = parse_typedefinition_or_ident();
-		token = lexer->peek_next_token();
-	}
-
-	if (token->type != '{') {
-		interpret->report_error(token, "Enum members must be inside block");
-		return NULL;
-	}
-
-	AST_Enum* _enum = AST_NEW(AST_Enum);
-	_enum->serial = interpret->typeCounter++;
-	_enum->enum_type = type;
-
-	parse_member_enum(_enum);
-
-	token = lexer->peek_next_token();
-	assert(token->type == '}');
-	lexer->eat_token();
-
-	return _enum;
-}
-
-void Parser::parse_member_union(AST_Union* _union){
-	lexer->eat_token(); //eat {
-	Token* token = lexer->peek_next_token();
-
-	_union->members = AST_NEW(AST_Block);
-
-	while (token->type != '}' && token->type != TOKEN_EOF) {
-		if (token->type == '#') {
-
-		}
-		else {
-			auto primary = parse_expression();
-			_union->members->expressions.push_back(primary);
-		}
-
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		if (token->type == ';') {
-			lexer->eat_token();
-			token = lexer->peek_next_token();
-		}
-	}
-
-	assert(token->type == '}');
-}
-
-void Parser::parse_member_struct(AST_Struct* _struct) {
-	lexer->eat_token(); //eat {
-	Token* token = lexer->peek_next_token();
-
-	_struct->members = AST_NEW(AST_Block);
-
-	while (token->type != '}' && token->type != TOKEN_EOF) {
-		if (token->type == '#') {
-
-		}
-		else {
-			auto primary = parse_expression();
-			_struct->members->expressions.push_back(primary);
-		}
-		
-		//lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		if (token->type == ';') {
-			lexer->eat_token();
-			token = lexer->peek_next_token();
-		}
-	}
-
-	assert(token->type == '}');
-}
-
-AST_Union* Parser::parse_union() {
-	lexer->eat_token();
-	Token* token = lexer->peek_next_token();
-
-	if (token->type != '{') {
-		interpret->report_error(token, "Union members must be inside block");
-		return NULL;
-	}
-
-	AST_Union* _union = AST_NEW(AST_Union);
-
-	parse_member_union(_union);
-
-	token = lexer->peek_next_token();
-	assert(token->type == '}');
-	lexer->eat_token();
-
-	return _union;
-}
-
-AST_Struct* Parser::parse_struct() {
-	lexer->eat_token();
-	Token* token = lexer->peek_next_token();
-
-	if (token->type != '{') {
-		interpret->report_error(token, "Struct members must be inside block");
-		return NULL;
-	}
-
-	AST_Struct* _struct = AST_NEW(AST_Struct);
-
-	parse_member_struct(_struct);
-
-	token = lexer->peek_next_token();
-	assert(token->type == '}');
-	lexer->eat_token();
-
-	return _struct;
-}
-
-AST_Condition* Parser::parse_condition() {
-	lexer->eat_token();
-
-	AST_Condition* condition = AST_NEW(AST_Condition);
-
-	condition->condition = parse_primary();
-	condition->body_pass = parse_block_or_expression();
-
-	Token* token = lexer->peek_next_token();
-	if (token->type == TOKEN_KEYWORD_ELSE) {
-		lexer->eat_token();
-
-		condition->body_fail = parse_block_or_expression();
-	}
-
-	return condition;
-}
-
-AST_Return* Parser::parse_return() {
-	lexer->eat_token();
-
-	AST_Return* ast_return = AST_NEW(AST_Return);
-	ast_return->value = parse_primary();
-
-	return ast_return;
-}
-
-AST_Expression* Parser::parse_block_or_expression() {
-	if (lexer->peek_next_token()->type == '{') {
-		lexer->eat_token();
-		AST_Block* block = parse_block(true);
-		lexer->eat_token();
-		return block;
-	}
-
-	return parse_expression();
-}
-
-void Parser::parse_directives(vector<AST_Directive*>& directives) {
-	while (this->lexer->peek_next_token()->type == TOKEN_DIRECTIVE) {
-		directives.push_back(parse_directive());
-	}
-}
-
-AST_Directive* Parser::parse_directive() {
-	this->lexer->eat_token();
-
-	AST_Directive* directive = AST_NEW(AST_Directive);	
-	directive->name = parse_string();
-
-	Token* token = NULL;
-	auto name = directive->name->string_value.data;
-
-	if (COMPARE(name, "import")) {
-		directive->directive_type = AST_DIRECTIVE_TYPE_IMPORT;
-
-		token = lexer->peek_next_token();
-		if (token->type != TOKEN_STRING) {
-			interpret->report_error(token, "import procedure need name of library or pyr file as string"); //this will be handled with type resolver soo we can pass constant too
-			return NULL;
-		}
-
-		directive->value0 = parse_string();
-	}
-	else {
-		interpret->report_error(token, "unkown directive");
-	}
-
-	return directive;
-}
-
-bool Parser::parse_arguments(AST_Block* block) {
-	Token* token = lexer->peek_next_token();
-
-	if (token->type == '\0') return false;
-	
-	bool isProcDeclaration = true;
-
-	while (token->type != ')') {
-		AST_Expression* exp = parse_primary_without_paramlist();
-		if (exp == NULL) {
-			return true;
-		}
-		block->expressions.push_back(exp);
-
-		if (isProcDeclaration && exp->type != AST_DECLARATION) {
-			isProcDeclaration = false;
-		}
-
-		token = lexer->peek_next_token();
-		if (token->type == ',') {
-			lexer->eat_token();
-			token = lexer->peek_next_token();
-			if (token->type == ')') {
-				interpret->report_error(token, "Missing expression after comma in parameters");
-				break;
-			}
-		}
-	}
-	
-	assert(token->type == ')');
-
-	lexer->eat_token();		
-
-	return isProcDeclaration;
-}
-
-AST_Expression* Parser::parse_param_or_function() {
-	Token* token = lexer->peek_next_token();
-	AST_Block* header = AST_NEW(AST_Block);
-
-	if (!parse_arguments(header)) {
-		return header->expressions[0];
-	}
-	
-	//it must be declaration of procedue
-	AST_Procedure* function = AST_NEW(AST_Procedure);
-	function->header = header;
-
-	token = lexer->peek_next_token();
-
-	if (token->type == TOKEN_RETURNTYPE) {
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		if (token->type == '{' || token->type == ';') {
-			interpret->report_error(token, "You need to defined return type after '->'");
-		}
-		else {
-			function->returnType = parse_type_or_paramlist();// parse_typedefinition_or_ident();
-		}
-	}
-	token = lexer->peek_next_token();
-
-	vector<AST_Directive*> directive;
-	while (token->type == TOKEN_DIRECTIVE) {
-		
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-		auto name = token->value.data;
-
-		if (COMPARE(name, "compiler"))
-			function->flags |= AST_PROCEDURE_FLAG_COMPILER;
-		else if (COMPARE(name, "internal"))
-			function->flags |= AST_PROCEDURE_FLAG_INTERNAL;
-		else if (COMPARE(name, "intrinsic"))
-			function->flags |= AST_PROCEDURE_FLAG_INTRINSIC;
-		else if (COMPARE(name, "c_call")) {
-			function->flags |= AST_PROCEDURE_FLAG_C_CALL;
-		}
-		else if (COMPARE(name, "foreign")) {
-			function->flags |= AST_PROCEDURE_FLAG_FOREIGN;
-
-			lexer->eat_token();
-			token = lexer->peek_next_token();
-			function->foreign_library_expression = parse_expression();		
-		}
-		else {
-			interpret->report_error(token, "unkown directive '%s' in procedure", name);
-		}
-
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-	}
-
-	AST_Block* block = NULL;
-	if (token->type == '{') {
-		block = AST_NEW(AST_Block);
-
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		AST_Block* scope = current_scope;
-		current_scope = block;
-		parse_block();
-		current_scope = scope;
-	}
-	
-	if (block != NULL) {
-		block->belongs_to = AST_BLOCK_BELONGS_TO_PROCEDURE;
-		block->belongs_to_procedure = function;
-		if(function->returnType != NULL) 
-			function->returnType->scope = block; //put the return type to scope of the procedure declaration soo it can see the Generic types
-	}
-
-	function->body = block;
-
-	return function;
-}
-
-AST_Expression* Parser::parse_binop(int prec, AST_Expression* left) {
-	while (true) {
-		int tokprec = get_current_token_prec();
-
-		if (tokprec == 0 || tokprec <= prec) {
-			return left;
-		}
-
-		Token* binop_token = lexer->peek_next_token();
-		lexer->eat_token();
-		char binop = 0;
-		auto vbop = binop_token->type;
-
-		if (vbop == TOKEN_EQUAL) {
-			binop = BINOP_ISEQUAL;
-		}else if(vbop == TOKEN_NOTEQUAL) {
-			binop = BINOP_ISNOTEQUAL;
-		} else if (vbop == TOKEN_PLUS) {
-			binop = BINOP_PLUS;
-		} else if (vbop == TOKEN_MINUS) {
-			binop = BINOP_MINUS;
-		} else if (vbop == TOKEN_DIV) {
-			binop = BINOP_DIV;
-		} else if (vbop == TOKEN_MUL) {
-			binop = BINOP_TIMES;
-		} else if (vbop == TOKEN_MOD) {
-			binop = BINOP_MOD;
-		} else if (vbop == TOKEN_MORE) {
-			binop = BINOP_GREATER;
-		} else if (vbop == TOKEN_MOREEQUAL) {
-			binop = BINOP_GREATEREQUAL;
-		} else if (vbop == TOKEN_LESS) {
-			binop = BINOP_LESS;
-		} else if (vbop == TOKEN_LESSEQUAL) {
-			binop = BINOP_LESSEQUAL;
-		} else if (vbop == TOKEN_AND) {
-			binop = BINOP_LOGIC_AND;
-		} else if (vbop == TOKEN_OR) {
-			binop = BINOP_LOGIC_OR;
-		} else if (vbop == TOKEN_BAND) {
-			binop = BINOP_BITWISE_AND;
-		} else if (vbop == TOKEN_BOR) {
-			binop = BINOP_BITWISE_OR;
-		} else {
-			interpret->report_error(binop_token, "Unkown binary operation");
-		}
-
-
-		AST_Expression* right = parse_primary(tokprec);
-		if (right == NULL) {
-			interpret->report_error(lexer->peek_next_token(), "Binary operation need right expression");
-		}
-
-		AST_Binary* result = AST_NEW(AST_Binary);
-		result->left = left;
-		result->right = right;
-		result->operation = binop;
-
-		left = result;
-	}
-}
-
-AST_Type* Parser::parse_type() {
-	auto type = parse_typedefinition();
-
-	return type;
-}
-
-AST_Expression* Parser::parse_type_or_paramlist() {
-	Token* token = lexer->peek_next_token();
-	auto paramlist = AST_NEW(AST_ParamList);
-
-	if(token->type == '(') expect_and_eat_bracket();
-
-	AST_Expression* type = NULL;
-	while (token->type == ',' || paramlist->expressions.size() == 0) {
-		type = parse_typedefinition_or_ident();
-		token = lexer->peek_next_token();
-		if (token->type == ',') {
-			paramlist->expressions.push_back(type);
-			lexer->eat_token();
-		}
-		else if(paramlist->expressions.size() == 0){
-			delete paramlist;
-			return type;
-		}
-	}
-
-	paramlist->expressions.push_back(type);
-	if (token->type == ')') expect_and_eat_bracket();
-	
-	return paramlist;
-}
-
-AST_Expression* Parser::parse_typedefinition_or_ident() {
-	auto type = parse_typedefinition();
-	if(type == NULL)
-		return create_ident_from_current_token();
-	return type;
-}
-
-AST_Type* Parser::parse_typedefinition() {
-	Token* token = lexer->peek_next_token();
-
-	AST_Type* _type = NULL;
-	AST_Pointer* _pointer = NULL;
-
-	//token = lexer->peek_next_token();
-
-	while (token->type == TOKEN_MUL) {		
-		AST_Pointer* pointer = AST_NEW(AST_Pointer);
-		if (_pointer != NULL && _pointer->kind == AST_POINTER) {
-			pointer->point_to = _pointer;
-		}		
-		_pointer = pointer;
-		
-		this->lexer->eat_token();
-		token = lexer->peek_next_token();		
-	}
-
-	switch (token->type) {
-		case TOKEN_KEYWORD_BOOL: {
-			_type = interpret->type_bool;
-			break;
-		}
-		case TOKEN_KEYWORD_CHAR: {
-			_type = interpret->type_char;
-			break;
-		}
-		case TOKEN_KEYWORD_FLOAT: {
-			_type = interpret->type_float;
-			break;
-		}
-		case TOKEN_KEYWORD_LONG: {
-			_type = interpret->type_long;
-			break;
-		}
-		case TOKEN_KEYWORD_STRING: {
-			_type = interpret->type_string;
-			break;
-		}
-		case TOKEN_KEYWORD_S8: {
-			_type = interpret->type_s8;
-			break;
-		}
-		case TOKEN_KEYWORD_S16: {
-			_type = interpret->type_s16;
-			break;
-		}
-		case TOKEN_KEYWORD_S32: {
-			_type = interpret->type_s32;
-			break;
-		}
-		case TOKEN_KEYWORD_S64: {
-			_type = interpret->type_s64;
-			break;
-		}
-		case TOKEN_KEYWORD_U8: {
-			_type = interpret->type_u8;
-			break;
-		}
-		case TOKEN_KEYWORD_U16: {
-			_type = interpret->type_u16;
-			break;
-		}
-		case TOKEN_KEYWORD_U32: {
-			_type = interpret->type_u32;
-			break;
-		}
-		case TOKEN_KEYWORD_U64: {
-			_type = interpret->type_u64;
-			break;
-		}
-		case TOKEN_KEYWORD_POINTER: {
-			_type = interpret->type_pointer;
-			break;
-		}
-		case TOKEN_KEYWORD_INT: {
-			_type = interpret->type_s64; // int
-		}
-	}
-
-	if (_pointer != NULL) {
-		this->lexer->eat_token();
-		_pointer->point_to = _type;
-		return _pointer;
-	}
-
-	if (_type != NULL) {
-		this->lexer->eat_token();
-	}
-
-	return _type;
-}
-
-int Parser::get_current_token_prec() {
-	Token* token = lexer->peek_next_token();
-
-	switch (token->type) {
-		case '<':
-		case '>':
-		case TOKEN_LESSEQUAL:
-		case TOKEN_MOREEQUAL:
-			return 10;
-		case '+':
-		case '-':
-			return 20;
-		case '*':
-		case '/':
-		case '%':
-			return 30;
-		case TOKEN_BAND:
-		case TOKEN_BOR:
-			return 40;
-		case TOKEN_EQUAL:
-		case TOKEN_NOTEQUAL:
-			return 50;
-		case TOKEN_AND:
-		case TOKEN_OR:
-			return 60;
-	}
-
-	return 0;
-}
-
-AST_Expression* Parser::parse_type_array(AST_Expression* type) {
-	auto token = lexer->peek_next_token();
-	while (token->type == TOKEN_LBRACKET) {
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		AST_Array* arr = AST_NEW(AST_Array);
-		arr->token = lexer->peek_next_token();
-
-		if (token->type == TOKEN_RBRACKET) {
-			lexer->eat_token();
-			arr->flags = ARRAY_AUTO_SIZE;
-			arr->point_to = type;
-			type = arr;
-			continue;
-		}
-
-		token = lexer->peek_next_token();
-		if (token->type == TOKEN_RANGE) {
-			arr->flags |= ARRAY_DYNAMIC;
-		}
-		else {
-			arr->size = parse_primary();
-		}
-		arr->point_to = type;
-		type = arr;
-
-		token = lexer->peek_next_token();
-		assert(token->type == TOKEN_RBRACKET);
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-	}
-
-	return type;
-}
-
-AST_Expression* Parser::parse_ident_array(AST_Expression* ident) {
-	auto token = lexer->peek_next_token();
-	while (token->type == TOKEN_LBRACKET) {
-		lexer->eat_token();
-
-		AST_Array* arr = AST_NEW(AST_Array);
-		arr->flags |= ARRAY_IDENT;
-		arr->token = lexer->peek_next_token();
-		token = lexer->peek_next_token();
-
-		arr->size = parse_primary();
-		arr->point_to = ident;
-		ident = arr;
-
-		token = lexer->peek_next_token();
-		assert(token->type == TOKEN_RBRACKET);
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-	}
-
-	return ident;
-}
-
-AST_Expression* Parser::parse_dereference(AST_Expression* ident) {
-	if (ident == NULL) {
-		ident = create_ident_from_current_token();
-	}
-
-	assert(ident->type == AST_IDENT);
-
-	auto token = lexer->peek_next_token();
-	if (token->type == '.' || token->type == '?') {
-		AST_Binary* binary = AST_NEW(AST_Binary);
-		binary->operation = BINOP_DOT;
-		binary->left = ident;
-
-		lexer->eat_token();
-
-		if (token->type == '?') {
-			binary->flags |= BINOP_FLAG_NOTHARD;
-			lexer->eat_token();
-		}
-
-		token = lexer->peek_next_token();
-		if (binary->flags & BINOP_FLAG_NOTHARD && token->type != '.') {
-			interpret->report_error(token, "Dereference operator ? must continue with dot operator");
-		}
-
-		binary->right = parse_dereference();
-
-		return binary;
-	}
-
-	if (token->type == '[') { // a.b[10]
-		return parse_ident_array(ident);
-	}
-	
-	return ident;	
-}
-
-void Parser::assign_to_ident_or_paramlist(AST_Expression* &ident_or_paramlist, AST_Expression* expression) {
-	if (ident_or_paramlist == NULL) {
-		ident_or_paramlist = expression;
-	}
-	else if (ident_or_paramlist->type == AST_IDENT) {
-		auto param_list = AST_NEW(AST_ParamList);
-		param_list->expressions.push_back(ident_or_paramlist);
-		param_list->expressions.push_back(expression);
-		ident_or_paramlist = param_list;
-	}
-	else {
-		assert(ident_or_paramlist->type == AST_PARAMLIST);
-		auto param_list = (AST_ParamList*)ident_or_paramlist;
-		param_list->expressions.push_back(expression);
-	}
-}
-
-AST_Expression* Parser::parse_ident() {
-	auto token = lexer->peek_next_token();
-
-	if (token->type == TOKEN_MUL) { //Pointer to *test
-		lexer->eat_token();
-
-		AST_Unary* unary = AST_NEW(AST_Unary);
-		unary->operation = UNOP_DEF;
-		unary->left = parse_expression();
-		return unary;
-	}
-	if (token->type == TOKEN_BAND) { //Address of &test
-		lexer->eat_token();
-
-		AST_Unary* unary = AST_NEW(AST_Unary);
-		unary->operation = UNOP_REF;
-		unary->left = parse_expression();
-		return unary;
-	}
-	if (token->type == TOKEN_INCREMENT) { //++i
-		lexer->eat_token();
-		AST_Unary* unary = AST_NEW(AST_Unary);
-		unary->operation = UNOP_INCREMENT;
-		unary->left = parse_expression();
-		return unary;
-	}
-	if (token->type == TOKEN_DECREMENT) { //--i
-		lexer->eat_token();
-		AST_Unary* unary = AST_NEW(AST_Unary);
-		unary->operation = UNOP_DECREMENT;
-		unary->left = parse_expression();
-		return unary;
-	}
-
-	AST_Expression* ident = NULL;
-
-	while (ident == NULL || token->type == ',') {
-		if (token->type == ',') {
-			if (lexer->peek_token()->type == TOKEN_IDENT && !disable_paramlist) {
-				lexer->eat_token();
-			}
-			else {
-				return ident;
-			}
-		}
-
-		AST_Expression* _ident = create_ident_from_current_token();
-		token = lexer->peek_next_token();
-		if (token->type == '[') { //Array
-			_ident = parse_ident_array(_ident);
-			token = lexer->peek_next_token();
-		}
-
-		if (token->type == '.') { // a.b.c
-			_ident = parse_dereference(_ident);
-			token = lexer->peek_next_token();
-		}
-
-		assign_to_ident_or_paramlist(ident, _ident);
-		token = lexer->peek_next_token();
-	}
-
-	if (ident->type == AST_IDENT) { //not for paramlist
-		if (token->type == TOKEN_INCREMENT) { //i++
-			lexer->eat_token();
-			AST_Unary* unary = AST_NEW(AST_Unary);
-			unary->operation = UNOP_INCREMENT;
-			unary->left = ident;
-			unary->isPreppend = false;
-			return unary;
-		}
-		if (token->type == TOKEN_DECREMENT) { //i--
-			lexer->eat_token();
-			AST_Unary* unary = AST_NEW(AST_Unary);
-			unary->operation = UNOP_DECREMENT;
-			unary->left = ident;
-			unary->isPreppend = false;
-			return unary;
-		}
-	}
-
-	if (token->type == ':') { //Create variable
-		AST_Declaration* declaration = AST_NEW(AST_Declaration);
-		if (ident->type == AST_IDENT) {
-			declaration->ident = (AST_Ident*)ident;
-		}
-		else {
-			declaration->param_list = (AST_ParamList*)ident;
-			declaration->param_list->flags |= AST_PARAMLIST_IS_DECLARATION;
-
-			declaration->flags |= DECLARATION_IS_FROM_PARAMLIST;			
-		}
-
-		lexer->eat_token();
-		token = lexer->peek_next_token();
-
-		if (declaration->param_list != NULL && (token->type != '=' && token->type != ':')) {
-			interpret->report_error(token, "Param list declaration can't have specifed types by declaration please use := auto decide.");
-		}
-
-		if (token->type != ':') {
-			if (token->type == '$') { //parse generic types 'value: $T'
-				lexer->eat_token();
-				declaration->flags |= TYPE_DEFINITION_GENERIC;
-				token = lexer->peek_next_token();
-			}
-
-			bool is_typedef = is_typedef_keyword();
-			if (is_typedef) {
-				declaration->assigmet_type = parse_type();
-				token = lexer->peek_next_token();
-				if (token->type == TOKEN_LBRACKET) {
-					declaration->assigmet_type = parse_type_array(declaration->assigmet_type);
-				}
-			}
-			else if ((declaration->flags & TYPE_DEFINITION_GENERIC) == TYPE_DEFINITION_GENERIC) {
-				declaration->assigmet_type = create_ident_from_current_token();
-				token = lexer->peek_next_token();
-				if (token->type == TOKEN_LBRACKET) {
-					declaration->assigmet_type = parse_type_array(declaration->assigmet_type);
-				}
-			}
-			else {
-				declaration->assigmet_type = parse_primary();
-			}
-
-			token = lexer->peek_next_token();
-		}
-
-		if (token->type == ':') { //Constant
-			declaration->flags |= AST_DECLARATION_FLAG_CONSTANT;
-		}
-		else if (token->type == '=') { //Instantiate variable and fill it
-			
-		}
-		else {
-			return declaration;
-		}
-		lexer->eat_token();		
-
-		token = lexer->peek_next_token();
-		if (token->type == '{') {
-			declaration->value = parse_list();
-			assert(lexer->peek_next_token()->type == ';');
-			lexer->eat_token();
-		}
-		else {
-			declaration->value = parse_primary();
-		}
-
-		if (declaration->value->type == AST_PROCEDURE) {
-			auto procedure = (AST_Procedure*)declaration->value;
-			declaration->assigmet_type = interpret->type_pointer;
-			procedure->name = declaration->ident->name;
-		}
-
-		return declaration;
-	}
-	else if (token->type == '=' || token->type == TOKEN_INCREMENT_ASIGN || token->type == TOKEN_DECREMENT_ASIGN 
-		|| token->type == TOKEN_MUL_ASING || token->type == TOKEN_DIV_ASING) { //Assign to variable		
-		return parse_assigment(ident);
-	}
-	else if (token->type == '(') { //Call function
-		lexer->eat_token();
-
-		AST_Unary* call = AST_NEW(AST_Unary);
-		call->left = ident;
-		call->arguments = AST_NEW(AST_Block);
-		call->operation = UNOP_CALL;
-		parse_arguments(call->arguments);
-		return call;
-	}	
-
-	return ident;
-}
-
-AST_Block* Parser::parse_list() {
-	lexer->eat_token(); // eat {
-
-	AST_Block* block = AST_NEW(AST_Block);
-
-	while (lexer->peek_next_token()->type != '}') {
-		block->expressions.push_back(parse_primary());
-
-		if (lexer->peek_next_token()->type == ',') {
-			lexer->eat_token();
-		}
-	}
-
-	lexer->eat_token(); // eat }
-
+AST_Block* Parser::parse_block() {
+	AST_Block* block = make<AST_Block>(token());
+	expect('{', "at the start of block");
+	parse_statements(block);
+	expect('}', "at the end of block");
 	return block;
 }
 
-AST_Binary* Parser::parse_assigment(AST_Expression* left) {
-	Token* operation = lexer->peek_next_token();
-	lexer->eat_token();
+//Body of loop, one statement gets its own block too so it can see variables of the loop
+AST_Block* Parser::parse_body() {
+	if (is('{')) return parse_block();
 
-	int op = BINOP_ASIGN;
+	AST_Block* block = make<AST_Block>(token());
+	AST_Block* saved = current_scope;
+	current_scope = block;
+	block->expressions.push_back(parse_statement());
+	current_scope = saved;
+	return block;
+}
 
-	if (operation->type == TOKEN_INCREMENT_ASIGN)
-		op = BINOP_PLUS_ASIGN;
-	else if (operation->type == TOKEN_DECREMENT_ASIGN)
-		op = BINOP_MINUS_ASIGN;
-	else if (operation->type == TOKEN_MUL_ASING)
-		op = BINOP_TIMES_ASIGN; 
-	else if (operation->type == TOKEN_DIV_ASING)
-		op = BINOP_DIV_ASIGN;
+AST_Expression* Parser::parse_body_or_statement() {
+	return is('{') ? parse_block() : parse_statement();
+}
 
-	AST_Binary* assigment = AST_NEW(AST_Binary);
-	assigment->left = left;
-	assigment->operation = op;
-	assigment->right = parse_primary();
+AST_Expression* Parser::parse_statement() {
+	switch (token()->type) {
+	case '{':						return parse_block();
+	case TOKEN_DIRECTIVE:			return parse_directive();
+	case TOKEN_KEYWORD_IF:			return parse_condition();
+	case TOKEN_KEYWORD_WHILE:		return parse_while();
+	case TOKEN_KEYWORD_SWITCH:		return parse_switch();
+	case TOKEN_KEYWORD_CASE:		interpret->fail(token(), "'case' can be used only in switch");
+	case TOKEN_KEYWORD_FOR:			return parse_for();
+	case TOKEN_KEYWORD_RETURN:		return parse_return();
+	case TOKEN_KEYWORD_OPERATOR:	return parse_operator();
+	case TOKEN_KEYWORD_DEFER: {
+		auto defer = make<AST_Defer>(eat());
+		defer->body = parse_body();
+		return defer;
+	}
+	case TOKEN_KEYWORD_BREAK:
+	case TOKEN_KEYWORD_CONTINUE: {
+		auto jump = make<AST_Jump>(token());
+		jump->is_break = eat()->type == TOKEN_KEYWORD_BREAK;
+		return jump;
+	}
+	}
 
+	if (is_declaration()) return parse_declaration();
+
+	AST_Expression* left = parse_expression();
+	if (left->type == AST_UNARYOP && ((AST_Unary*)left)->operation == UNOP_CALL && is_block_call()) return parse_block_call((AST_Unary*)left);
+	if (!is(',')) return left;
+
+	// a, b = b, a;
+	auto list = make<AST_ParamList>(left->token);
+	list->expressions.push_back(left);
+	while (eat_if(',')) list->expressions.push_back(parse_binary(0));
+
+	auto assigment = make<AST_Binary>(expect('=', "after list of variables"));
+	assigment->operation = BINOP_ASIGN;
+	assigment->left = list;
+	for (auto it : list->expressions) mark_changed(it);
+	assigment->right = parse_values();
 	return assigment;
 }
 
-AST_Ident* Parser::create_ident_from_current_token() {
-	Token* name = this->lexer->peek_next_token();
-	this->lexer->eat_token();
+// { or row, column: {
+bool Parser::is_block_call() {
+	if (is('{')) return true;
+	int i = 0;
+	while (lexer->peek_token(i)->type == TOKEN_IDENT && lexer->peek_token(i + 1)->type == ',') i += 2;
+	return lexer->peek_token(i)->type == TOKEN_IDENT && lexer->peek_token(i + 1)->type == ':' && lexer->peek_token(i + 2)->type == '{';
+}
 
-	AST_Ident* ident = AST_NEW(AST_Ident);
+AST_Expression* Parser::parse_block_call(AST_Unary* call) {
+	auto block_call = make<AST_BlockCall>(call->token);
+	block_call->call = call;
+	call->flags |= UNOP_FLAG_WITH_BLOCK;
+	if (!is('{')) {
+		do block_call->names.push_back(eat()); while (eat_if(','));
+		expect(':', "before block");
+	}
+	block_call->body = parse_block();
+	return block_call;
+}
+
+// bool #must
+AST_Expression* Parser::parse_return_type(AST_Procedure* procedure) {
+	auto type = parse_type();
+	bool must = is(TOKEN_DIRECTIVE) && lexer->peek_token(1)->value == "must";
+	if (must) { eat(); eat(); }
+	procedure->must.push_back(must);
+	return type;
+}
+
+// block: #block (index: s64)
+AST_Declaration* Parser::parse_block_parameter() {
+	auto declaration = make<AST_Declaration>(token());
+	declaration->flags |= AST_DECLARATION_FLAG_BLOCK;
+	declaration->ident = parse_ident();
+	for (int i = 0; i < 3; i++) eat(); // : # block
+	declaration->block_parameters = make<AST_Block>(token());
+	if (!eat_if('(')) return declaration;
+
+	AST_Block* saved = current_scope;
+	current_scope = declaration->block_parameters;
+	while (!is(')')) {
+		if (!is_declaration() || lexer->peek_token(1)->type == ',') interpret->fail(token(), "Expected 'name: type' as parameter of block");
+		auto parameter = parse_declaration();
+		if (parameter->value != NULL || parameter->assigmet_type == NULL || (parameter->flags & TYPE_DEFINITION_GENERIC))
+			interpret->fail(parameter->token, "Parameter of block must be only 'name: type'");
+		declaration->block_parameters->expressions.push_back(parameter);
+		if (!eat_if(',')) break;
+	}
+	current_scope = saved;
+	expect(')', "after parameters of block");
+	return declaration;
+}
+
+// x: or a, b:
+bool Parser::is_declaration() {
+	int i = 0;
+	while (lexer->peek_token(i)->type == TOKEN_IDENT && lexer->peek_token(i + 1)->type == ',') i += 2;
+	return lexer->peek_token(i)->type == TOKEN_IDENT && lexer->peek_token(i + 1)->type == ':';
+}
+
+AST_Declaration* Parser::parse_declaration(AST_Block* value_scope) {
+	auto declaration = make<AST_Declaration>(token());
+	declaration->ident = parse_ident();
+
+	if (is(',')) {
+		declaration->param_list = make<AST_ParamList>(declaration->token);
+		AST_Ident* ident = declaration->ident;
+		while (true) {
+			auto item = make<AST_Declaration>(ident->token);
+			item->ident = ident;
+			item->belongs_to = declaration;
+			item->index = (int)declaration->param_list->expressions.size();
+			declaration->param_list->expressions.push_back(item);
+			if (!eat_if(',')) break;
+			ident = parse_ident();
+		}
+	}
+
+	expect(':', "in declaration");
+
+	if (!is(':') && !is('=')) {
+		if (declaration->param_list != NULL)
+			interpret->fail(token(), "Param list declaration can't have specified type, please use :=");
+
+		generic_allowed = true; //value: $T, value: *$T
+		generic_found = false;
+		declaration->assigmet_type = parse_type();
+		if (generic_found) declaration->flags |= TYPE_DEFINITION_GENERIC;
+		generic_allowed = generic_found = false;
+	}
+
+	if (eat_if(':')) declaration->flags |= AST_DECLARATION_FLAG_CONSTANT;
+	else if (!eat_if('=')) return declaration;
+
+	AST_Block* saved = current_scope;
+	if (value_scope != NULL) current_scope = value_scope;
+	const string& directive_name = lexer->peek_token(1)->value;
+	if (is(TOKEN_DIRECTIVE) && (directive_name == "import" || directive_name == "program" || directive_name == "runtime")) { // math :: #import "math.pyr"
+		if (!(declaration->flags & AST_DECLARATION_FLAG_CONSTANT) || declaration->param_list != NULL || declaration->assigmet_type != NULL)
+			interpret->fail(token(), "%s must be 'name :: #%s'", directive_name == "import" ? "Named import" : directive_name == "program" ? "Program" : "Runtime", directive_name.c_str());
+		Token* start = eat();
+		Token* name = eat();
+		if (name->value == "import") declaration->value = parse_import(start);
+		else {
+			if (current_scope != main_scope || static_depth > 0) interpret->fail(start, "#%s can be used only outside of blocks", name->value.c_str());
+			auto directive = make<AST_Directive>(start);
+			directive->directive_type = name->value == "program" ? AST_DIRECTIVE_TYPE_PROGRAM : AST_DIRECTIVE_TYPE_RUNTIME;
+			declaration->value = directive;
+		}
+	}
+	else if (is('{')) declaration->value = parse_list();
+	else if (declaration->param_list != NULL) declaration->value = parse_values();
+	else {
+		declared_name = declaration->ident->name->value;
+		declaration->value = parse_expression();
+	}
+	current_scope = saved;
+
+	if (declaration->value->type == AST_PROCEDURE)
+		((AST_Procedure*)declaration->value)->name = declaration->ident->name;
+	else if (declaration->value->type == AST_TYPE)
+		((AST_Type*)declaration->value)->name = declaration->ident;
+
+	return declaration;
+}
+
+// { 1, 2, 3 }
+AST_Expression* Parser::parse_list() {
+	auto list = make<AST_Block>(eat());
+	list->flags |= AST_BLOCK_FLAG_LIST;
+	while (!is('}')) {
+		if (is(TOKEN_IDENT) && lexer->peek_token(1)->type == '=') { //{ y = 2 }
+			Token* name = eat();
+			eat();
+			for (auto it : list->names) if (it->value == name->value) interpret->fail(name, "Value of '%s' is already there", name->value.c_str());
+			list->names.push_back(name);
+		}
+		else if (!list->names.empty()) interpret->fail(token(), "Value without name can't be behind value with name");
+		list->expressions.push_back(parse_list_or_expression());
+		if (!eat_if(',')) break;
+	}
+	expect('}', "at the end of list");
+	return list;
+}
+
+AST_Expression* Parser::parse_list_or_expression() { return is('{') ? parse_list() : parse_expression(); }
+
+// if a > 3 then 1 else 2
+AST_Expression* Parser::parse_choice() {
+	auto condition = make<AST_Condition>(eat());
+	condition->flags |= AST_CONDITION_FLAG_VALUE;
+	condition->condition = parse_binary(0);
+	if (!is(TOKEN_IDENT) || token()->value != "then") interpret->fail(token(), "Expected 'then' after condition, value is 'if a then b else c'");
+	eat();
+	condition->body_pass = parse_binary(0);
+	expect(TOKEN_KEYWORD_ELSE, "after value for 'then'");
+	condition->body_fail = parse_binary(0);
+	return condition;
+}
+
+//One value or more values divided by comma
+AST_Expression* Parser::parse_values() {
+	AST_Expression* first = parse_list_or_expression();
+	if (!is(',')) return first;
+
+	auto list = make<AST_ParamList>(first->token);
+	list->expressions.push_back(first);
+	while (eat_if(',')) list->expressions.push_back(parse_list_or_expression());
+	return list;
+}
+
+AST_Expression* Parser::parse_expression() {
+	AST_Expression* left = parse_binary(0);
+
+	int operation;
+	switch (token()->type) {
+	case '=':						operation = BINOP_ASIGN; break;
+	case TOKEN_INCREMENT_ASIGN:		operation = BINOP_PLUS_ASIGN; break;
+	case TOKEN_DECREMENT_ASIGN:		operation = BINOP_MINUS_ASIGN; break;
+	case TOKEN_MUL_ASING:			operation = BINOP_TIMES_ASIGN; break;
+	case TOKEN_DIV_ASING:			operation = BINOP_DIV_ASIGN; break;
+	case TOKEN_MOD_ASING:			operation = BINOP_MOD_ASIGN; break;
+	case TOKEN_BAND_ASING:			operation = BINOP_AND_ASIGN; break;
+	case TOKEN_BOR_ASING:			operation = BINOP_OR_ASIGN; break;
+	case TOKEN_BXOR_ASING:			operation = BINOP_XOR_ASIGN; break;
+	case TOKEN_SHIFT_LEFT_ASING:	operation = BINOP_SHIFT_LEFT_ASIGN; break;
+	case TOKEN_SHIFT_RIGHT_ASING:	operation = BINOP_SHIFT_RIGHT_ASIGN; break;
+	default: return left;
+	}
+
+	auto assigment = make<AST_Binary>(eat());
+	assigment->operation = operation;
+	assigment->left = left;
+	mark_changed(left);
+	assigment->right = operation == BINOP_ASIGN ? parse_list_or_expression() : parse_expression();
+	return assigment;
+}
+
+struct BinaryOperator {
+	int prec; //bigger number binds stronger
+	int operation;
+};
+
+static BinaryOperator get_binary_operator(int token_type) {
+	switch (token_type) {
+	case TOKEN_OR:			return { 10, BINOP_LOGIC_OR };
+	case TOKEN_AND:			return { 20, BINOP_LOGIC_AND };
+	case TOKEN_EQUAL:		return { 30, BINOP_ISEQUAL };
+	case TOKEN_NOTEQUAL:	return { 30, BINOP_ISNOTEQUAL };
+	case '<':				return { 40, BINOP_LESS };
+	case '>':				return { 40, BINOP_GREATER };
+	case TOKEN_LESSEQUAL:	return { 40, BINOP_LESSEQUAL };
+	case TOKEN_MOREEQUAL:	return { 40, BINOP_GREATEREQUAL };
+	case TOKEN_BOR:			return { 50, BINOP_BITWISE_OR };
+	case TOKEN_BXOR:		return { 55, BINOP_BITWISE_XOR };
+	case TOKEN_BAND:		return { 60, BINOP_BITWISE_AND };
+	case TOKEN_SHIFT_LEFT:	return { 65, BINOP_SHIFT_LEFT };
+	case TOKEN_SHIFT_RIGHT:	return { 65, BINOP_SHIFT_RIGHT };
+	case '+':				return { 70, BINOP_PLUS };
+	case '-':				return { 70, BINOP_MINUS };
+	case '*':				return { 80, BINOP_TIMES };
+	case '/':				return { 80, BINOP_DIV };
+	case '%':				return { 80, BINOP_MOD };
+	}
+	return { 0, 0 };
+}
+
+AST_Expression* Parser::parse_binary(int prec) {
+	AST_Expression* left = parse_prefix();
+
+	while (true) {
+		//procedure and type end the expression, next token belongs to the next statement
+		if (left->type == AST_PROCEDURE || (left->type == AST_TYPE && !(left->flags & ARRAY_IDENT) && lexer->peek_token(-1)->type == '}'))
+			return left;
+
+		auto op = get_binary_operator(token()->type);
+		if (op.prec <= prec) return left;
+
+		auto binary = make<AST_Binary>(eat());
+		binary->operation = op.operation;
+		binary->left = left;
+		binary->right = parse_binary(op.prec);
+		left = binary;
+	}
+}
+
+AST_Expression* Parser::parse_prefix() {
+	int operation;
+	switch (token()->type) {
+	case '*':				operation = UNOP_DEF; break;
+	case '&':				operation = UNOP_REF; break;
+	case '-':				operation = UNOP_MINUS; break;
+	case '!':				operation = UNOP_NOT; break;
+	case '~':				operation = UNOP_BITWISE_NOT; break;
+	case TOKEN_KEYWORD_IF:	return parse_choice();
+	case TOKEN_INCREMENT:	operation = UNOP_INCREMENT; break;
+	case TOKEN_DECREMENT:	operation = UNOP_DECREMENT; break;
+	default: return parse_postfix(parse_operand());
+	}
+
+	Token* start = eat();
+
+	if (operation == UNOP_MINUS && is(TOKEN_NUMBER)) { // -5
+		AST_Literal* number = parse_number();
+		number->token = start;
+		number->integer_value = (long long)(0 - (unsigned long long)number->integer_value);
+		number->float_value = -number->float_value;
+		return number;
+	}
+
+	auto unary = make<AST_Unary>(start);
+	unary->operation = operation;
+	unary->left = parse_prefix();
+
+	if (operation == UNOP_INCREMENT || operation == UNOP_DECREMENT) mark_changed(unary->left);
+	if (operation == UNOP_REF && unary->left->type == AST_IDENT)
+		interpret->address_taken.insert({ ((AST_Ident*)unary->left)->name->file_name, ((AST_Ident*)unary->left)->name->value });
+
+	return unary;
+}
+
+// a.b.c, a[0], a(), a++
+AST_Expression* Parser::parse_postfix(AST_Expression* left) {
+	if (left->type == AST_PROCEDURE || (left->type == AST_TYPE && !(left->flags & ARRAY_IDENT))) return left;
+
+	while (true) {
+		Token* start = token();
+
+		if (is('.') || (is('?') && lexer->peek_token(1)->type == '.')) {
+			auto binary = make<AST_Binary>(start);
+			binary->operation = BINOP_DOT;
+			if (eat_if('?')) binary->flags |= BINOP_FLAG_NOTHARD;
+			eat();
+			binary->left = left;
+			binary->right = parse_ident();
+			left = binary;
+		}
+		else if (eat_if('[')) {
+			auto index = make<AST_Array>(start);
+			index->flags |= ARRAY_IDENT;
+			index->point_to = left;
+			if (!is(TOKEN_RANGE)) index->size = parse_expression();
+			if (is(TOKEN_RANGE)) { //a[1..2], a[1..], a[..2]
+				auto range = make<AST_Range>(eat());
+				range->from = index->size;
+				if (!is(']')) range->to = parse_expression();
+				index->size = range;
+			}
+			expect(']', "after index");
+			left = index;
+		}
+		else if (eat_if('(')) {
+			auto call = make<AST_Unary>(left->token);
+			call->operation = UNOP_CALL;
+			call->left = left;
+			call->arguments = make<AST_Block>(start);
+			while (!is(')')) {
+				if (is(TOKEN_IDENT) && lexer->peek_token(1)->type == '=') { //f(count = 5)
+					Token* name = eat();
+					eat();
+					for (auto it : call->names) if (it->value == name->value) interpret->fail(name, "Argument '%s' is already there", name->value.c_str());
+					call->names.push_back(name);
+				}
+				else if (!call->names.empty()) interpret->fail(token(), "Argument without name can't be behind argument with name");
+				auto argument = parse_list_or_expression();
+				if (is(TOKEN_MANY) && call->names.empty()) { //show(args...)
+					if (argument->type != AST_IDENT) interpret->fail(token(), "Only name of parameter can be before '...'");
+					auto many = make<AST_Unary>(argument->token);
+					eat();
+					many->operation = UNOP_MANY;
+					many->left = argument;
+					argument = many;
+				}
+				call->arguments->expressions.push_back(argument);
+				if (!eat_if(',')) break;
+				if (is(')')) interpret->fail(token(), "Missing expression after comma in parameters");
+			}
+			expect(')', "after arguments");
+			left = call;
+		}
+		else if (is(TOKEN_INCREMENT) || is(TOKEN_DECREMENT)) {
+			auto unary = make<AST_Unary>(eat());
+			unary->operation = start->type == TOKEN_INCREMENT ? UNOP_INCREMENT : UNOP_DECREMENT;
+			unary->left = left;
+			unary->isPreppend = false;
+			mark_changed(left);
+			left = unary;
+		}
+		else return left;
+	}
+}
+
+AST_Expression* Parser::parse_operand() {
+	Token* start = token();
+
+	switch (start->type) {
+	case TOKEN_IDENT:	return parse_ident();
+	case TOKEN_NUMBER:	return parse_number();
+	case TOKEN_STRING: {
+		auto literal = make<AST_Literal>(eat());
+		literal->value_type = LITERAL_STRING;
+		literal->string_value = start->value;
+		return literal;
+	}
+	case TOKEN_CHAR: {
+		auto literal = make<AST_Literal>(eat());
+		literal->value_type = LITERAL_CHAR;
+		literal->integer_value = start->number_value_i;
+		return literal;
+	}
+	case TOKEN_KEYWORD_TRUE:
+	case TOKEN_KEYWORD_FALSE: {
+		auto literal = make<AST_Literal>(eat());
+		literal->value_type = LITERAL_BOOL;
+		literal->integer_value = start->type == TOKEN_KEYWORD_TRUE ? 1 : 0;
+		return literal;
+	}
+	case TOKEN_DIRECTIVE: { //#line
+		eat();
+		Token* name = expect(TOKEN_IDENT, "after '#'");
+		if (name->value == "run" || name->value == "embed" || name->value == "embed_text") {
+			auto stored = make<AST_Stored>(start);
+			if (name->value == "run") {
+				stored->value = parse_expression();
+				return stored;
+			}
+			stored->kind = name->value == "embed" ? STORED_FILE : STORED_TEXT;
+			if (!is(TOKEN_STRING)) interpret->fail(token(), "Expected name of file after #%s", name->value.c_str());
+			stored->value = parse_operand();
+			return stored;
+		}
+		auto literal = make<AST_Literal>(start);
+		if (name->value == "file") literal->location = LOCATION_FILE;
+		else if (name->value == "line") literal->location = LOCATION_LINE;
+		else if (name->value == "column") literal->location = LOCATION_COLUMN;
+		else if (name->value == "procedure") literal->location = LOCATION_PROCEDURE;
+		else interpret->fail(name, "Unknown directive '%s'", name->value.c_str());
+		literal->set_place({ start, procedure_name });
+		return literal;
+	}
+	case TOKEN_KEYWORD_CAST:	return parse_cast();
+	case TOKEN_KEYWORD_TYPEOF:
+	case TOKEN_KEYWORD_SIZEOF:	return parse_typesizeof();
+	case '(': {
+		if (is_procedure_type()) return parse_type();
+		int next = lexer->peek_token(1)->type;
+		if (next == ')' || (next == TOKEN_IDENT && lexer->peek_token(2)->type == ':')) {
+			auto procedure = parse_procedure();
+			procedure->name = interpret->arena.make<Token>(); //declaration changes it
+			*procedure->name = *start;
+			procedure->name->value = "procedure";
+			return procedure;
+		}
+
+		eat();
+		AST_Expression* expression = parse_expression();
+		expect(')', "after expression");
+		return expression;
+	}
+	}
+
+	if (is_type_keyword()) return parse_type();
+
+	interpret->fail(start, "Unexpected token '%s'", token_to_string(start->type).c_str());
+}
+
+AST_Ident* Parser::parse_ident() {
+	Token* name = expect(TOKEN_IDENT, "as name");
+	auto ident = make<AST_Ident>(name);
 	ident->name = name;
 	return ident;
 }
 
-AST_Literal* Parser::parse_string() {
-	Token* token = this->lexer->peek_next_token();
-	this->lexer->eat_token();
-
-	return type_resolver->make_string_literal(token->value);
+AST_Literal* Parser::parse_number() {
+	Token* number = eat();
+	auto literal = make<AST_Literal>(number);
+	if (number->number_flags & TOKEN_NUMBER_FLAG_FLOAT) {
+		literal->value_type = LITERAL_FLOAT;
+		literal->float_value = number->number_value_f;
+	}
+	else {
+		literal->value_type = LITERAL_NUMBER;
+		literal->integer_value = number->number_value_i;
+	}
+	return literal;
 }
 
-AST_Literal* Parser::parse_number() {
-	auto token = this->lexer->peek_next_token();
-	this->lexer->eat_token();
+static AST_Type* get_basic_type(Interpret* interpret, int token_type) {
+	switch (token_type) {
+	case TOKEN_KEYWORD_BOOL:	return interpret->type_bool;
+	case TOKEN_KEYWORD_CHAR:	return interpret->type_char;
+	case TOKEN_KEYWORD_FLOAT:	return interpret->type_float;
+	case TOKEN_KEYWORD_F64:		return interpret->type_f64;
+	case TOKEN_KEYWORD_STRING:	return interpret->type_string;
+	case TOKEN_KEYWORD_S8:		return interpret->type_s8;
+	case TOKEN_KEYWORD_S16:		return interpret->type_s16;
+	case TOKEN_KEYWORD_S32:		return interpret->type_s32;
+	case TOKEN_KEYWORD_INT:
+	case TOKEN_KEYWORD_LONG:
+	case TOKEN_KEYWORD_S64:		return interpret->type_s64;
+	case TOKEN_KEYWORD_U8:		return interpret->type_u8;
+	case TOKEN_KEYWORD_U16:		return interpret->type_u16;
+	case TOKEN_KEYWORD_U32:		return interpret->type_u32;
+	case TOKEN_KEYWORD_U64:		return interpret->type_u64;
+	case TOKEN_KEYWORD_POINTER:	return interpret->type_pointer;
+	case TOKEN_KEYWORD_VOID:	return interpret->type_void;
+	}
+	return NULL;
+}
 
-	long long value = 0;
-	if (token->number_flags & TOKEN_NUMBER_FLAG_INT) {
-		if (token->number_flags & TOKEN_NUMBER_FLAG_HEX) {
-			value = token->number_value_l;
+bool Parser::is_type_keyword() {
+	return get_basic_type(interpret, token()->type) != NULL
+		|| is(TOKEN_KEYWORD_STRUCT) || is(TOKEN_KEYWORD_UNION) || is(TOKEN_KEYWORD_ENUM);
+}
+
+// s64, *s64, Name, s64[10], s64[], struct { }
+AST_Expression* Parser::parse_type() {
+	Token* start = token();
+	AST_Expression* type = NULL;
+
+	if (eat_if('*')) {
+		auto pointer = make<AST_Pointer>(start);
+		pointer->point_to = parse_type();
+		return pointer;
+	}
+	if (is('(')) return parse_procedure_type();
+
+	if (eat_if('$')) {
+		if (!generic_allowed) interpret->fail(start, "Generic type can be used only in parameters");
+		generic_found = true;
+		type = parse_ident();
+		type->flags |= AST_IDENT_FLAG_GENERIC;
+	}
+	else if (is(TOKEN_IDENT)) {
+		type = parse_ident();
+		while (is('.')) { //type from module: math.Vector
+			auto dot = make<AST_Binary>(eat());
+			dot->operation = BINOP_DOT;
+			dot->left = type;
+			dot->right = parse_ident();
+			type = dot;
+		}
+	}
+	else if (is(TOKEN_KEYWORD_STRUCT)) return parse_struct(AST_TYPE_STRUCT);
+	else if (is(TOKEN_KEYWORD_UNION)) return parse_struct(AST_TYPE_UNION);
+	else if (is(TOKEN_KEYWORD_ENUM)) return parse_enum();
+	else {
+		type = get_basic_type(interpret, start->type);
+		if (type == NULL) interpret->fail(start, "Expected type but found '%s'", token_to_string(start->type).c_str());
+		eat();
+	}
+
+	vector<AST_Array*> arrays;
+	while (is('[')) {
+		auto array = make<AST_Array>(eat());
+		if (is(']')) array->flags |= ARRAY_AUTO_SIZE;
+		else if (eat_if(TOKEN_RANGE)) array->count = READ_ONLY_VIEW; //s64[..]
+		else array->size = parse_expression();
+		expect(']', "after size of array");
+		arrays.push_back(array);
+	}
+	//s64[2][3] is two times array of three elements
+	for (size_t i = arrays.size(); i > 0; i--) {
+		arrays[i - 1]->point_to = type;
+		type = arrays[i - 1];
+	}
+	return type;
+}
+
+int Parser::end_of_bracket() {
+	int i = 1;
+	for (int depth = 1; depth > 0 && lexer->peek_token(i)->type != TOKEN_EOF; i++) {
+		if (lexer->peek_token(i)->type == '(') depth++;
+		if (lexer->peek_token(i)->type == ')') depth--;
+	}
+	return i;
+}
+
+bool Parser::is_list_of_types() { return is('(') && lexer->peek_token(end_of_bracket())->type != TOKEN_RETURNTYPE; }
+
+//We are at '(' in expression. Type has no body behind it
+bool Parser::is_procedure_type() {
+	int i = end_of_bracket();
+	int next = lexer->peek_token(i)->type;
+	if (next == TOKEN_RETURNTYPE && lexer->peek_token(i + 1)->type != ';') {
+		for (int depth = 0;;) {
+			int type = lexer->peek_token(++i)->type;
+			if (type == ';' || type == '=' || type == TOKEN_EOF || (type == ')' && depth == 0)) return true;
+			if (depth == 0 && (type == '{' || type == TOKEN_DIRECTIVE)) return false;
+			if (type == '(') depth++;
+			if (type == ')') depth--;
+		}
+	}
+	if (next != ';' && next != ',' && next != ')') return false;
+	int first = lexer->peek_token(1)->type;
+	int second = lexer->peek_token(2)->type;
+	return first == ')' || (first == TOKEN_IDENT && second == ':') || (get_basic_type(interpret, first) != NULL && second == ',');
+}
+
+// (s64, text: string) -> bool, more returned types must be in brackets
+AST_Type* Parser::parse_procedure_type() {
+	auto type = make<AST_ProcedureType>(token());
+	auto shape = type->shape = make<AST_Procedure>(token());
+	shape->header = make<AST_Block>(eat());
+	while (!is(')')) {
+		auto parameter = make<AST_Declaration>(token());
+		if (is(TOKEN_IDENT) && lexer->peek_token(1)->type == ':') {
+			parameter->ident = parse_ident();
+			eat();
 		}
 		else {
-			value = token->number_value_i;
+			parameter->ident = make<AST_Ident>(token());
+			parameter->ident->name = interpret->arena.make<Token>();
 		}
+		parameter->assigmet_type = parse_type();
+		shape->header->expressions.push_back(parameter);
+		if (!eat_if(',')) break;
+		if (is(')')) interpret->fail(token(), "Missing parameter after comma");
 	}
-	else if (token->number_flags & TOKEN_NUMBER_FLAG_LONG) {
-		value = token->number_value_l;
+	expect(')', "after parameters");
+	if (!eat_if(TOKEN_RETURNTYPE)) return type;
+
+	if (is_list_of_types()) {
+		auto list = make<AST_ParamList>(eat());
+		do list->expressions.push_back(parse_type()); while (eat_if(','));
+		expect(')', "after return types");
+		shape->returnType = list;
 	}
-	else if (token->number_flags & TOKEN_NUMBER_FLAG_FLOAT) {
-		return type_resolver->make_number_literal(token->number_value_f);
-	}
-	
-	return type_resolver->make_number_literal(value);
+	else shape->returnType = parse_type();
+	return type;
 }
 
-bool Parser::is_typedef_keyword() {
-	Token* token = lexer->peek_next_token();
-	int type = token->type;
-	if (type == TOKEN_KEYWORD_FLOAT || type == TOKEN_KEYWORD_LONG || type == TOKEN_KEYWORD_CHAR
-		|| type == TOKEN_KEYWORD_S8 || type == TOKEN_KEYWORD_S16 || type == TOKEN_KEYWORD_S32 || type == TOKEN_KEYWORD_S64
-		|| type == TOKEN_KEYWORD_U8 || type == TOKEN_KEYWORD_U16 || type == TOKEN_KEYWORD_U32 || type == TOKEN_KEYWORD_U64
-		|| type == TOKEN_KEYWORD_STRING || type == TOKEN_MUL || type == TOKEN_BAND || type == TOKEN_KEYWORD_POINTER || type == '*' 
-		|| type == TOKEN_KEYWORD_BOOL || type == TOKEN_KEYWORD_INT)
-		return true;
+AST_Struct* Parser::parse_struct(int kind) {
+	auto type = make<AST_Struct>(eat());
+	type->kind = kind;
 
-	return false;
+	bool saved_c_struct = in_c_struct;
+	while (eat_if(TOKEN_DIRECTIVE)) {
+		Token* directive = expect(TOKEN_IDENT, "after '#'");
+		if (directive->value == "c_struct") in_c_struct = true;
+		else if (directive->value == "compare" && kind == AST_TYPE_STRUCT) type->flags |= AST_STRUCT_FLAG_COMPARE;
+		else interpret->fail(directive, "Unknown directive '%s' in struct", directive->value.c_str());
+	}
+	if (in_c_struct) type->flags |= AST_STRUCT_FLAG_C;
+
+	type->members = make<AST_Block>(token());
+	expect('{', "before members");
+
+	AST_Block* saved = current_scope;
+	current_scope = type->members;
+	while (!is('}')) {
+		if (eat_if(';')) continue;
+		if (!is_declaration()) interpret->fail(token(), "Expected 'name: type' as member of %s", kind == AST_TYPE_STRUCT ? "struct" : "union");
+		type->members->expressions.push_back(parse_declaration());
+	}
+	current_scope = saved;
+	in_c_struct = saved_c_struct;
+
+	eat();
+	return type;
+}
+
+AST_Enum* Parser::parse_enum() {
+	auto type = make<AST_Enum>(eat());
+	if (!is('{')) type->enum_type = parse_type();
+	type->members = make<AST_Block>(token());
+	expect('{', "before enum members");
+
+	AST_Block* saved = current_scope;
+	current_scope = type->members;
+	while (!is('}')) {
+		if (eat_if(';') || eat_if(',')) continue;
+
+		auto member = make<AST_Declaration>(token());
+		member->ident = parse_ident();
+		member->flags |= AST_DECLARATION_FLAG_CONSTANT;
+		if (eat_if(':')) {
+			expect(':', "in value of enum");
+			member->value = parse_expression();
+		}
+		type->members->expressions.push_back(member);
+	}
+	current_scope = saved;
+
+	eat();
+	return type;
+}
+
+void Parser::mark_changed(AST_Expression* expression) {
+	if (expression->type == AST_IDENT) interpret->changed_names.insert(((AST_Ident*)expression)->name->value);
+}
+
+AST_Procedure* Parser::parse_procedure(bool is_conversion) {
+	auto procedure = make<AST_Procedure>(token());
+	string saved_name = procedure_name;
+	procedure_name = declared_name;
+	procedure->header = make<AST_Block>(token());
+	expect('(', "before parameters");
+
+	AST_Block* saved = current_scope;
+	bool has_default = false;
+	current_scope = procedure->header; //types can use generic types from the header
+	while (!is(')')) {
+		if (!is_declaration() || lexer->peek_token(1)->type == ',') interpret->fail(token(), "Expected 'name: type' as parameter");
+		if (lexer->peek_token(2)->type == TOKEN_DIRECTIVE && lexer->peek_token(3)->value == "block") {
+			procedure->header->expressions.push_back(parse_block_parameter());
+			procedure->flags |= AST_PROCEDURE_FLAG_BLOCK;
+			if (is(',')) interpret->fail(token(), "#block must be the last parameter");
+			break;
+		}
+		auto parameter = parse_declaration(saved); //default value doesn't see other parameters
+		if (parameter->value != NULL) { //count: s64 = 1
+			if (parameter->flags & AST_DECLARATION_FLAG_CONSTANT) interpret->fail(parameter->token, "Parameter can't be constant");
+			if (parameter->value->type == AST_PROCEDURE) interpret->fail(parameter->value->token, "This can't be default value");
+			parameter->default_value = parameter->value;
+			parameter->value = NULL;
+			has_default = true;
+		}
+		else if (has_default && !is(TOKEN_MANY) && !(procedure->flags & AST_PROCEDURE_FLAG_MANY)) interpret->fail(parameter->token, "Parameter without default value can't be behind parameter with it");
+		if (parameter->flags & TYPE_DEFINITION_GENERIC) procedure->flags |= AST_PROCEDURE_FLAG_GENERIC;
+		if (is(TOKEN_MANY)) { //args: $T...
+			if (parameter->default_value != NULL || (procedure->flags & AST_PROCEDURE_FLAG_MANY)) interpret->fail(token(), "'...' can't be here");
+			eat();
+			parameter->flags |= DECLARATION_IS_MANY;
+			procedure->flags |= AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_GENERIC;
+		}
+		procedure->header->expressions.push_back(parameter);
+		if (!eat_if(',')) break;
+		if (is(')')) interpret->fail(token(), "Missing parameter after comma");
+	}
+	expect(')', "after parameters");
+
+	if (eat_if(TOKEN_RETURNTYPE)) {
+		if (is('{') || is(';')) interpret->fail(token(), "You need to define return type after '->'");
+		bool bracket = is_list_of_types();
+		if (bracket) eat();
+		procedure->returnType = parse_return_type(procedure);
+		if (is(',')) {
+			auto list = make<AST_ParamList>(procedure->returnType->token);
+			list->expressions.push_back(procedure->returnType);
+			while (eat_if(',')) list->expressions.push_back(parse_return_type(procedure));
+			procedure->returnType = list;
+		}
+		if (bracket) expect(')', "after return types");
+	}
+	current_scope = saved;
+
+	while (eat_if(TOKEN_DIRECTIVE)) {
+		Token* directive = expect(TOKEN_IDENT, "after '#'");
+		if (directive->value == "compiler") procedure->flags |= AST_PROCEDURE_FLAG_COMPILER;
+		else if (directive->value == "internal") procedure->flags |= AST_PROCEDURE_FLAG_INTERNAL;
+		else if (directive->value == "intrinsic") procedure->flags |= AST_PROCEDURE_FLAG_INTRINSIC;
+		else if (directive->value == "c_call") procedure->flags |= AST_PROCEDURE_FLAG_C_CALL;
+		else if (directive->value == "inline") procedure->flags |= AST_PROCEDURE_FLAG_INLINE;
+		else if (directive->value == "caller") procedure->flags |= AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER;
+		else if (directive->value == "implicit" && is_conversion) procedure->flags |= AST_PROCEDURE_FLAG_IMPLICIT;
+		else if (directive->value == "foreign") {
+			procedure->flags |= AST_PROCEDURE_FLAG_FOREIGN;
+			procedure->foreign_library_expression = parse_operand();
+		}
+		else interpret->fail(directive, "Unknown directive '%s' in procedure", directive->value.c_str());
+	}
+
+	if (is('{')) {
+		procedure->body = parse_block();
+		procedure->body->belongs_to_procedure = procedure;
+	}
+	if ((procedure->flags & AST_PROCEDURE_FLAG_INLINE) && (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_IMPLICIT))))
+		interpret->fail(procedure->token, "Procedure with #%s must be normal procedure with body", procedure->flags & AST_PROCEDURE_FLAG_CALLER ? "caller" : "inline");
+	if (procedure->flags & AST_PROCEDURE_FLAG_BLOCK) {
+		if (procedure->returnType != NULL) interpret->fail(procedure->token, "Procedure with #block can't return value");
+		if (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY)))
+			interpret->fail(procedure->token, "Procedure with #block must be normal procedure with body");
+	}
+	const int other_flags = AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_C_CALL;
+	if ((procedure->flags & AST_PROCEDURE_FLAG_MANY) && (procedure->body == NULL || (procedure->flags & other_flags)))
+		interpret->fail(procedure->token, "Procedure with '...' must be normal procedure with body");
+	procedure_name = saved_name;
+
+	return procedure;
+}
+
+// #if T == string { } else #if T == s64 { } else { }
+AST_Condition* Parser::parse_static_condition(Token* start) {
+	auto condition = make<AST_Condition>(start);
+	condition->flags |= AST_CONDITION_FLAG_STATIC;
+	expect(TOKEN_KEYWORD_IF, "after '#'");
+	condition->condition = parse_expression();
+	condition->body_pass = parse_static_body();
+	if (!eat_if(TOKEN_KEYWORD_ELSE)) return condition;
+
+	if (is(TOKEN_KEYWORD_IF)) interpret->fail(token(), "Use 'else #if' after #if");
+	if (is(TOKEN_DIRECTIVE) && lexer->peek_token(1)->type == TOKEN_KEYWORD_IF) {
+		auto block = make<AST_Block>(token());
+		block->flags |= AST_BLOCK_FLAG_NO_SCOPE;
+		block->expressions.push_back(parse_static_condition(eat()));
+		condition->body_fail = block;
+	}
+	else condition->body_fail = parse_static_body();
+	return condition;
+}
+
+AST_Block* Parser::parse_static_body() {
+	auto block = make<AST_Block>(token());
+	block->flags |= AST_BLOCK_FLAG_NO_SCOPE;
+	expect('{', "after condition of #if");
+	static_depth++;
+	while (!is(TOKEN_EOF) && !is('}')) {
+		if (eat_if(';')) continue;
+		AST_Expression* expression = parse_statement();
+		bool is_operator_in_procedure = expression->type == AST_OPERATOR && current_scope != main_scope;
+		(is_operator_in_procedure ? main_scope : block)->expressions.push_back(expression);
+	}
+	static_depth--;
+	expect('}', "at the end of #if");
+	return block;
+}
+
+AST_Expression* Parser::parse_condition() {
+	auto condition = make<AST_Condition>(eat());
+	condition->condition = parse_expression();
+	condition->body_pass = parse_body_or_statement();
+
+	if (is(';') && lexer->peek_token(1)->type == TOKEN_KEYWORD_ELSE) eat(); // if x print(1); else print(2);
+	if (eat_if(TOKEN_KEYWORD_ELSE)) condition->body_fail = parse_body_or_statement();
+
+	return condition;
+}
+
+/*  switch value {      or switch #complete value {
+ *      case 1, 2 { }
+ *      case 5..9 { }
+ *      else { }
+ *  }
+ *  It's changed to { switch := value; if switch == 1 || switch == 2 { } else if ... }, nobody else can use this name */
+AST_Expression* Parser::parse_switch() {
+	Token* start = eat();
+	auto block = make<AST_Block>(start);
+	block->flags |= AST_BLOCK_FLAG_SWITCH;
+	if (is(TOKEN_DIRECTIVE) && lexer->peek_token(1)->value == "complete") {
+		eat(); eat();
+		block->flags |= AST_BLOCK_FLAG_COMPLETE;
+	}
+	AST_Block* saved = current_scope;
+	current_scope = block;
+
+	auto declaration = make<AST_Declaration>(start);
+	declaration->ident = make<AST_Ident>(start);
+	declaration->ident->name = start;
+	declaration->value = parse_binary(0);
+	block->expressions.push_back(declaration);
+
+	expect('{', "after value of switch");
+	AST_Condition* last = NULL;
+	while (is(TOKEN_KEYWORD_CASE)) {
+		auto condition = make<AST_Condition>(eat());
+		condition->condition = parse_case(start);
+		while (eat_if(',')) {
+			auto either = make<AST_Binary>(token());
+			either->operation = BINOP_LOGIC_OR;
+			either->left = condition->condition;
+			either->right = parse_case(start);
+			condition->condition = either;
+		}
+		condition->body_pass = parse_block();
+		if (last == NULL) block->expressions.push_back(condition);
+		else last->body_fail = condition;
+		last = condition;
+	}
+	if (eat_if(TOKEN_KEYWORD_ELSE)) {
+		if (last == NULL) interpret->fail(token(), "Switch must have some case");
+		last->body_fail = parse_block();
+	}
+	if (!is('}')) interpret->fail(token(), last != NULL && last->body_fail != NULL ? "'else' must be the last one in switch" : "Expected 'case' in switch");
+	eat();
+
+	current_scope = saved;
+	return block;
+}
+
+//One value or range
+AST_Expression* Parser::parse_case(Token* name) {
+	auto compare = [&](int operation, AST_Expression* value) {
+		auto binary = make<AST_Binary>(value->token != NULL ? value->token : name);
+		auto ident = make<AST_Ident>(name);
+		ident->name = name;
+		binary->operation = operation;
+		binary->left = ident;
+		binary->right = value;
+		return binary;
+	};
+
+	AST_Expression* from = parse_binary(0);
+	if (!is(TOKEN_RANGE)) return compare(BINOP_ISEQUAL, from);
+
+	auto range = make<AST_Binary>(eat());
+	range->operation = BINOP_LOGIC_AND;
+	range->left = compare(BINOP_GREATEREQUAL, from);
+	range->right = compare(BINOP_LESSEQUAL, parse_binary(0));
+	return range;
+}
+
+AST_Expression* Parser::parse_while() {
+	auto ast_while = make<AST_While>(eat());
+	ast_while->condition = parse_expression();
+	ast_while->block = parse_body();
+	return ast_while;
+}
+
+/*  for value, key: 0..5 {
+ *  for value: 0..5 {
+ *  for 0..5 {
+ *  for value, key: array {
+ */
+AST_Expression* Parser::parse_for() {
+	auto ast_for = make<AST_For>(eat());
+	ast_for->header = make<AST_Block>(token());
+
+	if (eat_if(TOKEN_SHIFT_LEFT)) ast_for->flags |= AST_FOR_FLAG_REVERSED; //for << it: array
+	if (is('*') && lexer->peek_token(1)->type == TOKEN_IDENT && (lexer->peek_token(2)->type == ':' || lexer->peek_token(2)->type == ',')) { //for *it: array
+		eat();
+		ast_for->flags |= AST_FOR_FLAG_ADDRESS;
+	}
+	if (is_declaration()) {
+		do {
+			auto declaration = make<AST_Declaration>(token());
+			declaration->ident = parse_ident();
+			declaration->belongs_to_for = ast_for;
+			declaration->index = (int)ast_for->header->expressions.size();
+			if (declaration->index == 0) ast_for->value = declaration;
+			else if (declaration->index == 1) ast_for->key = declaration;
+			else interpret->fail(declaration->token, "For can have only value and key");
+			ast_for->header->expressions.push_back(declaration);
+		} while (eat_if(','));
+		expect(':', "in for");
+	}
+
+	ast_for->each = parse_binary(0);
+	if (is(TOKEN_RANGE)) {
+		auto range = make<AST_Range>(eat());
+		range->from = ast_for->each;
+		range->to = parse_binary(0);
+		ast_for->each = range;
+	}
+
+	ast_for->block = parse_body();
+	ast_for->block->belongs_to_for = ast_for;
+	return ast_for;
+}
+
+AST_Expression* Parser::parse_return() {
+	auto ast_return = make<AST_Return>(eat());
+	if (!is(';') && !is('}')) ast_return->value = parse_values();
+	return ast_return;
+}
+
+AST_Expression* Parser::parse_cast() {
+	auto cast = make<AST_Cast>(eat());
+
+	while (eat_if(',')) {
+		Token* flag = eat();
+		if (flag->type == TOKEN_KEYWORD_STATIC) cast->flags |= CAST_STATIC;
+		else if (flag->type == TOKEN_KEYWORD_NOCHECK) cast->flags |= CAST_NOCHECK;
+		else interpret->fail(flag, "Unexpected cast operator '%s'", token_to_string(flag->type).c_str());
+	}
+
+	expect('(', "after cast");
+	cast->cast_to = parse_type();
+	expect(')', "after type of cast");
+	cast->cast_expression = parse_prefix(); //only the nearest value, cast(f64) a / b is (cast(f64) a) / b
+	return cast;
+}
+
+AST_Expression* Parser::parse_typesizeof() {
+	Token* start = eat();
+	auto ast = make<AST_TypeSizeOf>(start);
+	ast->flags |= start->type == TOKEN_KEYWORD_TYPEOF ? AST_TYPESIZEOF_IS_TYPEOF : AST_TYPESIZEOF_IS_SIZEOF;
+
+	expect('(', "after typeof or sizeof");
+	//* at the start is pointer to type for *s64 and dereference for *variable, for name of type both mean the same
+	ast->of = is('*') && lexer->peek_token(1)->type != TOKEN_IDENT ? parse_type() : parse_expression();
+	expect(')', "after typeof or sizeof");
+	return ast;
+}
+
+AST_Expression* Parser::parse_operator() {
+	auto op = make<AST_Operator>(eat());
+
+	Token* name = eat();
+	if (name->type == '[') { //handle [] operator
+		expect(']', "in operator []");
+		op->operation = TOKEN_EMPTY_INDEX;
+	}
+	else if (name->type == TOKEN_KEYWORD_CAST) op->operation = TOKEN_KEYWORD_CAST;
+	else {
+		op->operation = get_binary_operator(name->type).operation;
+		if (op->operation == 0 || op->operation == BINOP_LOGIC_AND || op->operation == BINOP_LOGIC_OR)
+			interpret->fail(name, "Operator '%s' can't be defined", token_to_string(name->type).c_str());
+	}
+
+	expect(':', "after operator");
+	expect(':', "after operator");
+	bool is_conversion = op->operation == TOKEN_KEYWORD_CAST;
+	declared_name = "operator";
+	op->procedure = parse_procedure(is_conversion);
+	for (auto it : op->procedure->header->expressions)
+		if (((AST_Declaration*)it)->default_value != NULL) interpret->fail(it->token, "Parameter of operator can't have default value");
+
+	if (is_conversion) {
+		if (op->procedure->header->expressions.size() != 1 || op->procedure->body == NULL || op->procedure->returnType == NULL
+			|| op->procedure->returnType->type == AST_PARAMLIST || (op->procedure->flags & (AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_BLOCK)))
+			interpret->fail(op->token, "Operator cast must have one parameter without generic types, one return type and body");
+		return op;
+	}
+	if (op->procedure->header->expressions.size() != 2 || op->procedure->body == NULL || op->procedure->returnType == NULL
+		|| (op->procedure->flags & AST_PROCEDURE_FLAG_GENERIC))
+		interpret->fail(op->token, "Operator must have two parameters without generic types, return type and body");
+
+	return op;
+}
+
+AST_Expression* Parser::parse_directive() {
+	Token* start = eat();
+	if (is(TOKEN_KEYWORD_IF)) return parse_static_condition(start);
+	Token* name = expect(TOKEN_IDENT, "after '#'");
+	if (name->value == "import") return parse_import(start);
+	if (name->value == "asm") return parse_asm(start);
+	if (name->value != "param") interpret->fail(name, "Unknown directive '%s'", name->value.c_str());
+
+	// #param name: type = default;
+	if (current_scope != main_scope) interpret->fail(name, "#param can be used only outside of blocks");
+	if (static_depth > 0) interpret->fail(name, "#param can't be inside of #if");
+	if (!is_declaration() || lexer->peek_token(1)->type == ',') interpret->fail(token(), "Expected 'name: type' after #param");
+	auto declaration = parse_declaration();
+	if (declaration->flags & TYPE_DEFINITION_GENERIC) interpret->fail(name, "#param can't be generic");
+	declaration->flags |= AST_DECLARATION_FLAG_PARAM | AST_DECLARATION_FLAG_CONSTANT;
+	return declaration;
+}
+
+//Every instruction is on its own line or it ends with ;
+AST_Expression* Parser::parse_asm(Token* start) {
+	auto code = make<AST_Asm>(start);
+	if (current_scope == main_scope) interpret->fail(start, "#asm can be used only in procedure");
+	expect('{', "after #asm");
+	while (!is('}')) {
+		if (eat_if(';')) continue;
+		AsmInstruction instruction;
+		instruction.token = expect(TOKEN_IDENT, "as instruction");
+		if (eat_if(':')) {
+			instruction.label = instruction.token->value;
+			code->code.push_back(instruction);
+			continue;
+		}
+		instruction.name = instruction.token->value;
+		const int row = instruction.token->row;
+		static const set<string> prefixes = { "lock", "rep", "repe", "repz", "repne", "repnz" };
+		while (prefixes.count(instruction.name) && is(TOKEN_IDENT) && token()->row == row) {
+			instruction.prefixes.push_back(instruction.name);
+			instruction.name = eat()->value;
+		}
+		if (token()->row == row && !is(';') && !is('}')) {
+			do parse_asm_operand(code, instruction); while (eat_if(','));
+			if (token()->row == row && !is(';') && !is('}')) interpret->fail(token(), "Expected ',' or new line after operand");
+		}
+		code->code.push_back(instruction);
+	}
+	eat();
+	return code;
+}
+
+int Parser::add_asm_variable(AST_Asm* code, bool is_address) {
+	auto ident = parse_ident();
+	if (is_address) interpret->address_taken.insert({ ident->name->file_name, ident->name->value });
+	else mark_changed(ident);
+	code->variables.push_back(ident);
+	code->addresses.push_back(is_address);
+	return (int)code->variables.size() - 1;
+}
+
+// rax, 5, name, [rax + rcx * 8 - 16], dword [rax]
+void Parser::parse_asm_operand(AST_Asm* code, AsmInstruction& instruction) {
+	AsmOperand operand;
+	operand.token = token();
+	auto number = [&]() {
+		if (!is(TOKEN_NUMBER) || !(token()->number_flags & TOKEN_NUMBER_FLAG_INT)) interpret->fail(token(), "Expected register, name or integer in #asm");
+		return eat()->number_value_i;
+	};
+
+	if (is(TOKEN_IDENT) && lexer->peek_token(1)->type == '[') {
+		auto& size = token()->value;
+		operand.size = size == "byte" ? 1 : size == "word" ? 2 : size == "dword" ? 4 : size == "qword" ? 8 : 0;
+		if (operand.size == 0) interpret->fail(token(), "Size of memory can be only byte, word, dword or qword");
+		eat();
+	}
+	if (eat_if('[')) {
+		operand.kind = ASM_MEMORY;
+		bool is_minus = eat_if('-');
+		while (true) {
+			AsmOperand part;
+			if (is(TOKEN_IDENT) && AsmEncoder::find_register(token()->value, part)) {
+				Token* name = eat();
+				if (part.kind != ASM_REGISTER || part.size != 8 || is_minus) interpret->fail(name, "Address can be only from registers with 64 bits");
+				int scale = 1;
+				if (eat_if('*')) {
+					Token* place = token();
+					long long value = number();
+					if (value != 1 && value != 2 && value != 4 && value != 8) interpret->fail(place, "Register in address can be multiplied only by 1, 2, 4 or 8");
+					scale = (int)value;
+				}
+				if (scale == 1 && operand.base < 0) operand.base = part.reg;
+				else if (operand.index < 0 && part.reg != RSP) { operand.index = part.reg; operand.scale = scale; }
+				else interpret->fail(name, "Address can be only [register + register * number + number]");
+			}
+			else if (is(TOKEN_IDENT)) operand.names.push_back({ add_asm_variable(code, false), is_minus ? -1 : 1 });
+			else operand.number += is_minus ? -number() : number();
+			if (!is('+') && !is('-')) break;
+			is_minus = eat()->type == '-';
+		}
+		expect(']', "after address");
+		if (operand.base < 0) interpret->fail(operand.token, "Address can be only [register + register * number + number]");
+	}
+	else if (is(TOKEN_IDENT)) {
+		if (AsmEncoder::find_register(token()->value, operand)) eat();
+		else if (instruction.name[0] == 'j') {
+			operand.kind = ASM_LABEL;
+			operand.name = eat()->value;
+		}
+		else {
+			operand.kind = ASM_VARIABLE;
+			operand.variable = add_asm_variable(code, instruction.name == "lea");
+		}
+	}
+	else {
+		bool is_minus = eat_if('-');
+		long long value = number();
+		operand.number = is_minus ? (long long)(0 - (unsigned long long)value) : value;
+	}
+	instruction.operands.push_back(operand);
+}
+
+// "file.pyr" (name = value, name = value)
+AST_Directive* Parser::parse_import(Token* start) {
+	auto directive = make<AST_Directive>(start);
+	directive->directive_type = AST_DIRECTIVE_TYPE_IMPORT;
+	if (current_scope != main_scope) interpret->fail(start, "#import can be used only outside of blocks");
+	if (static_depth > 0) interpret->fail(start, "#import can't be inside of #if");
+	if (!is(TOKEN_STRING)) interpret->fail(token(), "Import needs name of pyr file as string");
+	directive->value0 = parse_operand();
+
+	if (!eat_if('(')) return directive;
+	while (!is(')')) {
+		auto argument = make<AST_Declaration>(token());
+		argument->ident = parse_ident();
+		expect('=', "after name of import argument");
+		argument->value = parse_expression();
+		directive->arguments.push_back(argument);
+		if (!eat_if(',')) break;
+	}
+	expect(')', "after arguments of import");
+	return directive;
 }

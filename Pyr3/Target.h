@@ -1,0 +1,19 @@
+#pragma once
+#include "NativeImage.h"
+
+//Platform for which can be exe built. Next platform needs only next line in Target.cpp:
+//file with runtime in Pyr3 and function which changes bytecode to file
+struct Target {
+	const char* name;
+	int pointer_size;
+	const char* extension;
+	const char* runtime;	//file next to Pyr3.exe
+	const char* system;		//value of constant OS, name from enum System in prelude.pyr
+	const char* library;	//when the program uses this library, procedure from runtime is called at the end
+	const char* library_end;
+	NativeImage (*generate)(const Program& program, bool is_direct_run);
+	bool (*build)(const Program& program, const fs::path& file, bool without_console); //false when file can't be written
+};
+
+const Target* find_target(const string& name);	//the first one for empty name, NULL when not exists
+string target_names();

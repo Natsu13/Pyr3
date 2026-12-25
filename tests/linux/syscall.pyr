@@ -1,0 +1,10 @@
+//Direct call of the system without any library
+write :: (file: s64, text: string, count: s64) -> s64 #foreign "syscall 1";
+getpid :: () -> s64 #foreign "syscall 39";
+#if OS == Linux { name :: "linux"; } else { name :: "windows"; }
+main :: () {
+    println(name);
+    println(write(1, "hello\n", 6));
+    println(getpid() > 0);
+    println(write(77, "x", 1));
+}

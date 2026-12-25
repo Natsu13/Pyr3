@@ -1,0 +1,20 @@
+KILO :: 1 << 10;
+MASK :: (1 << 4) - 1;
+Vector :: struct { x: s64; }
+operator << :: (a: Vector, b: s64) -> s64 { return a.x * 100 + b; }
+main :: () {
+    n := 3; big := 40;
+    a: u8 = 200; b: s8 = -100; c: s32 = -5; d: u32 = 0xF0000000; e: u64 = 0xF000000000000000; f: s16 = 300; g := -1;
+    print(a << 1); print(" "); print(a >> n); print(" "); println(typeof(a << n));
+    print(b << n); print(" "); print(b >> 2); print(" "); print(b >> n); print(" "); println(b >> big);
+    print(c << n); print(" "); print(c >> 1); print(" "); print(c >> big); print(" "); println(c << big);
+    print(d << 4); print(" "); print(d >> 28); print(" "); print(d >> n); print(" "); println(d >> big);
+    print(e >> 60); print(" "); print(e << 1); print(" "); println(e >> n);
+    print(f << 8); print(" "); println(f >> n);
+    print(g >> 63); print(" "); print(g << 63); print(" "); println(1 << big);
+    print(1 << 2 + 1); print(" "); print(1 << 2 & 4); print(" "); print(16 >> 1 << 2); print(" "); println(1 << 3 > 7);
+    print(KILO); print(" "); print(0xABCD & MASK); print(" "); print(0xABCD >> 8 & MASK); print(" "); println(true << 2);
+    list: s64[KILO >> 8]; println(list.count);
+    v: Vector = { 5 }; println(v << 6);
+    n = n << n; println(n); n = 2 << n; println(n >> (n >> 24));
+}

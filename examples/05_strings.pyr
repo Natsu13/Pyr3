@@ -1,0 +1,63 @@
+//Work with strings
+String :: #import "string";		//bigger operations and Builder
+
+main :: () {
+	text := "Hello world";
+	println(text.count);					//length in bytes
+	println(text[0]);						//one character
+	println("quote \" backslash \\ tab \t end");
+
+	println(concat("Pyr", to_string(3)));
+	println(substring(text, 6, 5));			//start and count
+	println(find(text, "world"));			//position or -1
+	println(contains(text, "cat"));
+	println(starts_with(text, "Hello") && ends_with(text, "world"));
+	println(to_number("42") + 1);
+
+	if text == "Hello world" { println("strings are compared by content"); }
+
+	println(upper(text));
+	println(reverse(text));
+	println(count_words("  one two   three "));
+
+	println(String.to_upper(text) + " " + String.replace(text, "world", "Pyr"));
+	words := String.split("red,green,blue", ",");
+	for word: words { println(String.pad_left(word, 8)); }
+
+	//for texts made in loop, + would copy the whole text again every time
+	numbers: String.Builder;
+	defer String.free(&numbers);
+	for i: 1..10 {
+		if i > 1 { String.add(&numbers, ", "); }
+		String.add(&numbers, i * i);
+	}
+	println(String.to_string(&numbers));
+}
+
+//characters are numbers, a is 97 and A is 65
+upper :: (text: string) -> string {
+	data: *char = malloc(text.count + 1);	//zero at the end
+	for i: 0..text.count - 1 {
+		letter := cast(s64) text[i];
+		if letter >= 97 && letter <= 122 { letter -= 32; }
+		data[i] = cast(char) letter;
+	}
+	return cast(string) data;
+}
+
+reverse :: (text: string) -> string {
+	data: *char = malloc(text.count + 1);
+	for i: 0..text.count - 1 { data[i] = text[text.count - 1 - i]; }
+	return cast(string) data;
+}
+
+count_words :: (text: string) -> s64 {
+	words := 0;
+	in_word := false;
+	for i: 0..text.count - 1 {
+		is_space := text[i] == 32;
+		if !is_space && !in_word { words++; }
+		in_word = !is_space;
+	}
+	return words;
+}

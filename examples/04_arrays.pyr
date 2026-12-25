@@ -1,0 +1,73 @@
+//Arrays with fixed size and growing array from module
+
+Numbers :: #import "array" (T = s64);		//every type has its own import
+Names :: #import "array" (T = string);
+Pointers :: #import "array" (T = *s64);
+
+main :: () {
+	//fixed size, filled with zeros
+	scores: s64[5];
+	scores[0] = 10;
+	scores[4] = 50;
+	for i: scores { print(i); print(" "); }
+	print("count "); println(scores.count);
+
+	//with values, size is from the list
+	primes: s64[] = { 2, 3, 5, 7, 11 };
+	println(sum(primes));
+
+	//s64[] knows only where the elements are and how many, so nothing is copied
+	list: s64[] = primes;
+	list[0] = 1;
+	print(primes[0]); print(" "); println(list.count);
+
+	//part of array, both ends are included and nothing is copied
+	println(primes[1..3]);
+	println(sum(primes[3..]));
+
+	//pointer to the element, so it can be changed
+	for *it: primes { *it *= 10; }
+	println(primes);
+
+	//array of arrays
+	board: s64[3][3];
+	for y: 0..2 { for x: 0..2 { board[y][x] = y * 3 + x; } }
+	for y: 0..2 {
+		for x: 0..2 { print(board[y][x]); print(" "); }
+		println();
+	}
+
+	//wrong index ends the program with error, try it: scores[5] = 1;
+
+	//growing array
+	numbers: Numbers.Array;
+	defer numbers.free();					//returns memory at the end of main
+	for i: 1..5 { numbers.add(i * i); }
+	numbers.insert(0, 100);				//the same as Numbers.insert(&numbers, 0, 100)
+	numbers.remove(1);
+	numbers.set(1, 7);
+	for i: 0..numbers.count - 1 { print(numbers[i]); print(" "); }
+	println();
+	println(Numbers.pop(&numbers));
+	println(sum(numbers));					//it changes to s64[] alone
+
+	names: Names.Array;
+	defer Names.free(&names);
+	Names.add(&names, "Eva");
+	Names.add(&names, "Adam");
+	print(names[0]); print(" and "); println(names[1]);
+
+	//pointers to other places
+	pointers: Pointers.Array;
+	defer Pointers.free(&pointers);
+	Pointers.add(&pointers, &scores[0]);
+	*pointers[0] = 77;
+	println(scores[0]);
+}
+
+//array of any size, with [..] it's only for reading, so list[0] = 5 is error. With [] it could be changed
+sum :: (list: s64[..]) -> s64 {
+	result := 0;
+	for it: list { result += it; }
+	return result;
+}

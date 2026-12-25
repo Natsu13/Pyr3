@@ -1,0 +1,16 @@
+//run: --no-prelude --memory --memory=9 --memory=15
+Point :: struct { x: s32; y: s32; }
+Color :: enum { RED; BLUE; }
+counter := 7;
+main :: () {
+    p: Point = { 1, -2 };
+    c := Color.BLUE;
+    for i: 1..2 {
+        counter += add(i, 10);
+    }
+    text := "end";
+}
+add :: (x: s64, y: s64) -> s64 {
+    z := x + y;
+    return z;
+}

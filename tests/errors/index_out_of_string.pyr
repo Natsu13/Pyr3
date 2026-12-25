@@ -1,0 +1,1 @@
+main :: () { t := "abc"; i := -1; print(t[i]); }

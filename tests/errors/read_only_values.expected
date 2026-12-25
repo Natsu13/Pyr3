@@ -1,0 +1,2 @@
+read_only_values.pyr:4
+'s64[..]' has no memory for values, save them to array with size first

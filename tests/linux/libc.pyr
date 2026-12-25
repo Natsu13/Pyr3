@@ -1,0 +1,17 @@
+//Procedures from libc, more arguments than registers and callback
+puts :: (text: string) -> s32 #foreign "libc.so.6";
+fflush :: (file: ptr) -> s32 #foreign "libc.so.6";
+printf :: (format: string, a: s64, b: s64, c: s64, d: s64, e: s64, f: s64, g: s64) -> s32 #foreign "libc.so.6";
+getenv :: (name: string) -> string #foreign "libc.so.6";
+qsort :: (data: ptr, count: s64, size: s64, compare: ptr) #foreign "libc.so.6";
+compare :: (a: *s32, b: *s32, c: ptr, d: ptr) -> s32 #c_call { return a[0] - b[0]; }
+main :: () {
+    puts("z libc");
+    printf("%ld %ld %ld %ld %ld %ld %ld\n", 1, 2, 3, 4, 5, 6, 7);
+    fflush(0); //libc has its own buffer
+    println(getenv("NENI").count);
+    a: s32[5]; for i: 0..4 { a[i] = (i * 7) % 5 - 2; }
+    qsort(a.data, 5, 4, compare);
+    for i: 0..4 { print(a[i]); print(" "); } println();
+
+}

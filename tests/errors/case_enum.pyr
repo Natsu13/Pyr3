@@ -1,0 +1,12 @@
+Fruit :: enum { Apple; Pear; }
+TEN :: 10;
+peel :: (fruit: Fruit) -> string {
+	switch #complete fruit {
+		case Fruit.Apple { return "peel apple"; }
+		case Fruit.Pear { return "peel pear"; }
+		case 10 { return "peel 10"; }
+	}
+	switch fruit { case TEN, -1 { } case 3..5 { } case 0..5 { } case 1 { } }
+	return "";
+}
+main :: () { println(peel(Fruit.Apple)); }

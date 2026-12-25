@@ -1,0 +1,81 @@
+//What the compiler needs from the system besides files
+
+File :: #import "file";
+System :: #import "arguments";		//has procedures for texts in UTF-16
+
+SEPARATOR :: "\\";					//only for Windows, Linux has /
+
+//Path without the name of file
+folder_of :: (path: string) -> string {
+	end := path.count - 1;
+	while end >= 0 && !is_separator(path[end]) { end--; }
+	if end < 0 { return ""; }
+	if end == 0 || path[end - 1] == 58 { return substring(path, 0, end + 1); }	// / and C:\ need it
+	return substring(path, 0, end);
+}
+
+name_of :: (path: string) -> string {
+	start := path.count;
+	while start > 0 && !is_separator(path[start - 1]) { start--; }
+	return substring(path, start, path.count - start);
+}
+
+is_separator :: (letter: char) -> bool { return letter == 47 || (OS == Windows && letter == 92); }
+
+is_absolute :: (path: string) -> bool {
+	return (path.count > 0 && is_separator(path[0])) || (OS == Windows && path.count > 1 && path[1] == 58);
+}
+
+join :: (folder: string, file: string) -> string {
+	if folder.count == 0 || is_absolute(file) { return file; }
+	if is_separator(folder[folder.count - 1]) { return concat(folder, file); }
+	#if OS == Windows { return concat(concat(folder, SEPARATOR), file); }
+	else { return concat(concat(folder, "/"), file); }
+}
+
+#if OS == Windows {
+	GetModuleFileNameW :: (module: ptr, name: ptr, size: u32) -> u32 #foreign "kernel32.dll";
+	GetFinalPathNameByHandleW :: (file: ptr, name: ptr, size: u32, flags: u32) -> u32 #foreign "kernel32.dll";
+	MAX_NAME :: 32768;
+
+	exe_file :: () -> string {
+		name: *u16 = malloc(MAX_NAME * 2);
+		defer free(name);
+		return System.to_utf8(name, GetModuleFileNameW(0, name, MAX_NAME));
+	}
+
+	//The same for every way how can be the file written, empty when it doesn't exist
+	full_path :: (path: string) -> string {
+		file := File.open_file(path, File.READ);
+		if file == File.NOT_OPENED { return ""; }
+		name: *u16 = malloc(MAX_NAME * 2);
+		defer free(name);
+		size := GetFinalPathNameByHandleW(cast(ptr) file, name, MAX_NAME, 0);
+		File.close_file(file);
+		return System.to_utf8(name, size);
+	}
+
+	make_executable :: (path: string) { }
+}
+else {
+	readlink :: (name: string, target: ptr, size: s64) -> s64 #foreign "syscall 89";
+	chmod :: (name: string, rights: s64) -> s64 #foreign "syscall 90";
+	MAX_NAME :: 4096;
+
+	read_link :: (name: string) -> string {
+		target: *char = malloc(MAX_NAME);
+		return to_string(target, max(readlink(name, target, MAX_NAME), 0));
+	}
+
+	exe_file :: () -> string { return read_link("/proc/self/exe"); }
+
+	full_path :: (path: string) -> string {
+		file := File.open_file(path, File.READ);
+		if file < 0 { return ""; }
+		name := read_link(concat("/proc/self/fd/", to_string(file)));
+		File.close_file(file);
+		return name;
+	}
+
+	make_executable :: (path: string) { chmod(path, 493); }
+}

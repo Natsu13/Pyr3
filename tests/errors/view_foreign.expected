@@ -1,0 +1,2 @@
+view_foreign.pyr:1,10
+Foreign procedure can't have parameter 's64[]', use pointer

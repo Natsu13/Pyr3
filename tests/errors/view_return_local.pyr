@@ -1,0 +1,5 @@
+Data :: struct { items: s64[3]; }
+one :: () -> s64[] { a: s64[3]; return a; }
+two :: () -> s64[] { data: Data; return data.items; }
+three :: () -> s64[] { a: s64[3]; return cast(s64[]) a; }
+main :: () { print(one().count); print(two().count); print(three().count); }

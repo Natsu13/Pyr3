@@ -1,0 +1,9 @@
+Color :: enum { RED; GREEN; BLUE :: 10; WHITE; }
+main :: () {
+    color := Color.RED;
+    switch #complete color {
+        case Color.GREEN { }
+        case Color.WHITE { }
+        else { }
+    }
+}

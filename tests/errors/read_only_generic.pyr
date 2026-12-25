@@ -1,0 +1,2 @@
+take :: (list: $T[]) { }
+main :: () { list: s64[..]; take(list); }

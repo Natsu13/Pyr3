@@ -1,0 +1,30 @@
+
+         //Procedure initialization
+      1:       return 
+
+         //Procedure main
+      2:     constant v1 = 5	//3: a := 5;
+      3:          mov v0(a), v1
+      4:          mov v2, v0(a)	//4: b := add(a, 3);
+      5:     constant v4 = 3
+      6:          mov v3, v4
+      7:         call add:15(v2, v3) -> v2
+      8:          mov v1(b), v2
+      9:     constant v2 = 7	//5: if b > 7 { print(b); }
+     10:        binop v3, v2 < v1(b)
+     11:      jump_if v3 != 1, 14
+     12:          mov v6, v1(b)
+     13:         call runtime.print_signed(v6)
+     14:       return 
+
+         //Procedure add
+     15:        binop v3, v0(x) + v1(y)	//7: add :: (x: s64, y: s64) -> s64 { return x + y; }
+     16:          mov v2, v3
+     17:       return v2
+     18:    no_return 
+
+         //Procedure start
+     19:         call main:2()
+     20:       return 
+
+8

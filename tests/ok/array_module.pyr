@@ -1,0 +1,16 @@
+Numbers :: #import "array" (T = s64);
+Point :: struct { x: s64; name: string; }
+Points :: #import "array" (T = Point);
+main :: () {
+    a: Numbers.Array;
+    for i: 0..9999 { Numbers.add(&a, i * 2); }
+    print(a[777]); print(" "); println(a.count);
+    Numbers.insert(&a, 1, -5); print(a[0]); print(a[1]); println(a[2]);
+    print(Numbers.remove(&a, 0)); print(a[0]); print(" "); println(Numbers.pop(&a));
+    Numbers.set(&a, 0, 8); println(a[0]);
+    Numbers.clear(&a); Numbers.add(&a, 3); print(a.count); println(a[0]);
+    Numbers.free(&a); println(a.count);
+    p: Points.Array; q: Point;
+    q.x = 3; q.name = "three"; Points.add(&p, q); q.x = 4; Points.add(&p, q);
+    first := p[0]; print(first.name); println(p[1].x);
+}

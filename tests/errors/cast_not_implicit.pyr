@@ -1,0 +1,6 @@
+Meters :: struct { value: f64; }
+operator cast :: (number: f64) -> Meters { result: Meters; result.value = number; return result; }
+main :: () {
+    fine := cast(Meters) 1.5;
+    distance: Meters = 1.5;
+}

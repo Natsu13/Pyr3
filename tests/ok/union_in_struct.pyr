@@ -1,0 +1,18 @@
+Test :: struct {
+    size: s16;
+    x: s64;
+    value: union {
+        number: s64;
+        text: string;
+        x: s64;
+        y: s64;
+    }
+}
+
+main :: () {
+    test: Test;
+    test.value.x = 36;
+    print(test.value.number); print(test.value.y); print("\n");
+    test.value.text = "Hello";
+    print(test.value.text); print(test.x);
+}

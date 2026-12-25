@@ -1,0 +1,9 @@
+//run: --no-checks
+main :: () {
+    a: s64[8];
+    for i: 0..7 { a[i] = i; }
+    index := 8;
+    if a[index] == 0 { print(""); }
+    t := "abc"; index = 3;
+    print(cast(s64) t[index]); println(a[7]);
+}

@@ -1,0 +1,21 @@
+main :: () {
+	x := 5; f: float = 1.0; b: u8 = 1; list: s64[4];
+	#asm { mvo rax, x }
+	#asm { mov eax, x }
+	#asm { mov x, b }
+	#asm { mov [rax], 5 }
+	#asm { mov rax, [rbx + x] }
+	#asm { mov rax, list }
+	#asm { mov rax, main }
+	#asm { mov rax, unknown }
+	#asm { jmp nowhere }
+	#asm { push rax }
+	#asm { mov rsp, 5 }
+	#asm { mov b, 300 }
+	#asm { movsd xmm0, f }
+	#asm { movss xmm9, f }
+	#asm { shl x, bl }
+	#asm { a: a: }
+	#asm { lea rax, x; mov x, rax }
+	#asm { rep movsb x }
+}

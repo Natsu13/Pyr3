@@ -1,0 +1,6 @@
+#import "vector.pyr"; //path is from this file
+#import "../import.pyr"; //circle doesn't matter
+counter := 10;
+print("math\n");
+square :: (x: s64) -> s64 { print(from_main()); print(" "); return x * x; }
+biggest :: (a: $T, b: T) -> T { if a > b { return a; } return b; }

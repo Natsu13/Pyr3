@@ -1,0 +1,11 @@
+File :: #import "file";
+NAME :: "zkouška.tmp";
+main :: () {
+    println(File.write(NAME, "hello\n"));
+    println(File.append(NAME, "a\0b"));
+    text, ok := File.read(NAME);
+    print(ok); print(text.count); print(starts_with(text, "hello")); println(text[7] == 0);
+    print(File.exists(NAME)); print(File.delete(NAME)); print(File.exists(NAME)); println(File.delete(NAME));
+    text, ok = File.read(NAME); print(ok); text, ok = File.read("."); println(ok);
+    println(File.write("no/folder.txt", "x"));
+}

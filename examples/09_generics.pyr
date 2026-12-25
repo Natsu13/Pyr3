@@ -1,0 +1,62 @@
+//One procedure for more types. $T is found from the argument
+
+Point :: struct { x: s64; y: s64; }
+
+main :: () {
+	println(biggest(3, 8));
+	println(biggest(2.5, 1.5));
+
+	a := "first"; b := "second";
+	swap(&a, &b);
+	print(a); print(" "); println(b);
+
+	numbers: s64[6] = { 5, 3, 9, 1, 4, 7 };
+	sort(numbers, numbers.count);
+	show(numbers, numbers.count);
+	floats: f64[3] = { 2.5, 0.5, 1.5 };
+	sort(floats, floats.count);
+	show(floats, floats.count);
+
+	point: *Point;
+	create(&point);						//T is Point, so it knows the size
+	point.x = 5;
+	println(point.x);
+	free(point);
+
+	describe(5);
+	describe("hello");
+	describe(1.5);
+
+	//more exact procedure is used first
+	println(kind(1));
+	println(kind(&numbers[0]));
+}
+
+biggest :: (a: $T, b: T) -> T { if a > b { return a; } return b; }
+
+create :: (target: **$T) { *target = malloc(sizeof(T)); }
+
+swap :: (a: *$T, b: *T) { old := *a; *a = *b; *b = old; }
+
+sort :: (list: *$T, count: s64) {
+	for i: 1..count - 1 {
+		q := i;
+		while q > 0 && list[q] < list[q - 1] { swap(&list[q], &list[q - 1]); q--; }
+	}
+}
+
+show :: (list: *$T, count: s64) {
+	for i: 0..count - 1 { print(list[i]); print(" "); }
+	println();
+}
+
+//#if chooses the code in compilation, so the other one doesn't have to work for the type
+describe :: (value: $T) {
+	print(typeof(value));
+	#if T == string { print(" with length "); println(value.count); }
+	else #if T == s64 { print(" and next is "); println(value + 1); }
+	else { print(" with size "); println(sizeof(T)); }
+}
+
+kind :: (value: $T) -> string { return "value"; }
+kind :: (value: *$T) -> string { return "pointer"; }

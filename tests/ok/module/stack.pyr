@@ -1,0 +1,8 @@
+#param T := s64;
+#param SIZE := 3;
+#param show := show_default;
+items: T[SIZE];
+count := 0;
+show_default :: (x: T) { print(x); }
+push :: (x: T) { items[count] = x; count++; }
+print_all :: () { for i: 0..count - 1 { show(items[i]); } print("\n"); }

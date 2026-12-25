@@ -1,0 +1,12 @@
+//Division by constant is multiplying in exe, so all the rare numbers must have the right result
+check :: (n: $T) {
+    print(n / 3); print(" "); print(n % 3); print(" "); print(n / 7); print(" "); print(n % 7); print(" ");
+    print(n / 10); print(" "); print(n % 10); print(" "); print(n / 100); print(" "); println(n % 100);
+}
+main :: () {
+    a: s64 = 9223372036854775807; check(a); check(-a); check(-a - 1); check(cast(s64) 0); check(cast(s64) -1);
+    b: u64 = 18446744073709551615; check(b); check(b - 1); check(b / 2 + 1); check(cast(u64) 9);
+    c: s32 = -2147483648; check(c); check(cast(s32) 2147483647);
+    d: u32 = 4294967295; check(d); e: s8 = -128; check(e); check(cast(u8) 255); check(cast(s16) -32768); check(cast(u16) 65535);
+    x := -100; print(x / -3); print(" "); print(x % -3); print(" "); print(x / -7); print(" "); print(x / 1); print(" "); println(x / 1000000007);
+}

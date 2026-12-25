@@ -1,0 +1,5 @@
+//run: --memory
+main :: () {
+	x := 5;
+	#asm { inc x }
+}

@@ -1,0 +1,4 @@
+cast_defined.pyr:2,1
+Cast from 's64' to 'u8' already exists and can't be changed
+cast_defined.pyr:4,1
+Cast from 'struct<Meters>' to 'string' is already defined

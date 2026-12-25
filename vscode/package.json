@@ -1,0 +1,39 @@
+{
+  "name": "pyr3",
+  "displayName": "Pyr3",
+  "description": "Syntax highlighting and code completion for the Pyr3 language",
+  "version": "0.3.8",
+  "publisher": "natsu13",
+  "private": true,
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "main": "./src/extension.js",
+  "scripts": {
+    "test": "node test/test.js",
+    "build": "node build.js"
+  },
+  "contributes": {
+    "languages": [{
+      "id": "pyr3",
+      "aliases": ["Pyr3", "pyr"],
+      "extensions": [".pyr"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "pyr3",
+      "scopeName": "source.pyr3",
+      "path": "./syntaxes/pyr3.tmLanguage.json"
+    }],
+    "configuration": {
+      "title": "Pyr3",
+      "properties": {
+        "pyr3.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Folder with `prelude.pyr` and `modules` (next to `Pyr3.exe`). When empty, it's searched in the folders above the file, then the copy inside of the extension is used."
+        }
+      }
+    }
+  }
+}

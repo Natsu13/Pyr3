@@ -1,0 +1,5 @@
+operator cast :: (number: s64) -> string #implicit { return to_string(number); }
+A : string : 5;
+B :: cast(string) 5;
+C :: "a" + "b";
+main :: () { print(A); print(B); print(C); }

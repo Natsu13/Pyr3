@@ -1,0 +1,2 @@
+compare_unmarked.pyr:4
+Values of 'struct<P>' can't be compared, it needs 'struct #compare' or own operator ==

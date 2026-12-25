@@ -1,0 +1,35 @@
+//Window with own procedure, it's outside of the screen and closes itself
+WindowClass :: struct {
+    style: ptr; //in C it's u32 and padding
+    procedure: ptr;
+    class_extra: s32;
+    window_extra: s32;
+    instance: ptr;
+    icon: ptr;
+    cursor: ptr;
+    background: ptr;
+    menu: *char;
+    name: *char;
+}
+RegisterClassA :: (class: *WindowClass) -> u16 #foreign "USER32.DLL";
+CreateWindowExA :: (ex_style: u32, class: string, title: string, style: u32, x: s32, y: s32, width: s32, height: s32, parent: ptr, menu: ptr, instance: ptr, param: ptr) -> ptr #foreign "USER32.DLL";
+DefWindowProcA :: (window: ptr, message: u32, w: ptr, l: ptr) -> ptr #foreign "USER32.DLL";
+PostMessageA :: (window: ptr, message: u32, w: ptr, l: ptr) -> bool #foreign "USER32.DLL";
+
+window_procedure :: (window: ptr, message: u32, w: ptr, l: ptr) -> ptr #c_call {
+    if message == 0x401 { print("message\n"); }
+    if message == 2 { print("closed\n"); }
+    return DefWindowProcA(window, message, w, l);
+}
+
+main :: () {
+    class: WindowClass;
+    class.procedure = window_procedure;
+    class.name = cast(*char) "Pyr3Test";
+    print(RegisterClassA(&class) != 0); print("\n");
+    window := CreateWindowExA(128, "Pyr3Test", "Test", 0x90000000, -5000, -5000, 100, 100, 0, 0, 0, 0);
+    print(window != 0); print("\n");
+    PostMessageA(window, 0x401, 0, 0);
+    PostMessageA(window, 0x10, 0, 0);
+    print("end of main\n");
+}

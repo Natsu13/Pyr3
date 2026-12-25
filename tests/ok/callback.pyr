@@ -1,0 +1,11 @@
+//System calls our procedure back
+CallWindowProcA :: (procedure: ptr, window: ptr, message: u32, w: s32, l: s32) -> s32 #foreign "USER32.DLL";
+seen := 0;
+handler :: (window: ptr, message: u32, w: s32, l: s32) -> s32 #c_call {
+    seen += message;
+    if w > 0 { return CallWindowProcA(handler, window, message, w - 1, l) + l; }
+    return l;
+}
+main :: () {
+    print(CallWindowProcA(handler, 0, 7, 3, -5)); print(" "); print(seen);
+}

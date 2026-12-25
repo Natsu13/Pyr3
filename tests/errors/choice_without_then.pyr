@@ -1,0 +1,8 @@
+P :: struct { x: s64; y: s64; }
+E :: enum { A; B; }
+TEXT :: "%5d";
+f :: (p: P) { }
+g :: (p: $T) { }
+main :: () {
+	a := if true { 1 } else { 2 };
+}

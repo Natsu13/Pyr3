@@ -1,0 +1,5 @@
+Meters :: struct { value: f64; }
+operator cast :: (number: s64) -> u8 { return 1; }
+operator cast :: (a: Meters) -> string { return "a"; }
+operator cast :: (b: Meters) -> string #implicit { return "b"; }
+main :: () { }

@@ -1,0 +1,19 @@
+//All ways how to create variable
+main :: () {
+    a := 5;
+    b: s32 = 7;
+    c: s64;
+    d :: 3;
+    e : s16 : 4;
+    print(a); print(" "); print(b); print(" "); print(c); print(" "); print(d); print(" "); print(e); print("\n");
+    print(typeof(a)); print(" "); print(typeof(b)); print(" "); print(typeof(e)); print("\n");
+    x, y := 1, 2;
+    x, y = y, x;
+    print(x); print(y); print("\n");
+    print(0x105); print("\n");
+    {
+        a := 100;
+        print(a); print("\n");
+    }
+    print(a); print("\n");
+}

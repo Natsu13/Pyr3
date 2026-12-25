@@ -1,0 +1,19 @@
+main :: () {
+    a := 1;
+    b := 5;
+    if (a < 3) && (b < 3) { print("wrong"); } else { print("ok "); }
+    if (a < 3) || (b < 3) { print("ok "); } else { print("wrong"); }
+    c := a < b;
+    d := b < a;
+    print(c == d); print(" ");
+    print(c != d); print(" ");
+    print(c && d); print(" ");
+    print(c || d); print("\n");
+    //right side must not run
+    if false && call() { print("wrong"); }
+    if true || call() { print("short\n"); }
+}
+call :: () -> bool {
+    print("called");
+    return true;
+}

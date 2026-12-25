@@ -1,0 +1,2 @@
+main :: () { print(call(1)); }
+call :: (x: s64) -> s64 { if x > 5 { return 1; } }

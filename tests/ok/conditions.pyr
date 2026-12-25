@@ -1,0 +1,15 @@
+main :: () {
+    for x: 0..3 {
+        if x == 0 { print("zero "); }
+        else if x == 1 { print("one "); }
+        else { print("more "); }
+    }
+    if (3 > 2) print("without block\n");
+    number: s64 = 13;
+    if typeof(number) == s16 {
+        print("number is s16");
+    }else{
+        print("number = ");
+        print(typeof(number));
+    }
+}

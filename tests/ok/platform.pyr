@@ -1,0 +1,11 @@
+//Constant with platform
+Point :: struct { x: s64; }
+#if OS == Windows { name :: "same"; } else #if OS == System.Linux { name :: "same"; }
+#if OS != Windows && OS != Linux { wrong :: () { nothing(); } }
+main :: () {
+    println(name);
+    system: System = OS;
+    println(system == Windows || system == Linux);
+    own_name();
+}
+own_name :: () { Linux := 5; println(Linux); }

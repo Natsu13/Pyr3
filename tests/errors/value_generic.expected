@@ -1,0 +1,2 @@
+value_generic.pyr:5
+Procedure 'gen' can't be used as value, it must be normal procedure with body

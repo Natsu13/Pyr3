@@ -1,0 +1,3 @@
+Node :: struct { value: s64; action: () -> s64; }
+make :: () -> Node { n: Node; return n; }
+main :: () { x := #run make(); }

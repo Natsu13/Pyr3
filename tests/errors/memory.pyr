@@ -1,0 +1,29 @@
+//run: --memory
+Point :: struct { x: s32; y: s32; name: string; }
+Color :: enum { RED; BLUE; }
+U :: union { n: s64; t: string; }
+counter := 7;
+text := "Hello \"world\"\n";
+main :: () {
+    a := 5;
+    p: Point = { 1, -2, "bod" };
+    q := &p;
+    c := Color.BLUE;
+    f := 1.5;
+    data: *s64 = malloc(24);
+    data[0] = 50; data[1] = 0x41424344;
+    u: U;
+    u.n = 36;
+    small: u8[3] = { 1, 2, 250 };
+    for i: 1..2 {
+        s := add(a, i);
+        counter += s;
+    }
+    b := a == 5;
+    bad: *s64 = cast(*s64) 16;
+    print(counter);
+}
+add :: (x: s64, y: s64) -> s64 {
+    z := x + y;
+    return z / (y - 2 + x - 5 + 1);
+}

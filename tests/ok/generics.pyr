@@ -1,0 +1,38 @@
+main :: () {
+    number:s64 = 13;
+    test := generic(number);
+    print("\n");
+    number2: s16 = 125;
+    generic(number2);
+    print("\n");
+    print(test); print("\n");
+    print(generic(number, 2)); print("\n");
+    print(biggest(3, 8)); print(" "); print(biggest(1.5, 0.5)); print("\n");
+    print(count_down(3)); print("\n");
+}
+generic :: (value: $T) -> T {
+    if T == s32 {
+        print("T is s32");
+    }
+    else if T == s64 {
+        print("T is s64");
+    }
+    else {
+        print("T = ");
+        print(T);
+    }
+    return value + 5;
+}
+generic :: (value: $T, count: s64) -> T {
+    return value + count;
+}
+biggest :: (a: $T, b: T) -> T {
+    result: T = a;
+    if b > a { result = b; }
+    return result;
+}
+count_down :: (x: $T) -> T {
+    while x > 1 { x--; }
+    if x == 1 { return count_down(x - 1); }
+    return x;
+}

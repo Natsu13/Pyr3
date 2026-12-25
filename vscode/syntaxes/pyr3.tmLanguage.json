@@ -1,0 +1,203 @@
+{
+  "name": "Pyr3",
+  "scopeName": "source.pyr3",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#assembler" },
+        { "include": "#declarations" },
+        { "include": "#directives" },
+        { "include": "#types" },
+        { "include": "#keywords" },
+        { "include": "#numbers" },
+        { "include": "#names" },
+        { "include": "#operators" }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.pyr3", "match": "//.*$" },
+        { "name": "comment.block.pyr3", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.single.pyr3",
+          "match": "'(?:(\\\\[ntr0\"'\\\\])|[^'\\\\])'",
+          "captures": { "1": { "name": "constant.character.escape.pyr3" } }
+        },
+        {
+          "name": "string.quoted.double.pyr3",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.pyr3", "match": "\\\\[ntr0\"'\\\\]" },
+            { "name": "invalid.illegal.escape.pyr3", "match": "\\\\." }
+          ]
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(operator)\\s*(\\[\\s*\\]|[^\\s\\w:(]+)\\s*(::)",
+          "captures": {
+            "1": { "name": "keyword.other.operator.pyr3" },
+            "2": { "name": "entity.name.function.operator.pyr3" },
+            "3": { "name": "keyword.operator.declaration.pyr3" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_]\\w*)\\s*(::)(?=\\s*\\(\\s*(?:\\)|$|[A-Za-z_]\\w*\\s*:))",
+          "captures": {
+            "1": { "name": "entity.name.function.pyr3" },
+            "2": { "name": "keyword.operator.declaration.pyr3" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_]\\w*)\\s*(::)(?=\\s*(?:struct|union|enum)\\b)",
+          "captures": {
+            "1": { "name": "entity.name.type.pyr3" },
+            "2": { "name": "keyword.operator.declaration.pyr3" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_]\\w*)\\s*(::)(?=\\s*#\\s*(?:import|program|runtime)\\b)",
+          "captures": {
+            "1": { "name": "entity.name.namespace.pyr3" },
+            "2": { "name": "keyword.operator.declaration.pyr3" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_]\\w*)\\s*(::)",
+          "captures": {
+            "1": { "name": "variable.other.constant.pyr3" },
+            "2": { "name": "keyword.operator.declaration.pyr3" }
+          }
+        },
+        {
+          "match": "\\b(for)\\s+(?:<<\\s*)?(?:\\*\\s*)?([A-Za-z_]\\w*)(?:\\s*(,)\\s*([A-Za-z_]\\w*))?\\s*(:)",
+          "captures": {
+            "1": { "name": "keyword.control.pyr3" },
+            "2": { "name": "variable.other.pyr3" },
+            "3": { "name": "punctuation.separator.pyr3" },
+            "4": { "name": "variable.other.pyr3" },
+            "5": { "name": "punctuation.separator.pyr3" }
+          }
+        }
+      ]
+    },
+    "assembler": {
+      "begin": "(#\\s*asm)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.directive.pyr3" },
+        "2": { "name": "punctuation.section.block.pyr3" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+      "patterns": [
+        { "include": "#comments" },
+        { "name": "variable.language.register.pyr3", "match": "\\b(?:[re]?(?:ax|bx|cx|dx|sp|bp|si|di)|[abcd]l|(?:sp|bp|si|di)l|r(?:8|9|1[0-5])[dwb]?|xmm(?:[0-9]|1[0-5]))\\b" },
+        { "name": "storage.type.pyr3", "match": "\\b(?:byte|word|dword|qword)\\b(?=\\s*\\[)" },
+        { "name": "entity.name.label.pyr3", "match": "\\b[A-Za-z_]\\w*(?=\\s*:)" },
+        { "match": "\\b(j[a-z]+)\\s+([A-Za-z_]\\w*)", "captures": { "1": { "name": "keyword.mnemonic.pyr3" }, "2": { "name": "entity.name.label.pyr3" } } },
+        { "match": "(?:^|(?<=[;{:]))\\s*((?:(?:lock|rep|repe|repz|repne|repnz)\\s+)?[a-z]\\w*)", "captures": { "1": { "name": "keyword.mnemonic.pyr3" } } },
+        { "include": "#numbers" },
+        { "include": "#names" },
+        { "include": "#operators" }
+      ]
+    },
+    "directives": {
+      "name": "keyword.control.directive.pyr3",
+      "match": "#\\s*[A-Za-z_]\\w*"
+    },
+    "types": {
+      "patterns": [
+        {
+          "match": "(\\$)\\s*([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.operator.generic.pyr3" },
+            "2": { "name": "entity.name.type.parameter.pyr3" }
+          }
+        },
+        {
+          "match": "(->)((?:\\s*,?\\s*\\**\\s*[A-Za-z_][\\w.]*(?:\\[[^\\]]*\\])*)+)",
+          "captures": {
+            "1": { "name": "keyword.operator.arrow.pyr3" },
+            "2": { "patterns": [{ "include": "#type-names" }] }
+          }
+        },
+        {
+          "match": "(?<!:)(:)(?![:=])(\\s*\\**\\s*[A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": { "name": "punctuation.separator.type.pyr3" },
+            "2": { "patterns": [{ "include": "#type-names" }] }
+          }
+        },
+        {
+          "match": "\\b(cast)((?:\\s*,\\s*(?:static|no_check))*)\\s*(\\()(\\s*\\**\\s*[A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": { "name": "keyword.operator.cast.pyr3" },
+            "2": { "patterns": [{ "name": "storage.modifier.pyr3", "match": "\\w+" }] },
+            "3": { "name": "punctuation.parenthesis.pyr3" },
+            "4": { "patterns": [{ "include": "#type-names" }] }
+          }
+        },
+        { "include": "#builtin-types" }
+      ]
+    },
+    "builtin-types": {
+      "name": "storage.type.pyr3",
+      "match": "\\b(?:s8|u8|s16|u16|s32|u32|s64|u64|int|long|float|f64|char|bool|void|string|ptr)\\b"
+    },
+    "type-names": {
+      "patterns": [
+        { "name": "storage.type.pyr3", "match": "\\b(?:struct|union|enum)\\b" },
+        { "include": "#builtin-types" },
+        { "include": "#numbers" },
+        { "name": "entity.name.namespace.pyr3", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\.)" },
+        { "name": "entity.name.type.pyr3", "match": "\\b[A-Za-z_]\\w*" },
+        { "include": "#operators" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.pyr3", "match": "\\b(?:if|then|else|for|while|switch|case|return|defer|break|continue)\\b" },
+        { "name": "constant.language.boolean.pyr3", "match": "\\b(?:true|false)\\b" },
+        { "name": "storage.type.pyr3", "match": "\\b(?:struct|union|enum)\\b" },
+        { "name": "storage.modifier.pyr3", "match": "\\b(?:static|no_check)\\b" },
+        { "name": "keyword.operator.expression.pyr3", "match": "\\b(?:cast|sizeof|typeof|new)\\b" },
+        { "name": "keyword.other.pyr3", "match": "\\b(?:operator|constructor|destructor)\\b" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.pyr3", "match": "\\b0[xX][0-9A-Fa-f]+l?\\b" },
+        { "name": "constant.numeric.binary.pyr3", "match": "\\b0[bB][01]+l?\\b" },
+        { "name": "constant.numeric.float.pyr3", "match": "\\b\\d+\\.(?!\\.)\\d*l?" },
+        { "name": "constant.numeric.integer.pyr3", "match": "\\b\\d+l?\\b" }
+      ]
+    },
+    "names": {
+      "patterns": [
+        { "name": "support.function.builtin.pyr3", "match": "(?<!\\.)\\b(?:print|println|assert|malloc|free)\\b(?=\\s*\\()" },
+        { "name": "entity.name.function.call.pyr3", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()" },
+        { "name": "variable.other.constant.pyr3", "match": "\\b[A-Z][A-Z0-9_]+\\b" },
+        { "name": "variable.other.property.pyr3", "match": "(?<=[^.]\\.)[A-Za-z_]\\w*" },
+        { "name": "entity.name.type.pyr3", "match": "\\b[A-Z]\\w*(?=\\s*\\.(?!\\.))" },
+        { "name": "variable.other.pyr3", "match": "\\b[A-Za-z_]\\w*" }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.pyr3", "match": "\\+\\+|--|->|\\.\\.\\.?|&&|\\|\\||<<=?|>>=?|[-+*/%&|^=!<>]=|:=|[-+*/%&|^~!=<>?]" },
+        { "name": "punctuation.separator.pyr3", "match": "[,:.]" },
+        { "name": "punctuation.terminator.pyr3", "match": ";" }
+      ]
+    }
+  }
+}

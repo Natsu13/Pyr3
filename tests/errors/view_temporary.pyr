@@ -1,0 +1,6 @@
+make :: () -> s64[3] { a: s64[3]; return a; }
+pair :: () -> s64[3], bool { a: s64[3]; return a, true; }
+one :: () { list: s64[] = make(); }
+two :: () { list: s64[]; list = make(); }
+three :: () { list: s64[]; ok := true; list, ok = pair(); }
+main :: () { one(); two(); three(); }

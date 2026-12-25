@@ -1,0 +1,5 @@
+limit: s64 : limit;
+main :: () {
+    print(limit);
+    print(x);
+}

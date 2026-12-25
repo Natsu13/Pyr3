@@ -1,0 +1,25 @@
+Point :: struct { x: s64; y: s64; }
+three :: () -> s64, string, f64 { return 1, "two", 3.5; }
+points :: () -> Point, Point { a: Point; b: Point; a.x = 1; b.x = 2; return a, b; }
+open :: (name: string) -> s64, bool #must, string { return name.count, name != "", "note"; }
+bracket :: () -> (s64 #must, s64) { return 7, 8; }
+code :: () -> s64 #must { return 5; }
+same :: (value: $T) -> T, bool #must { return value, true; }
+
+main :: () {
+    a := three(); println(a);
+    b, c := three(); print(b); println(c);
+    d, e, f := three(); print(d); print(e); println(f);
+    a = three(); b, c = three(); print(a); println(c);
+    print(three()); println(three() + 1);
+    three();
+    p := points(); println(p.x);
+    p = points(); println(points().x);
+
+    size, ok := open("name"); print(size); println(ok);
+    size, ok = open(""); print(size); println(ok);
+    first := bracket(); println(first);
+    println(code()); if code() == 5 { println("code"); }
+    text, good := same("generic"); print(text); println(good);
+    defer three();
+}

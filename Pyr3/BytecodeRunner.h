@@ -1,44 +1,81 @@
 #pragma once
-#include "Interpret.h"
 #include "Bytecode.h"
-#include "Array.h"
-#include "Utils.h"
 #include "TypeResolver.h"
-
-struct ForeignLibrary {
-	const char* name;
-	HMODULE mod;
-};
-
+#include "MemoryDebuger.h"
 
 class BytecodeRunner
 {
 private:
-	Interpret* interpret;
-	TypeResolver* typeResolver;
-	vector<ByteCode*> bytecodes;
-	vector<AST_Type*> types;
-	//vector<Register> registers;
-	vector<Register> stack; 
-	vector<Register> addressStack;
-	vector<ForeignLibrary> foreignLibrary;
-	vector<Register> registers;
+	function<void(int)> on_run;		//code came to value of #run which isn't ready
+	static const int REGISTER_COUNT = 1 << 22;
+	static const int MEMORY_SIZE = 1 << 25;
+	static const int MAX_ARGUMENTS = 32;	//of foreign procedure
 
-	int current_address;
+	//Runtime of the program needs these from the system, #run gets them from the compiler
+	enum Service : char { RUN_NONE, RUN_START, RUN_WRITE, RUN_GET_MEMORY, RUN_RETURN_MEMORY, RUN_EXIT, RUN_FAIL, RUN_FAIL_HERE, RUN_FAIL_NUMBER };
 
-	ByteCode* get_bytecode(int address);
-	bool is_binop(Bytecode_Instruction bc_inst);
-	HMODULE get_hmodule(const char* name);
+	const Program& program;
+	TypeResolver* types;
 
-	AST_Type* get_type(AST_Type* type);
-	AST_Type* get_type_base(AST_Type* type);
-	void* smemcpy(void* dest, void* src, size_t size, bool reverse = false);
+	//Size of these never changes, so the program can have pointers to them
+	Register* registers;	//zeros from calloc, system adds the memory only when it's really used
+	char* memory;
+	vector<uint64_t> globals;
+
+	vector<Frame> frames;
+	vector<FARPROC> foreigns;
+	map<int, AllocatedBlock> allocated;		//key is number of malloc
+	unordered_map<const char*, int> block_numbers;
+	int malloc_count = 0;
+	deque<StringValue> strings;	//strings returned by foreign procedures
+	const ByteCode* current = NULL;
+	bool memory_debug = false;
+
+	//Only for #run
+	bool is_run = false;
+	bool is_ending = false;
+	Token* run_token = NULL;
+	Token* called = NULL;					//where was runtime or foreign procedure called
+	vector<Service> services;				//for every procedure
+	int remember_procedure = -1;
+	int flush_procedure = -1;
+	const StringValue* no_place = NULL;		//runtime reads it, but errors are reported here
+	map<const char*, size_t> blocks;		//memory given to runtime
+	struct AsmThunk {
+		char* code = NULL;
+		size_t start = 0;
+	};
+	vector<AsmThunk> thunks;
+
+	bool push_frame(int procedure, int result);
+	void execute(size_t until);
+	void run_program();
+
+	FARPROC get_foreign(int index);
+	Register call_foreign(int index, const Register* arguments);
+	uintptr_t get_callback(int procedure);
+	void message_loop();
+	void find_services();
+	void call_service(Service service, Register* v, const ByteCode* bc);
+	void execute_asm(int index, const Register* arguments, Register* results);
+	void flush();
+	Token* place();
+	[[noreturn]] void exit_run(int code);
+	void print_memory();
 public:
-	BytecodeRunner(Interpret* interpret, TypeResolver* typeResolver, vector<ByteCode*> bytecodes, vector<AST_Type*> types, int register_size, int memory_size);
-	void run(int address);
-	void loop();
-	int run_expression(int address);
-	int run_binop(int address);
-	int get_address_of_procedure(String procedure_name, AST_Block* block);
-	void set_current_address(int address);
+	BytecodeRunner(const Program& program, TypeResolver* types);
+	~BytecodeRunner();
+	void run();
+	//Initialization and then value for every #run, which uses the methods below
+	void evaluate(Token* first, int count, function<void(int)> value);
+	Token* change_run(Token* token);			//returns the last one
+	Register call(int procedure);
+	bool find_memory(const char* address, const char*& start, size_t& size);	//block from malloc with this address
+	[[noreturn]] void end(const char* message);	//error of compilation
+	void enable_memory_debug() { memory_debug = true; }	//memory is printed also after runtime error
+
+	[[noreturn]] void error(const char* message, ...);
+	int report_exception(unsigned int code);
+	void report_asm_exception(const EXCEPTION_POINTERS* info);
+	intptr_t call_from_native(int procedure, const uintptr_t* arguments);
 };

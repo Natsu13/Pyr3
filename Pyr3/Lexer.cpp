@@ -1,580 +1,271 @@
-#pragma once
-
-#include "Headers.h"
-#include "Utils.h"
 #include "Lexer.h"
+#include <charconv>
 
-Lexer::Lexer(Interpret* interpreter, const char* file_name, String code) {
-	this->interpreter = interpreter;
-	this->code = code;
-	this->pos = 0;
-	this->token_pos = 0;
-	this->tokens.clear();
-	this->current_file_name = file_name;
-	this->current_row = 1;
-	this->current_col = 1;
+static const unordered_map<string, int> keywords = {
+	{ "if", TOKEN_KEYWORD_IF },				{ "else", TOKEN_KEYWORD_ELSE },
+	{ "for", TOKEN_KEYWORD_FOR },			{ "while", TOKEN_KEYWORD_WHILE },
+	{ "switch", TOKEN_KEYWORD_SWITCH },		{ "case", TOKEN_KEYWORD_CASE },
+	{ "return", TOKEN_KEYWORD_RETURN },		{ "defer", TOKEN_KEYWORD_DEFER },
+	{ "break", TOKEN_KEYWORD_BREAK },		{ "continue", TOKEN_KEYWORD_CONTINUE },
+	{ "true", TOKEN_KEYWORD_TRUE },			{ "false", TOKEN_KEYWORD_FALSE },
+	{ "s8", TOKEN_KEYWORD_S8 },				{ "u8", TOKEN_KEYWORD_U8 },
+	{ "s16", TOKEN_KEYWORD_S16 },			{ "u16", TOKEN_KEYWORD_U16 },
+	{ "s32", TOKEN_KEYWORD_S32 },			{ "u32", TOKEN_KEYWORD_U32 },
+	{ "s64", TOKEN_KEYWORD_S64 },			{ "u64", TOKEN_KEYWORD_U64 },
+	{ "int", TOKEN_KEYWORD_INT },			{ "long", TOKEN_KEYWORD_LONG },
+	{ "float", TOKEN_KEYWORD_FLOAT },		{ "char", TOKEN_KEYWORD_CHAR },
+	{ "f64", TOKEN_KEYWORD_F64 },
+	{ "bool", TOKEN_KEYWORD_BOOL },			{ "void", TOKEN_KEYWORD_VOID },
+	{ "string", TOKEN_KEYWORD_STRING },		{ "ptr", TOKEN_KEYWORD_POINTER },
+	{ "enum", TOKEN_KEYWORD_ENUM },			{ "struct", TOKEN_KEYWORD_STRUCT },
+	{ "union", TOKEN_KEYWORD_UNION },		{ "new", TOKEN_KEYWORD_NEW },
+	{ "cast", TOKEN_KEYWORD_CAST },			{ "static", TOKEN_KEYWORD_STATIC },
+	{ "no_check", TOKEN_KEYWORD_NOCHECK },	{ "operator", TOKEN_KEYWORD_OPERATOR },
+	{ "typeof", TOKEN_KEYWORD_TYPEOF },		{ "sizeof", TOKEN_KEYWORD_SIZEOF },
+	{ "constructor", TOKEN_KEYWORD_CONSTRUCTOR }, { "destructor", TOKEN_KEYWORD_DESCRUCTOR },
+};
 
-	if (code[0] == '\0') {
-		load_file(file_name);
-	}
+static bool is_digit(char c) { return c >= '0' && c <= '9'; }
+static bool is_identity(char c) {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c);
 }
 
-vector<Token*> Lexer::getTokens()
-{
-	return this->tokens;
+Lexer::Lexer(Interpret* interpret, const string& file_name, const string& code) : code(interpret->keep_code(code)) {
+	this->interpret = interpret;
+	this->file_name = interpret->keep_string(file_name);
 }
 
 Token* Lexer::peek_next_token() {
-	return this->tokens[this->token_pos];
+	return tokens[token_pos];
 }
 
+//After the last token it keeps returning EOF, so the parser never gets NULL
 Token* Lexer::peek_token(int index) {
-	if (this->token_pos + index < static_cast<int>(this->tokens.size()))
-		return this->tokens[this->token_pos + index];
-	return NULL;
+	size_t wanted = (size_t)token_pos + index;
+	return wanted < tokens.size() ? tokens[wanted] : tokens.back();
 }
 
 void Lexer::eat_token() {
-	if(this->token_pos + 1 < static_cast<int>(this->tokens.size()))
-		this->token_pos++;
-}
-
-bool Lexer::load_file(const char* file_name)
-{
-	this->code = Utils::load_file(file_name);
-	return true;
-}
-
-void Lexer::report_error(String message, ...) {
-	string file = this->current_file_name;
-	std::string file_name(file.substr(file.rfind("\\") + 1));
-	va_list args;
-	va_start(args, message);
-	this->interpreter->report_error(message, file_name.c_str(), this->current_row, this->current_col, args);
-	va_end(args);
-}
-
-void Lexer::report_warning(String message, ...) {
-	string file = this->current_file_name;
-	std::string file_name(file.substr(file.rfind("\\") + 1));
-	va_list args;
-	va_start(args, message);
-	this->interpreter->report_warning(message, file_name.c_str(), this->current_row, this->current_col, args);
-	va_end(args);
-}
-
-void Lexer::eat_white() {
-	int ch = peek_next_character();
-	while ((ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') && ch != '0') {
-		eat_character();
-		ch = peek_next_character();
-	}
-}
-
-void Lexer::eat_comment(bool multiline) {
-	int ch = peek_next_character();
-
-	if (multiline) {
-		while (ch != '\0') {
-			if (ch == '*') {
-				eat_character();
-				ch = peek_next_character();
-				if (ch == '/') {
-					eat_character();
-					break;
-				}
-			}
-			eat_character();
-			ch = peek_next_character();
-		}
-	}
-	else {
-		while (ch != '\n' && ch != '\0') {
-			eat_character();
-			ch = peek_next_character();
-		}
-	}
-}
-
-char Lexer::peek_next_character() {	
-	if (!peeked) {
-		if (this->code[this->pos] == '\n') { this->current_row++; this->current_col = 0; }
-		peeked = true;
-	}
-
-	if (this->pos < this->code.size) {		
-		return this->code[this->pos];
-	}
-
-	return 0;
+	if (token_pos + 1 < (int)tokens.size()) token_pos++;
 }
 
 char Lexer::peek(int i) {
-	if (this->pos + i >= this->code.size) {
-		return '\0';
-	}
-
-	return this->code[this->pos + i];
+	return pos + i < code.size() ? code[pos + i] : '\0';
 }
 
-void Lexer::eat_character() {		
-	peeked = false;
-	this->pos++;	
-	this->current_col++;
+void Lexer::eat_character() {
+	if (pos >= code.size()) return;
+	if (code[pos] == '\n') {
+		row++;
+		col = 0;
+	}
+	pos++;
+	col++;
 }
 
-//We parse it as string because it's string anyway then we parse it to the actual number
-//this will maybe be changed in future
-String Lexer::peek_next_numer() {
-	String str = "";
-
-	bool has_x = false;
-	//bool has_l = false;
-	bool has_dot = false;
-
-	char ch = peek_next_character();
-	while ((ch >= '0' && ch <= '9') || ch == 'x' || ch == '.' || ch == 'l' || ch == '-') {
-		eat_character();
-
-		str += ch;
-		ch = peek_next_character();
-
-		if (ch == '-') {
-			if (str.size != 0) {
-				return str;
-			}
-		}
-		else if (ch == 'x') { 			
-			if (has_x || !(str.size == 1 && str[0] == '0') || has_dot) {
-				report_error("Unkown number modifier 'x'");
-				return "0";
-			}
-
-			has_x = true; 
-		}
-		/*else if (ch == 'l') { 
-			has_l = true; 
-		}*/
-		else if (ch == '.' && peek(1) == '.') {
-			return str;
-		}
-		else if (ch == '.') { 
-			if (has_dot || has_x) {
-				report_error("Unkown number modifier '.'");
-				return "0";
-			}
-			has_dot = true; 
-		}
-	}
-
-	return str;
-}
-
-String Lexer::peek_next_string() {
-	String str = "";
-
-	char ch = peek_next_character();
-	while (ch != '"' && ch != '0') {		
-		if (ch == '\\') {
-			eat_character();
-			ch = peek_next_character();
-
-			if (ch == '"') {
-				str += '\\"';				
-			}
-			else if (ch == 'n') {
-				str += '\n';
-			}
-			else {
-				str += '\\' + ch;
-				//report_warning(L"Unkown escape char '%c'", ch);
-			}
-		}
-		else {
-			str += ch;
-		}
-
-		eat_character();
-		ch = peek_next_character();
-	}
+bool Lexer::eat_if(char c) {
+	if (peek() != c) return false;
 	eat_character();
-
-	return str;
-}
-
-//This can peek keyword, string or number
-String Lexer::peek_next_word(int& token_type) {
-	String str = "";
-
-	int character = peek_next_character();
-	
-	if (character == '"') {
-		eat_character();
-		str = peek_next_string();
-		token_type = TOKEN_STRING;
-	}
-	else if ((character == '-' && peek(1) != '-' && peek(1) != '=') || (character >= '0' && character <= '9')) {
-		str = peek_next_numer();
-		token_type = TOKEN_NUMBER;
-	}
-	else {
-		while (isidentity((character = peek_next_character()))) {
-			eat_character();
-			str += static_cast<char>(character);
-		}
-		token_type = TOKEN_IDENT;
-	}
-
-	if (str.size == 0) return "\0";
-	return str;
+	return true;
 }
 
 Token* Lexer::new_token() {
-	Token* token = new Token();
-	token->file_name = this->current_file_name;
-	token->row = this->current_row;
-	token->column = this->current_col;
-	token->index = this->tokens.size();
-
+	Token* token = interpret->arena.make<Token>();
+	token->file_name = file_name;
+	token->row = row;
+	token->column = col;
+	token->code = &code;
+	token->position = pos;
 	return token;
 }
 
-int Lexer::decide_token_keyword(String word) {
-	if (word.size == 2) {
-		if (COMPARE(word, "if"))			return TOKEN_KEYWORD_IF;
-		if (COMPARE(word, "s8"))			return TOKEN_KEYWORD_S8;
-		if (COMPARE(word, "u8"))			return TOKEN_KEYWORD_U8;
+void Lexer::eat_white_and_comments() {
+	while (pos < code.size()) {
+		char c = peek();
+		if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+			eat_character();
+		}
+		else if (c == '/' && peek(1) == '/') {
+			while (pos < code.size() && peek() != '\n') eat_character();
+		}
+		else if (c == '/' && peek(1) == '*') {
+			Token* start = new_token();
+			while (pos < code.size() && !(peek() == '*' && peek(1) == '/')) eat_character();
+			if (pos >= code.size()) interpret->fail(start, "Comment is not closed, expected '*/'");
+			eat_character();
+			eat_character();
+		}
+		else break;
 	}
-	else if (word.size == 3) {
-		if (COMPARE(word, "for"))			return TOKEN_KEYWORD_FOR;
-		if (COMPARE(word, "new"))			return TOKEN_KEYWORD_NEW;
-		if (COMPARE(word, "s16"))			return TOKEN_KEYWORD_S16;
-		if (COMPARE(word, "s32"))			return TOKEN_KEYWORD_S32;
-		if (COMPARE(word, "s64"))			return TOKEN_KEYWORD_S64;
-		if (COMPARE(word, "u16"))			return TOKEN_KEYWORD_U16;
-		if (COMPARE(word, "u32"))			return TOKEN_KEYWORD_U32;
-		if (COMPARE(word, "u64"))			return TOKEN_KEYWORD_U64;
-		if (COMPARE(word, "int"))			return TOKEN_KEYWORD_INT;
-		if (COMPARE(word, "ptr"))			return TOKEN_KEYWORD_POINTER;		
-	}
-	else if (word.size == 4) {
-		if (COMPARE(word, "true"))			return TOKEN_KEYWORD_TRUE;
-		if (COMPARE(word, "else"))			return TOKEN_KEYWORD_ELSE;
-		if (COMPARE(word, "enum"))			return TOKEN_KEYWORD_ENUM;
-		if (COMPARE(word, "cast"))			return TOKEN_KEYWORD_CAST;
-		if (COMPARE(word, "long"))			return TOKEN_KEYWORD_LONG;
-		if (COMPARE(word, "char"))			return TOKEN_KEYWORD_CHAR;
-		if (COMPARE(word, "bool"))			return TOKEN_KEYWORD_BOOL;
-	}
-	else if (word.size == 5) {
-		if (COMPARE(word, "false"))			return TOKEN_KEYWORD_FALSE;
-		if (COMPARE(word, "while"))			return TOKEN_KEYWORD_WHILE;
-		if (COMPARE(word, "defer"))			return TOKEN_KEYWORD_DEFER;
-		if (COMPARE(word, "float"))			return TOKEN_KEYWORD_FLOAT;
-		if (COMPARE(word, "union"))			return TOKEN_KEYWORD_UNION;
-	}
-	else if (word.size == 6) {
-		if (COMPARE(word, "return"))		return TOKEN_KEYWORD_RETURN;
-		if (COMPARE(word, "struct"))		return TOKEN_KEYWORD_STRUCT;
-		if (COMPARE(word, "static"))		return TOKEN_KEYWORD_STATIC;
-		if (COMPARE(word, "string"))		return TOKEN_KEYWORD_STRING;
-		if (COMPARE(word, "typeof"))		return TOKEN_KEYWORD_TYPEOF;
-		if (COMPARE(word, "sizeof"))		return TOKEN_KEYWORD_SIZEOF;
-	}
-	else if (word.size == 8) {
-		if (COMPARE(word, "no_check"))		return TOKEN_KEYWORD_NOCHECK;
-		if (COMPARE(word, "operator"))		return TOKEN_KEYWORD_OPERATOR;
-	}
-	else {
-		if (COMPARE(word, "constructor"))	return TOKEN_KEYWORD_CONSTRUCTOR;
-		if (COMPARE(word, "destructor"))	return TOKEN_KEYWORD_DESCRUCTOR;
-	}
-	
-	return 0;
 }
 
-void Lexer::lex() {
-	TokenDefine token_type;
+void Lexer::lex_number(Token* token) {
+	token->type = TOKEN_NUMBER;
 
-	while (token_type.token_type != TOKEN_EOF) {
-		peek_next_character();		
-		token_type = get_next_token();	
+	if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
+		eat_character();
+		eat_character();
+		while (isxdigit((unsigned char)peek())) {
+			token->value += peek();
+			eat_character();
+		}
+		if (token->value.empty() || token->value.size() > 16) interpret->fail(token, "Invalid hexadecimal number");
+		token->number_flags = TOKEN_NUMBER_FLAG_INT | TOKEN_NUMBER_FLAG_HEX;
+		token->number_value_i = (long long)strtoull(token->value.c_str(), NULL, 16);
+	}
+	else if (peek() == '0' && (peek(1) == 'b' || peek(1) == 'B')) {
+		eat_character();
+		eat_character();
+		while (peek() == '0' || peek() == '1') {
+			token->value += peek();
+			eat_character();
+		}
+		if (token->value.empty() || token->value.size() > 64) interpret->fail(token, "Invalid binary number");
+		token->number_flags = TOKEN_NUMBER_FLAG_INT;
+		token->number_value_i = (long long)strtoull(token->value.c_str(), NULL, 2);
+	}
+	else {
+		bool has_dot = false;
+		//two dots are the range operator, not a decimal point
+		while (is_digit(peek()) || (peek() == '.' && peek(1) != '.' && !has_dot)) {
+			if (peek() == '.') has_dot = true;
+			token->value += peek();
+			eat_character();
+		}
 
-		if (token_type.type == TOKEN_NOP) {
+		if (has_dot) {
+			token->number_flags = TOKEN_NUMBER_FLAG_FLOAT;
+			//strtod has wrong rounding when the number is exactly between two others
+			const char* text = token->value.c_str();
+			if (from_chars(text, text + token->value.size(), token->number_value_f).ec != errc()) token->number_value_f = strtod(text, NULL); //too big or too small
+		}
+		else {
+			errno = 0;
+			token->number_flags = TOKEN_NUMBER_FLAG_INT;
+			token->number_value_i = (long long)strtoull(token->value.c_str(), NULL, 10);
+			if (errno == ERANGE) interpret->fail(token, "Number '%s' is too big", token->value.c_str());
+		}
+	}
+
+	if (peek() == 'l') eat_character(); //10l
+	if (is_identity(peek())) interpret->fail(token, "Unknown number modifier '%c'", peek());
+}
+
+void Lexer::lex_string(Token* token) {
+	token->type = TOKEN_STRING;
+	eat_character(); //eat "
+
+	while (peek() != '"') {
+		if (pos >= code.size()) interpret->fail(token, "String is not closed, expected '\"'");
+
+		char c = peek();
+		eat_character();
+		if (c != '\\') {
+			token->value += c;
 			continue;
 		}
 
-		auto token = new_token();
-		if (token_type.type == 0) {			
-			token->type = token_type.token_type;	
-			token->column -= token_type.value_string.size;
-		}
-		else if (token_type.type == TOKEN_IDENT) {
-			token->type = token_type.type;
-			token->value = token_type.value_string;
-			token->column -= token_type.value_string.size;
-		}
-		else if (token_type.type == TOKEN_KEYWORD) {
-			token->type = token_type.token_type;
-			token->value = token_type.value_string;
-			token->column -= token_type.value_string.size;
-		}
-		else if (token_type.type == TOKEN_STRING) {
-			token->type = token_type.type;
-			token->value = token_type.value_string;
-			token->column -= token_type.value_string.size;
-		}
-		else if (token_type.type == TOKEN_NUMBER) {
-			token->type = token_type.type;
-			token->value = token_type.value_string;
-			auto number_as_string = token->value;
-			const char* wvalue = number_as_string.data;
-			token->column -= strlen(wvalue);
-
-			if (Utils::strContChar(wvalue, 'x')) {
-				token->number_flags |= TOKEN_NUMBER_FLAG_HEX;
-			}
-			if (Utils::strContChar(wvalue, '.')) {
-				token->number_flags |= TOKEN_NUMBER_FLAG_FLOAT;
-				token->number_value_f = strtof(wvalue, NULL);
-			}
-			/*else if (wvalue[strlen(wvalue) - 1] == 'l') {
-				token->number_flags |= TOKEN_NUMBER_FLAG_LONG;
-				token->number_value_l = atol(wvalue);
-			}*/
-			else {
-				token->number_flags |= TOKEN_NUMBER_FLAG_INT;
-
-				if (token->number_flags & TOKEN_NUMBER_FLAG_HEX) {
-					const char* ivalue = wvalue + 2; //skip 0x
-					token->number_value_l = std::stol(ivalue, nullptr, 16);//atoi(ivalue);
-				}
-				else {
-					token->number_value_i = _atoi64(wvalue);
-				}
-			}
-		}
-		this->tokens.push_back(token);
+		token->value += lex_escape(token);
 	}
+
+	eat_character(); //eat "
 }
 
-void Lexer::rollback_eat_char() {
-	this->pos--;
-	this->current_col--;
+char Lexer::lex_escape(Token* token) {
+	char escaped = peek();
+	eat_character();
+	switch (escaped) {
+	case 'n':	return '\n';
+	case 't':	return '\t';
+	case 'r':	return '\r';
+	case '0':	return '\0';
+	case '"':
+	case '\'':
+	case '\\':	return escaped;
+	}
+	interpret->fail(token, "Unknown escape sequence '\\%c'", escaped);
 }
 
-TokenDefine Lexer::get_next_token() {
-	eat_white();
+//'a', it's only one byte
+void Lexer::lex_char(Token* token) {
+	token->type = TOKEN_CHAR;
+	eat_character(); //eat '
+	char c = peek();
+	if (c == '\'' || c == '\n' || c == '\r' || pos >= code.size()) interpret->fail(token, "Expected character between ' and '");
+	eat_character();
+	token->number_value_i = (unsigned char)(c == '\\' ? lex_escape(token) : c);
+	if (!eat_if('\'')) interpret->fail(token, "Only one character can be between ' and ', use \"text\" for more");
+}
 
-	char character = peek_next_character();
+void Lexer::lex_word(Token* token) {
+	while (is_identity(peek())) {
+		token->value += peek();
+		eat_character();
+	}
+
+	auto keyword = keywords.find(token->value);
+	token->type = keyword != keywords.end() ? keyword->second : TOKEN_IDENT;
+}
+
+int Lexer::lex_symbol(Token* token) {
+	char c = peek();
 	eat_character();
 
-	String token_value_string = "";
-	int token = 0;
-	int type = 0;
-
-	switch (character) {
+	switch (c) {
 	case '+':
-		if (peek_next_character() == '+') {
-			eat_character();
-			token_value_string = "++";
-			token = TOKEN_INCREMENT;
-			break;
-		}
-		if (peek_next_character() == '=') {
-			eat_character();
-			token_value_string = "+=";
-			token = TOKEN_INCREMENT_ASIGN;
-			break;
-		}
-		token = TOKEN_PLUS;
-		break;
-	case '*':
-		if (peek_next_character() == '=') {
-			token_value_string = "*=";
-			eat_character();
-			token = TOKEN_MUL_ASING;
-			break;
-		}
-		token = TOKEN_MUL;		
-		break;
-	case '/':
-		if (peek_next_character() == '/') {
-			token_value_string = "//";
-			eat_character();
-			eat_comment();
-			type = TOKEN_NOP;
-			break;
-		}
-		if (peek_next_character() == '*') {
-			token_value_string = "/*";
-			eat_character();
-			eat_comment(true);
-			type = TOKEN_NOP;
-			break;
-		}
-		if (peek_next_character() == '=') {
-			token_value_string = "/=";
-			eat_character();
-			token = TOKEN_DIV_ASING;
-			break;
-		}
-		token = TOKEN_DIV;
-		break;
-	case '#':
-		token = TOKEN_DIRECTIVE;
-		break;
-	case '%':
-		token = TOKEN_MOD;
-		break;
+		if (eat_if('+')) return TOKEN_INCREMENT;
+		if (eat_if('=')) return TOKEN_INCREMENT_ASIGN;
+		return TOKEN_PLUS;
+	case '-':
+		if (eat_if('>')) return TOKEN_RETURNTYPE;
+		if (eat_if('-')) return TOKEN_DECREMENT;
+		if (eat_if('=')) return TOKEN_DECREMENT_ASIGN;
+		return TOKEN_MINUS;
+	case '*': return eat_if('=') ? TOKEN_MUL_ASING : TOKEN_MUL;
+	case '/': return eat_if('=') ? TOKEN_DIV_ASING : TOKEN_DIV;
 	case '.':
-		if (peek_next_character() == '.') {
-			token_value_string = "..";
-			eat_character();
-			token = TOKEN_RANGE;
-			break;
-		}
-		token = TOKEN_DOT;
-		break;
-	case ',':
-		token = TOKEN_COMMA;
-		break;
-	case '(':
-		token = TOKEN_LPARENTHESE;
-		break;
-	case ')':
-		token = TOKEN_RPARENTHESE;
-		break;
-	case '[':
-		token = TOKEN_LBRACKET;
-		break;
-	case ']':
-		token = TOKEN_RBRACKET;
-		break;
-	case '{':
-		token = TOKEN_LBLOCK;
-		break;
-	case '}':
-		token = TOKEN_RBLOCK;
-		break;
-	case ';':
-		token = TOKEN_SEMICOLON;
-		break;
-	case '&':
-		if (peek_next_character() == '&') {
-			token_value_string = "&&";
-			eat_character();
-			token = TOKEN_AND;
-			break;
-		}
-		token = TOKEN_BAND;
-		break;
-	case '|':
-		if (peek_next_character() == '|') {
-			token_value_string = "||";
-			eat_character();
-			token = TOKEN_OR;
-			break;
-		}
-		token = TOKEN_BOR;
-		break;
-	case '!':
-		if (COMPARE_CH(peek_next_character(), '=')) {
-			token_value_string = "!=";
-			eat_character();
-			token = TOKEN_NOTEQUAL;
-			break;
-		}
-		token = TOKEN_EXCLAMATION;
-		break;
-	case '=':
-		if (peek_next_character() == '=') {
-			token_value_string = "==";
-			eat_character();
-			token = TOKEN_EQUAL;
-			break;
-		}
-		token = TOKEN_ASING;
-		break;
-	case ':':
-		token = TOKEN_COLON;
-		break;
-	case '?':
-		token = TOKEN_QUESTIONMARK;
-		break;
-	case '>':
-		if (peek_next_character() == '=') {
-			token_value_string = ">=";
-			eat_character();
-			token = TOKEN_MOREEQUAL;
-			break;
-		}
-		token = TOKEN_MORE;
-		break;
-	case '<':
-		if (peek_next_character() == '=') {
-			token_value_string = "<=";
-			eat_character();
-			token = TOKEN_LESSEQUAL;
-			break;
-		}
-		token = TOKEN_LESS;
-		break;
-	case '$':
-		token = TOKEN_DOLAR;
-		break;
-	case '\0':
-		token = TOKEN_EOF;
-		break;
-	default:
-		if (character == '-' && !(peek_next_character() > '0' && peek_next_character() < '9')) {
-			if (peek_next_character() == '>') {
-				token_value_string = "->";
-				eat_character();
-				token = TOKEN_RETURNTYPE;
-				break;
-			}
-			if (peek_next_character() == '-') {
-				token_value_string = "--";
-				eat_character();
-				token = TOKEN_DECREMENT;
-				break;
-			}
-			if (peek_next_character() == '=') {
-				token_value_string = "-=";
-				eat_character();
-				token = TOKEN_DECREMENT_ASIGN;
-				break;
-			}
-			token = TOKEN_MINUS;
-			break;
-		}
-
-		rollback_eat_char();
-		token_value_string = peek_next_word(type);
-
-		if (type == TOKEN_IDENT) { //else we eat "s32" and say it's keyword s32
-			token = decide_token_keyword(token_value_string);
-			if (token != 0)
-				type = TOKEN_KEYWORD;
-		}
-		//rollback_eat_char();
-		break;
+		if (!eat_if('.')) return TOKEN_DOT;
+		return eat_if('.') ? TOKEN_MANY : TOKEN_RANGE;
+	case '%': return eat_if('=') ? TOKEN_MOD_ASING : TOKEN_MOD;
+	case '^': return eat_if('=') ? TOKEN_BXOR_ASING : TOKEN_BXOR;
+	case '&': if (eat_if('&')) return TOKEN_AND; return eat_if('=') ? TOKEN_BAND_ASING : TOKEN_BAND;
+	case '|': if (eat_if('|')) return TOKEN_OR; return eat_if('=') ? TOKEN_BOR_ASING : TOKEN_BOR;
+	case '!': return eat_if('=') ? TOKEN_NOTEQUAL : TOKEN_EXCLAMATION;
+	case '=': return eat_if('=') ? TOKEN_EQUAL : TOKEN_ASING;
+	case '>': if (eat_if('>')) return eat_if('=') ? TOKEN_SHIFT_RIGHT_ASING : TOKEN_SHIFT_RIGHT; return eat_if('=') ? TOKEN_MOREEQUAL : TOKEN_MORE;
+	case '<': if (eat_if('<')) return eat_if('=') ? TOKEN_SHIFT_LEFT_ASING : TOKEN_SHIFT_LEFT; return eat_if('=') ? TOKEN_LESSEQUAL : TOKEN_LESS;
+	case '#': case '~': case ',': case '(': case ')': case '[': case ']':
+	case '{': case '}': case ';': case ':': case '?': case '$':
+		return c;
 	}
 
-	//report_warning(L"Found: %c [ %ls ]", token, token_value_string.c_str());
-
-	TokenDefine token_type;
-	token_type.token_type = token;
-	token_type.type = type;
-	if (token_value_string != "") {
-		token_type.value_string = token_value_string;
-	}
-
-	return token_type;
+	string letter(1, c); //in UTF-8 it can have more bytes
+	while ((peek() & 0xC0) == 0x80) { letter += peek(); eat_character(); }
+	token->length = letter.size();
+	interpret->fail(token, "Unexpected character '%s'", letter.c_str());
 }
 
+void Lexer::lex() {
+	//skip UTF-8 BOM
+	if (code.compare(0, 3, "\xEF\xBB\xBF") == 0) pos = 3;
 
-inline bool Lexer::isidentity(char c) {
-	return (c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'));
+	while (true) {
+		eat_white_and_comments();
+
+		Token* token = new_token();
+		tokens.push_back(token);
+
+		if (pos >= code.size()) {
+			token->type = TOKEN_EOF;
+			return;
+		}
+
+		char c = peek();
+		if (c == '"') lex_string(token);
+		else if (c == '\'') lex_char(token);
+		else if (is_digit(c)) lex_number(token);
+		else if (is_identity(c)) lex_word(token);
+		else token->type = lex_symbol(token);
+		token->length = pos - token->position;
+	}
 }

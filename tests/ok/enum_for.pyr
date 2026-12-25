@@ -1,0 +1,33 @@
+Colors :: #import "module/colors";
+Color :: enum { RED; GREEN; BLUE; }
+Mixed :: enum s8 { HIGH :: 100; LOW :: -5; NEXT; SAME :: 100; }
+Big :: enum u64 { A :: 0xFFFFFFFFFFFFFFFE; B; }
+Shifted :: enum u8 { X :: 7; Y; }
+Own :: enum { count; other; }		//own value is used first
+One :: enum { ONLY :: 3; }
+SIZE :: Color.count * 2;
+names: string[Color.count] = { "red", "green", "blue" };
+
+show_all :: (value: $T) { for i: T { print(i); print(" "); } println(T.count); }
+find :: (name: string) -> Color, bool {
+    for color: Color { if color.name == name { return color, true; } }
+    return Color.RED, false;
+}
+
+main :: () {
+    for color: Color { print(color); print(" "); } println();
+    for color, index: Color { print(index); print(color); print(names[color]); print(" "); } println();
+    for value, index: Mixed { print(index); print("="); print(value); print(":"); print(cast(s64) value); print(" "); } println();
+    for value: Big { print(cast(u64) value); print(" "); } println();
+    for value: Shifted { print(cast(s64) value); } for value: One { println(cast(s64) value); }
+    print(Color.count); print(Mixed.count); print(SIZE); println(typeof(Color.count));
+    print(Own.count); print(" "); print(cast(s64) Own.other); for i: Own { print(i); } println();
+    #if Color.count == 3 { println("three"); }
+
+    for a: Color { for b: Mixed { if b == Mixed.NEXT { continue; } if a == Color.BLUE { break; } print(a); print(b); print(" "); } } println();
+    for color: Color { typed: Color = color; copy := &typed; print(*copy); color = Color.RED; } println();
+    show_all(Color.RED); show_all(Mixed.LOW);
+    for kind: Colors.Kind { print(kind); } println(Colors.Kind.count);
+    color, ok := find("BLUE"); print(color); println(ok);
+    for system: System { print(system); } println(System.count);
+}

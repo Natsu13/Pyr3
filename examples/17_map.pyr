@@ -1,0 +1,47 @@
+//Dictionary: finds value by key
+
+Counts :: #import "map" (K = string, V = s64);		//every pair of types has its own import
+Animals :: #import "map" (K = s64, V = Animal);
+
+Animal :: struct { name: string; legs: s64; }
+
+main :: () {
+	ages: Counts.Map;
+	defer Counts.free(&ages);
+	Counts.set(&ages, "Eva", 30);
+	Counts.set(&ages, "Adam", 25);
+	Counts.set(&ages, "Eva", 31);						//the key is there, so only the value changes
+
+	age, ok := Counts.get(&ages, "Eva");
+	if ok { println(age); }
+	println(Counts.contains(&ages, "Petr"));
+	Counts.remove(&ages, "Adam");
+	println(ages.count);
+
+	//how many times is every word in the text
+	words := count_words("the cat and the dog and the bird");
+	Counts.each(&words) word, count: { print(word); print(" "); println(count); }
+	Counts.free(&words);
+
+	animals: Animals.Map;
+	defer Animals.free(&animals);
+	spider: Animal = { "spider", 8 };
+	Animals.set(&animals, 5, spider);
+	Animals.find(&animals, 5).legs = 7;					//pointer to the value
+	found := Animals.get(&animals, 5);
+	print(found.name); print(" has legs: "); println(found.legs);
+}
+
+count_words :: (text: string) -> Counts.Map {
+	result: Counts.Map;
+	start := 0;
+	for i: 0..text.count {
+		if i < text.count && text[i] != 32 { continue; }	//32 is space
+		if i > start {
+			word := substring(text, start, i - start);
+			Counts.set(&result, word, Counts.get(&result, word) + 1);
+		}
+		start = i + 1;
+	}
+	return result;
+}

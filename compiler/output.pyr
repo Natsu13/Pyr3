@@ -1,0 +1,2 @@
+//Own file, because runtime from prelude has here other meaning than in the rest of the compiler
+flush :: () { runtime.flush(); }

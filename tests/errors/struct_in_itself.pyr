@@ -1,0 +1,3 @@
+A :: struct { b: B; }
+B :: struct { a: A; }
+main :: () { a: A; }

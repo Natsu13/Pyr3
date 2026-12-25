@@ -1,0 +1,2 @@
+Beep :: (list: s64[]) -> s32 #foreign "kernel32.dll";
+main :: () { a: s64[2]; Beep(a); }

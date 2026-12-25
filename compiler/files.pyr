@@ -1,0 +1,452 @@
+//Writes finished machine code to file: exe for Windows and ELF for Linux
+
+#import "assembler";
+#import "system";
+Libraries :: #import "array" (T = *Library);
+Parts :: #import "array" (T = *Part);
+
+FILE_PAGE :: 0x1000;
+section_addresses: s64[3];
+
+to_text :: (bytes: Bytes.Array) -> string { return to_string(cast(ptr) bytes.data, bytes.count); }
+
+//Addresses in code and data, imported_address is of the place where will the system write address of the first import
+finish_relocations :: (base: s64, import_places: Numbers.Array) {
+	for i: 0..relocations.count - 1 {
+		it := relocations.data + i;
+		target := 0;
+		if it.target.section == IN_IMPORT { target = import_places[it.target.offset]; }
+		else { target = section_addresses[it.target.section] + it.target.offset; }
+
+		content := &image_data;
+		if it.section == IN_CODE { content = &image_code; }
+		if it.is_absolute { set_number(content, it.offset, base + target, 8); }
+		else { set_number(content, it.offset, target - (section_addresses[it.section] + it.offset + 4 + it.rest), 4); }
+	}
+}
+
+// ---------------------------------------- Windows
+EXE_BASE :: 0x140000000;
+FILE_BLOCK :: 0x200;
+
+Library :: struct {
+	name: string;
+	procedures: Letters.Array;
+	places: Numbers.Array;		//address for every procedure
+}
+Part :: struct {
+	name: string;
+	flags: s64;
+	content: Bytes.Array;
+	size: s64;
+	address: s64;
+}
+
+parts: Parts.Array;
+libraries: Libraries.Array;
+
+next_address :: () -> s64 {
+	if parts.count == 0 { return FILE_PAGE; }
+	last := parts[parts.count - 1];
+	return align(last.address + last.size, FILE_PAGE);
+}
+
+add_part :: (name: string, flags: s64, content: Bytes.Array, size: s64) -> s64 {
+	part: *Part = malloc(sizeof(Part));
+	part.address = next_address();
+	part.name = name;
+	part.flags = flags;
+	part.content = content;
+	part.size = max(size, 1);
+	Parts.add(&parts, part);
+	return part.address;
+}
+
+is_before :: (a: string, b: string) -> bool {
+	for i: 0..min(a.count, b.count) - 1 { if a[i] != b[i] { return a[i] < b[i]; } }
+	return a.count < b.count;
+}
+
+dll_name :: (library: string) -> string {
+	name := to_lower(library);
+	if contains(name, ".") { return name; }
+	return concat(name, ".dll");
+}
+
+//They are sorted by name
+find_library :: (name: string) -> *Library {
+	position := 0;
+	while position < libraries.count {
+		if libraries[position].name == name { return libraries[position]; }
+		if is_before(name, libraries[position].name) { break; }
+		position++;
+	}
+	library: *Library = malloc(sizeof(Library));
+	library.name = name;
+	Libraries.insert(&libraries, position, library);
+	return library;
+}
+
+//Windows fills addresses of procedures, places are where they will be
+create_imports :: (address: s64, places: *Numbers.Array) -> Bytes.Array {
+	for i: 0..imports.count - 1 {
+		library := find_library(dll_name(imports[i].library));
+		is_known := false;
+		for q: 0..library.procedures.count - 1 { if library.procedures[q] == imports[i].name { is_known = true; } }
+		if !is_known { Letters.add(&library.procedures, imports[i].name); }
+	}
+
+	names_size := 0;
+	table_size := 0;
+	for i: 0..libraries.count - 1 {
+		table_size += (libraries[i].procedures.count + 1) * 8;
+		for q: 0..libraries[i].procedures.count - 1 { names_size += align(libraries[i].procedures[q].count + 3, 2); }
+	}
+	first_table := address + align((libraries.count + 1) * 20, 8);
+	name_address := first_table + table_size * 2;
+	library_address := name_address + names_size;
+
+	directory: Bytes.Array;
+	table: Bytes.Array;
+	names: Bytes.Array;
+	library_names: Bytes.Array;
+	for i: 0..libraries.count - 1 {
+		library := libraries[i];
+		add_number(&directory, first_table + table.count, 4);
+		add_number(&directory, 0, 8);
+		add_number(&directory, library_address + library_names.count, 4);
+		add_number(&directory, first_table + table_size + table.count, 4);
+		add_text(&library_names, library.name);
+		Bytes.add(&library_names, 0);
+
+		for q: 0..library.procedures.count - 1 {
+			name := library.procedures[q];
+			Numbers.add(&library.places, first_table + table_size + table.count);
+			add_number(&table, name_address + names.count, 8);
+			end := names.count + align(name.count + 3, 2);
+			add_number(&names, 0, 2);
+			add_text(&names, name);
+			fill_to(&names, end);
+		}
+		add_number(&table, 0, 8);
+	}
+	for i: 0..imports.count - 1 {
+		library := find_library(dll_name(imports[i].library));
+		for q: 0..library.procedures.count - 1 { if library.procedures[q] == imports[i].name { Numbers.add(places, library.places[q]); } }
+	}
+
+	fill_to(&directory, first_table - address);
+	add_bytes(&directory, table);
+	add_bytes(&directory, table);
+	add_bytes(&directory, names);
+	add_bytes(&directory, library_names);
+	return directory;
+}
+
+//How to return from the function, Windows needs it for errors
+add_unwind_info :: (info: *Bytes.Array, function: *NativeFunction) {
+	codes: Numbers.Array;
+	defer Numbers.free(&codes);
+	size := function.stack_size;
+	if size > 0 {
+		if size <= 128 { Numbers.add(&codes, function.prologue_size | 2 << 8 | (size / 8 - 1) << 12); }
+		else if size < 512 * 1024 {
+			Numbers.add(&codes, function.prologue_size | 1 << 8);
+			Numbers.add(&codes, size / 8);
+		}
+		else {
+			Numbers.add(&codes, function.prologue_size | 1 << 8 | 1 << 12);
+			Numbers.add(&codes, size);
+			Numbers.add(&codes, size >> 16);
+		}
+	}
+	i := function.push_offsets.count - 1;
+	while i >= 0 {
+		Numbers.add(&codes, function.push_offsets[i] | function.push_registers[i] << 12);
+		i--;
+	}
+
+	add_number(info, 1, 1);
+	add_number(info, function.prologue_size, 1);
+	add_number(info, codes.count, 1);
+	add_number(info, 0, 1);
+	if codes.count % 2 != 0 { Numbers.add(&codes, 0); }
+	for q: 0..codes.count - 1 { add_number(info, codes[q], 2); }
+}
+
+//It must be the next part
+create_function_table :: () -> Bytes.Array {
+	table: Bytes.Array;
+	info: Bytes.Array;
+	info_address := next_address() + functions.count * 12;
+	for i: 0..functions.count - 1 {
+		add_number(&table, section_addresses[IN_CODE] + functions[i].start, 4);
+		add_number(&table, section_addresses[IN_CODE] + functions[i].end, 4);
+		add_number(&table, info_address + info.count, 4);
+		add_unwind_info(&info, functions[i]);
+	}
+	add_bytes(&table, info);
+	return table;
+}
+
+//The absolute addresses are changed by Windows when it loads the program somewhere else
+create_relocation_table :: () -> Bytes.Array {
+	table: Bytes.Array;
+	last_page := next_address() / FILE_PAGE;
+	pages: *Numbers.Array = malloc((last_page + 1) * sizeof(Numbers.Array));
+	for i: 0..relocations.count - 1 {
+		it := relocations.data + i;
+		if !it.is_absolute { continue; }
+		place := section_addresses[it.section] + it.offset;
+		Numbers.add(pages + place / FILE_PAGE, place % FILE_PAGE);
+	}
+	for i: 0..last_page {
+		places := pages[i];
+		if places.count == 0 { continue; }
+		add_number(&table, i * FILE_PAGE, 4);
+		add_number(&table, 8 + align(places.count, 2) * 2, 4);
+		for q: 0..places.count - 1 { add_number(&table, 10 << 12 | places[q], 2); }
+		if places.count % 2 != 0 { add_number(&table, 0, 2); }
+	}
+	return table;
+}
+
+READABLE :: 0x40000000;
+WRITABLE :: 0x80000000;
+WITH_DATA :: 0x40;
+EXECUTABLE :: 0x20000020;
+
+write_exe :: (file: string, without_console: bool) -> bool {
+	nothing: Bytes.Array;
+	section_addresses[IN_CODE] = add_part(".text", READABLE | EXECUTABLE, image_code, image_code.count);
+	section_addresses[IN_DATA] = add_part(".data", READABLE | WRITABLE | WITH_DATA, image_data, image_data.count);
+	section_addresses[IN_ZERO] = add_part(".bss", READABLE | WRITABLE | 0x80, nothing, zero_size);
+
+	import_places: Numbers.Array;
+	imported := create_imports(next_address(), &import_places);
+	import_address := add_part(".idata", READABLE | WRITABLE | WITH_DATA, imported, imported.count);
+
+	table := create_function_table();
+	table_size := functions.count * 12;
+	table_address := add_part(".pdata", READABLE | WITH_DATA, table, table.count);
+
+	finish_relocations(EXE_BASE, import_places);
+	relocation_table := create_relocation_table();
+	relocation_address := add_part(".reloc", READABLE | 0x2000000 | WITH_DATA, relocation_table, relocation_table.count);
+
+	exe: Bytes.Array;
+	headers_size := align(64 + 264 + parts.count * 40, FILE_BLOCK);
+	add_text(&exe, "MZ");
+	fill_to(&exe, 60);
+	add_number(&exe, 64, 4);				//place of the next header
+
+	add_number(&exe, 0x4550, 4);			//PE
+	add_number(&exe, 0x8664, 2);			//x64
+	add_number(&exe, parts.count, 2);
+	add_number(&exe, 0, 12);
+	add_number(&exe, 240, 2);				//size of the next header
+	add_number(&exe, 0x22, 2);				//executable with big addresses
+
+	add_number(&exe, 0x20B, 2);
+	add_number(&exe, 0, 14);
+	add_number(&exe, section_addresses[IN_CODE] + entry, 4);
+	add_number(&exe, section_addresses[IN_CODE], 4);
+	add_number(&exe, EXE_BASE, 8);
+	add_number(&exe, FILE_PAGE, 4);
+	add_number(&exe, FILE_BLOCK, 4);
+	add_number(&exe, 6, 8);					//version of system
+	add_number(&exe, 6, 8);					//and of subsystem
+	add_number(&exe, next_address(), 4);
+	add_number(&exe, headers_size, 4);
+	add_number(&exe, 0, 4);
+	if without_console { add_number(&exe, 2, 2); } else { add_number(&exe, 3, 2); }
+	add_number(&exe, 0x8160, 2);			//can be loaded anywhere, data can't be executed
+	add_number(&exe, 64 << 20, 8);			//stack, for deep recursion
+	add_number(&exe, FILE_PAGE, 8);
+	add_number(&exe, 1 << 20, 8);			//heap
+	add_number(&exe, FILE_PAGE, 8);
+	add_number(&exe, 0, 4);
+	add_number(&exe, 16, 4);
+	for i: 0..15 { //important tables
+		address := 0;
+		size := 0;
+		if i == 1 { address = import_address; size = imported.count; }
+		if i == 3 { address = table_address; size = table_size; }
+		if i == 5 { address = relocation_address; size = relocation_table.count; }
+		add_number(&exe, address, 4);
+		add_number(&exe, size, 4);
+	}
+
+	position := headers_size;
+	for i: 0..parts.count - 1 {
+		part := parts[i];
+		end := exe.count + 40;
+		add_text(&exe, part.name);
+		fill_to(&exe, end - 32);
+		add_number(&exe, part.size, 4);
+		add_number(&exe, part.address, 4);
+		size := align(part.content.count, FILE_BLOCK);
+		add_number(&exe, size, 4);
+		if size > 0 { add_number(&exe, position, 4); }
+		fill_to(&exe, end - 4);
+		add_number(&exe, part.flags, 4);
+		position += size;
+	}
+	for i: 0..parts.count - 1 {
+		fill_to(&exe, align(exe.count, FILE_BLOCK));
+		add_bytes(&exe, parts[i].content);
+	}
+	fill_to(&exe, align(exe.count, FILE_BLOCK));
+	return File.write(file, to_text(exe));
+}
+
+// ---------------------------------------- Linux
+ELF_BASE :: 0x400000;		//program is always at the same address
+
+add_name :: (names: *Bytes.Array, name: string) -> s64 {
+	offset := names.count;
+	add_text(names, name);
+	Bytes.add(names, 0);
+	return offset;
+}
+
+start_table :: () -> s64 {
+	fill_to(&image_data, align(image_data.count, 8));
+	return image_data.count;
+}
+
+add_dynamic :: (table: *Bytes.Array, kind: s64, value: s64) {
+	add_number(table, kind, 8);
+	add_number(table, value, 8);
+}
+
+//Tables for system loader: which libraries and procedures are needed. Returns offsets of the main table, name of the loader and place for addresses
+add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
+	names: Bytes.Array;
+	Bytes.add(&names, 0);
+	dynamic: Bytes.Array;
+	used: Names.Map;
+	for i: 0..imports.count - 1 {
+		if Names.contains(&used, imports[i].library) { continue; }
+		Names.set(&used, imports[i].library, true);
+		add_dynamic(&dynamic, 1, add_name(&names, imports[i].library));		//NEEDED
+	}
+
+	slots := start_table();
+	fill_to(&image_data, slots + imports.count * 8);
+
+	symbols := start_table();
+	add_number(&image_data, 0, 24);
+	for i: 0..imports.count - 1 {
+		add_number(&image_data, add_name(&names, imports[i].name), 4);
+		add_number(&image_data, 0x12, 4);			//global function
+		add_number(&image_data, 0, 16);
+	}
+
+	relocated := start_table();
+	for i: 0..imports.count - 1 {
+		add_number(&image_data, data_address + slots + i * 8, 8);
+		add_number(&image_data, (i + 1) << 32 | 6, 8);	//GLOB_DAT
+		add_number(&image_data, 0, 8);
+	}
+
+	//Everything is in one list, nobody searches symbols in this file
+	hash := start_table();
+	add_number(&image_data, 1, 4);
+	add_number(&image_data, imports.count + 1, 4);
+	add_number(&image_data, 1, 4);
+	add_number(&image_data, 0, 4);
+	for i: 1..imports.count {
+		if i < imports.count { add_number(&image_data, i + 1, 4); } else { add_number(&image_data, 0, 4); }
+	}
+
+	text := start_table();
+	add_bytes(&image_data, names);
+	loader := start_table();
+	add_name(&image_data, "/lib64/ld-linux-x86-64.so.2");
+
+	add_dynamic(&dynamic, 4, data_address + hash);
+	add_dynamic(&dynamic, 5, data_address + text);
+	add_dynamic(&dynamic, 6, data_address + symbols);
+	add_dynamic(&dynamic, 7, data_address + relocated);
+	add_dynamic(&dynamic, 8, imports.count * 24);
+	add_dynamic(&dynamic, 9, 24);
+	add_dynamic(&dynamic, 10, names.count);
+	add_dynamic(&dynamic, 11, 24);
+	add_dynamic(&dynamic, 24, 0);
+	add_dynamic(&dynamic, 0, 0);
+	table := start_table();
+	add_bytes(&image_data, dynamic);
+	return table, loader, slots;
+}
+
+add_elf_header :: (content: *Bytes.Array, kind: s64, flags: s64, offset: s64, address: s64, file_size: s64, memory_size: s64, alignment: s64) {
+	add_number(content, kind, 4);
+	add_number(content, flags, 4);
+	add_number(content, offset, 8);
+	add_number(content, address, 8);
+	add_number(content, address, 8);
+	add_number(content, file_size, 8);
+	add_number(content, memory_size, 8);
+	add_number(content, alignment, 8);
+}
+
+create_elf :: () -> string {
+	is_dynamic := imports.count > 0;
+	header_count := 3;
+	if is_dynamic { header_count = 5; }
+	code_offset := align(64 + header_count * 56, 16);
+	code_end := code_offset + image_code.count;
+
+	//The same page of file can be in memory twice, so nothing must be aligned in the file
+	data_offset := align(code_end, 16);
+	data_address := align(ELF_BASE + code_end, FILE_PAGE) + data_offset % FILE_PAGE;
+
+	table := 0;
+	loader := 0;
+	slots := 0;
+	if is_dynamic { table, loader, slots = add_elf_tables(data_address); }
+	zero_address := align(data_address + image_data.count, 16);
+
+	section_addresses[IN_CODE] = ELF_BASE + code_offset;
+	section_addresses[IN_DATA] = data_address;
+	section_addresses[IN_ZERO] = zero_address;
+	import_places: Numbers.Array;
+	for i: 0..imports.count - 1 { Numbers.add(&import_places, data_address + slots + i * 8); }
+	finish_relocations(0, import_places);
+
+	content: Bytes.Array;
+	add_number(&content, 0x464C457F, 4);	//ELF
+	add_number(&content, 0x10102, 4);		//64 bits, little endian
+	add_number(&content, 0, 8);
+	add_number(&content, 2, 2);				//executable
+	add_number(&content, 62, 2);			//x64
+	add_number(&content, 1, 4);
+	add_number(&content, section_addresses[IN_CODE] + entry, 8);
+	add_number(&content, 64, 8);			//here are the next headers
+	add_number(&content, 0, 12);
+	add_number(&content, 64, 2);
+	add_number(&content, 56, 2);
+	add_number(&content, header_count, 2);
+	add_number(&content, 64, 2);
+	add_number(&content, 0, 4);
+
+	size := image_data.count;
+	if is_dynamic { add_elf_header(&content, 3, 4, data_offset + loader, data_address + loader, 28, 28, 1); }
+	add_elf_header(&content, 1, 5, 0, ELF_BASE, code_end, code_end, FILE_PAGE);
+	add_elf_header(&content, 1, 6, data_offset, data_address, size, zero_address + zero_size - data_address, FILE_PAGE);
+	if is_dynamic { add_elf_header(&content, 2, 6, data_offset + table, data_address + table, size - table, size - table, 8); }
+	add_elf_header(&content, 0x6474E551, 6, 0, 0, 0, 0, 16);
+
+	fill_to(&content, code_offset);
+	add_bytes(&content, image_code);
+	fill_to(&content, data_offset);
+	add_bytes(&content, image_data);
+	return to_text(content);
+}
+
+write_elf :: (file: string) -> bool {
+	if !File.write(file, create_elf()) { return false; }
+	make_executable(file);
+	return true;
+}

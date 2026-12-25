@@ -1,0 +1,24 @@
+Node :: struct { value: s64; children: Nodes.Array; }
+Nodes :: #import "array" (T = *Node);           //struct can contain list of itself
+NodePointer :: *Node;
+Same :: #import "array" (T = NodePointer);
+Numbers :: #import "array" (T = *s64);
+NumbersToo :: #import "array" (T = *s64);       //the same module
+Deep :: #import "array" (T = **s64);
+sum :: (node: *Node) -> s64 {
+    result := node.value;
+    for i: 0..node.children.count - 1 { result += sum(node.children[i]); }
+    return result;
+}
+create :: (value: s64) -> *Node { node: *Node = malloc(sizeof(Node)); node.value = value; return node; }
+main :: () {
+    root := create(1);
+    for i: 2..10 { child := create(i); Nodes.add(&child.children, create(i * 100)); Nodes.add(&root.children, child); }
+    println(sum(root));
+    same: Same.Array; Same.add(&same, root); println(same[0].children.count);
+    x := 7; p := &x;
+    numbers: Numbers.Array; NumbersToo.add(&numbers, &x); *numbers[0] = 9; println(x);
+    deep: Deep.Array; Deep.add(&deep, &p); println(**deep[0]);
+    #if typeof(root) == *Node { print("node "); } println(sizeof(*Node) == sizeof(ptr));
+    y := 3; println(y * *p);
+}

@@ -1,0 +1,6 @@
+make :: () -> s64[3] { return { 1, 2, 3 }; }
+TABLE :: #run make();
+take :: (list: s64[]) { }
+main :: () {
+	take(TABLE);
+}

@@ -1,0 +1,6 @@
+U :: struct { a: s64[]; }
+V :: struct { u: U = { { 1, 2 } }; }
+q :: () { v: V; }
+main :: () {
+	u: U;
+}

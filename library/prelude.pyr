@@ -1,0 +1,168 @@
+//Everything starts here. Pyr3 runs procedure start from this file and it runs your program.
+//Everything from here can be used in the program without import. Program can define the same name again,
+//then its own definition is used.
+
+program :: #program;	//file from the command line, code outside of its procedures runs here
+runtime :: #runtime;	//file for this system, windows.pyr or linux.pyr, and runtime.pyr. Everything what isn't the same everywhere is there
+formatted :: #import "modules/format";	//print with %d
+
+start :: () {
+	//place for things before the program
+	program.main();
+	//and after it
+}
+
+// ---------------------------------------- basic procedures
+//Error in procedure with #caller is reported on the line where it was called. It's always placed directly there as #inline
+print  :: (value: $T) #caller { runtime.print(value); }
+assert :: (condition: $T) #caller { if !condition { runtime.fail_here("Assert failed"); } }
+malloc :: (size: s64) -> ptr #caller { return runtime.allocate(size); }	//memory is filled with zeros
+free   :: (address: ptr) #caller { runtime.release(address); }	//only for address from malloc or 0
+
+println :: (value: $T) { print(value); print("\n"); }
+println :: () { print("\n"); }
+
+//Text with values: print("%d apples for %.2f\n", count, price);  %d number, %x hexadecimal, %b binary, %c char, %s text, %f float,
+//%p address, %v anything as print(value) does it, %% is %. "%5d" has at least 5 characters, "%-5d" is on the left and "%05d" has zeros
+print :: (format: string, args: $T...) #caller {
+	position := 0;
+	for it: args { position = formatted.show_value(format, position, it); }
+	position = formatted.show_end(format, position);
+	if position < 0 { runtime.fail_here(formatted.error_text(format, position)); }
+}
+println :: (format: string, args: $T...) #caller { print(format, args...); print("\n"); }
+
+// ---------------------------------------- system
+//Compiler adds constant OS with the system for which is the program built: #if OS == Linux { }
+System :: enum { Windows; Linux; }
+Windows :: System.Windows;
+Linux :: System.Linux;
+
+// ---------------------------------------- numbers
+PI :: 3.14159265358979324;	//it has full precision for f64 too
+
+min :: (a: $T, b: T) -> T #inline { if b < a { return b; } return a; }
+max :: (a: $T, b: T) -> T #inline { if b > a { return b; } return a; }
+abs :: (x: $T) -> T #inline { if x < 0 { return -x; } return x; }
+clamp :: (x: $T, low: T, high: T) -> T #inline {
+	if x < low { return low; }
+	if x > high { return high; }
+	return x;
+}
+
+// ---------------------------------------- memory
+copy_memory :: (to: ptr, from: ptr, size: s64) {
+	target: *u8 = to;
+	source: *u8 = from;
+	i := 0;
+	while i + 8 <= size {	//8 bytes at once
+		big_target: *u64 = cast(ptr) (target + i);
+		big_source: *u64 = cast(ptr) (source + i);
+		*big_target = *big_source;
+		i += 8;
+	}
+	while i < size { target[i] = source[i]; i++; }
+}
+
+// ---------------------------------------- strings
+is_digit :: (letter: char) -> bool #inline { return letter >= 48 && letter <= 57; }
+
+//Position of the part or -1
+find :: (text: string, part: string) -> s64 {
+	for i: 0..text.count - part.count {
+		same := true;
+		for q: 0..part.count - 1 { if text[i + q] != part[q] { same = false; } }
+		if same { return i; }
+	}
+	return -1;
+}
+contains :: (text: string, part: string) -> bool { return find(text, part) != -1; }
+
+substring :: (text: string, start: s64, count: s64) -> string {
+	from := clamp(start, 0, text.count);
+	size := clamp(count, 0, text.count - from);
+	result := new_text(size);
+	copy_memory(result.data, text.data + from, size);
+	return result;
+}
+starts_with :: (text: string, part: string) -> bool { return substring(text, 0, part.count) == part; }
+ends_with :: (text: string, part: string) -> bool {
+	return text.count >= part.count && substring(text, text.count - part.count, part.count) == part;
+}
+
+concat :: (a: string, b: string) -> string {
+	result := new_text(a.count + b.count);
+	copy_memory(result.data, a.data, a.count);
+	copy_memory(result.data + a.count, b.data, b.count);
+	return result;
+}
+//Compiler changes a + b + c to one join, so every text is copied only once
+operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+join :: (parts: *string, count: s64) -> string {
+	size := 0;
+	for i: 0..count - 1 { size += parts[i].count; }
+	result := new_text(size);
+	place := result.data;
+	for i: 0..count - 1 {
+		copy_memory(place, parts[i].data, parts[i].count);
+		place += parts[i].count;
+	}
+	return result;
+}
+
+//Text with zeros for the given count of characters. It's one block of memory, the string itself is behind the characters,
+//so free(text.data) frees everything
+new_text :: (count: s64) -> string {
+	size := (count + 8) / 8 * 8;	//there is also zero at the end
+	data: *char = malloc(size + sizeof(Text));
+	text: *Text = cast(ptr) (data + size);
+	text.data = data;
+	text.count = count;
+	place: *string = cast(ptr) &text;
+	return *place;
+}
+
+to_string :: (number: s64) -> string {
+	size := 1;
+	rest := number / 10;
+	while rest != 0 { size++; rest /= 10; }
+	if number < 0 { size++; }
+
+	text := new_text(size);
+	data := text.data;
+	rest = number;
+	if rest > 0 { rest = -rest; }	//the smallest number has no positive version
+	position := size - 1;
+	while position > 0 {
+		data[position] = cast(char) (48 - rest % 10);
+		rest /= 10;
+		position--;
+	}
+	if number < 0 { data[0] = cast(char) 45; } else { data[0] = cast(char) (48 - rest); }
+	return text;
+}
+//Doesn't copy the text, so the memory must not be freed
+to_string :: (data: *char, count: s64) -> string {
+	text: *Text = malloc(sizeof(Text));
+	text.data = data;
+	text.count = count;
+	place: *string = cast(ptr) &text;
+	return *place;
+}
+Text :: struct #c_struct { data: *char; count: s64; }	//string is pointer to this
+
+to_string :: (value: bool) -> string { if value { return "true"; } return "false"; }
+
+//Reads number from the start of the text, "-12 apples" is -12
+to_number :: (text: string) -> s64 {
+	result := 0;
+	i := 0;
+	negative := text.count > 0 && text[0] == 45;
+	if negative { i++; }
+	while i < text.count && is_digit(text[i]) {
+		result = result * 10 + cast(s64) (text[i] - 48);
+		i++;
+	}
+	if negative { return -result; }
+	return result;
+}

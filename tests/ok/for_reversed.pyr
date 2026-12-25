@@ -1,0 +1,40 @@
+Fruit :: enum { Apple; Pear; Plum; }
+Rare :: enum { A :: 3; B :: 10; C :: 5; }
+
+show :: (args: $T...) { for << it, i: args { print("%s:%s ", i, it); } println(); }
+text :: (values: s64[]) { for << it, i: values { print("%s:%s ", i, it); } println(); }
+
+main :: () {
+	a: s64[] = { 5, 6, 7 };
+	for << it: a { print("%s ", it); }
+	println();
+	for << it, i: a { print("%s:%s ", i, it); }
+	println();
+	for << *it: a { *it += 1; }
+	println(a);
+	text(a);
+	text(a[1..]);
+	text(a[2..1]);
+
+	for << i: 0..5 { print("%s ", i); }
+	println();
+	for << x, i: 5..8 { print("%s:%s ", i, x); }
+	println();
+	for << i: 3..1 { print("never"); }
+	for << 1..3 { print("x"); }
+	println();
+
+	for << it: Fruit { print("%s ", it); }
+	for << it, i: Rare { print("%s:%s ", i, it); }
+	println();
+	show(1, "two", 3.5);
+	show();
+
+	for << it: a {
+		if it == 7 { continue; }
+		if it == 6 { break; }
+		print("%s ", it);
+	}
+	println();
+
+}

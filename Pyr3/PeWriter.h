@@ -1,0 +1,24 @@
+#pragma once
+#include "NativeImage.h"
+
+//Writes exe for 64 bit Windows
+class PeWriter {
+private:
+	struct Part {
+		const char* name;
+		unsigned long flags;
+		string content;
+		size_t size;	//in memory
+		size_t address;
+	};
+	vector<Part> parts;
+
+	size_t next_address();
+	Part& add_part(const char* name, unsigned long flags, const string& content, size_t size);
+	string imports(const NativeImage& image, size_t address, vector<size_t>& functions);
+	static string unwind_info(const NativeFunction& function);
+public:
+	//Windows needs it for errors, both addresses are from the start of the image
+	static string function_table(const NativeImage& image, size_t code_address, size_t table_address);
+	bool write(const NativeImage& image, const fs::path& file, bool without_console);
+};

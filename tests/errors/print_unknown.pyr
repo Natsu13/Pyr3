@@ -1,0 +1,4 @@
+main :: () {
+	format := "%d %q";	//known only when the program runs
+	print(format, 1, 2);
+}

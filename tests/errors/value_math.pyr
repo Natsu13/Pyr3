@@ -1,0 +1,6 @@
+P :: struct { x: s64; }
+U :: union { a: s64; b: float; }
+add :: (a: s64) -> s64 { return a; }
+main :: () {
+	f := add; f = f + 1;
+}

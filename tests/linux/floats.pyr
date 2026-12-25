@@ -1,0 +1,11 @@
+LIB :: "libm.so.6";
+pow :: (x: f64, y: f64) -> f64 #foreign LIB;
+powf :: (x: float, y: float) -> float #foreign LIB;
+ldexp :: (x: f64, n: s32) -> f64 #foreign LIB;
+sprintf :: (to: ptr, format: string, a: s64, b: f64, c: s64, d: f64, e: f64) -> s32 #foreign "libc.so.6";
+main :: () {
+    print(pow(2, 0.5)); print(" "); print(powf(2, 0.5)); print(" "); println(ldexp(0.75, 10));
+    text: char[100];
+    sprintf(text.data, "%ld %.2f %ld %.3f %g", 1, 2.5, -3, 4.125, 1000000.0);
+    println(cast(string) text.data);
+}

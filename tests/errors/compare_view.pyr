@@ -1,0 +1,6 @@
+P :: struct { x: s64; }
+B :: struct #compare { v: s64[]; }
+U :: union { a: s64; b: float; }
+main :: () {
+	a: B; b: B; c := a != b;
+}

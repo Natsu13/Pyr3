@@ -1,0 +1,131 @@
+# Runs all tests: .\tests\run.ps1 [-Exe path\to\Pyr3.exe] [-Build] [-Target linux-x64] [-Pyr]
+#   -Build         every program is built to exe first and then the exe is tested
+#   ok\*.pyr       output must be same as in .expected and exit code 0
+#   .input         this is what the program reads from keyboard
+#   first line "//run: --memory" are options for Pyr3
+#   errors\*.pyr   output must contain every line of .expected and exit code 1
+#   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
+#   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first
+param([string]$Exe, [switch]$Build, [string]$Target, [switch]$Pyr)
+
+$ErrorActionPreference = 'Stop'
+if ($Target) { $Build = $true } else { $Target = 'windows-x64' }
+if ($Pyr) { $Build = $false }
+$isLinux = $Target -like 'linux*'
+$root = Split-Path $PSScriptRoot
+if (-not $Exe) {
+    $newest = 'Release\Pyr3.exe', 'Debug\Pyr3.exe', 'x64\Release\Pyr3.exe', 'x64\Debug\Pyr3.exe' |
+        ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path $_ } |
+        Get-Item | Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not $newest) { Write-Host 'Pyr3.exe not found, build the project first.'; exit 2 }
+    $Exe = $newest.FullName
+}
+$Exe = (Resolve-Path $Exe).Path
+Write-Host "Testing $Exe"
+
+$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-tests-$PID"
+New-Item -ItemType Directory $folder | Out-Null
+
+function Read-Text($path) { [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8).Replace("`r", '').TrimEnd("`n") }
+
+function Start-Program($file, $arguments, $keyboard) {
+    $info = New-Object Diagnostics.ProcessStartInfo $file, $arguments
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $folder #tests can create files there
+    $info.RedirectStandardInput = $true
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $process = [Diagnostics.Process]::Start($info)
+    if ($keyboard) {
+        $bytes = [IO.File]::ReadAllBytes($keyboard)
+        try { $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length) } catch { } #program doesn't need to read it
+    }
+    try { $process.StandardInput.Close() } catch { }
+    $reading = $process.StandardOutput.ReadToEndAsync()
+
+    if (-not $process.WaitForExit(20000)) {
+        $process.Kill()
+        return @{ Code = $null }
+    }
+    return @{ Code = $process.ExitCode; Output = $reading.Result.Replace("`r", '').TrimEnd("`n") }
+}
+
+#With UTF-8 in the console .NET would write BOM before the input of program
+$inputEncoding = [Console]::InputEncoding
+try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { } #there doesn't have to be any console
+
+#wsl.exe can't pass all letters in arguments
+function Get-LinuxPath($path) { '/mnt/' + $path.Substring(0, 1).ToLower() + $path.Substring(2).Replace('\', '/') }
+function Start-Linux($command, $keyboard) {
+    [IO.File]::WriteAllText("$folder\start.sh", "exec $command`n")
+    return Start-Program 'wsl.exe' "-e sh `"$(Get-LinuxPath "$folder\start.sh")`"" $keyboard
+}
+
+#Prelude, runtime and modules are searched next to the exe
+if ($Pyr) {
+    $compiler = Join-Path (Split-Path $Exe) "pyr-run-$PID.exe"
+    $result = Start-Program $Exe "--target=$Target `"--build=$compiler`" `"$root\compiler\pyr3.pyr`""
+    if ($result.Code -ne 0) { Write-Host $result.Output; exit 1 }
+}
+
+$failed = 0
+$count = 0
+$folders = @("$PSScriptRoot\ok\*.pyr", "$PSScriptRoot\errors\*.pyr")
+if ($isLinux) { $folders += "$PSScriptRoot\linux\*.pyr" }
+foreach ($test in Get-ChildItem $folders) {
+    $isError = $test.Directory.Name -eq 'errors'
+
+    $options = if ((Get-Content $test.FullName -TotalCount 1) -match '^//run: (.+)$') { $Matches[1].Replace('=tests/', "=$root/tests/") } else { '' }
+    $arguments = if ((Get-Content $test.FullName -TotalCount 1 -Encoding UTF8) -match '^//arguments: (.+)$') { $Matches[1] } else { '' }
+    $keyboard = [IO.Path]::ChangeExtension($test.FullName, '.input')
+    if (-not (Test-Path $keyboard)) { $keyboard = $null }
+    #Debuger with memory is only in the compiler in C++. Without the library Windows doesn't start the exe at all
+    if (($Build -and $options -match '--(memory|bytecode)') -or ($Pyr -and $options -match '--memory')) { continue }
+    if ($Pyr -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
+    if (($Build -or $isLinux) -and $test.BaseName -in 'missing_library', 'missing_procedure') { continue }
+    if ($isLinux -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
+    $count++
+
+    if ($Pyr -and $isLinux) {
+        $options = $options.Replace("=$root/", "=$(Get-LinuxPath $root)/")
+        $result = Start-Linux "'$(Get-LinuxPath $compiler)' $options '$(Get-LinuxPath $test.FullName)' $arguments" $keyboard
+    }
+    elseif ($Pyr) { $result = Start-Program $compiler "$options `"$($test.FullName)`" $arguments" $keyboard }
+    elseif ($Build) {
+        $built = Join-Path $folder "$($test.BaseName).exe"
+        $result = Start-Program $Exe "$options --target=$Target `"--build=$built`" `"$($test.FullName)`""
+        if ($result.Code -eq 0) {
+            if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }
+            else { $result = Start-Program $built $arguments $keyboard }
+        }
+    }
+    else { $result = Start-Program $Exe "$options `"$($test.FullName)`" $arguments" $keyboard }
+
+    if ($null -eq $result.Code) { $problem = 'did not finish in 20 seconds' }
+    else {
+        $output = $result.Output
+        $expected = Read-Text ([IO.Path]::ChangeExtension($test.FullName, '.expected'))
+        $code = if ($isError) { 1 } else { 0 }
+
+        $problem = $null
+        if ($result.Code -ne $code) { $problem = "exit code $($result.Code), expected $code" }
+        elseif ($isError) {
+            $missing = $expected.Split("`n") | Where-Object { -not $output.Contains($_) }
+            if ($missing) { $problem = "missing in output: $($missing -join ' | ')" }
+        }
+        elseif ($output -cne $expected) { $problem = "expected:`n$expected" }
+        if ($problem) { $problem += "`noutput:`n$output" }
+    }
+
+    if ($problem) {
+        $failed++
+        Write-Host "FAIL $($test.Directory.Name)\$($test.BaseName): $problem`n" -ForegroundColor Red
+    }
+}
+
+Remove-Item -Recurse $folder
+if ($Pyr) { Remove-Item $compiler }
+try { [Console]::InputEncoding = $inputEncoding } catch { }
+Write-Host "$($count - $failed) of $count tests passed"
+if ($failed) { exit 1 }

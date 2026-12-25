@@ -1,0 +1,2 @@
+Color :: enum { RED; }
+main :: () { Color.count = 5; }

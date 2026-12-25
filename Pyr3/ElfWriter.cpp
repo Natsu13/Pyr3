@@ -1,0 +1,160 @@
+#include "ElfWriter.h"
+
+static const size_t PAGE = 0x1000;
+static const size_t BASE = 0x400000;	//program is always at the same address
+
+struct ElfHeader {
+	unsigned char identification[16];
+	uint16_t type, machine;
+	uint32_t version;
+	uint64_t entry, program_headers, section_headers;
+	uint32_t flags;
+	uint16_t size, program_header_size, program_header_count, section_header_size, section_header_count, section_names;
+};
+struct ElfProgramHeader {
+	uint32_t type, flags;
+	uint64_t offset, address, physical_address, file_size, memory_size, align;
+};
+struct ElfSymbol {
+	uint32_t name;
+	unsigned char info, other;
+	uint16_t section;
+	uint64_t value, size;
+};
+struct ElfRelocation {
+	uint64_t offset, info;
+	int64_t addend;
+};
+static_assert(sizeof(ElfHeader) == 64 && sizeof(ElfProgramHeader) == 56 && sizeof(ElfSymbol) == 24 && sizeof(ElfRelocation) == 24, "Wrong size of ELF structures");
+
+enum { LOAD = 1, DYNAMIC = 2, INTERPRETER = 3, GNU_STACK = 0x6474E551 };
+enum { EXECUTE = 1, WRITE = 2, READ = 4 };
+
+static size_t align(size_t value, size_t size) { return (value + size - 1) / size * size; }
+template<class T> static void add_struct(string& text, const T& value) { text.append((const char*)&value, sizeof(value)); }
+
+//Tables for system loader: which libraries and procedures are needed. Returns offset of the main table
+size_t ElfWriter::add_dynamic(const NativeImage& image, string& data, size_t data_address, size_t& interpreter, size_t& interpreter_size) {
+	static const string loader = "/lib64/ld-linux-x86-64.so.2";
+	auto start = [&]() {
+		data.resize(align(data.size(), 8));
+		return data.size();
+	};
+
+	string names(1, 0);
+	auto add_name = [&](const string& name) {
+		size_t offset = names.size();
+		names += name + '\0';
+		return offset;
+	};
+
+	vector<pair<uint64_t, uint64_t>> dynamic;
+	set<string> libraries;
+	for (auto& it : image.imports)
+		if (libraries.insert(it.library).second) dynamic.push_back({ 1, add_name(it.library) }); //NEEDED
+
+	slots = start();
+	data.append(image.imports.size() * 8, 0);
+
+	size_t symbols = start();
+	add_struct(data, ElfSymbol{});
+	for (auto& it : image.imports) {
+		ElfSymbol symbol = {};
+		symbol.name = (uint32_t)add_name(it.name);
+		symbol.info = 1 << 4 | 2; //global function
+		add_struct(data, symbol);
+	}
+
+	size_t relocations = start();
+	for (size_t i = 0; i < image.imports.size(); i++)
+		add_struct(data, ElfRelocation{ data_address + slots + i * 8, (uint64_t)(i + 1) << 32 | 6, 0 }); //GLOB_DAT
+
+	//Everything is in one list, nobody searches symbols in this file
+	size_t hash = start();
+	uint32_t count = (uint32_t)image.imports.size() + 1;
+	for (uint32_t it : { 1u, count, count > 1 ? 1u : 0u }) add_struct(data, it);
+	for (uint32_t i = 0; i < count; i++) add_struct(data, i > 0 && i + 1 < count ? i + 1 : 0u);
+
+	size_t text = start();
+	data += names;
+	interpreter = start();
+	interpreter_size = loader.size() + 1;
+	data += loader + '\0';
+
+	dynamic.push_back({ 4, data_address + hash });			//HASH
+	dynamic.push_back({ 5, data_address + text });			//STRTAB
+	dynamic.push_back({ 6, data_address + symbols });		//SYMTAB
+	dynamic.push_back({ 7, data_address + relocations });	//RELA
+	dynamic.push_back({ 8, image.imports.size() * sizeof(ElfRelocation) });
+	dynamic.push_back({ 9, sizeof(ElfRelocation) });
+	dynamic.push_back({ 10, names.size() });
+	dynamic.push_back({ 11, sizeof(ElfSymbol) });
+	dynamic.push_back({ 24, 0 });							//BIND_NOW
+	dynamic.push_back({ 0, 0 });
+
+	size_t table = start();
+	for (auto& it : dynamic) add_struct(data, it);
+	return table;
+}
+
+bool ElfWriter::write(NativeImage image, const fs::path& file) {
+	bool is_dynamic = !image.imports.empty();
+	size_t header_count = is_dynamic ? 5 : 3;
+	size_t code_offset = align(sizeof(ElfHeader) + header_count * sizeof(ElfProgramHeader), 16);
+	size_t code_end = code_offset + image.code.size();
+
+	//The same page of file can be in memory twice, so nothing must be aligned in the file
+	size_t data_offset = align(code_end, 16);
+	size_t data_address = align(BASE + code_end, PAGE) + data_offset % PAGE;
+
+	size_t table = 0, interpreter = 0, interpreter_size = 0;
+	string data = image.data;
+	if (is_dynamic) table = add_dynamic(image, data, data_address, interpreter, interpreter_size);
+	size_t zero_address = align(data_address + data.size(), 16);
+
+	size_t sections[4] = {};
+	sections[SECTION_CODE] = BASE + code_offset;
+	sections[SECTION_DATA] = data_address;
+	sections[SECTION_ZERO] = zero_address;
+	for (auto& it : image.relocations) {
+		auto& content = it.section == SECTION_CODE ? image.code : data;
+		uint64_t target = it.target.section == SECTION_IMPORT ? data_address + slots + it.target.offset * 8 : sections[it.target.section] + it.target.offset;
+		if (it.absolute) memcpy(&content[it.offset], &target, 8);
+		else {
+			int distance = (int)((long long)target - (long long)(sections[it.section] + it.offset + 4 + it.rest));
+			memcpy(&content[it.offset], &distance, 4);
+		}
+	}
+
+	ElfHeader header = { { 0x7F, 'E', 'L', 'F', 2, 1, 1 } };
+	header.type = 2;		//executable
+	header.machine = 62;	//x64
+	header.version = 1;
+	header.entry = sections[SECTION_CODE] + image.entry;
+	header.program_headers = sizeof(ElfHeader);
+	header.size = sizeof(ElfHeader);
+	header.program_header_size = sizeof(ElfProgramHeader);
+	header.program_header_count = (uint16_t)header_count;
+	header.section_header_size = 64;
+
+	string content;
+	add_struct(content, header);
+	auto add_header = [&](uint32_t type, uint32_t flags, size_t offset, size_t address, size_t file_size, size_t memory_size, size_t alignment) {
+		add_struct(content, ElfProgramHeader{ type, flags, offset, address, address, file_size, memory_size, alignment });
+	};
+	if (is_dynamic) add_header(INTERPRETER, READ, data_offset + interpreter, data_address + interpreter, interpreter_size, interpreter_size, 1);
+	add_header(LOAD, READ | EXECUTE, 0, BASE, code_end, code_end, PAGE);
+	add_header(LOAD, READ | WRITE, data_offset, data_address, data.size(), zero_address + image.zero_size - data_address, PAGE);
+	if (is_dynamic) add_header(DYNAMIC, READ | WRITE, data_offset + table, data_address + table, data.size() - table, data.size() - table, 8);
+	add_header(GNU_STACK, READ | WRITE, 0, 0, 0, 0, 16);
+
+	content.resize(code_offset);
+	content += image.code;
+	content.resize(data_offset);
+	content += data;
+
+	ofstream output(file, ios::binary | ios::trunc);
+	output.write(content.data(), (streamsize)content.size());
+	output.close();
+	return !output.fail();
+}

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Headers.h"
-#include "String.h"
 
 const int TOKEN_KEYWORD_IDENT		= 1000;
 const int TOKEN_KEYWORD_TRUE		= 10001;
@@ -39,6 +38,12 @@ const int TOKEN_KEYWORD_INT			= 10034;
 const int TOKEN_KEYWORD_TYPEOF		= 10035;
 const int TOKEN_KEYWORD_SIZEOF		= 10036;
 const int TOKEN_KEYWORD_UNION		= 10037;
+const int TOKEN_KEYWORD_VOID		= 10038;
+const int TOKEN_KEYWORD_BREAK		= 10039;
+const int TOKEN_KEYWORD_CONTINUE	= 10040;
+const int TOKEN_KEYWORD_F64			= 10041;
+const int TOKEN_KEYWORD_SWITCH		= 10042;
+const int TOKEN_KEYWORD_CASE		= 10043;
 
 const int TOKEN_DIRECTIVE			= '#';
 const int TOKEN_PLUS				= '+';
@@ -64,12 +69,20 @@ const int TOKEN_BAND				= '&';
 const int TOKEN_BOR					= '|';
 const int TOKEN_DOLAR				= '$';
 const int TOKEN_MOD					= '%';
+const int TOKEN_BXOR				= '^';
+const int TOKEN_BNOT				= '~';
 
 const int TOKEN_EOF					= -1;
 const int TOKEN_NOP					= -2;
 
 const int TOKEN_DIV_ASING			= 703;	///=
 const int TOKEN_MUL_ASING			= 702;	//*=
+const int TOKEN_MOD_ASING			= 704;	//%=
+const int TOKEN_BAND_ASING			= 705;	//&=
+const int TOKEN_BOR_ASING			= 706;	//|=
+const int TOKEN_BXOR_ASING			= 707;	//^=
+const int TOKEN_SHIFT_LEFT_ASING	= 708;	//<<=
+const int TOKEN_SHIFT_RIGHT_ASING	= 709;	//>>=
 const int TOKEN_INCREMENT			= 100;	//++
 const int TOKEN_INCREMENT_ASIGN		= 700;	//+=
 const int TOKEN_DECREMENT			= 101;	//--
@@ -83,47 +96,37 @@ const int TOKEN_RANGE				= 108;	//..
 const int TOKEN_MOREEQUAL			= 109;	//>=
 const int TOKEN_LESSEQUAL			= 110;	//<=
 const int TOKEN_EMPTY_INDEX			= 111;	//[]
+const int TOKEN_SHIFT_LEFT			= 112;	//<<
+const int TOKEN_SHIFT_RIGHT			= 113;	//>>
+const int TOKEN_MANY				= 114;	//...
 
 const int TOKEN_NUMBER				= 200;
 const int TOKEN_KEYWORD				= 300;
 const int TOKEN_IDENT				= 400;
 const int TOKEN_STRING				= 500;
+const int TOKEN_CHAR				= 501;	//'a'
 
 const int TOKEN_NUMBER_FLAG_INT		= 0x1;
 const int TOKEN_NUMBER_FLAG_LONG	= 0x2;
 const int TOKEN_NUMBER_FLAG_HEX		= 0x4;
 const int TOKEN_NUMBER_FLAG_FLOAT	= 0x8;
 
-class Token
+struct Token
 {
-private:
-public:
-	Token();
-	Token(String value);
-	Token(String file_name, int row, int column);
-
-	String file_name = "";
-	String value = "";
-	int row = -1;
-	long long column = -1;
-
-	int index = -1;
+	const char* file_name = "";
+	string value;
+	const string* code = NULL;	//whole file, position and length are place of the token in it
+	size_t position = 0;
+	size_t length = 0;
+	int row = 0;
+	int column = 0;
 
 	int type = 0;
-	int token_keyword = 0;
-	int token_number = 0;
 
-	__int64 number_value_i = 0; //idk?
-	double number_value_d = 0;
-	float number_value_f = 0;
-	long number_value_l = 0;
+	long long number_value_i = 0;
+	double number_value_f = 0;
 
-	int number_flags = 0x0;
+	int number_flags = 0;
 };
 
-typedef struct token_define {
-	int token_type = 0;
-	int type = 0;
-
-	String value_string;
-} TokenDefine;
+string token_to_string(int type);

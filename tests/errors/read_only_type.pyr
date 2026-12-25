@@ -1,0 +1,5 @@
+main :: () {
+	fixed: s64[] = { 1, 2 };
+	list: s64[..] = fixed;
+	v := cast(f64[..]) list;
+}

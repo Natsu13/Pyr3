@@ -1,0 +1,28 @@
+[0, 1, 4, 9, 16, 25, 36, 49, 64, 81]
+9
+25
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
+328
+{ title = "Shop 25", items = [{ name = "item 0", price = 0.5, color = Red, sizes = [0, -1, 7] }, { name = "item 1", price = 1.5, color = Green, sizes = [1, -1, 7] }, { name = "item 2", price = 2.5, color = Blue, sizes = [2, -1, 7] }], points = [{ x = 0, y = 0, z = 0 }, { x = -5, y = 1234567890123, z = 1.5 }], names = ["first", ""], is_open = true }
+item 2
+["one", "two", "", "four"]
+77
+0
+-5 250 0.333333 ab15 y true Blue
+0.333333333333333
+8 4
+[2, 3, 5, 7]
+size 1
+size 8
+size 67
+0
+100 0
+[5, 7, 11]
+82
+[97, 98, 10, 99, 100, 10]
+6
+ab
+cd
+3
+5
+prime

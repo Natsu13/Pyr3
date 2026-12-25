@@ -1,0 +1,1151 @@
+//Changes bytecode to machine code for x64. Our procedures are called as in Windows on all platforms:
+//arguments are in rcx, rdx, r8, r9 and then on the stack, results are in rax, rdx, r8, r9 and then in memory
+
+#import "native";
+#import "assembler";
+#import "system";
+Operands :: #import "array" (T = Operand);
+Errors :: #import "array" (T = *NativeError);
+Offsets :: #import "map" (K = string, V = s64);
+
+NativeError :: struct {		//rare code, it's behind the procedure
+	label: s64;
+	place: s64;				//in data
+	message: string;
+	checked: *NativeInstruction;	//or this instruction is CHECK_INDEX
+}
+
+STACK_PAGE :: 4096;
+
+//rax, rcx, rdx and r8 - r11 are only for work inside of one instruction, every call can change them
+home_registers: s64[] = { RBX, RSI, RDI, R12, R13, R14, R15, RBP };
+argument_registers: s64[] = { RCX, RDX, R8, R9 };
+result_registers: s64[] = { RAX, RDX, R8, R9 };
+
+//What is different between systems
+foreign_arguments: s64[] = { RCX, RDX, R8, R9, 0, 0 };	//where foreign procedures want arguments
+first_stack_argument := 4;		//from this one they are on the stack
+foreign_stack_offset := 32;		//here
+are_floats_separated := false;	//the first float is always in xmm0, otherwise its position is counted with others
+changes_rsi_and_rdi := false;	//foreign procedures can change them and our procedures can't
+entry_stack := 40;				//stack is aligned to 16 after this
+
+use_linux_calls :: () {
+	registers: s64[6] = { RDI, RSI, RDX, RCX, R8, R9 };
+	foreign_arguments = registers;
+	first_stack_argument = 6;
+	foreign_stack_offset = 0;
+	are_floats_separated = true;
+	changes_rsi_and_rdi = true;
+	entry_stack = 32;
+}
+
+procedure_ends: Numbers.Array;
+procedure_labels: Numbers.Array;
+result_counts: Numbers.Array;
+used_procedures: *bool = 0;			//these can be really called
+import_indexes: *s64 = 0;			//for foreign procedures
+callback_procedures: Numbers.Array;	//functions for system
+callback_labels: Numbers.Array;
+string_places: Offsets.Map;
+line_positions: Numbers.Array;		//position in code and place in source code
+line_places: Numbers.Array;
+native_places: Numbers.Array;		//these values are known at the end
+native_kinds: Numbers.Array;
+globals_place := 0;
+more_results := 0;
+current_place := 0;
+
+//State of procedure which is just now generating
+in_runtime := false;
+homes: Operands.Array;				//where are the bytecode registers
+saved: Numbers.Array;				//registers of processor which must be returned back
+stack_size := 0;
+memory_offset := 0;
+asm_offset := 0;					//variables for #asm
+instruction_labels: Numbers.Array;
+native_errors: Errors.Array;
+condition := IF_EQUAL;				//for the next jump
+
+//Foreign procedure from library "syscall 1" is directly call of Linux
+is_system_call :: (foreign: *Foreign) -> bool { return starts_with(foreign.library, "syscall "); }
+
+generate :: () {
+	ends: *s64 = malloc((code.count + 1) * 8);	//for every address where the next procedure starts
+	defer free(ends);
+	for i: 0..procedures.count - 1 { ends[procedures[i].address] = 1; }
+	next := code.count;
+	address := code.count;
+	while address >= 0 {
+		is_start := ends[address] != 0;
+		ends[address] = next;
+		if is_start { next = address; }
+		address--;
+	}
+
+	for i: 0..procedures.count - 1 {
+		start := procedures[i].address;
+		end := ends[start];
+		returned := 0;
+		for q: start..end - 1 { if code[q].op == Op.RETURN { returned = max(returned, code[q].b); } }
+		Numbers.add(&procedure_ends, end);
+		Numbers.add(&result_counts, returned);
+		Numbers.add(&procedure_labels, new_label());
+	}
+
+	find_used();
+	globals_place = zero_memory(globals_size);
+	more_results = zero_memory(64 * 8);
+	empty := add_string("");
+	current_place = image_data.count;
+	add_number(&image_data, 0, 8);
+	add_relocation(IN_DATA, current_place, symbol_in(IN_DATA, empty), true, 0);
+
+	for i: 0..procedures.count - 1 { if used_procedures[i] { generate_procedure(i); } }
+	generate_callbacks();
+	generate_entry();
+	finish_labels();
+	generate_lines();
+}
+
+//Compiler checks all procedures, but the exe needs only some of them
+find_used :: () {
+	used_procedures = malloc(procedures.count);
+	import_indexes = malloc(foreigns.count * 8);
+	for i: 0..foreigns.count - 1 { import_indexes[i] = -1; }
+
+	waiting: Numbers.Array;
+	for i: 0..startup.count - 1 { Numbers.add(&waiting, startup[i]); }
+	Numbers.add(&waiting, fail_procedure);
+	while waiting.count > 0 {
+		index := Numbers.pop(&waiting);
+		if used_procedures[index] { continue; }
+		used_procedures[index] = true;
+
+		for i: procedures[index].address..procedure_ends[index] - 1 {
+			it := code[i];
+			if it.op == Op.CALL || it.op == Op.CALLBACK { Numbers.add(&waiting, it.imm); }
+			if it.op == Op.CHECK_INDEX { Numbers.add(&waiting, fail_index_procedure); }
+			if it.op == Op.CALL_FOREIGN && import_indexes[it.imm] < 0 && !is_system_call(foreigns[it.imm]) {
+				import_indexes[it.imm] = imports.count;
+				Foreigns.add(&imports, foreigns[it.imm]);
+			}
+		}
+	}
+}
+
+// ---------------------------------------- data
+zero_memory :: (size: s64) -> s64 {
+	offset := zero_size;
+	zero_size += align(size, 16);
+	return offset;
+}
+
+add_block :: (block: *DataBlock) -> s64 {
+	if block.base != 0 { return add_block(block.base) + block.inside; }
+	added: DataBlocks.Array;		//they can have addresses of each other
+	place_block(block, &added);
+	i := 0;
+	while i < added.count {
+		it := added[i];
+		i++;
+		for q: 0..it.places.count - 1 {
+			place := it.places[q];
+			target := if place.block == 0 then add_string(place.text) else place_block(place.block, &added) + place.inside;
+			add_relocation(IN_DATA, it.address + place.offset, symbol_in(IN_DATA, target), true, 0);
+		}
+	}
+	DataBlocks.free(&added);
+	return block.address;
+}
+
+place_block :: (block: *DataBlock, added: *DataBlocks.Array) -> s64 {
+	if block.address < 0 {
+		block.address = image_data.count;
+		add_bytes(&image_data, block.bytes);
+		add_number(&image_data, 0, (8 - block.bytes.count % 8) % 8);
+		DataBlocks.add(added, block);
+	}
+	return block.address;
+}
+
+//Value of type string with its text
+add_string :: (text: string) -> s64 { return add_string(text, text.count); }
+
+//The program sees only the given count of characters
+add_string :: (text: string, count: s64) -> s64 {
+	known_place, ok := Offsets.get(&string_places, text);
+	if ok { return known_place; }
+
+	letters := image_data.count;
+	add_text(&image_data, text);
+	add_number(&image_data, 0, 8 - text.count % 8);		//always at least one zero for C
+	place := image_data.count;
+	add_number(&image_data, 0, 8);
+	add_number(&image_data, count, 8);
+	add_relocation(IN_DATA, place, symbol_in(IN_DATA, letters), true, 0);
+	Offsets.set(&string_places, text, place);
+	return place;
+}
+
+last_token: *Token = 0;		//the same place is needed many times
+last_place := 0;
+
+place_of_token :: (token: *Token) -> s64 {
+	if token == 0 || is_in_runtime(token) { return add_string(""); }
+	if token == last_token { return last_place; }
+	last_token = token;
+	place := concat(format("%:%,%", name_of(token.code.name), to_string(token.row), to_string(token.column)), " ");
+	if is_direct_run && token.position >= 0 { //runtime prints it with error
+		place = Colors.start(Colors.WHITE) + place + Colors.start(Colors.RED);
+		last_place = add_string(place + "\0" + Colors.end() + marked_code(token, Colors.RED), place.count);
+	}
+	else { last_place = add_string(place); }
+	return last_place;
+}
+
+//Values for start in runtime. Table of lines is used when the processor reports an error
+generate_lines :: () {
+	start := image_data.count;
+	for i: 0..line_positions.count - 1 {
+		add_number(&image_data, line_positions[i], 8);
+		add_relocation(IN_DATA, image_data.count, symbol_in(IN_DATA, line_places[i]), true, 0);
+		add_number(&image_data, 0, 8);
+	}
+
+	for i: 0..native_places.count - 1 {
+		//instruction is mov rax, number of 64 bits
+		place := native_places[i];
+		switch #complete cast(NativeValue) native_kinds[i] {
+			case NativeValue.CODE { add_relocation(IN_CODE, place, symbol_in(IN_CODE, 0), true, 0); }
+			case NativeValue.LINES { add_relocation(IN_CODE, place, symbol_in(IN_DATA, start), true, 0); }
+			case NativeValue.PLACE { add_relocation(IN_CODE, place, symbol_in(IN_DATA, current_place), true, 0); }
+			case NativeValue.CODE_SIZE { set_number(&image_code, place, image_code.count, 8); }
+			case NativeValue.LINE_COUNT { set_number(&image_code, place, line_positions.count, 8); }
+		}
+	}
+}
+
+// ---------------------------------------- procedures
+add_line :: (place: s64) {
+	Numbers.add(&line_positions, image_code.count);
+	Numbers.add(&line_places, place);
+}
+
+start_function :: () -> *NativeFunction {
+	while image_code.count % 16 != 0 { trap(); }
+	function: *NativeFunction = malloc(sizeof(NativeFunction));
+	function.start = image_code.count;
+	return function;
+}
+finish_function :: (function: *NativeFunction) {
+	function.end = image_code.count;
+	Functions.add(&functions, function);
+}
+
+generate_procedure :: (index: s64) {
+	info := procedures[index];
+	prepare_native(info, procedure_ends[index], result_counts);
+	in_runtime = info.is_runtime;
+	Errors.clear(&native_errors);
+
+	has_calls := false;
+	has_foreign := false;
+	argument_count := 4;
+	asm_registers := 0;
+	asm_count := 0;
+	for i: 0..native.count - 1 {
+		it := native[i];
+		if it.is_removed { continue; }
+		switch it.op {
+			case Op.CALL, Op.CALL_FOREIGN, Op.CALL_VALUE {
+				has_calls = true;
+				if it.op == Op.CALL_FOREIGN { has_foreign = true; }
+				argument_count = max(argument_count, it.b);
+			}
+			case Op.ASM {
+				has_calls = true;
+				asm_registers = asm_registers | asms[it.imm].used_registers;
+				asm_count = max(asm_count, it.b);
+			}
+			case Op.DIV, Op.MOD, Op.NO_RETURN, Op.CHECK_INDEX { has_calls = true; }
+		}
+	}
+	choose_homes(has_calls, has_foreign, argument_count, asm_registers, asm_count);
+
+	memory_offset = align(stack_size, 16);
+	if info.memory_size > 0 { stack_size = memory_offset + info.memory_size; }
+	if stack_size > 0 || has_calls { //stack is always aligned to 16
+		other := 8 + 8 * saved.count;
+		stack_size = align(stack_size + other, 16) - other;
+	}
+
+	function := start_function();
+	set_label(procedure_labels[index]);
+	last := native[0].token;
+	add_line(place_of_token(last));
+	generate_prologue(function);
+
+	Numbers.clear(&instruction_labels);
+	for i: 0..native.count - 1 {
+		label := -1;
+		if native[i].is_target { label = new_label(); }
+		Numbers.add(&instruction_labels, label);
+	}
+
+	for i: 0..native.count - 2 {
+		it := native[i];
+		if it.is_target { set_label(instruction_labels[i]); }
+		if it.is_removed { continue; }
+		if it.token != last {
+			last = it.token;
+			place := place_of_token(last);
+			if place != line_places[line_places.count - 1] { add_line(place); }
+		}
+		generate_instruction(it);
+		if it.op == Op.ASM { last = 0; }	//it has its own lines
+	}
+	generate_errors();
+	finish_function(function);
+}
+
+home_starts: Numbers.Array[8];		//instructions where are the registers occupied, sorted
+home_ends: Numbers.Array[8];
+
+//Position in home_starts where can be the range placed or -1
+free_position :: (home: s64, first: s64, last: s64) -> s64 {
+	from := 0;
+	to := home_starts[home].count;
+	while from < to { //the first one which starts behind it
+		middle := (from + to) / 2;
+		if home_starts[home].data[middle] > last { to = middle; } else { from = middle + 1; }
+	}
+	if from > 0 && home_ends[home].data[from - 1] >= first { return -1; }
+	return from;
+}
+
+//It's one of the first saved registers
+is_saved :: (reg: s64, count: s64) -> bool {
+	for i: 0..count - 1 { if saved[i] == reg { return true; } }
+	return false;
+}
+
+//The most used values are in registers of processor, two values can share one when they don't exist at the same time
+choose_homes :: (has_calls: bool, has_foreign: bool, argument_count: s64, asm_registers: s64, asm_count: s64) {
+	stack_size = 0;
+	if has_calls { stack_size = argument_count * 8; }
+	asm_offset = stack_size;
+	stack_size += asm_count * 8;
+	Operands.clear(&homes);
+	for i: 0..range_count - 1 { Operands.add(&homes, at(RSP, 0)); }
+	Numbers.clear(&saved);
+	if has_foreign && changes_rsi_and_rdi { Numbers.add(&saved, RSI); Numbers.add(&saved, RDI); }	//their old values belong to who called us
+	for i: 0..7 { if (asm_registers & 1 << home_registers[i]) != 0 && !is_saved(home_registers[i], saved.count) { Numbers.add(&saved, home_registers[i]); } }
+	forbidden_count := saved.count;
+	for i: 0..7 { Numbers.clear(&home_starts[i]); Numbers.clear(&home_ends[i]); }
+
+	order := sort_ranges();
+	defer Numbers.free(&order);
+	for i: 0..order.count - 1 {
+		reg := order[i];
+		range := ranges + reg;
+		is_placed := false;
+		for home: 0..7 {
+			place := home_registers[home];
+			if is_saved(place, forbidden_count) { continue; }
+			position := free_position(home, range.first, range.last);
+			is_new := home_starts[home].count == 0;
+			if position == -1 || (is_new && range.weight < 2) { continue; }		//saving of the register is not free
+			if is_new { Numbers.add(&saved, place); }
+			Numbers.insert(&home_starts[home], position, range.first);
+			Numbers.insert(&home_ends[home], position, range.last);
+			homes.data[reg] = at_register(place);
+			is_placed = true;
+			break;
+		}
+		if is_placed { continue; }
+		homes.data[reg] = at(RSP, stack_size);
+		stack_size += 8;
+	}
+}
+
+//Used registers from the most used one, the same ones stay in their order
+sort_ranges :: () -> Numbers.Array {
+	order: Numbers.Array;
+	for i: 0..range_count - 1 { if ranges[i].is_used { Numbers.add(&order, i); } }
+	other: Numbers.Array;
+	Numbers.reserve(&other, order.count);
+	other.count = order.count;
+
+	size := 1;
+	while size < order.count { //sorted parts are joined to bigger ones
+		start := 0;
+		while start < order.count {
+			middle := min(start + size, order.count);
+			end := min(start + size * 2, order.count);
+			a := start;
+			b := middle;
+			for i: start..end - 1 {
+				if a < middle && (b == end || ranges[order.data[a]].weight >= ranges[order.data[b]].weight) { other.data[i] = order.data[a]; a++; }
+				else { other.data[i] = order.data[b]; b++; }
+			}
+			start = end;
+		}
+		order, other = other, order;
+		size *= 2;
+	}
+	Numbers.free(&other);
+	return order;
+}
+
+generate_prologue :: (function: *NativeFunction) {
+	start := image_code.count;
+	for i: 0..saved.count - 1 {
+		push(saved[i]);
+		Numbers.add(&function.push_offsets, image_code.count - start);
+		Numbers.add(&function.push_registers, saved[i]);
+	}
+	if stack_size >= STACK_PAGE { //Windows adds memory to the stack only page by page
+		move_constant(R10, stack_size / STACK_PAGE);
+		move(R11, RSP);
+		loop := new_label();
+		set_label(loop);
+		alu_constant(ALU_SUB, R11, STACK_PAGE);
+		move_to_place(at(R11, 0), R11);
+		alu_constant(ALU_SUB, R10, 1);
+		jump_if(IF_NOT_EQUAL, loop);
+	}
+	if stack_size > 0 { alu_constant(ALU_SUB, RSP, stack_size); }
+	function.prologue_size = image_code.count - start;
+	function.stack_size = stack_size;
+
+	for i: 0..native_parameters - 1 {
+		if !ranges[i].is_used || ranges[i].first != -1 { continue; }	//nobody reads it
+		if i < 4 { save_result(i, argument_registers[i]); }
+		else {
+			reg := result_in(i, RAX);
+			move(reg, at(RSP, stack_size + 8 * saved.count + 8 + 8 * i));
+			save_result(i, reg);
+		}
+	}
+}
+
+generate_epilogue :: () {
+	if stack_size > 0 { alu_constant(ALU_ADD, RSP, stack_size); }
+	i := saved.count - 1;
+	while i >= 0 { pop(saved[i]); i--; }
+	add_byte(0xC3);
+}
+
+new_error :: (it: *NativeInstruction, message: string) -> s64 {
+	error: *NativeError = malloc(sizeof(NativeError));
+	error.label = new_label();
+	error.place = place_of_token(it.token);
+	error.message = message;
+	if it.op == Op.CHECK_INDEX { error.checked = it; }
+	Errors.add(&native_errors, error);
+	return error.label;
+}
+
+generate_errors :: () {
+	for i: 0..native_errors.count - 1 {
+		error := native_errors[i];
+		set_label(error.label);
+		move_address(RCX, symbol_in(IN_DATA, error.place));
+		checked := error.checked;
+		if checked != 0 {
+			move(RDX, homes[checked.a]);
+			if checked.is_constant { move_constant(R8, checked.value); } else { move(R8, homes[checked.b]); }
+			if checked.b >= 0 && checked.imm == 0 { move_constant(R9, 1); } else { move_constant(R9, 0); }
+			call_label(procedure_labels[fail_index_procedure]);
+		}
+		else {
+			move_address(RDX, symbol_in(IN_DATA, add_string(error.message)));
+			call_label(procedure_labels[fail_procedure]);
+		}
+		trap();
+	}
+}
+
+//System doesn't extend numbers to 64 bits
+generate_callbacks :: () {
+	for index: 0..procedures.count - 1 {
+		for i: 0..callback_procedures.count - 1 { if callback_procedures[i] == index { generate_callback(index, callback_labels[i]); } }
+	}
+}
+
+generate_callback :: (index: s64, label: s64) {
+	called := procedures[index];
+	function := start_function();
+	set_label(label);
+	function.stack_size = 56;
+	alu_constant(ALU_SUB, RSP, 56);
+	function.prologue_size = image_code.count - function.start;
+
+	//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
+	if foreign_arguments[0] != RCX {
+		move(R8, foreign_arguments[2]);
+		move(R9, foreign_arguments[3]);
+		move(RCX, foreign_arguments[0]);
+		move(RDX, foreign_arguments[1]);
+	}
+	for i: 0..called.callback_kinds.count - 1 {
+		kind := cast(Kind) called.callback_kinds[i];
+		if kind_size(kind) < 8 { extend(argument_registers[i], argument_registers[i], kind); }
+	}
+	place := at(symbol_in(IN_DATA, current_place));
+	move(RAX, place);
+	move_to_place(at(RSP, 40), RAX);
+	call_label(procedure_labels[index]);
+	move(RCX, at(RSP, 40));
+	move_to_place(place, RCX);
+	if !called.callback_returns { clear_register(RAX); }
+
+	alu_constant(ALU_ADD, RSP, 56);
+	add_byte(0xC3);
+	finish_function(function);
+}
+
+generate_entry :: () {
+	function := start_function();
+	entry = image_code.count;
+	function.stack_size = entry_stack;
+	alu_constant(ALU_SUB, RSP, entry_stack);
+	function.prologue_size = image_code.count - function.start;
+	for i: 0..startup.count - 1 { call_label(procedure_labels[startup[i]]); }
+	trap();		//the last one never returns
+	finish_function(function);
+}
+
+// ---------------------------------------- instructions
+//Register of processor with the value
+value_in :: (reg: s64, temporary: s64) -> s64 {
+	home := homes.data + reg;
+	if home.reg != NO_REGISTER { return home.reg; }
+	move(temporary, *home);
+	return temporary;
+}
+//Register where should be the result counted
+result_in :: (reg: s64, temporary: s64) -> s64 {
+	home := homes.data + reg;
+	if home.reg != NO_REGISTER { return home.reg; }
+	return temporary;
+}
+save_result :: (reg: s64, from: s64) { move_to_place(homes[reg], from); }
+
+//Is there no code before the target
+is_next_instruction :: (it: *NativeInstruction, target: s64) -> bool {
+	next := it.index + 1;
+	while next < target && native[next].is_removed { next++; }
+	return next == target;
+}
+
+generate_instruction :: (it: *NativeInstruction) {
+	switch it.op {
+		case Op.CONST { generate_constant(it); }
+		case Op.MOVE {
+			reg := homes[it.a].reg;
+			if reg == NO_REGISTER { reg = result_in(it.r, RAX); }
+			move(reg, homes[it.a]);
+			save_result(it.r, reg);
+		}
+		case Op.NOT {
+			compare(homes[it.a], 0);
+			set_if(IF_EQUAL, RAX);
+			save_result(it.r, RAX);
+		}
+		case Op.U64_TO_F32, Op.U64_TO_F64 { generate_unsigned_to_float(it); }
+		case Op.LOCAL_ADDRESS {
+			reg := result_in(it.r, RAX);
+			move_address(reg, at(RSP, memory_offset + it.imm));
+			save_result(it.r, reg);
+		}
+		case Op.GLOBAL_ADDRESS {
+			reg := result_in(it.r, RAX);
+			move_address(reg, symbol_in(IN_ZERO, globals_place + it.imm));
+			save_result(it.r, reg);
+		}
+		case Op.OFFSET { generate_offset(it); }
+		case Op.ZERO { generate_zero(it); }
+		case Op.COPY { generate_copy(it); }
+		case Op.JUMP { if !is_next_instruction(it, it.imm) { jump(instruction_labels[it.imm]); } }
+		case Op.JUMP_IF, Op.JUMP_IF_NOT {
+			if !it.is_fused {
+				compare(homes[it.a], 0);
+				condition = IF_NOT_EQUAL;
+			}
+			if it.op == Op.JUMP_IF { jump_if(condition, instruction_labels[it.imm]); }
+			else { jump_if(opposite(condition), instruction_labels[it.imm]); }
+		}
+		case Op.CALL, Op.CALL_FOREIGN, Op.CALL_VALUE { generate_call(it); }
+		case Op.ASM { generate_asm(it); }
+		case Op.RETURN {
+			i := it.b - 1;
+			while i >= 0 {
+				if i < 4 { move(result_registers[i], homes[it.arguments[i]]); }
+				else {
+					move(RAX, homes[it.arguments[i]]);
+					move_to_place(more_result(i), RAX);
+				}
+				i--;
+			}
+			generate_epilogue();
+		}
+		case Op.NO_RETURN { jump(new_error(it, format("Procedure '%' ended without return", procedures[it.imm].name, "", ""))); }
+		case Op.CHECK_INDEX { //negative index is as big number
+			if it.is_constant { compare(homes[it.a], it.value); } else { alu(ALU_CMP, value_in(it.a, RAX), homes[it.b]); }
+			jump_if(IF_NOT_BELOW, new_error(it, ""));
+		}
+		case Op.CALLBACK {
+			if it.b == CALLBACK_VALUE {
+				address := result_in(it.r, RAX);
+				move_address_of_label(address, procedure_labels[it.imm]);
+				save_result(it.r, address);
+				return;
+			}
+			label := -1;
+			for i: 0..callback_procedures.count - 1 { if callback_procedures[i] == it.imm { label = callback_labels[i]; } }
+			if label == -1 {
+				label = new_label();
+				Numbers.add(&callback_procedures, it.imm);
+				Numbers.add(&callback_labels, label);
+			}
+			reg := result_in(it.r, RAX);
+			move_address_of_label(reg, label);
+			save_result(it.r, reg);
+		}
+		case Op.NATIVE {
+			move_constant(RAX, 0x7FFFFFFFFFFFFFFF);		//changed at the end
+			Numbers.add(&native_places, image_code.count - 8);
+			Numbers.add(&native_kinds, it.imm);
+			save_result(it.r, RAX);
+		}
+		else { generate_typed(it); }
+	}
+}
+
+more_result :: (index: s64) -> Operand { return at(symbol_in(IN_ZERO, more_results + (index - 4) * 8)); }
+
+generate_constant :: (it: *NativeInstruction) {
+	reg := result_in(it.r, RAX);
+	if it.b == CONSTANT_STRING || it.b == CONSTANT_TYPE { move_address(reg, symbol_in(IN_DATA, add_string(it.text))); }
+	else if it.b == CONSTANT_DATA { move_address(reg, symbol_in(IN_DATA, add_block(data_blocks[it.imm]))); }
+	else if !is_register(homes[it.r]) && fits_in_32(it.imm) {
+		move_constant_to_place(homes[it.r], it.imm, 8);
+		return;
+	}
+	else { move_constant(reg, it.imm); }
+	save_result(it.r, reg);
+}
+
+generate_unsigned_to_float :: (it: *NativeInstruction) {
+	is_double := it.op == Op.U64_TO_F64;
+	//big numbers look negative, so they are divided by two and the lost bit is kept because of rounding
+	is_big := new_label();
+	end := new_label();
+	move(RAX, homes[it.a]);
+	test(RAX);
+	jump_if(IF_SIGN, is_big);
+	int_to_float(0, RAX, is_double);
+	jump(end);
+	set_label(is_big);
+	move(RCX, RAX);
+	shift_right(RAX, 1, false);
+	alu_constant(ALU_AND, RCX, 1);
+	alu(ALU_OR, RAX, RCX);
+	int_to_float(0, RAX, is_double);
+	float_operation(0x58, 0, 0, is_double);
+	set_label(end);
+	store_float(RAX, 0, is_double);
+	save_result(it.r, RAX);
+}
+
+generate_offset :: (it: *NativeInstruction) {
+	base := value_in(it.a, RAX);
+	reg := result_in(it.r, RAX);
+	if it.is_constant { move_address(reg, at(base, it.value * it.imm)); }
+	else {
+		index := value_in(it.b, RCX);
+		if it.imm == 1 || it.imm == 2 || it.imm == 4 || it.imm == 8 { move_address(reg, at(base, index, it.imm)); }
+		else {
+			multiply_constant(RCX, at_register(index), it.imm);
+			move_address(reg, at(base, RCX, 1));
+		}
+	}
+	save_result(it.r, reg);
+}
+
+generate_call :: (it: *NativeInstruction) {
+	is_foreign := it.op == Op.CALL_FOREIGN;
+	is_value := it.op == Op.CALL_VALUE;
+	if !in_runtime && !is_value && (is_foreign || procedures[it.imm].is_runtime) { //error can be there, but the place is here
+		move_address(RAX, symbol_in(IN_DATA, place_of_token(it.token)));
+		move_to_place(at(symbol_in(IN_DATA, current_place)), RAX);
+	}
+	if is_foreign { generate_foreign_call(it); return; }
+
+	count := if is_value then it.b - 1 else it.b;
+	for i: 0..count - 1 {
+		if i < 4 { move(argument_registers[i], homes[it.arguments[i]]); }
+		else { move_to_place(at(RSP, 8 * i), value_in(it.arguments[i], RAX)); }
+	}
+	if is_value {
+		move(RAX, homes[it.arguments[count]]);
+		test(RAX);
+		jump_if(IF_EQUAL, new_error(it, "Called procedure is not set"));
+		instruction(0xFF, 2, at_register(RAX), 0);
+	}
+	else { call_label(procedure_labels[it.imm]); }
+	for i: 0..it.results.count - 1 {
+		if i < 4 { save_result(it.results[i], result_registers[i]); }
+		else {
+			move(RAX, more_result(i));
+			save_result(it.results[i], RAX);
+		}
+	}
+}
+
+generate_foreign_call :: (it: *NativeInstruction) {
+	foreign := foreigns[it.imm];
+	is_system := is_system_call(foreign);
+	numbers := 0;
+	floats := 0;
+	on_stack := 0;
+	for i: 0..it.b - 1 {
+		kind := cast(Kind) foreign.parameters[i];
+		value := homes[it.arguments[i]];
+		is_separated := are_floats_separated && is_float_kind(kind);
+		position := numbers;
+		limit := first_stack_argument;
+		if is_separated { position = floats; limit = 8; }
+		if position >= limit {
+			move_to_place(at(RSP, foreign_stack_offset + 8 * on_stack), value_in(it.arguments[i], RAX));
+			on_stack++;
+			continue;
+		}
+		if is_float_kind(kind) { load_float(position, value, kind == Kind.F64); }
+		if is_system && position == 3 { move(R10, value); }
+		else if !is_separated { move(foreign_arguments[position], value); }	//procedures with ... want floats also here
+		if is_separated { floats++; } else { numbers++; }
+	}
+	if is_system {
+		move_constant(RAX, to_number(substring(foreign.library, 8, foreign.library.count - 8)));
+		add_byte(0x0F);
+		add_byte(0x05);
+	}
+	else {
+		move_constant(RAX, floats);		//Linux wants it for procedures with ...
+		instruction(0xFF, 2, at(symbol_in(IN_IMPORT, import_indexes[it.imm])), 0);
+	}
+	if is_float_kind(foreign.result) { store_float(RAX, 0, foreign.result == Kind.F64); }
+	save_result(it.r, RAX);
+}
+
+//Registers used in the code have no values of our procedure, choose_homes knows about them
+generate_asm :: (it: *NativeInstruction) {
+	source := asms[it.imm];
+	for i: 0..it.b - 1 { move_to_place(at(RSP, asm_offset + 8 * i), value_in(it.arguments[i], RAX)); }
+
+	start := image_code.count;
+	add_bytes(&image_code, source.code);
+	for i: 0..source.places.count - 1 {
+		place := source.places[i];
+		set_number(&image_code, start + place.offset, asm_offset + 8 * place.slot + place.depth, 4);
+	}
+	for i: 0..source.lines.count - 1 {
+		line := source.lines[i];
+		Numbers.add(&line_positions, start + line.offset);
+		Numbers.add(&line_places, place_of_token(line.token));
+	}
+
+	for i: 0..it.results.count - 1 {
+		reg := result_in(it.results[i], RAX);
+		extend(reg, at(RSP, asm_offset + 8 * i), cast(Kind) source.kinds[i]);
+		save_result(it.results[i], reg);
+	}
+}
+
+//The biggest part which can be moved at once
+part_of :: (rest: s64) -> s64 {
+	if rest >= 8 { return 8; }
+	if rest >= 4 { return 4; }
+	if rest >= 2 { return 2; }
+	return 1;
+}
+
+copy_registers: s64[] = { RCX, R8, R9, R10 };
+
+//Struct returned from procedure is still in its memory under the stack, so nothing can be called here
+generate_copy :: (it: *NativeInstruction) {
+	size := it.imm;
+	count := 0;
+	rest := size;
+	while rest > 0 { rest -= part_of(rest); count++; }
+
+	from := value_in(it.a, RAX);
+	to := value_in(it.r, RDX);
+	if count <= 4 { //everything is read before writing, they can overlap
+		offset := 0;
+		for i: 0..count - 1 {
+			part := part_of(size - offset);
+			kind := Kind.U64;
+			if part == 4 { kind = Kind.U32; } else if part == 2 { kind = Kind.U16; } else if part == 1 { kind = Kind.U8; }
+			extend(copy_registers[i], at(from, offset), kind);
+			offset += part;
+		}
+		offset = 0;
+		for i: 0..count - 1 {
+			part := part_of(size - offset);
+			move_to_place(at(to, offset), copy_registers[i], part);
+			offset += part;
+		}
+		return;
+	}
+
+	backward := new_label();
+	end := new_label();
+	move(R10, from);
+	move(R11, to);
+	move(R8, RSI);
+	move(R9, RDI);
+	move(RSI, R10);
+	move(RDI, R11);
+	move_constant(RCX, size);
+	alu(ALU_SUB, R11, R10);
+	alu(ALU_CMP, R11, RCX);
+	jump_if(IF_BELOW, backward);
+	repeat_copy(false);
+	jump(end);
+	set_label(backward);
+	move_address(RSI, at(RSI, size - 1));
+	move_address(RDI, at(RDI, size - 1));
+	repeat_copy(true);
+	set_label(end);
+	move(RSI, R8);
+	move(RDI, R9);
+}
+
+generate_zero :: (it: *NativeInstruction) {
+	size := it.imm;
+	to := value_in(it.r, RDX);
+	if size <= 64 {
+		offset := 0;
+		while offset < size {
+			part := part_of(size - offset);
+			move_constant_to_place(at(to, offset), 0, part);
+			offset += part;
+		}
+		return;
+	}
+	move(R8, RDI);
+	move(RDI, to);
+	clear_register(RAX);
+	move_constant(RCX, size);
+	add_byte(0xF3);
+	add_byte(0xAA);
+	move(RDI, R8);
+}
+
+generate_typed :: (it: *NativeInstruction) {
+	switch it.op {
+		case Op.LOAD {
+			reg := result_in(it.r, RAX);
+			extend(reg, at(value_in(it.a, RAX), it.imm), it.kind);
+			save_result(it.r, reg);
+		}
+		case Op.STORE {
+			to := at(value_in(it.r, RAX), it.imm);
+			if it.is_constant { move_constant_to_place(to, it.value, kind_size(it.kind)); }
+			else { move_to_place(to, value_in(it.a, RCX), kind_size(it.kind)); }
+		}
+		case Op.FROM_INT {
+			if is_float_kind(it.kind) { generate_float(it); return; }
+			reg := result_in(it.r, RAX);
+			if is_register(homes[it.a]) { extend(reg, homes[it.a], it.kind); }
+			else {
+				move(RAX, homes[it.a]);
+				extend(reg, RAX, it.kind);
+			}
+			save_result(it.r, reg);
+		}
+		case Op.FROM_F32, Op.FROM_F64 { generate_from_float(it); }
+		case Op.EQ, Op.NE, Op.LT, Op.LE { generate_comparison(it); }
+		else {
+			if is_float_kind(it.kind) { generate_float(it); }
+			else if it.op == Op.DIV || it.op == Op.MOD { generate_division(it); }
+			else if it.op == Op.SHIFT_LEFT || it.op == Op.SHIFT_RIGHT { generate_shift(it); }
+			else { generate_arithmetic(it); }
+		}
+	}
+}
+
+generate_arithmetic :: (it: *NativeInstruction) {
+	reg := result_in(it.r, RAX);
+	if !it.is_constant && homes[it.b].reg == reg { reg = RAX; }		//b can't be overwritten before it's read
+
+	if it.op == Op.MUL && it.is_constant { multiply_constant(reg, homes[it.a], it.value); }
+	else {
+		operation := ALU_ADD;
+		if it.op == Op.SUB { operation = ALU_SUB; }
+		if it.op == Op.BIT_AND { operation = ALU_AND; }
+		if it.op == Op.BIT_OR { operation = ALU_OR; }
+		if it.op == Op.BIT_XOR { operation = ALU_XOR; }
+		move(reg, homes[it.a]);
+		if it.op == Op.MUL { multiply(reg, homes[it.b]); }
+		else if it.is_constant { alu_constant(operation, reg, it.value); }
+		else { alu(operation, reg, homes[it.b]); }
+	}
+
+	is_logic := it.op == Op.BIT_AND || it.op == Op.BIT_OR || it.op == Op.BIT_XOR;
+	if !is_logic && kind_size(it.kind) < 8 { extend(reg, reg, it.kind); }
+	save_result(it.r, reg);
+}
+
+generate_shift :: (it: *NativeInstruction) {
+	is_left := it.op == Op.SHIFT_LEFT;
+	with_sign := is_signed_kind(it.kind);
+	reg := result_in(it.r, RAX);
+
+	if !it.is_constant { move(RCX, homes[it.b]); }		//count can be only in cl
+	move(reg, homes[it.a]);
+	if !it.is_constant { shift_by_cl(reg, is_left, with_sign); }
+	else if is_left { shift_left(reg, it.value & 63); }
+	else { shift_right(reg, it.value & 63, with_sign); }
+
+	if is_left && kind_size(it.kind) < 8 { extend(reg, reg, it.kind); }
+	save_result(it.r, reg);
+}
+
+//Number for multiplying, upper half of the result is moved by shift. See Hacker's Delight, chapter 10
+signed_magic :: (divisor: s64) -> s64, s64 {
+	limit: u64 = 0x8000000000000000;
+	size := cast(u64) abs(divisor);
+	t := limit;
+	if divisor < 0 { t = limit + 1; }
+	biggest := t - 1 - t % size;
+	q1 := limit / biggest;
+	r1 := limit - q1 * biggest;
+	q2 := limit / size;
+	r2 := limit - q2 * size;
+	bits := 63;
+	while true {
+		bits++;
+		q1 *= 2; r1 *= 2;
+		if r1 >= biggest { q1++; r1 -= biggest; }
+		q2 *= 2; r2 *= 2;
+		if r2 >= size { q2++; r2 -= size; }
+		delta := size - r2;
+		if !(q1 < delta || (q1 == delta && r1 == 0)) { break; }
+	}
+	number := cast(s64) (q2 + 1);
+	if divisor < 0 { return -number, bits - 64; }
+	return number, bits - 64;
+}
+
+//The last value is true when the number should have one more bit
+unsigned_magic :: (divisor: u64) -> s64, s64, bool {
+	limit: u64 = 0x8000000000000000;
+	one: u64 = 1;
+	is_bigger := false;
+	zero: u64 = 0;
+	biggest := zero - one - (zero - divisor) % divisor;
+	q1 := limit / biggest;
+	r1 := limit - q1 * biggest;
+	q2 := (limit - one) / divisor;
+	r2 := (limit - one) - q2 * divisor;
+	bits := 63;
+	while true {
+		bits++;
+		if r1 >= biggest - r1 { q1 = q1 * 2 + 1; r1 = r1 * 2 - biggest; }
+		else { q1 *= 2; r1 *= 2; }
+		if r2 + 1 >= divisor - r2 {
+			if q2 >= limit - 1 { is_bigger = true; }
+			q2 = q2 * 2 + 1;
+			r2 = r2 * 2 + 1 - divisor;
+		}
+		else {
+			if q2 >= limit { is_bigger = true; }
+			q2 *= 2;
+			r2 = r2 * 2 + 1;
+		}
+		delta := divisor - 1 - r2;
+		if !(bits < 128 && (q1 < delta || (q1 == delta && r1 == 0))) { break; }
+	}
+	return cast(s64) (q2 + 1), bits - 64, is_bigger;
+}
+
+//Multiplying is many times faster. Result is in rax
+divide_by_constant :: (it: *NativeInstruction) {
+	number := homes[it.a];
+	if it.kind == Kind.U64 {
+		magic, shift, is_bigger := unsigned_magic(cast(u64) it.value);
+		move_constant(RAX, magic);
+		multiply_high(number, false);
+		if is_bigger {
+			move(RAX, number);
+			alu(ALU_SUB, RAX, RDX);
+			shift_right(RAX, 1, false);
+			alu(ALU_ADD, RDX, RAX);
+			shift--;
+		}
+		if shift > 0 { shift_right(RDX, shift, false); }
+	}
+	else { //smaller unsigned numbers are never negative here
+		magic, shift := signed_magic(it.value);
+		move_constant(RAX, magic);
+		multiply_high(number, true);
+		if it.value > 0 && magic < 0 { alu(ALU_ADD, RDX, number); }
+		if it.value < 0 && magic > 0 { alu(ALU_SUB, RDX, number); }
+		if shift > 0 { shift_right(RDX, shift, true); }
+		if is_signed_kind(it.kind) { //rounding is always to zero
+			move(RAX, RDX);
+			shift_right(RAX, 63, false);
+			alu(ALU_ADD, RDX, RAX);
+		}
+	}
+
+	if it.op == Op.DIV { move(RAX, RDX); return; }
+	multiply_constant(RDX, at_register(RDX), it.value);		//constants in instructions have at most 32 bits
+	move(RAX, number);
+	alu(ALU_SUB, RAX, RDX);
+}
+
+generate_division :: (it: *NativeInstruction) {
+	with_sign := is_signed_kind(it.kind);
+	is_division := it.op == Op.DIV;
+	is_wide := kind_size(it.kind) == 8;
+
+	move(RAX, homes[it.a]);
+	if it.is_constant && it.value > 0 && (it.value & (it.value - 1)) == 0 { //power of two
+		bits := 0;
+		while 1 << bits < it.value { bits++; }
+		if with_sign && bits > 0 { //rounding is always to zero
+			sign_to_rdx();
+			shift_right(RDX, 64 - bits, false);
+			alu(ALU_ADD, RAX, RDX);
+		}
+		if is_division { if bits > 0 { shift_right(RAX, bits, with_sign); } }
+		else {
+			alu_constant(ALU_AND, RAX, it.value - 1);
+			if with_sign && bits > 0 { alu(ALU_SUB, RAX, RDX); }
+		}
+		save_result(it.r, RAX);
+		return;
+	}
+	if it.is_constant && it.value != -1 {
+		divide_by_constant(it);
+		save_result(it.r, RAX);
+		return;
+	}
+
+	if it.is_constant { move_constant(RCX, it.value); }
+	else {
+		move(RCX, homes[it.b]);
+		test(RCX);
+		jump_if(IF_EQUAL, new_error(it, "Division by zero"));
+	}
+
+	end := new_label();
+	if with_sign { //the smallest number / -1 is error for the processor
+		normal := new_label();
+		compare(at_register(RCX), -1);
+		jump_if(IF_NOT_EQUAL, normal);
+		if is_division { negate(RAX); } else { clear_register(RDX); }
+		jump(end);
+		set_label(normal);
+	}
+	if is_wide { //division of small numbers is much faster
+		is_big := new_label();
+		move(RDX, RAX);
+		alu(ALU_OR, RDX, RCX);
+		shift_right(RDX, 32, false);
+		jump_if(IF_NOT_EQUAL, is_big);
+		divide(RCX, false, false);
+		jump(end);
+		set_label(is_big);
+	}
+	divide(RCX, with_sign, is_wide);
+	set_label(end);
+
+	result := RDX;
+	if is_division { result = RAX; }
+	if !is_wide { extend(result, result, it.kind); }
+	save_result(it.r, result);
+}
+
+generate_comparison :: (it: *NativeInstruction) {
+	if is_float_kind(it.kind) {
+		is_double := it.kind == Kind.F64;
+		load_float(0, homes[it.a], is_double);
+		load_float(1, homes[it.b], is_double);
+		if it.op == Op.EQ || it.op == Op.NE {
+			compare_float(0, 1, is_double);
+			if it.op == Op.EQ { set_if(IF_NOT_PARITY, RCX); } else { set_if(IF_PARITY, RCX); }
+			compare_float(0, 1, is_double);
+			if it.op == Op.EQ { set_if(IF_EQUAL, RAX); alu(ALU_AND, RAX, RCX); }
+			else { set_if(IF_NOT_EQUAL, RAX); alu(ALU_OR, RAX, RCX); }
+			save_result(it.r, RAX);
+			return;
+		}
+		compare_float(1, 0, is_double);		//in this order is comparison with NaN false
+		condition = IF_NOT_BELOW;
+		if it.op == Op.LT { condition = IF_ABOVE; }
+	}
+	else {
+		if it.is_constant { compare(homes[it.a], it.value); } else { alu(ALU_CMP, value_in(it.a, RAX), homes[it.b]); }
+		with_sign := is_signed_kind(it.kind);
+		switch it.op {
+			case Op.EQ { condition = IF_EQUAL; }
+			case Op.NE { condition = IF_NOT_EQUAL; }
+			case Op.LT { condition = IF_BELOW; if with_sign { condition = IF_LESS; } }
+			case Op.LE { condition = IF_NOT_ABOVE; if with_sign { condition = IF_NOT_GREATER; } }
+		}
+	}
+	if it.is_fused { return; }
+	set_if(condition, RAX);
+	save_result(it.r, RAX);
+}
+
+generate_float :: (it: *NativeInstruction) {
+	is_double := it.kind == Kind.F64;
+	if it.op == Op.FROM_INT { int_to_float(0, value_in(it.a, RAX), is_double); }
+	else {
+		opcode := 0x5E;
+		if it.op == Op.ADD { opcode = 0x58; }
+		if it.op == Op.SUB { opcode = 0x5C; }
+		if it.op == Op.MUL { opcode = 0x59; }
+		load_float(0, homes[it.a], is_double);
+		load_float(1, homes[it.b], is_double);
+		float_operation(opcode, 0, 1, is_double);
+	}
+	reg := result_in(it.r, RAX);
+	store_float(reg, 0, is_double);
+	save_result(it.r, reg);
+}
+
+generate_from_float :: (it: *NativeInstruction) {
+	is_double := it.op == Op.FROM_F64;
+	load_float(0, homes[it.a], is_double);
+	if is_float_kind(it.kind) {
+		if is_double != (it.kind == Kind.F64) { change_float(0, 0, is_double); }
+		reg := result_in(it.r, RAX);
+		store_float(reg, 0, it.kind == Kind.F64);
+		save_result(it.r, reg);
+		return;
+	}
+	float_to_int(RAX, 0, is_double);
+	if it.kind == Kind.U64 { //instruction is only for signed numbers
+		end := new_label();
+		if is_double { move_constant(RCX, 0x43E0000000000000); } else { move_constant(RCX, 0x5F000000); }	//2^63
+		load_float(1, at_register(RCX), is_double);
+		compare_float(0, 1, is_double);
+		jump_if(IF_BELOW, end);
+		float_operation(0x5C, 0, 1, is_double);
+		float_to_int(RAX, 0, is_double);
+		move_constant(RCX, 1 << 63);
+		alu(ALU_XOR, RAX, RCX);
+		set_label(end);
+	}
+	else if it.kind != Kind.S64 { extend(RAX, RAX, it.kind); }
+	save_result(it.r, RAX);
+}

@@ -1,0 +1,16 @@
+Color :: enum { RED; GREEN; }
+P :: struct { x: s64; }
+each :: (args: $T...) { println("[%4d|%v]", args...); }
+main :: () {
+	count := 5; price := 1.5; name := "Pyr"; small: s8 = -1; big: u64 = 0xFFFFFFFFFFFFFFFF; p: P; precise: f64 = 3.14159265358979;
+	print("%d apples for %.2f\n", count, price);
+	print("[%5d] [%-5d] [%05d] [%+d] [%lld]\n", count, count, -count, count, big);
+	print("%x %X %b %x %u\n", 255, 255, 5, small, small);
+	print("[%s] [%6s] [%-6s] [%.2s] %s %s %c%c\n", name, name, name, name, Color.GREEN, true, name[0], 65);
+	print("%d%% %v %v %v %v\n", 100, precise, Color.RED, name, false);
+	print("%f %.0f %.0f %.2f %.2f %10.3f|%-10.3f|%010.3f\n", precise, 0.5, 1.5, 0.125, 0.375, -precise, precise, -precise);
+	print("%.3f %.1f %f\n", cast(f64) 999.9996, 0.05, cast(f64) 0);
+	print("%s %d\n", typeof(p), -9223372036854775807 - 1);
+	each(5, "x"); println("%s", "last"); print("%08.3f %8s|%-8c|%12p\n", 2.5, true, name[0], cast(ptr) 255);
+	print("%d\n");  print("100% sure\n");
+}

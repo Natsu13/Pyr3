@@ -1,0 +1,33 @@
+Ages :: #import "map" (K = string, V = s64);
+Points :: #import "map" (K = s64, V = Point);
+Names :: #import "map" (K = Color, V = string);
+Nodes :: #import "map" (K = *Point, V = *Point);
+Point :: struct { x: s64; y: s64; }
+Color :: enum { RED; GREEN; BLUE; }
+
+main :: () {
+    ages: Ages.Map;
+    age, ok := Ages.get(&ages, "nobody"); print(age); println(ok);
+    Ages.set(&ages, "Eva", 30); Ages.set(&ages, "Adam", 25); Ages.set(&ages, concat("E", "va"), 31); Ages.set(&ages, "", 1);
+    age, ok = Ages.get(&ages, "Eva"); print(age); println(ok);
+    place := Ages.find(&ages, "Adam"); *place += 5; println(Ages.get(&ages, "Adam"));
+    println(Ages.find(&ages, "x") == 0);
+    Ages.each(&ages) { print(key); print("="); print(value); print(" "); } println(ages.count);
+    print(Ages.remove(&ages, "Eva")); print(Ages.remove(&ages, "Eva")); println(Ages.contains(&ages, "Eva"));
+    Ages.each(&ages) name, years: { print(name); print("="); print(years); print(" "); } println(ages.count);
+    Ages.clear(&ages); print(Ages.contains(&ages, "Adam")); Ages.set(&ages, "new", 5); println(Ages.get(&ages, "new"));
+
+    points: Points.Map;
+    for i: -500..500 { p: Point = { i, i * i }; Points.set(&points, i * 1000, p); }
+    wrong := 0;
+    for i: -500..500 { p, found := Points.get(&points, i * 1000); if !found || p.y != i * i { wrong++; } }
+    for i: -500..500 { if i % 3 != 0 { if !Points.remove(&points, i * 1000) { wrong++; } } }
+    for i: -500..500 { if Points.contains(&points, i * 1000) != (i % 3 == 0) { wrong++; } }
+    for round: 1..2000 { p: Point; Points.set(&points, 7, p); Points.remove(&points, 7); } //deleted slots are used again
+    print(points.count); print(" "); print(points.slot_count <= 4096); print(" "); println(wrong);
+    Points.free(&points); println(points.count);
+
+    names: Names.Map; for color: Color { Names.set(&names, color, color.name); } println(Names.get(&names, Color.BLUE));
+    a: Point; b: Point; nodes: Nodes.Map; Nodes.set(&nodes, &a, &b); Nodes.set(&nodes, &b, &a);
+    found := Nodes.get(&nodes, &a); println(found == &b);
+}

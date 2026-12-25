@@ -1,0 +1,6 @@
+#param STEP := 1;
+calls := 0;
+times :: (count: s64, block: #block (value: s64)) {
+    calls++;
+    for i: 1..count { block(i * STEP); }
+}

@@ -1,0 +1,2 @@
+cast_ambiguous.pyr:7,62
+More operators match 'struct<A>' and 'struct<B>'

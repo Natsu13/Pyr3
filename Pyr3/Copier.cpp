@@ -4,254 +4,395 @@ Copier::Copier(Interpret* interpret) {
 	this->interpret = interpret;
 }
 
-Token* Copier::copy_token(Token* token) {
-	auto news = new Token();
-	news->file_name = token->file_name;
-	news->column = token->column;
-	news->row = token->row;
-	news->value = token->value;
+template<class T>
+T* Copier::create_copy(AST_Expression* old) {
+	T* news = interpret->create<T>(old->token, current_scope != NULL ? current_scope : old->scope);
+	news->flags = old->flags;
 	return news;
 }
 
-void Copier::copy_token(AST_Expression* old, AST_Expression* news) {
-	news->token = new Token();
-	news->token->file_name = old->token->file_name;
-	news->token->column = old->token->column;
-	news->token->row = old->token->row;
-	news->token->value = old->token->value; //@todo: maybe?
-}
-
-#define AST_COPY(type, expression) (type*)copy_expression(expression, AST_NEW_EMPTY(type));
-
-AST_Expression* Copier::copy_expression(AST_Expression* expression, AST_Expression* expression_copy) {
-	expression_copy->flags = expression->flags;	
-
-	if(expression->substitution != NULL)
-		expression_copy->substitution = copy(expression->substitution);
-
-	//if (expression->scope != NULL) //we need to replace the scope to the new copy scope!
-	//	expression_copy->scope = expression->scope; //no copy!
-	if(current_scope == NULL)
-		expression_copy->scope = expression->scope; //idk this is about return in procedure
-	else
-		expression_copy->scope = current_scope;
-
-	expression_copy->line_number = expression->line_number;
-	expression_copy->character_number = expression->character_number;
-	expression_copy->file_name = expression->file_name;
-	expression_copy->serial = interpret->counter++;
-
-	return expression_copy;
-}
-
 AST_Expression* Copier::copy(AST_Expression* expression) {
-	if (expression->type == AST_PROCEDURE) {
-		return copy_procedure((AST_Procedure*)expression);
-	}
-	else if (expression->type == AST_BLOCK) {
-		return copy_block((AST_Block*)expression);
-	}
-	else if (expression->type == AST_FOR) {
+	if (expression == NULL) return NULL;
+
+	switch (expression->type) {
+	case AST_BLOCK:		return copy_block((AST_Block*)expression);
+	case AST_PROCEDURE:	return copy_procedure((AST_Procedure*)expression);
+	case AST_FOR:
+		if (is_many(((AST_For*)expression)->each)) return copy_many_for((AST_For*)expression);
 		return copy_for((AST_For*)expression);
+	case AST_TYPE:		return copy_type((AST_Type*)expression);
+	case AST_IDENT: {
+		if (is_many(expression)) interpret->fail(expression->token, "'%s' can be used only as 'for it: %s', '%s.count', '%s[0]' or '%s...' in call",
+			many_name.c_str(), many_name.c_str(), many_name.c_str(), many_name.c_str(), many_name.c_str());
+		if (many_type != -1 && (expression->flags & AST_IDENT_FLAG_GENERIC)) {
+			auto news = many_ident(expression->token, ((AST_Ident*)expression)->name->value, many_type);
+			news->flags = expression->flags;
+			return news;
+		}
+		auto news = create_copy<AST_Ident>(expression);
+		news->name = ((AST_Ident*)expression)->name;
+		if (news->flags & AST_IDENT_FLAG_MODULE) news->scope = expression->scope;
+		return news;
 	}
-	else if (expression->type == AST_IDENT) {
-		return copy_ident((AST_Ident*)expression);
+	case AST_LITERAL: {
+		auto old = (AST_Literal*)expression;
+		auto news = create_copy<AST_Literal>(old);
+		news->value_type = old->value_type;
+		news->string_value = old->string_value;
+		news->integer_value = old->integer_value;
+		news->float_value = old->float_value;
+		news->location = old->location;
+		if (news->location != LOCATION_NONE && place.token != NULL) news->set_place(place);
+		return news;
 	}
-	else if (expression->type == AST_DECLARATION) {
-		return copy_declaration((AST_Declaration*)expression);
+	case AST_DECLARATION: {
+		auto old = (AST_Declaration*)expression;
+		auto& name = old->ident->name->value;
+		bool is_used = !many_name.empty() && name == many_name;
+		for (auto& it : many_keys) is_used = is_used || it.first == name;
+		if (is_used) interpret->fail(old->token, "Name '%s' is already used by the parameter or 'for' around", name.c_str());
+		auto news = create_copy<AST_Declaration>(old);
+		news->ident = copy_as(old->ident);
+		//struct bound to T must stay the same type
+		news->assigmet_type = (old->flags & DECLARATION_IS_GENERIC_TYPE_DEFINTION) ? old->assigmet_type : copy(old->assigmet_type);
+		if (old->block_parameters != NULL) news->block_parameters = copy_as(old->block_parameters);
+		news->value = copy(old->value);
+		if (old->default_value != NULL) {
+			AST_Block* saved = current_scope;
+			string saved_name = many_name;
+			current_scope = outer_scope;
+			many_name.clear();
+			news->default_value = copy(old->default_value);
+			current_scope = saved;
+			many_name = saved_name;
+		}
+		news->index = old->index;
+		if (old->param_list != NULL) {
+			news->param_list = copy_as(old->param_list);
+			for (auto it : news->param_list->expressions) ((AST_Declaration*)it)->belongs_to = news;
+		}
+		if (news->value != NULL && news->value->type == AST_PROCEDURE) ((AST_Procedure*)news->value)->name = news->ident->name;
+		return news;
 	}
-	else if (expression->type == AST_TYPE) {
-		return copy_type((AST_Type*)expression);
+	case AST_PARAMLIST: {
+		auto news = create_copy<AST_ParamList>(expression);
+		copy_items(news->expressions, ((AST_ParamList*)expression)->expressions);
+		return news;
 	}
-	else if (expression->type == AST_RETURN) {
-		return copy_return((AST_Return*)expression);
+	case AST_BINARY: {
+		auto old = (AST_Binary*)expression;
+		if (old->operation == BINOP_DOT && is_many(old->left) && old->right->type == AST_IDENT && ((AST_Ident*)old->right)->name->value == "count") {
+			auto literal = create_copy<AST_Literal>(old);
+			literal->flags = 0;
+			literal->value_type = LITERAL_NUMBER;
+			literal->integer_value = many_count;
+			return literal;
+		}
+		auto news = create_copy<AST_Binary>(old);
+		news->operation = old->operation;
+		news->left = copy(old->left);
+		if (old->operation == BINOP_DOT && old->right->type == AST_IDENT) { //name of member isn't the parameter
+			string saved = many_name;
+			many_name.clear();
+			news->right = copy(old->right);
+			many_name = saved;
+		}
+		else news->right = copy(old->right);
+		if (old->operation == BINOP_ASIGN || assigned_operation(old->operation) != 0) mark_many(old->left, news->left, false);
+		return news;
 	}
-	else if (expression->type == AST_LITERAL) {
-		return copy_literal((AST_Literal*)expression);
+	case AST_UNARYOP: {
+		auto old = (AST_Unary*)expression;
+		auto news = create_copy<AST_Unary>(old);
+		news->operation = old->operation;
+		news->isPreppend = old->isPreppend;
+		news->called_from = place.token != NULL ? place : old->called_from;
+		news->names = old->names;
+		news->left = copy(old->left);
+		if (old->arguments != NULL) {
+			news->arguments = create_copy<AST_Block>(old->arguments);
+			copy_items(news->arguments->expressions, old->arguments->expressions);
+		}
+		if (old->operation == UNOP_INCREMENT || old->operation == UNOP_DECREMENT || old->operation == UNOP_REF) mark_many(old->left, news->left, old->operation == UNOP_REF);
+		return news;
 	}
-	else if (expression->type == AST_BINARY) {
-		return copy_binary((AST_Binary*)expression);
+	case AST_CONDITION: {
+		auto old = (AST_Condition*)expression;
+		auto news = create_copy<AST_Condition>(old);
+		news->condition = copy(old->condition);
+		news->body_pass = copy(old->body_pass);
+		news->body_fail = copy(old->body_fail);
+		return news;
 	}
-	else if (expression->type == AST_CONDITION) {
-		return copy_condition((AST_Condition*)expression);
+	case AST_RETURN: {
+		auto news = create_copy<AST_Return>(expression);
+		news->value = copy(((AST_Return*)expression)->value);
+		return news;
 	}
-	else if (expression->type == AST_UNARYOP) {
-		return copy_unary((AST_Unary*)expression);
+	case AST_STORED: {
+		auto news = create_copy<AST_Stored>(expression);
+		news->kind = ((AST_Stored*)expression)->kind;
+		news->value = copy(((AST_Stored*)expression)->value);
+		return news;
+	}
+	case AST_CAST: {
+		auto old = (AST_Cast*)expression;
+		auto news = create_copy<AST_Cast>(old);
+		news->cast_to = copy(old->cast_to);
+		news->cast_expression = copy(old->cast_expression);
+		return news;
+	}
+	case AST_WHILE: {
+		auto old = (AST_While*)expression;
+		auto news = create_copy<AST_While>(old);
+		news->condition = copy(old->condition);
+		news->block = copy_loop(old->block);
+		return news;
+	}
+	case AST_BLOCK_CALL: {
+		auto old = (AST_BlockCall*)expression;
+		auto news = create_copy<AST_BlockCall>(old);
+		news->call = copy_as(old->call);
+		news->names = old->names;
+		news->body = copy_loop(old->body);
+		return news;
+	}
+	case AST_DEFER: {
+		auto news = create_copy<AST_Defer>(expression);
+		news->body = copy_as(((AST_Defer*)expression)->body);
+		return news;
+	}
+	case AST_JUMP: {
+		if (is_in_many_for) interpret->fail(expression->token, "'%s' can't be used directly in 'for' over '%s', it isn't a loop but copies of the body", ((AST_Jump*)expression)->is_break ? "break" : "continue", many_name.c_str());
+		auto news = create_copy<AST_Jump>(expression);
+		news->is_break = ((AST_Jump*)expression)->is_break;
+		return news;
+	}
+	case AST_ASM: {
+		auto old = (AST_Asm*)expression;
+		auto news = create_copy<AST_Asm>(old);
+		news->code = old->code;
+		news->addresses = old->addresses;
+		for (auto it : old->variables) news->variables.push_back(copy(it));
+		return news;
+	}
+	case AST_RANGE: {
+		auto old = (AST_Range*)expression;
+		auto news = create_copy<AST_Range>(old);
+		news->from = copy(old->from);
+		news->to = copy(old->to);
+		return news;
+	}
+	case AST_TYPESIZEOF: {
+		auto news = create_copy<AST_TypeSizeOf>(expression);
+		news->of = copy(((AST_TypeSizeOf*)expression)->of);
+		return news;
+	}
 	}
 
-	assert(false && "This expression can't be copy");
+	interpret->fail(expression->token, "This expression can't be used in generic procedure");
 }
 
-AST_Unary* Copier::copy_unary(AST_Unary* unary) {
-	AST_Unary* unary_copy = AST_COPY(AST_Unary, unary);
-
-	unary_copy->operation = unary->operation;
-	unary_copy->isPreppend = unary->isPreppend;
-	unary_copy->left = copy(unary->left);
-
-	if (unary->arguments != NULL)
-		unary_copy->arguments = copy_block(unary->arguments);
-
-	return unary_copy;
-}
-
-AST_Condition* Copier::copy_condition(AST_Condition* condition) {
-	AST_Condition* condition_copy = AST_COPY(AST_Condition, condition);
-
-	condition_copy->condition = copy(condition->condition);
-
-	if (condition->body_pass != NULL)
-		condition_copy->body_pass = copy(condition->body_pass);
-
-	if (condition->body_fail != NULL)
-		condition_copy->body_fail = copy(condition->body_fail);
-
-	return condition_copy;
-}
-
-AST_Binary* Copier::copy_binary(AST_Binary* binary) {
-	AST_Binary* binary_copy = AST_COPY(AST_Binary, binary);
-	
-	binary_copy->operation = binary->operation;
-	binary_copy->left = copy(binary->left);
-	binary_copy->right = copy(binary->right);
-
-	return binary_copy;
-}
-
-AST_Literal* Copier::copy_literal(AST_Literal* ast_literal) {
-	AST_Literal* ast_literal_copy = AST_COPY(AST_Literal, ast_literal);
-
-	ast_literal_copy->value_type = ast_literal->value_type;
-	ast_literal_copy->number_flags = ast_literal->number_flags;
-
-	if (ast_literal->value_type == LITERAL_NUMBER) {
-		ast_literal_copy->integer_value = ast_literal->integer_value;
+AST_Expression* Copier::copy_type(AST_Type* type) {
+	switch (type->kind) {
+	case AST_TYPE_POINTER: {
+		auto news = create_copy<AST_Pointer>(type);
+		news->point_to = copy(((AST_Pointer*)type)->point_to);
+		return news;
 	}
-	else if (ast_literal->value_type == LITERAL_FLOAT) {
-		ast_literal_copy->float_value = ast_literal->float_value;
+	case AST_TYPE_ARRAY: {
+		auto old = (AST_Array*)type;
+		if ((old->flags & ARRAY_IDENT) && is_many(old->point_to)) return copy_many(old);
+		auto news = create_copy<AST_Array>(old);
+		if (old->size == NULL) news->count = old->count; //s64[] or s64[..]
+		news->size = copy(old->size);
+		news->point_to = copy(old->point_to);
+		return news;
 	}
-	else if (ast_literal->value_type == LITERAL_STRING) {
-		ast_literal_copy->string_value = String(ast_literal->string_value);
+	case AST_TYPE_PROCEDURE: {
+		auto news = create_copy<AST_ProcedureType>(type);
+		news->shape = copy_procedure(((AST_ProcedureType*)type)->shape);
+		return news;
 	}
-	else {
-		assert("Unkown literal type" && false);
-	}	
+	case AST_TYPE_STRUCT:
+	case AST_TYPE_UNION: {
+		auto old = (AST_Struct*)type;
+		auto news = create_copy<AST_Struct>(old);
+		news->kind = old->kind;
+		news->name = old->name;
+		news->members = copy_block(old->members);
+		return news;
+	}
+	}
 
-	return ast_literal_copy;
+	return type; //basic types and enums are same everywhere
 }
 
-AST_Return* Copier::copy_return(AST_Return* ast_return) {
-	AST_Return* ast_return_copy = AST_COPY(AST_Return, ast_return);
+//args... in arguments and args: $T... in parameters are more items
+void Copier::copy_items(vector<AST_Expression*>& to, const vector<AST_Expression*>& from) {
+	for (auto it : from) {
+		if (it->type == AST_UNARYOP && ((AST_Unary*)it)->operation == UNOP_MANY && is_many(((AST_Unary*)it)->left)) {
+			for (int i = 0; i < many_count; i++) to.push_back(many_ident(it->token, many_name, i));
+		}
+		else if (it->type == AST_DECLARATION && (it->flags & DECLARATION_IS_MANY) && !many_name.empty()) {
+			for (int i = 0; i < many_count; i++) {
+				many_type = i;
+				auto parameter = (AST_Declaration*)create_copy<AST_Declaration>(it);
+				parameter->flags &= ~DECLARATION_IS_MANY;
+				parameter->ident = many_ident(it->token, many_name, i);
+				parameter->assigmet_type = copy(((AST_Declaration*)it)->assigmet_type);
+				many_type = -1;
+				to.push_back(parameter);
+			}
+		}
+		else to.push_back(copy(it));
+	}
+}
 
-	if (ast_return->value != NULL)
-		ast_return_copy->value = copy(ast_return->value);
+bool Copier::is_many(AST_Expression* expression) {
+	return !many_name.empty() && expression->type == AST_IDENT && ((AST_Ident*)expression)->name->value == many_name;
+}
 
-	return ast_return_copy;
+//Nobody else can use name args[0], because it isn't one word
+AST_Ident* Copier::many_ident(Token* token, const string& name, int index) {
+	auto ident = interpret->create<AST_Ident>(token, current_scope);
+	ident->name = interpret->arena.make<Token>();
+	*ident->name = *token;
+	ident->name->value = name + "[" + to_string(index) + "]";
+	return ident;
+}
+
+AST_Expression* Copier::copy_many(AST_Array* index) {
+	long long number = -1;
+	if (index->size->type == AST_LITERAL && ((AST_Literal*)index->size)->value_type == LITERAL_NUMBER) number = ((AST_Literal*)index->size)->integer_value;
+	else if (index->size->type == AST_IDENT) {
+		for (auto& it : many_keys) if (it.first == ((AST_Ident*)index->size)->name->value) number = it.second;
+	}
+	if (number == -1) interpret->fail(index->size->token, "Index of '%s' must be number or key from 'for it, key: %s'", many_name.c_str(), many_name.c_str());
+	if (number < 0 || number >= many_count) interpret->fail(index->size->token, "Index %lld is out of '%s' with %d values", number, many_name.c_str(), many_count);
+	return many_ident(index->point_to->token, many_name, (int)number);
+}
+
+//for it, key: args { }  is { { it := args[0]; key :: 0; { } } { it := args[1]; key :: 1; { } } }
+AST_Block* Copier::copy_many_for(AST_For* ast_for) {
+	if (ast_for->flags & AST_FOR_FLAG_ADDRESS) interpret->fail(ast_for->token, "'for *' can be used only for array");
+	auto all = create_copy<AST_Block>(ast_for);
+	all->flags = 0;
+	AST_Block* saved = current_scope;
+	bool saved_for = is_in_many_for;
+	for (int position = 0; position < many_count; position++) {
+		int i = ast_for->flags & AST_FOR_FLAG_REVERSED ? many_count - 1 - position : position;
+		current_scope = all;
+		auto block = create_copy<AST_Block>(ast_for);
+		block->flags = 0;
+		current_scope = block;
+		for (auto old : { ast_for->value, ast_for->key }) {
+			if (old == NULL) continue;
+			auto declaration = (AST_Declaration*)copy(old);
+			declaration->index = 0;
+			if (old == ast_for->value) declaration->value = many_ident(old->token, many_name, i);
+			else {
+				auto literal = create_copy<AST_Literal>(old);
+				literal->flags = 0;
+				literal->value_type = LITERAL_NUMBER;
+				literal->integer_value = i;
+				declaration->value = literal;
+				declaration->flags |= AST_DECLARATION_FLAG_CONSTANT;
+			}
+			block->expressions.push_back(declaration);
+		}
+		if (ast_for->key != NULL) many_keys.push_back({ ast_for->key->ident->name->value, i });
+		is_in_many_for = true;
+		block->expressions.push_back(copy_block(ast_for->block));
+		is_in_many_for = saved_for;
+		if (ast_for->key != NULL) many_keys.pop_back();
+		all->expressions.push_back(block);
+	}
+	current_scope = saved;
+	return all;
+}
+
+//Parser knows only changes of normal names
+void Copier::mark_many(AST_Expression* old, AST_Expression* copy, bool is_reference) {
+	if (old->type != AST_TYPE || ((AST_Type*)old)->kind != AST_TYPE_ARRAY || !is_many(((AST_Array*)old)->point_to)) return;
+	auto name = ((AST_Ident*)copy)->name;
+	if (is_reference) interpret->address_taken.insert({ name->file_name, name->value });
+	else interpret->changed_names.insert(name->value);
+}
+
+AST_Block* Copier::copy_loop(AST_Block* block) {
+	bool saved = is_in_many_for;
+	is_in_many_for = false;
+	auto news = copy_block(block);
+	is_in_many_for = saved;
+	return news;
+}
+
+AST_Procedure* Copier::copy_with_count(AST_Procedure* procedure, int count) {
+	Copier copier(interpret);
+	for (auto it : procedure->header->expressions) if (it->flags & DECLARATION_IS_MANY) copier.many_name = ((AST_Declaration*)it)->ident->name->value;
+	copier.many_count = count;
+	auto news = copier.copy_procedure(procedure);
+	news->flags &= ~(AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_GENERIC);
+	for (auto it : news->header->expressions) if (it->flags & TYPE_DEFINITION_GENERIC) news->flags |= AST_PROCEDURE_FLAG_GENERIC;
+	return news;
 }
 
 AST_Procedure* Copier::copy_procedure(AST_Procedure* procedure) {
-	AST_Procedure* procedure_copy = AST_COPY(AST_Procedure, procedure);
-
-	procedure_copy->header = copy_block(procedure->header);
-	procedure_copy->header->belongs_to_procedure = procedure_copy; //@todo: idk??
-	
-	if (procedure->body != NULL) {
-		procedure_copy->body = copy_block(procedure->body);
-		procedure_copy->body->belongs_to_procedure = procedure_copy;
+	if (current_scope != NULL && !many_name.empty()) { //procedure inside doesn't see parameters
+		Copier copier(interpret);
+		copier.current_scope = current_scope;
+		return copier.copy_procedure(procedure);
 	}
-
-	procedure_copy->token = copy_token(procedure->token);
-
-	if (procedure->name != NULL)
-		procedure_copy->name = copy_token(procedure->name);
+	Place saved_place = place;
+	if (current_scope != NULL) place = Place(); //procedure inside is called from other places
+	auto news = create_copy<AST_Procedure>(procedure);
+	news->name = procedure->name;
+	news->must = procedure->must;
+	AST_Block* saved_outer = outer_scope;
+	outer_scope = current_scope;
+	news->header = copy_block(procedure->header);
+	outer_scope = saved_outer;
 
 	if (procedure->returnType != NULL) {
-		procedure_copy->returnType = copy(procedure->returnType);
-		procedure_copy->returnType->scope = procedure_copy->header;
+		AST_Block* saved = current_scope;
+		current_scope = news->header;
+		news->returnType = copy(procedure->returnType);
+		current_scope = saved;
 	}
 
-	if (procedure->foreign_library_expression != NULL)
-		procedure_copy->foreign_library_expression = copy(procedure->foreign_library_expression);
-
-	return procedure_copy;
-}
-
-AST_Type* Copier::copy_type(AST_Type* type) {
-	if (type->kind == AST_TYPE_DEFINITION) {
-		return type;
-	}
-	if (type->kind == AST_TYPE_GENERIC) {
-		return NULL; //don't copy this
+	if (procedure->body != NULL) {
+		news->body = copy_block(procedure->body);
+		news->body->belongs_to_procedure = news;
 	}
 
-	assert(false);
-}
-
-AST_Ident* Copier::copy_ident(AST_Ident* ident) {
-	AST_Ident* ident_copy = AST_COPY(AST_Ident, ident);
-
-	ident_copy->name = copy_token(ident->name);
-
-	if(ident->type_declaration != NULL)
-		ident_copy->type_declaration = copy_declaration(ident->type_declaration);
-
-	return ident_copy;
-}
-
-AST_Declaration* Copier::copy_declaration(AST_Declaration* declaration) {
-	AST_Declaration* declaration_copy = AST_COPY(AST_Declaration, declaration);
-
-	declaration_copy->ident = copy_ident(declaration->ident);
-	declaration_copy->assigmet_type = copy(declaration->assigmet_type);
-
-	if(declaration->inferred_type != NULL)
-		declaration_copy->inferred_type = copy_type(declaration->inferred_type);
-
-	if(declaration->value != NULL)
-		declaration_copy->value = copy(declaration->value);
-
-	return declaration_copy;
+	news->foreign_library_expression = copy(procedure->foreign_library_expression);
+	place = saved_place;
+	return news;
 }
 
 AST_For* Copier::copy_for(AST_For* ast_for) {
-	AST_For* ast_for_copy = AST_COPY(AST_For, ast_for);
-
-	if (ast_for->key != NULL)
-		ast_for_copy->key = copy_declaration(ast_for->key);
-
-	if (ast_for->value != NULL)
-		ast_for_copy->value = copy_declaration(ast_for->value);
-
-	ast_for_copy->each = copy(ast_for->each);
-
-	ast_for_copy->header = copy_block(ast_for->header);
-	ast_for_copy->header->belongs_to_for = ast_for_copy;
-
-	ast_for_copy->block = copy_block(ast_for->block);
-	ast_for_copy->block->belongs_to_for = ast_for_copy;
-
-	return ast_for_copy;
+	auto news = create_copy<AST_For>(ast_for);
+	news->each = copy(ast_for->each);
+	news->header = copy_block(ast_for->header);
+	for (auto it : news->header->expressions) {
+		auto declaration = (AST_Declaration*)it;
+		declaration->belongs_to_for = news;
+		(declaration->index == 0 ? news->value : news->key) = declaration;
+	}
+	news->block = copy_loop(ast_for->block);
+	news->block->belongs_to_for = news;
+	return news;
 }
 
 AST_Block* Copier::copy_block(AST_Block* block) {
-	AST_Block* block_copy = AST_COPY(AST_Block, block);
+	auto news = create_copy<AST_Block>(block);
+	news->names = block->names;
 
-	auto old_scope = current_scope;
-	current_scope = block_copy;
+	AST_Block* saved = current_scope;
+	if (!(block->flags & AST_BLOCK_FLAG_NO_SCOPE)) current_scope = news;
+	copy_items(news->expressions, block->expressions);
+	current_scope = saved;
 
-	block_copy->belongs_to = block->belongs_to;
-	block_copy->belongs_to_procedure = block->belongs_to_procedure;
-	block_copy->belongs_to_for = block->belongs_to_for;
-
-	For(block->expressions) {
-		auto c = copy(it);
-
-		if(c != NULL)
-			block_copy->expressions.push_back(c);
-	}
-
-	current_scope = old_scope;
-
-	return block_copy;
+	return news;
 }

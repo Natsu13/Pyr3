@@ -1,0 +1,5 @@
+three :: () -> s64, s64, s64 #must { return 1, 2, 3; }
+main :: () {
+    a := 1; b := 2;
+    a, b = three();
+}

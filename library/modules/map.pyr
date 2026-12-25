@@ -1,0 +1,154 @@
+//Dictionary, finds value by key. Every pair of types needs its own import:
+//  Ages :: #import "map" (K = string, V = s64);
+//  ages: Ages.Map;
+//  Ages.set(&ages, "Eva", 30);
+//  age, ok := Ages.get(&ages, "Eva");
+//  Ages.each(&ages) { print(key); println(value); }
+//Key can be string, number, char, bool, enum or pointer. Strings are compared by content, but the map doesn't copy them.
+//Memory is returned by Ages.free(&ages)
+#param K := string;
+#param V := s64;
+
+Map :: struct {
+	keys: *K;			//in the order as they were added
+	values: *V;
+	hashes: *u64;
+	count: s64;
+	capacity: s64;
+	slots: *s64;		//index of the key + 1, EMPTY or DELETED
+	slot_count: s64;	//power of two
+	used_slots: s64;	//with deleted ones
+}
+
+EMPTY :: 0;
+DELETED :: -1;
+
+//Adds the key or changes its value
+set :: (map: *Map, key: K, value: V) {
+	hash := hash_of(key);
+	slot := find_slot(map, key, hash);
+	if slot != -1 { map.values[map.slots[slot] - 1] = value; return; }
+
+	if map.count == map.capacity { grow(map); }
+	if (map.used_slots + 1) * 2 > map.slot_count { rebuild(map); }
+
+	map.keys[map.count] = key;
+	map.values[map.count] = value;
+	map.hashes[map.count] = hash;
+	map.count++;
+	add_to_slots(map, hash, map.count);
+}
+
+//When the key isn't there, value is zero and the second result is false
+get :: (map: *Map, key: K) -> V, bool {
+	place := find(map, key);
+	if place != 0 { return *place, true; }
+	nothing: V;
+	return nothing, false;
+}
+
+//Place of the value, so it can be changed directly, or 0. It's valid only until next set or remove
+find :: (map: *Map, key: K) -> *V {
+	slot := find_slot(map, key, hash_of(key));
+	if slot == -1 { return 0; }
+	return map.values + (map.slots[slot] - 1);
+}
+
+contains :: (map: *Map, key: K) -> bool { return find_slot(map, key, hash_of(key)) != -1; }
+
+//The last key moves to the empty place, so the order changes. False when the key isn't there
+remove :: (map: *Map, key: K) -> bool {
+	slot := find_slot(map, key, hash_of(key));
+	if slot == -1 { return false; }
+	index := map.slots[slot] - 1;
+	last := map.count - 1;
+	if index != last {
+		moved := find_slot(map, map.keys[last], map.hashes[last]);
+		map.keys[index] = map.keys[last];
+		map.values[index] = map.values[last];
+		map.hashes[index] = map.hashes[last];
+		map.slots[moved] = index + 1;
+	}
+	map.slots[slot] = DELETED;
+	map.count--;
+	return true;
+}
+
+//Don't add or remove keys inside of the block
+each :: (map: *Map, block: #block (key: K, value: V)) {
+	for i: 0..map.count - 1 { block(map.keys[i], map.values[i]); }
+}
+
+//Memory stays for next keys
+clear :: (map: *Map) {
+	map.count = 0;
+	map.used_slots = 0;
+	for i: 0..map.slot_count - 1 { map.slots[i] = EMPTY; }
+}
+
+free :: (map: *Map) {
+	free(map.keys);
+	free(map.values);
+	free(map.hashes);
+	free(map.slots);
+	empty: Map;
+	*map = empty;
+}
+
+// ----------------------------------------
+hash_of :: (key: K) -> u64 {
+	hash: u64 = 0;
+	#if K == string { for i: 0..key.count - 1 { hash = hash * 31 + cast(u8) key[i]; } }
+	else { hash = cast(u64) key; }
+	hash = hash * 0x9E3779B97F4A7C15;	//similar keys must not be next to each other
+	return hash >> 32;
+}
+
+//Slot with the key or -1
+find_slot :: (map: *Map, key: K, hash: u64) -> s64 {
+	if map.count == 0 { return -1; }
+	slot := cast(s64) hash & (map.slot_count - 1);
+	while map.slots[slot] != EMPTY {
+		index := map.slots[slot] - 1;
+		if index >= 0 && map.hashes[index] == hash && map.keys[index] == key { return slot; }
+		slot = (slot + 1) & (map.slot_count - 1);
+	}
+	return -1;
+}
+
+add_to_slots :: (map: *Map, hash: u64, number: s64) {
+	slot := cast(s64) hash & (map.slot_count - 1);
+	while map.slots[slot] != EMPTY { slot = (slot + 1) & (map.slot_count - 1); }
+	map.slots[slot] = number;
+	map.used_slots++;
+}
+
+grow :: (map: *Map) {
+	capacity := map.capacity * 2 + 8;
+	keys: *K = malloc(capacity * sizeof(K));
+	values: *V = malloc(capacity * sizeof(V));
+	hashes: *u64 = malloc(capacity * 8);
+	for i: 0..map.count - 1 {
+		keys[i] = map.keys[i];
+		values[i] = map.values[i];
+		hashes[i] = map.hashes[i];
+	}
+	free(map.keys);
+	free(map.values);
+	free(map.hashes);
+	map.keys = keys;
+	map.values = values;
+	map.hashes = hashes;
+	map.capacity = capacity;
+}
+
+//New slots without the deleted ones
+rebuild :: (map: *Map) {
+	size := 16;
+	while size < (map.count + 1) * 4 { size *= 2; }
+	free(map.slots);
+	map.slots = malloc(size * 8);
+	map.slot_count = size;
+	map.used_slots = 0;
+	for i: 0..map.count - 1 { add_to_slots(map, map.hashes[i], i + 1); }
+}

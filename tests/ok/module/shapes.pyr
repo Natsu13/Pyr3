@@ -1,0 +1,5 @@
+Shape :: struct { width: s64; height: s64; }
+area :: (shape: Shape) -> s64 { return shape.width * shape.height; }
+scaled :: (shape: Shape, by: s64) -> Shape { return { shape.width * by, shape.height * by }; }
+fill :: (shapes: Shape[], size: s64) { for *it: shapes { it.resize(size); } }
+resize :: (shape: *Shape, size: s64) { shape.width = size; shape.height = size; }

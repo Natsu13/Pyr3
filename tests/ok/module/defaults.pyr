@@ -1,0 +1,6 @@
+//Default value uses private things of its file, also when the call is copied
+step := 100;
+change :: () -> s64 { step++; return step; }
+base :: (value: s64 = change(), more := step) -> s64 #inline { return value * 1000 + more; }
+twice :: () -> s64 #inline { return base() + base(value = 1); }
+each :: (args: $T..., from: s64 = change()) -> s64 { sum := from; for it: args { sum += base(it); } return sum; }

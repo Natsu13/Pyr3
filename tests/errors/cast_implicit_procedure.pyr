@@ -1,0 +1,2 @@
+convert :: (a: s64) -> s64 #implicit { return a; }
+main :: () { }

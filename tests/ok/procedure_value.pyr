@@ -1,0 +1,109 @@
+Action :: (s64) -> s64;
+Compare :: (left: s64, right: s64) -> bool;
+Point :: struct { x: s64; y: s64; z: s64; }
+Button :: struct { name: string; click: (string) = nothing; }
+
+nothing :: (text: string) { println("nothing " + text); }
+hello :: (text: string) { println("hello " + text); }
+double :: (x: s64) -> s64 { return x * 2; }
+square :: (x: s64) -> s64 { return x * x; }
+square :: (x: float) -> float { return x * x; }
+less :: (a: s64, b: s64) -> bool { return a < b; }
+more :: (a: s64, b: s64) -> bool #inline { return a > b; }
+other :: double;
+
+apply :: (f: (s64) -> s64, x: s64) -> s64 { return f(x); }
+sort :: (list: s64[], is_before: Compare) {
+	for i: 1..list.count - 1 {
+		q := i;
+		while q > 0 && is_before(list[q], list[q - 1]) {
+			list[q], list[q - 1] = list[q - 1], list[q];
+			q--;
+		}
+	}
+}
+each :: (list: $T[], f: (T)) { for it: list { f(it); } }
+sum :: (list: $T[], start: $R, f: (R, T) -> R) -> R {
+	result := start;
+	for it: list { result = f(result, it); }
+	return result;
+}
+convert :: (value: $T, f: (T) -> $R) -> R { return f(value); }
+length :: (text: string) -> s64 { return text.count; }
+add_length :: (total: s64, text: string) -> s64 { return total + text.count; }
+
+move :: (p: Point, by: s64) -> Point { p.x += by; p.z = by; return p; }
+split :: (x: s64) -> s64, bool, string { return x / 2, x % 2 == 1, "half"; }
+many :: (a: s64, b: s64, c: s64, d: s64, e: s64, f: float) -> s64, s64, s64, s64, s64 { println(f); return e, d, c, b, a; }
+choose :: (is_double: bool) -> (s64) -> s64 { if is_double { return double; } return square; }
+fibonacci :: (n: s64) -> s64 { self: Action = fibonacci; if n < 2 { return n; } return self(n - 1) + self(n - 2); }
+
+global: Action = square;
+
+main :: () {
+	f: (s64) -> s64 = double;
+	println(f(5));
+	f = square;
+	println(f(5));
+	println(global(6));
+	g := less;
+	println(g(1, 2));
+	println(apply(double, 21));
+	println(apply(square, 5));
+	println(apply(other, 5));
+	println(apply((x: s64) -> s64 { return x + 100; }, 5));
+	r: (float) -> float = square;
+	println(r(1.5));
+
+	list: s64[] = { 3, 1, 2 };
+	sort(list, less);
+	println(list);
+	sort(list, more);
+	println(list);
+	each(list, (x: s64) { print("%d;", x); });
+	println();
+	words: string[] = { "one", "three" };
+	each(words, hello);
+	println(sum(words, 0, add_length));
+	println(convert("text", length));
+
+	b: Button = { "ok" };
+	b.click("a");
+	b.click = hello;
+	b.click(b.name);
+	actions: Action[3] = { double, square, choose(false) };
+	for it, i: actions { print("%d ", it(i + 2)); }
+	println(actions[1](9));
+	println(choose(true)(8));
+
+	p: Point = { 1, 2, 3 };
+	m := move;
+	println(m(p, 10));
+	println(p);
+	s := split;
+	half, is_odd, name := s(7);
+	println("%d %s %s", half, is_odd, name);
+	n := many;
+	v1, v2, v3, v4, v5 := n(1, 2, 3, 4, 5, 6.5);
+	println("%d %d %d %d %d", v1, v2, v3, v4, v5);
+	println(fibonacci(15));
+
+	empty: Action;
+	println(empty == 0);
+	if !empty { println("empty"); }
+	empty = double;
+	if empty { println("full"); }
+	println(empty == double);
+	println(empty != square);
+	empty = 0;
+	println(empty == 0);
+	println(typeof(f));
+	println(typeof(split));
+	println(sizeof(Action));
+	address := cast(ptr) f;
+	back := cast(Action) address;
+	println(back(12));
+	f = if list[0] == 3 then double else square;
+	println(f(10));
+	print("%s\n", if f == double then "double" else "square");
+}

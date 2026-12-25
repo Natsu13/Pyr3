@@ -1,0 +1,36 @@
+asm_errors.pyr:3,9
+Unknown instruction 'mvo'
+asm_errors.pyr:4,9
+Operands have different sizes, 4 and 8 bytes
+asm_errors.pyr:5,9
+Variables are in memory too, so only one operand can be variable or address
+asm_errors.pyr:6,13
+Size of the operand is not known, write byte, word, dword or qword before it
+asm_errors.pyr:7,25
+Only constant can be in address, load the variable to register first
+asm_errors.pyr:8,18
+'list' of type 's64[4]' is too big for register, use its address: lea rax, list
+asm_errors.pyr:9,18
+'main' can't be used in #asm, only variables and integer constants
+asm_errors.pyr:10,18
+Unknown identifier 'unknown'
+asm_errors.pyr:11,13
+Label 'nowhere' not found
+asm_errors.pyr:12,2
+Stack must be the same at the end of #asm as at the start
+asm_errors.pyr:13,9
+Stack can be changed only by push, pop, add rsp and sub rsp with number
+asm_errors.pyr:14,16
+Number 300 is too big for this instruction
+asm_errors.pyr:15,9
+Operands have different sizes, 8 and 4 bytes
+asm_errors.pyr:16,15
+Only xmm0 to xmm5 can be used, the others belong to the system
+asm_errors.pyr:17,9
+Shift can be only number or register cl
+asm_errors.pyr:18,12
+Label 'a' is already defined
+asm_errors.pyr:19,25
+'x' is used with lea, so in this #asm work with it only by its address
+asm_errors.pyr:20,9
+Instruction 'movsb' can't have these operands

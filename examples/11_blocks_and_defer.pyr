@@ -1,0 +1,64 @@
+//Own commands with block, and defer for cleaning
+
+//index is value which the block gets
+repeat :: (count: s64, block: #block (index: s64)) {
+	for i: 0..count - 1 { block(i); }
+}
+
+each :: (list: *$T, count: s64, block: #block (value: *T)) {
+	for i: 0..count - 1 { block(list + i); }
+}
+
+//defer runs also when the block ends by break or return
+section :: (name: string, block: #block) {
+	print("<"); print(name); print(">");
+	defer { print("</"); print(name); println(">"); }
+	block();
+}
+
+main :: () {
+	repeat(5) { print(index); print(" "); }
+	println();
+
+	//the block can change variables around it
+	sum := 0;
+	repeat(10) { sum += index; }
+	println(sum);
+
+	//own names, needed when they are nested
+	repeat(3) row: {
+		repeat(4) column: { print(row * column); print(" "); }
+		println();
+	}
+
+	numbers: s64[3] = { 1, 2, 3 };
+	each(numbers, 3) { *value = *value * 10; }
+	each(numbers, 3) number: { print(*number); print(" "); }
+	println();
+
+	//continue ends this run of the block, break the whole repeat
+	repeat(10) {
+		if index == 2 { continue; }
+		if index == 5 { break; }
+		print(index); print(" ");
+	}
+	println();
+
+	section("title") { print("Hello"); }
+	section("empty") { if sum > 0 { break; } print("this is skipped"); }
+
+	println(first_square_over(50));
+	order();
+}
+
+//return in the block ends the procedure where the block is written
+first_square_over :: (limit: s64) -> s64 {
+	repeat(100) { if index * index > limit { return index; } }
+	return -1;
+}
+
+order :: () {
+	defer println("last");
+	defer print("second, ");	//the last defer is first
+	print("first, ");
+}

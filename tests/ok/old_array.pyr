@@ -1,0 +1,49 @@
+//Array written by hand, one of the first programs
+print :: (x: $T) #intrinsic;
+assert :: (x : u64) #intrinsic;
+malloc :: (size: u64) #intrinsic;
+
+main :: () {
+	for index: 0..10 {
+        print(index);
+    }
+	print("\n");
+	arr:Array = create_array(50);
+	arr.data[0] = 50;
+	arr.data[1] = 150;
+	print(arr.data[0]); print("\n");
+	print(arr[1]); print("\n");
+	print(arr.type); print("\n");
+	tell_me_am_i_dynamic(arr);
+}
+
+Array :: struct {
+	size: s64;
+	type: ArrayType;
+	data: *s64;
+}
+
+ArrayType :: enum u64 {
+	STATIC :: 20;
+	DYNAMIC;		//21
+}
+
+tell_me_am_i_dynamic :: (arr: Array) {
+	if(arr.type == ArrayType.DYNAMIC) {
+		print("Yes this Array is DYNAMIC!\n");
+	}else{
+		print("No this Array is not DYNAMIC!\n");
+	}
+}
+
+create_array :: (size: s64) -> Array {
+	arr: Array;
+	arr.size = size;
+	arr.data = malloc(size);
+	arr.type = ArrayType.DYNAMIC;
+	return arr;
+}
+
+operator [] :: (arr: Array, index: s64) -> s64 {
+	return arr.data[index];
+}

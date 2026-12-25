@@ -1,0 +1,27 @@
+//Prints tokens of the file in the same format as Pyr3 --tokens, so both lexers can be compared:
+//  Pyr3 compiler/tokens.pyr program.pyr
+
+#import "lexer";
+File :: #import "file";
+Arguments :: #import "arguments";
+
+main :: () {
+	if Arguments.count != 1 { println("Usage: tokens file.pyr"); exit(2); }
+	source: Source;
+	source.name = Arguments.get(0);
+	text, ok := File.read(source.name);
+	if !ok { print("File '"); print(source.name); println("' can't be opened"); exit(2); }
+	source.text = text;
+
+	tokens := lex(&source);
+	for i: 0..tokens.count - 1 { print_token(tokens[i]); }
+}
+
+print_token :: (token: *Token) {
+	bits: *u64 = cast(ptr) &token.real;
+	print(token.row); print(","); print(token.column); print(" ");
+	print(token.position); print(" "); print(token.length); print(" ");
+	print(cast(s64) token.type); print(" "); print(token.number_flags); print(" ");
+	print(token.integer); print(" "); print(*bits); print(" ");
+	print(token.value.count); print(":"); println(token.value);
+}

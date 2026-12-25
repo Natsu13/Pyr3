@@ -2,75 +2,231 @@
 #include "Interpret.h"
 #include "Bytecode.h"
 #include "TypeResolver.h"
-#include "Array.h"
-#include "Utils.h"
 
-struct output_register {
-	int start = -1;
-	int end = -1;
-
-	output_register(int s, int e):start(s), end(e) {
-
-	}
-};
+class BytecodeRunner;
 
 class BytecodeBuilder
 {
 private:
-	int instruction_index = 0;
-	int output_registers_index = 0;
-	int output_registers_end = 0;
-	int stack_size = 0;
-	int serial_counter = 0;
-	Interpret* interpret = nullptr;
-	TypeResolver* typeResolver = nullptr;
-	ByteCode* current_bytecode = nullptr;
+	enum Storage { STORAGE_REGISTER, STORAGE_LOCAL, STORAGE_GLOBAL };
+	struct Variable {
+		Storage storage;
+		int index;		//register or offset in memory
+		int procedure;	//index of procedure where it lives
+	};
 
-	vector<ByteCode*> bytecodes;	
-	vector<AST_Type*> bytecode_types;
-	vector<output_register*> output_registers;
-	int allocate_output_register(AST_Type* type);
+	//Place where can be value stored
+	struct Place {
+		AST_Type* type = NULL;
+		int reg = -1;		//register of variable or -1 when it's in memory
+		int address = -1;	//register with address
+		long long offset = 0;
+	};
 
-	int build_expression(AST_Expression* expression);
-	int build_binary(AST_Binary* binop);
-	int build_condition(AST_Condition* condition);
+	struct Loop {
+		vector<int> breaks;		//jumps, they will be set at the end of the loop
+		vector<int> continues;
+		size_t break_scope;		//defers from this scope must run before the jump
+		size_t continue_scope;
+	};
+
+	//Procedure with #block or #inline placed in the current procedure
+	struct Expansion {
+		AST_BlockCall* call;	//NULL for #inline
+		AST_Procedure* procedure;
+		Expansion* caller;		//where is the call written, NULL for normal procedure
+		int procedure_index;
+		size_t scope;			//the first one which belongs to it
+		vector<int> ends;		//jumps behind it
+		int results = -1;		//registers for returned values of #inline
+		vector<int> result_memory;	//for structs
+	};
+
+	struct Deferred {
+		AST_Block* body;
+		Expansion* expansion;
+	};
+
+	Interpret* interpret;
+	TypeResolver* types;
+	Program program;
+
+	unordered_map<AST_Declaration*, Variable> variables;
+	unordered_map<AST_Procedure*, int> procedure_indexes;
+	unordered_map<AST_Type*, AST_Procedure*> enum_names;
+	vector<pair<AST_Type*, const StringValue*>> type_values;	//types used as values, the same type has always the same pointer
+	set<AST_Block*> built_modules;
+	AST_Block* prelude = NULL;
+	set<AST_Block*> prelude_modules;	//imported in prelude, only used procedures from them are built
+	AST_Block* runtime = NULL;		//only for exe
+	const ValueKind KIND_POINTER;
+
+	//State of procedure which is just now building
+	int current = -1;
+	Token* where = NULL;
+	Token* caller = NULL;	//call of procedure with #caller, it's used instead of where
+	int next_register = 0;
+	int next_memory = 0;
+	vector<Loop> loops;
+	vector<vector<Deferred>> scopes;	//opened blocks
+	bool in_defer = false;
+	Expansion* defer_expansion = NULL;	//where is this defer written
+	Expansion* expansion = NULL;	//in which is written the code which is just now building
+	unordered_map<AST_Declaration*, Expansion*> expansions;	//for #block parameters
+	bool check_indexes = true;
+
+	set<int> memory_lines;	//lines of main file where should be memory printed
+	set<int> used_lines;
+	bool memory_at_end = false;
+	const char* main_file = NULL;
+	int last_line = -1;
+
+	int emit(Bytecode_Instruction instruction, int r, int a = -1, int b = -1, long long imm = 0);
+	int emit_typed(TypedInstruction instruction, ValueKind kind, int r, int a = -1, int b = -1, long long imm = 0);
+	void set_jump(int instruction) { program.code[instruction].imm._s64 = (long long)program.code.size(); }
+	void set_jumps(const vector<int>& instructions) { for (int it : instructions) set_jump(it); }
+
+	void add_variable_info(AST_Declaration* declaration, AST_Type* type, const Variable& variable);
+	void set_variable_ready(AST_Declaration* declaration);
+	void close_variables(size_t first);
+	void print_memory_on_line(Token* token);
+
+	int new_register(int count = 1);
+	int new_memory(int size);
+	int constant(long long value);
+	int constant_float(double value, AST_Type* type);
+	int constant_string(const string& text);
+	int constant_type(AST_Type* type);
+	ValueKind kind_of(AST_Type* type);
+
+	int procedure_index(AST_Procedure* procedure);
+	int runtime_procedure(const char* name);
+	int call_runtime(const char* name, const vector<int>& arguments);	//register with result
+	void build_startup();
+	int build_string_from_c(int pointer);
+	int build_enum_name(AST_Enum* type, int reg);
+	bool is_in_runtime(Token* token);
+	bool find_entry_points(AST_Block* main_block);
+	void build_procedure(int index);
+
+	void check_redefinition(AST_Block* block);
+	void build_statements(AST_Block* block);
+	void build_module(AST_Block* block);
+	void build_block(AST_Block* block);
+	void build_statement(AST_Expression* expression);
+	void build_declaration(AST_Declaration* declaration);
+	void build_param_list(AST_Declaration* declaration);
+	void build_list(AST_Block* list, AST_Type* type, int address, long long offset);
+	int build_list_value(AST_Block* list, AST_Type* type);	//{ 1, 2 } in temporary memory
+	void build_member(const Place& place, AST_Expression* value);
+	void build_defaults(AST_Type* type, int address, long long offset, long long first = 0);	//default values of members, array from the element first
+	int build_part(AST_Array* index);				//a[1..2]
+	int build_choice(AST_Condition* condition, AST_Type* type);	//if a then b else c
+	void check_format(AST_Unary* call);				//print("%d", x)
+	void build_condition(AST_Condition* condition);
+	void build_block_call(AST_BlockCall* block_call);
+	void build_given_block(AST_Unary* call, AST_Declaration* parameter);
+	void build_parameter(AST_Declaration* parameter, AST_Type* type, AST_Expression* value);
+	void check_cases(AST_Block* block);
+	void build_defer(AST_Defer* defer);
+	void build_deferred(const Deferred& deferred);
+	void run_defers(size_t first_scope);
+	void build_jump(AST_Jump* jump);
+	void build_asm(AST_Asm* code);
+	Loop build_loop_body(AST_Block* block, size_t break_scope);
+	void build_while(AST_While* ast_while);
+	void build_for(AST_For* ast_for);
+	void build_return(AST_Return* ast_return);
+
+	Place new_variable(AST_Declaration* declaration, AST_Type* type);
+	Place place_of_variable(AST_Declaration* declaration, Token* token);
+	Place place_of(AST_Expression* expression);
+	Place place_of_member(AST_Binary* binary);
+	Place place_of_index(AST_Array* index);
+	//Value of #run, it's made by the procedure when BytecodeRunner needs it for the first time. Uses are waiting for it
+	struct Run {
+		AST_Stored* node;
+		string key;
+		vector<int> uses;		//instructions
+		int procedure = -1;
+		bool is_running = false;
+		bool is_ready = false;
+		int kind = CONSTANT_NUMBER;	//the value
+		long long number = 0;
+	};
+	vector<Run> runs;
+	struct Embedded {
+		const StringValue* text = NULL;
+		const DataBlock* block = NULL;
+	};
+	vector<Embedded> embedded;
+	map<string, int> run_counts;
+	int built_procedures = 1;
+
+	//Copying of the value from memory of the program to data of the exe
+	struct CopiedBlock {
+		const char* from;
+		AST_Type* type;
+		long long count;
+		DataBlock* block;
+	};
+	vector<CopiedBlock> copied;		//it can be waiting there
+	map<tuple<const char*, AST_Type*, long long>, DataBlock*> copied_blocks;
+	BytecodeRunner* runner = NULL;	//only for #run
+
+	int build_stored(AST_Stored* stored);
+	int build_run(int index);
+	void build_procedures();
+	void evaluate_run(int index);
+	DataBlock* copy_block(const char* from, AST_Type* type, long long count);
+	void copy_value(const char* from, AST_Type* type, DataBlock& block, size_t offset);
+	void copy_flat(const char* from, AST_Type* type, char* to);
+	void set_uses(const Run& run);
+	void find_text_procedures();
+	int build_view(int address, AST_Type* array);						//s64[3] to s64[]
+	bool is_short_lived(AST_Expression* expression, bool with_locals);	//its memory is used again after the statement or the procedure
+	void check_view(AST_Expression* value, AST_Type* type, bool is_return = false);
+	void check_index(int index, int count, long long known_count = 0);
+	int load(const Place& place);
+	void store(const Place& place, int value);
+
+	int build_expression(AST_Expression* expression);	//register with value, or with address for struct and array
+	int build_value(AST_Expression* expression, AST_Type* type, bool is_foreign = false); //the same converted to type
+	int build_truth(AST_Expression* expression);		//0 or 1
+	int keep_value(int reg, AST_Expression* next);
+	int build_ident(AST_Ident* ident);
+	int build_binary(AST_Binary* binary);
+	int build_compare(int left, int right, AST_Type* type, bool is_equal);	//struct #compare
+	void compare_parts(int left, int right, AST_Type* type, vector<int>& differences);
+	int build_operation(int operation, int left, int right, AST_Type* type);
+	int build_assigment(AST_Binary* binary);
+	int build_logic(AST_Binary* binary);
 	int build_unary(AST_Unary* unary);
-	int build_assigment(AST_Binary* binop);
-	int build_type(AST_Type* type);
-	int build_pointer(AST_Pointer* pointer);
-	int build_return(AST_Return* ret);
-	int build_procedure_call(AST_Unary* unary);
-	int build_intrinsic_procedure_call(Token* name, vector<AST_Expression*> arguments);
-	int build_declaration(AST_Declaration* declaration);
-	int build_procedure(AST_Procedure* procedure);
-	int build_dereference(AST_Binary* binary);
-	int build_reference(AST_Binary* binary);
-	int build_while(AST_While* whl);
-	int build_enum_dereference(AST_Binary* binary);
-	int build_for(AST_For* ast_for);
-
-	void build_array(int register_index, AST_Array* _array);
-	int build_procedure_call(AST_Procedure* procedure, vector<AST_Expression*> arguments);
-
-	int find_address_of(AST_Expression* expression);
-	int find_address_of_type(AST_Expression* expression);
-	int find_offset_of(AST_Expression* expression, AST_Block* scope);
-	AST_Declaration* find_member_of(AST_Expression* expression, AST_Block* scope);
-	AST_Expression* find_last_member(AST_Expression* expression, AST_Block* scope);
-	//AST_Declaration* find_declaration(AST_Ident* ident, AST_Block* scope);
-	int get_current_bytecode_address(int offset = 0);	
-
-	int build_array_offset(AST_Array* arr);
-	int build_struct_offset(AST_Expression* expr, int* input_register, int* result_register, bool* is_pointer = NULL);
-
-	ByteCode* instruction(Bytecode_Instruction instruction, int a, int b, int result, int line_number);
+	int build_call(AST_Unary* call);
+	int build_call_procedure(AST_Procedure* procedure, const vector<AST_Expression*>& arguments, AST_Unary* call = NULL);
+	void collect_texts(AST_Expression* expression, AST_Operator* op, vector<AST_Expression*>& parts);
+	AST_Procedure* find_join(AST_Operator* op);			//NULL when the operator isn't + for strings from prelude
+	int build_join(AST_Binary* binary, AST_Operator* op);	//-1 when it must be normal call of the operator
+	int build_value_call(AST_Unary* call);	//called procedure is value
+	int build_procedure_value(AST_Procedure* procedure);
+	int build_callback(AST_Procedure* procedure, Token* token);
+	int copy_results(int first, const vector<AST_Type*>& returned);
+	int build_call(AST_Procedure* procedure, int first, int count);	//arguments are already in registers
+	bool can_be_inlined(AST_Procedure* procedure);
+	int build_inline_call(AST_Procedure* original, const vector<AST_Expression*>& arguments, AST_Unary* call);
+	int build_intrinsic(AST_Procedure* procedure, AST_Expression* argument);
+	void print_text(const string& text);
+	void print_value(int value, AST_Type* type);	//struct and array with content
+	void print_basic(int value, AST_Type* type);
+	vector<AST_Type*> printed_types;				//structs around the printed value, it can contain itself through s64[]
+	int convert(int reg, AST_Type* from, AST_Type* to, bool is_cast);
 public:
-	BytecodeBuilder(Interpret* interpret, TypeResolver* typeResolver);
-	void build(AST_Block* block);
-	vector<ByteCode*> get_instructions();
-	vector<AST_Type*> get_types();
-	int get_output_register_size();
-	int get_output_stack_size();
+	BytecodeBuilder(Interpret* interpret, TypeResolver* types);
+	void print_memory_at_end() { memory_at_end = true; }
+	void print_memory_on_line(int line) { memory_lines.insert(line); }
+	bool needs_values() { return !runs.empty(); }
+	void evaluate_runs();						//directly in this process, call it after build
+	void take_values(BytecodeBuilder& other);	//when this program is for other system than the compiler. The other one must exist as long as this one
+	void disable_checks() { check_indexes = false; }		//indexes of arrays and strings
+	Program& build(const vector<AST_Block*>& modules); //main block is first
 };
-
-#define Instruction(instr, index_a, index_b, index_r) current_bytecode = insert_and_return(bytecodes, instruction(instr, index_a, index_b, index_r, __LINE__));

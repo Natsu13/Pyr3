@@ -1,0 +1,94 @@
+#import "string";
+Geometry :: #import "module/shapes";
+Numbers :: #import "array" (T = s64);
+
+Point :: struct { x: s64; y: s64; }
+Button :: struct { click: (s64) -> s64 = double; place: Point; }
+Color :: enum { Red; Green; }
+
+double :: (x: s64) -> s64 { return x * 2; }
+length :: (p: *Point) -> s64 { return p.x * p.x + p.y * p.y; }
+move :: (p: *Point, x: s64, y := 0) { p.x += x; p.y += y; }
+moved :: (p: Point, x: s64) -> Point { p.x += x; return p; }
+click :: (b: Button, x: s64) -> s64 { return -1; }
+sum :: (list: s64[..]) -> s64 { result := 0; for it: list { result += it; } return result; }
+push_down :: (list: *s64[]) { list.count--; }
+last :: (list: $T[]) -> T { return list[list.count - 1]; }
+reset :: (value: *$T) { empty: T; *value = empty; }
+next :: (color: Color) -> Color { return if color == Color.Red then Color.Green else Color.Red; }
+kind :: (p: Point) -> string { return "value"; }
+kind :: (p: *Point) -> string { return "pointer"; }
+add :: (a: s64, b: s64) -> s64 { return a + b; }
+parts :: (p: Point) -> s64, s64 { return p.x, p.y; }
+count :: (list: s64[..], value: s64) -> s64 { found := 0; for it: list { if it == value { found++; } } return found; }
+times :: (n: s64, body: #block (index: s64)) { for i: 1..n { body(i); } }
+small :: (p: Point) -> s64 #inline { p.x = 1; return p.x + p.y; }
+describe :: (value: $T) -> string { return if (2).sizeof_is(value) then "big" else "small"; }
+sizeof_is :: (size: s64, value: $T) -> bool { return sizeof(T) > size; }
+show :: (args: $T...) { for it: args { print("%s ", it.describe()); } println(); }
+where :: (p: Point, line := #line) -> s64 { return line; }
+give :: () -> Point { p: Point = { 7, 8 }; return p; }
+global: Point = { 1, 1 };
+
+main :: () {
+	p: Point = { 3, 4 };
+	println(p.length());
+	p.move(1);
+	p.move(1, y = 2);
+	println(p);
+	q := &p;
+	println("%d %d", q.length(), q.moved(10).x);
+	q.move(5);
+	println(p.moved(1).moved(1).moved(1));
+	println("%s %s", p.kind(), q.kind());
+	length := p.length();					//variable with the same name
+	println(length);
+	b: Button;
+	println(b.click(5));					//member is first
+	b.place.move(1, 1);
+	println(b.place);
+	points: Point[] = { { 1, 2 }, { 3, 4 } };
+	points[1].move(10);
+	for *it: points { it.move(100); }
+	for it: points { print("%d ", it.length()); }
+	println();
+	list: s64[] = { 5, 6, 7 };
+	println("%d %d %d %d", list.sum(), list.last(), list.count(6), list[1..].sum());
+	view: s64[] = list;
+	view.push_down();
+	println(view);
+	p.reset();
+	println(p);
+	println((5).add(6));
+	x := 3;
+	println(x.double().double());
+	println((x + 1).double());
+	println(Color.Red.next());
+	color := Color.Green;
+	println(color.next());
+	numbers: Numbers.Array;					//add is from the module, not from this file
+	numbers.add(5);
+	numbers.add(6);
+	println("%d %d", numbers.sum(), numbers.pop());
+	numbers.free();
+	println(numbers.count);
+	shape: Geometry.Shape = { 2, 3 };
+	println("%d %d", shape.area(), shape.scaled(2).area());
+	shapes: Geometry.Shape[2];
+	shapes.fill(4);
+	println(shapes[1].area());
+	text := "a,b,c";
+	println(text.repeat(2));
+	a, c := give().parts();
+	println("%d %d", a, c);
+	(3).times() i: { print("%d ", i); }
+	println();
+	println("%d %d", global.small(), global.x);
+	show(1, "two", cast(s8) 3);
+	println(p.where());
+	"%d-%d\n".print(1, 2);
+	global.move(1);
+	println(global);
+	address := cast(ptr) malloc(8);
+	address.free();
+}

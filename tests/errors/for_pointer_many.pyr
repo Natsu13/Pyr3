@@ -1,0 +1,9 @@
+P :: struct { x: s64; y: s64; }
+E :: enum { A; B; }
+TEXT :: "%5d";
+f :: (p: P) { }
+g :: (p: $T) { }
+h :: (args: $T...) { for *it: args { } }
+main :: () {
+	h(1, 2);
+}

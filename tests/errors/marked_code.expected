@@ -1,0 +1,5 @@
+marked_code.pyr:2,32 error: Unknown identifier 'unknown'
+    2 |     print("žluťoučký"); print(unknown); //tab and czech letters
+      |                               ^~~~~~~
+    3 | ...................
+.... "); other(1); print(" ................... ");

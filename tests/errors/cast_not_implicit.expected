@@ -1,0 +1,2 @@
+cast_not_implicit.pyr:5,24
+Type 'float' can't be converted to 'struct<Meters>'

@@ -1,0 +1,5 @@
+A :: struct { x: s64; }
+B :: struct { x: s64; }
+operator cast :: (x: s64) -> A #implicit { a: A; a.x = x; return a; }
+operator cast :: (a: A) -> B #implicit { b: B; b.x = a.x; return b; }
+main :: () { b: B = 5; }

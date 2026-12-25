@@ -1,0 +1,66 @@
+Vector3 :: struct { x: float; y: float; z: float; }
+Vector4 :: struct { x: float; y: float; z: float; w: float; }
+Meters :: struct { value: f64; }
+Color :: enum { Red, Green }
+
+operator cast :: (v: Vector3) -> Vector4 #implicit {
+    result: Vector4;
+    result.x = v.x; result.y = v.y; result.z = v.z; result.w = 0;
+    return result;
+}
+operator cast :: (v: Vector4) -> Vector3 { return vector(v.x, v.y, v.z); }
+operator cast :: (number: s64) -> string #implicit { return to_string(number); }
+operator cast :: (number: f64) -> Meters #implicit #inline { result: Meters; result.value = number; return result; }
+operator cast :: (value: bool) -> string { return to_string(value); }
+operator cast :: (color: Color) -> string #implicit { return color.name; }
+operator + :: (a: Vector4, b: Vector4) -> Vector4 {
+    result: Vector4 = { a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w };
+    return result;
+}
+
+vector :: (x: float, y: float, z: float) -> Vector3 { result: Vector3 = { x, y, z }; return result; }
+show :: (v: Vector4) { print(v.x); print(" "); print(v.y); print(" "); print(v.z); print(" "); println(v.w); }
+widen :: (v: Vector3) -> Vector4 { return v; }
+both :: () -> Vector3, s32 { return vector(7, 8, 9), cast(s32) 42; }
+
+//number is better for s64 than for string
+kind :: (value: s64) -> string { return "number"; }
+kind :: (value: string) -> string { return "text"; }
+only_text :: (value: string) { println(value); }
+
+biggest :: (a: $T, b: T) -> T #inline { if a > b { return a; } return b; }
+
+main :: () {
+    print("Biggest = " + biggest(10, 20) + "\n");
+    println(10 + " apples");
+    println("a" + "b" + 1 + 2);
+    println(1 + 2 + "c");
+    small: u8 = 200;
+    println("small " + small + ", color " + Color.Green + ", " + cast(string) true);
+
+    v := vector(1, 2, 3);
+    v4: Vector4 = v;
+    show(v4);
+    v4 = vector(4, 5, 6);
+    show(v4);
+    show(v);
+    show(widen(v));
+    show(v + v4);
+    back := cast(Vector3) v4;
+    println(back.z);
+
+    text: string;
+    v4, text = both();
+    show(v4);
+    println(text);
+
+    distance: Meters = 0.1;
+    println(distance.value);
+    half: float = 0.5;
+    distance = half;
+    println(distance.value);
+
+    println(kind(small));
+    only_text(small);
+    println("ab" == "a" + "b");
+}

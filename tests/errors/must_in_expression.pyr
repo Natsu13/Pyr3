@@ -1,0 +1,4 @@
+open :: (name: string) -> s64, bool #must { return 1, true; }
+main :: () {
+    print(open("a") + 1);
+}

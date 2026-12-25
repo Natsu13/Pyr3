@@ -1,0 +1,47 @@
+//Default values of members, names in list and list without variable
+Point :: struct { x: s64; y: s64; }
+Window :: struct {
+	title := "window";
+	width: s64 = 640;
+	height := 480;
+	place: Point = { y = 5 };
+	places: Point[3] = { { 1, 2 }, { y = 4 } };
+	scale: f64 = 0.1;
+	parent: *Window;
+	is_open: bool;
+}
+Pair :: struct { left: Window; right: Window; middle: s64; }
+last := 0;
+Item :: struct { id: s64 = new_id(); name: string; }
+new_id :: () -> s64 { last++; return last; }
+global: Window;
+
+show :: (p: Point) { print("%d,%d\n", p.x, p.y); }
+sum :: (list: s64[]) -> s64 { result := 0; for it: list { result += it; } return result; }
+sum_three :: (list: s64[3]) -> s64 { return list[0] + list[1] + list[2]; }
+move :: (p: Point = { 1, 2 }, by := 1) -> Point #inline { p.x += by; return p; }
+both :: () -> Point, Point { return { 1, 2 }, { y = 3 }; }
+overloaded :: (p: Point) { println("point"); }
+overloaded :: (list: string[]) { println("texts"); }
+
+main :: () {
+	w: Window; print("%s %d %d %d %v %d\n", w.title, w.width, w.height, w.place.y, w.scale, w.places[1].y);
+	v: Window = { "other", height = 1, is_open = true }; print("%s %d %d %s\n", v.title, v.width, v.height, v.is_open);
+	print("%s %d\n", global.title, global.places[0].y);
+	pair: Pair = { right = { width = 7 } }; print("%d %d %d\n", pair.left.width, pair.right.width, pair.middle);
+	list: Window[5] = { { width = 1 } }; for it: list { print(it.width); print(" "); } println();
+	grid: Window[2][2]; print("%d %s\n", grid[1][1].height, grid[0][1].title);
+	items: Item[3] = { { name = "a" } }; for it: items { print(it.id); } println();
+
+	p: Point = { y = 2, x = 1 }; show(p);
+	p = { p.y, p.x }; show(p);
+	p = { x = 9 }; show(p);
+	show({ 3, 4 }); show({ y = 7 }); show({ });
+	show(move()); show(move({ 5, 6 }, by = 10)); show(move(p = { y = 8 }));
+	println(sum({ 1, 2, 3 })); println(sum({ })); println(sum_three({ 4, 5 }));
+	a, b := both(); show(a); show(b);
+	a, b = { 7, 8 }, a; show(a); show(b);
+	overloaded({ 1, 2 }); overloaded({ "a" });
+	for i: 1..3 { t: Window; t.width += i; print(t.width); print(" "); }	//every time new values
+	println();
+}

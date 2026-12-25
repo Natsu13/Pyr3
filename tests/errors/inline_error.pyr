@@ -1,0 +1,7 @@
+wrong :: (x: s64) -> s64 #inline {
+    return x + unknown;
+}
+main :: () {
+    println(wrong(1));
+    println(wrong(2));
+}

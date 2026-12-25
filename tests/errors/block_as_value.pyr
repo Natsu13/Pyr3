@@ -1,0 +1,2 @@
+a :: (block: #block) { x := block(); }
+main :: () { a() { } }

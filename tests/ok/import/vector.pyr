@@ -1,0 +1,4 @@
+Vector :: struct { x: s64; y: s64; }
+print("vector\n");
+operator + :: (a: Vector, b: Vector) -> Vector { return create(a.x + b.x, a.y + b.y); }
+create :: (x: s64, y: s64) -> Vector { v: Vector = { x, y }; return v; }

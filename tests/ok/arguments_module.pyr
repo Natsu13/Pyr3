@@ -1,0 +1,6 @@
+//arguments: one "two words" "" --time "a\"b" "back\slash" žluťoučký
+Arguments :: #import "arguments";
+main :: () {
+    println(Arguments.count);
+    for i: 0..Arguments.count - 1 { print("["); print(Arguments.get(i)); println("]"); }
+}

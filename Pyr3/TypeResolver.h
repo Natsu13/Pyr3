@@ -2,121 +2,141 @@
 
 #include "Headers.h"
 #include "Interpret.h"
-#include "Table.h"
 #include "Copier.h"
 
-struct OperatorKey {
-	int Operator;
-	AST_Type* Type1;
-	AST_Type* Type2;
-
-	bool operator == (const OperatorKey& opr) {
-		if (Operator != opr.Operator) { return false; }
-		if (Type1->kind != opr.Type1->kind) { return false; }
-		else if (Type1->kind == AST_TYPE_STRUCT && Type1->serial != opr.Type1->serial) {
-			return false;
-			/*
-			auto identL = (AST_Ident*)opl.Type1->expression;
-			auto identR = (AST_Ident*)opr.Type1->expression;
-			if (!COMPARE(identL->name->value, identR->name->value)) {
-				return false;
-			}*/
-		}
-		if (Type2 != NULL && Type2->kind != opr.Type2->kind) { return false; }
-		else if (Type2 != NULL && Type2->kind == opr.Type2->kind && Type2->kind == AST_TYPE_STRUCT && Type2->serial != opr.Type2->serial) {
-			return false;
-			/*
-			auto identL = (AST_Ident*)opl.Type2->expression;
-			auto identR = (AST_Ident*)opr.Type2->expression;
-			if (!COMPARE(identL->name->value, identR->name->value)) {
-				return false;
-			}
-			*/
-		}
-
-		return true;
-	}
+enum Conversion {
+	CONVERSION_NONE = 0,
+	CONVERSION_USER = 1,		//operator cast with #implicit
+	CONVERSION_IMPLICIT = 2,	//for example number literal to u8
+	CONVERSION_READ_ONLY = 3,	//s64[3] or s64[] to s64[..]
+	CONVERSION_VIEW = 4,		//s64[3] to s64[]
+	CONVERSION_EXACT = 5
 };
 
+//Answers what type has the expression. Types are resolved when somebody asks for them,
+//so order of declarations in the file doesn't matter.
 class TypeResolver
 {
 private:
+	struct Binding {
+		string name;
+		AST_Type* type;
+	};
+	struct Candidate { //procedure which could be called
+		AST_Procedure* procedure;
+		AST_Block* level; //where is its name declared
+	};
+	struct Instance { //copy of generic procedure for some types
+		AST_Procedure* generic;
+		vector<Binding> bindings;
+		AST_Procedure* procedure;
+	};
+
 	Interpret* interpret;
-	Copier* copier;
+	Copier copier;
+	vector<AST_Block*> modules;	//main block is first
+	vector<Instance> instances;
+	map<pair<AST_Procedure*, int>, AST_Procedure*> counted;	//copies of procedures with args: $T... for count of arguments
 
-	Table<OperatorKey, AST_Operator*> operatorTable;
-	vector<AST_Expression*> to_be_resolved;
-	int phase = 0;
+	AST_Type* resolve_type_of(AST_Expression* expression);
+	AST_Type* resolve_declaration(AST_Declaration* declaration);
+	AST_Type* resolve_member(AST_Binary* binary);
+	AST_Type* resolve_binary(AST_Binary* binary);
+	AST_Type* resolve_unary(AST_Unary* unary);
+	AST_Type* resolve_index(AST_Array* index);
 
-	void addToResolve(AST_Expression* expression);	
-	AST_Declaration* find_expression_declaration(AST_Expression* expression);		
-	bool any_change = false;
+	void collect_procedures(const string& name, AST_Block* scope, vector<Candidate>& found, AST_Block* level = NULL, int depth = 0);
+	bool arrange_arguments(AST_Procedure* procedure, AST_Unary* call, size_t limit, vector<AST_Expression*>& values, bool& has_default);	//to order of parameters
+	int match_arguments(AST_Procedure* procedure, const vector<AST_Expression*>& arguments, vector<Binding>& bindings);
+	AST_Procedure* with_count(AST_Procedure* procedure, int count, Token* name);	//copy of procedure with args: $T...
+	AST_Procedure* instantiate(AST_Procedure* generic, const vector<Binding>& bindings);
+	bool infer_generic(AST_Expression* pattern, AST_Type* type, vector<Binding>& bindings);	//finds what is T in *$T
+	AST_Type* bound_type(AST_Expression* pattern, const vector<Binding>& bindings);		//the same with types instead of T
+	string pattern_to_string(AST_Expression* pattern);
+	string procedure_to_string(AST_Procedure* procedure);
 
+	template<typename F> static void each_declaration(AST_Block* block, F visit);
+	void collect_declarations(const string& name, AST_Block* block, vector<AST_Declaration*>& found);
+	bool has_index(AST_Block* block);
+	const vector<AST_Operator*>& all_operators();
+	vector<AST_Operator*> operators;
+	size_t operators_modules = 0;	//how many modules are in operators, 0 when they must be searched again
+	AST_Declaration* find_in_block(const string& name, AST_Block* block);
+	int align_of(AST_Type* type);
+	void layout_struct(AST_Struct* type);
+	void layout_members(AST_Struct* type);
+	void layout_enum(AST_Enum* type);
 public:
 	TypeResolver(Interpret* interpret);
+	void set_modules(const vector<AST_Block*>& blocks) { modules = blocks; }
 
-	bool has_changes();
-	
-	void resolve_main(AST_Block* block);
-	void resolveOther();
+	AST_Type* type_of(AST_Expression* expression);				//type of value, void for nothing
+	AST_Type* type_of_declaration(AST_Declaration* declaration);
+	AST_Type* resolve_type(AST_Expression* expression);			//expression must be name of type or type
+	AST_Type* static_type(AST_Expression* expression);			//type known in compilation or NULL when it's not type
+	bool const_int(AST_Expression* expression, long long* result, int depth = 0);
+	bool const_float(AST_Expression* expression, double* result);	//in the full precision for f64
+	bool is_constant(AST_Expression* expression);
+	void expand_conditions(AST_Block* block);					//changes every #if to content of its branch
+	AST_Block* static_branch(AST_Condition* condition);			//NULL when there is no else
 
-	void resolve(AST_Block* block);
-	void resolveThis(AST_Expression* expression);
+	vector<AST_Declaration*> find_declarations(const string& name, AST_Block* scope);
+	AST_Declaration* find_declaration(const string& name, AST_Block* scope);
+	AST_Declaration* find_block(AST_Expression* expression);	//parameter with #block when it's call of block, otherwise NULL
+	AST_Declaration* find_member(AST_Type* type, const string& name);
+	AST_Declaration* find_enum_member(AST_Binary* binary);
+	bool is_enum_count(AST_Binary* binary, long long* count);
+	bool is_type_question(AST_Binary* binary, long long* answer);	//T.is_enum, T.is_integer, T.is_signed, T.is_type	//Color.count, when the enum has no own value with this name
+	AST_Enum* enum_in_for(AST_Expression* each);				//for color: Color, otherwise NULL
 
-	AST_Type* resolveExpression(AST_Expression* expression);
-	AST_Type* resolveIdent(AST_Ident* ident);
-	AST_Type* resolveDeclaration(AST_Declaration* declaration);
-	AST_Type* resolveLiteral(AST_Literal* literal);
-	AST_Type* resolveBinary(AST_Binary* binop);
-	AST_Type* resolveUnary(AST_Unary* unary);
-	AST_Type* resolveType(AST_Type* type, bool as_declaration = false, AST_Expression* value = NULL);
-	AST_Type* resolveDereference(AST_Type* type, AST_Expression* expression);
-	AST_Type* resolveArray(AST_Array * arr);
-	AST_Type* resolveOperator(AST_Operator* op);
-	void resolveDirective(AST_Directive* directive);
+	AST_Procedure* resolve_call(AST_Unary* call);
+	vector<AST_Declaration*> parameters(AST_Procedure* procedure);
+	vector<AST_Type*> return_types(AST_Procedure* procedure);
+	Place place_of(AST_Unary* call);
+	AST_Operator* find_operator(int operation, AST_Expression* left, AST_Expression* right, Token* token);
+	AST_Operator* find_conversion(AST_Type* from, AST_Type* to, bool is_cast);	//operator cast, NULL when there is none
+	void check_conversion(AST_Block* module, AST_Operator* conversion);			//reports operator cast which could never be used
 
-	AST_Operator* findOperator(int Operator, AST_Type* type1, AST_Type* type2 = NULL);
+	AST_Type* make_pointer(AST_Type* type);
+	AST_Array* make_array(AST_Type* element, long long count);	//count -1 is s64[], READ_ONLY_VIEW is s64[..]
+	bool is_list(AST_Expression* expression);			//{ 1, 2 }, its type is known only from the place where it's used
+	bool arrange_list(AST_Block* list, AST_Struct* type, vector<AST_Expression*>& values, bool with_error);	//to order of members, NULL is missing one
+	Conversion list_matches(AST_Block* list, AST_Type* type);
+	bool has_defaults(AST_Type* type);					//some member of the struct has default value
+	bool same_type(AST_Type* left, AST_Type* right);
+	Conversion can_convert_alone(AST_Type* from, AST_Type* to, AST_Expression* value, bool is_foreign = false); //without operators of the program
+	bool can_cast_alone(AST_Type* from, AST_Type* to);
+	Conversion can_convert(AST_Type* from, AST_Type* to, AST_Expression* value, bool is_foreign = false);
+	bool is_procedure(AST_Type* type) { return type->kind == AST_TYPE_PROCEDURE; }
+	bool is_flat(AST_Type* type);						//there is no address in it, so it can be saved as it is in memory
+	bool can_be_stored(AST_Type* type);					//result of #run
+	bool can_be_stored(AST_Type* type, set<AST_Type*>& checked);
+	AST_Type* procedure_type(AST_Procedure* procedure);
+	bool is_procedure_name(AST_Expression* value);
+	AST_Procedure* procedure_value(AST_Expression* value, AST_Type* wanted, int* count = NULL);	//procedure used as value, NULL when there isn't any for the wanted type
+	void change_method(AST_Unary* call);		//p.length(1) to length(p, 1)
+	AST_Block* module_of(AST_Type* type);		//where is the type declared, NULL for types of the language
+	AST_Expression* other_receiver(AST_Unary* call, AST_Procedure* procedure);	//&p or *p when procedure wants it, otherwise NULL
+	AST_ProcedureType* called_type(AST_Unary* call);	//f(1) where f is variable
+	string given_arguments(AST_Unary* call);
+	void check_comparable(AST_Struct* type, Token* token);	//p == q
+	AST_Procedure* find_own_compare(AST_Type* type);	//operator == for two values of this type
+	bool is_compared_struct(AST_Binary* binary);
+	AST_Type* common_type(AST_Expression* left, AST_Expression* right, Token* token);
 
-	AST_Block* get_members_of_type(AST_Type* _type);
-	bool ensure_elements_is_resolved(AST_Type* _type);
+	static bool is_basic(AST_Type* type, int internal_type);
+	bool is_integer(AST_Type* type);	//with bool, char and enum
+	bool is_float(AST_Type* type);		//float or f64
+	bool is_signed(AST_Type* type);
+	bool is_pointer(AST_Type* type);	//anything what is only address
+	bool is_aggregate(AST_Type* type);	//lives only in memory: struct, union, array
+	bool is_view(AST_Type* type);		//s64[], address of the first element and count, elements are somewhere else
+	bool is_fixed_array(AST_Type* type);//s64[3]
+	bool is_read_only_view(AST_Type* type);			//s64[..], the same in memory as s64[]
+	bool is_read_only(AST_Expression* expression);	//value is in memory behind s64[..] or it's result of #run
+	AST_Type* base_type(AST_Type* type);//type under the enum
+	int size_of(AST_Type* type);
+	long long all_bits(AST_Type* type);	//255 for u8, -1 for signed ones
 
-	AST_Type* find_typeof(AST_Expression* expression, bool deep = true);
-	AST_Type* find_typedefinition(AST_Ident* ident, AST_Block* scope);
-	AST_Type_Definition* find_typedefinition_from_type(AST_Type* type);
-
-	AST_Declaration* find_declaration(AST_Ident* ident, AST_Block* scope);
-	vector<AST_Declaration*> find_declarations(AST_Ident* ident, AST_Block* scope);
-
-	AST_Procedure* find_procedure(AST_Expression* expression, AST_Block* arguments);
-
-	AST_Literal* make_string_literal(String value);
-	AST_Literal* make_number_literal(int value);
-	AST_Literal* make_number_literal(long long value);
-	AST_Literal* make_number_literal(float value);
-	AST_Declaration* make_declaration(String name, AST_Expression* value);
-	AST_Declaration* make_declaration(AST_Ident* ident, AST_Expression* value);
-		
-	void print_arguments_compare(AST_Block* call_arguments, AST_Procedure* procedure);
-	void print_procedure(AST_Procedure* procedure);
-	bool check_procedure_arguments(AST_Block* header, AST_Block* arguments, int* generic_definition);
-	bool compare_type(AST_Expression* left, AST_Expression* right);
-
-	int get_size_of(AST_Expression* expr);
-	void calculate_type_size(AST_Type* _type, int offset = 0);
-	void calcaulate_index_of_enum(AST_Enum* _enum);
-	bool is_static(AST_Expression* expression);
-	int do_int_operation(int left, int right, int op);
-	int calculate_size_of_static_expression(AST_Expression* expression);
-	int calculate_array_size(AST_Type* type, bool first = true);
-	String get_string_from_literal(AST_Expression* expression);
-
-	bool is_pointer(AST_Expression* expression);
-	bool is_number(AST_Expression* expression);
-	bool is_type_integer(AST_Type* type);
-
-	AST_Type* get_inferred_type(AST_Expression* expression);
-	void copy_token(AST_Expression* old, AST_Expression* news);
-
-	String expressionTypeToString(AST_Expression* type);
-	String typeToString(AST_Type* type);
+	string type_to_string(AST_Type* type);
 };

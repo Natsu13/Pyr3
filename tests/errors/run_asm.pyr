@@ -1,0 +1,10 @@
+make :: () -> s64 {
+	result: s64;
+	#asm {
+		xor rcx, rcx
+		mov rax, [rcx]
+		mov result, rax
+	}
+	return result;
+}
+main :: () { x := #run make(); }

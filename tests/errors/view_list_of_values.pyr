@@ -1,0 +1,2 @@
+Table :: struct { rows: s64[]; }
+main :: () { table: Table = { { 1, 2 } }; }

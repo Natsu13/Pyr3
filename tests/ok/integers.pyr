@@ -1,0 +1,26 @@
+main :: () {
+    a: u8 = 250;
+    a += 10;
+    print(a); print("\n");
+    b: s8 = 127;
+    b++;
+    print(b); print("\n");
+    c: s16 = -300;
+    print(cast(u8) c); print("\n");
+    d: u64 = 18446744073709551615;
+    print(d); print("\n");
+    print(d / 10); print("\n");
+    e: u32 = 4000000000;
+    print(e > 5); print("\n");
+    f: s32 = 5;
+    g: s64 = f;
+    print(g + f); print("\n");
+    print(typeof(f + g)); print("\n");
+    print(-7 / 2); print(" "); print(-7 % 3); print("\n");
+    m: s64 = 9223372036854775807;
+    m += 1;
+    print(m); print("\n");
+    print(m / -1); print("\n");
+    h := 12;
+    print(h & 10); print(" "); print(h | 3); print("\n");
+}

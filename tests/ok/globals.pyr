@@ -1,0 +1,8 @@
+counter := 5;
+limit: s64 : 3;
+main :: () {
+    counter += limit;
+    add(); add();
+    print(counter);
+}
+add :: () { counter++; }

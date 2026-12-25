@@ -1,0 +1,16 @@
+any_arguments.pyr:1,53
+'break' can't be used directly in 'for' over 'args', it isn't a loop but copies of the body
+any_arguments.pyr:2,45
+Index of 'args' must be number or key from 'for it, key: args'
+any_arguments.pyr:3,35
+Index 2 is out of 'args' with 2 values
+any_arguments.pyr:4,31
+'args' can be used only as 'for it: args', 'args.count', 'args[0]' or 'args...' in call
+any_arguments.pyr:5,26
+Name 'args' is already used by the parameter or 'for' around
+any_arguments.pyr:10,61
+No procedure 'ints' matches arguments (s64, string)
+any_arguments.pyr:10,90
+Only parameter with '...' can be given this way
+any_arguments.pyr:6,25
+Too many arguments for 'more'

@@ -1,0 +1,7 @@
+list: s64[3];
+get :: (index: s64) -> s64 #caller { return list[index]; }
+
+main :: () {
+	print(get(2));
+	print(get(3));
+}

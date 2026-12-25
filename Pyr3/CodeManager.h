@@ -1,22 +1,15 @@
 #pragma once
-#include "Parser.h"
+#include "Headers.h"
 #include "Interpret.h"
-#include "TypeResolver.h"
 
-class CodeManager
-{
+//Adds build in procedures (print, assert, malloc) to the program when they are not declared
+class CodeManager {
 private:
 	Interpret* interpret;
-	TypeResolver* typeResolver;
-
-	void manageExpression(AST_Expression* expression);
-	void manageUnary(AST_Unary* unary);
-	void manageDeclaration(AST_Declaration* declaration);
-	void manageProcedure(AST_Procedure* procedure);
-	void manageBinary(AST_Binary* binary);
-	void manageCondition(AST_Condition* condition);
-
 public:
-	CodeManager(Interpret* interpret, TypeResolver* typeResolver);
-	void manage(AST_Block* block);
+	CodeManager(Interpret* interpret);
+	void add_builtins(AST_Block* block);
+	AST_Procedure* create_enum_name(AST_Enum* type, AST_Block* scope);	//returns name of the value or empty string
+	static const char* default_prelude(); //for running without prelude.pyr
+	static const char* debug_runtime();
 };

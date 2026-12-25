@@ -1,0 +1,19 @@
+//Arguments from command line, try: Pyr3 examples/18_arguments.pyr add 5 7
+
+Arguments :: #import "arguments";
+
+main :: () {
+	if Arguments.count != 3 {
+		println("Usage: add|multiply|shift number number");
+		return;
+	}
+	a := to_number(Arguments.get(1));
+	b := to_number(Arguments.get(2));
+
+	switch Arguments.get(0) {
+		case "add", "+" { println(a + b); }
+		case "multiply" { println(a * b); }
+		case "shift" { println(a << b); }
+		else { print("Unknown command "); println(Arguments.get(0)); }
+	}
+}

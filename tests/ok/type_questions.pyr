@@ -1,0 +1,23 @@
+//What is known about type in compilation
+Color :: enum { RED; GREEN; }
+Odd :: enum u8 { is_enum; other :: 200; }
+Point :: struct { x: s64; }
+kind :: (value: $T) -> string {
+	#if T.is_type { return "type"; }
+	else #if T.is_enum { return "enum"; }
+	else #if T.is_signed { return "signed"; }
+	else #if T.is_integer { return "unsigned"; }
+	else { return typeof(value).name; }
+}
+
+main :: () {
+	p: Point; number: u16 = 5; small: s8 = -1; list: s64[2];
+	print(kind(Color.RED)); print(" "); print(kind(number)); print(" "); print(kind(small)); print(" "); println(kind(typeof(p)));
+	print(kind(p)); print(" "); print(kind("a")); print(" "); print(kind(&p)); print(" "); print(kind(1.5)); print(" "); print(kind(true)); print(" "); println(kind(list));
+	print(Color.is_enum); print(" "); print(Color.is_signed); print(" "); print(Odd.is_signed); print(" "); println(Odd.is_enum);
+
+	//Print chooses by it too
+	type := typeof(p);
+	print(type); print(type.name.count); print(cast(Color) 5); print(cast(Odd) 200); println(cast(Odd) 201);
+	assert(&p); assert(5); assert(number);
+}

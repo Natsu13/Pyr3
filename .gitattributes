@@ -3,6 +3,10 @@
 ###############################################################################
 * text=auto
 
+# Tests put content of files to the program, so it must be the same everywhere
+/tests/** text=auto eol=lf
+/tests/*.ps1 text=auto eol=crlf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

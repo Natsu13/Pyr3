@@ -1,0 +1,1 @@
+Kind :: enum { WARM; COLD :: 5; }

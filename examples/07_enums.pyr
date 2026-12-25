@@ -1,0 +1,54 @@
+//Enums
+
+Color :: enum { RED; GREEN; BLUE; }							//0, 1, 2
+Error :: enum u8 { NONE; NOT_FOUND :: 10; NO_ACCESS; }		//own type and values, NO_ACCESS is 11
+State :: enum { MENU; PLAYING; GAME_OVER; }
+
+main :: () {
+	color := Color.GREEN;
+	println(color);							//prints the name
+	println(color.name.count);				//name is string
+	println(cast(s64) Error.NO_ACCESS);		//number
+
+	if color == Color.GREEN { println("go!"); }
+
+	back := cast(Color) 2;					//from number
+	println(back);
+
+	//all values
+	for value: Color { print(value); print(" "); }
+	println();
+	codes: string[Color.count] = { "#F00", "#0F0", "#00F" };
+	for value, index: Color { print(index); print(" "); print(value); print(" "); println(codes[index]); }
+
+	found, ok := find_color("BLUE");
+	if ok { print("found "); println(found); }
+
+	error := open("secret");
+	if error != Error.NONE { print("error: "); println(error); }
+
+	state := State.MENU;
+	while state != State.GAME_OVER {
+		print(state); print(" -> ");
+		state = next(state);
+	}
+	println(state);
+}
+
+find_color :: (name: string) -> Color, bool {
+	for color: Color { if color.name == name { return color, true; } }
+	return Color.RED, false;
+}
+
+open :: (name: string) -> Error {
+	if name == "secret" { return Error.NO_ACCESS; }
+	return Error.NONE;
+}
+
+//#complete checks that every value of the enum has its case. When you add a new one, compiler tells you where it's missing
+next :: (state: State) -> State {
+	switch #complete state {
+		case State.MENU { return State.PLAYING; }
+		case State.PLAYING, State.GAME_OVER { return State.GAME_OVER; }
+	}
+}

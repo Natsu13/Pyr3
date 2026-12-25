@@ -1,0 +1,2 @@
+value_count.pyr:5
+Value of type '(s64) -> s64' can't be called with (s64, s64)

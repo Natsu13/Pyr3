@@ -1,0 +1,20 @@
+Color :: enum { RED; GREEN; BLUE :: 10; WHITE; }
+Kind :: enum u8 { FIRST :: 5; SECOND; }
+main :: () {
+    c := Color.GREEN;
+    print(c); print(" "); print(Color.BLUE); print(" "); print(Color.WHITE); print("\n");
+    if c == Color.GREEN { print("green\n"); }
+    if c != Color.RED { print("not red\n"); }
+    k: Kind = Kind.SECOND;
+    print(k); print("\n");
+    n: s64 = Color.WHITE;
+    print(n + 1); print("\n");
+    print(c.name); print(OS.name == "Windows" || OS.name == "Linux"); print(Windows.name); println(System.Linux.name);
+    println(name_of(Color.BLUE)); println(Color.WHITE.name.count);
+    c = cast(Color) 7; print(c); println(c.name == ""); //value without name
+    m := Minus.A; print(m); println(m.name);
+    only_cast := cast(Later) 2; println(only_cast);
+}
+name_of :: (color: Color) -> string { return color.name; }
+Minus :: enum s8 { A :: -1; B; }
+Later :: enum { ONE :: 1; TWO; }

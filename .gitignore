@@ -339,3 +339,8 @@ ASALocalRun/
 # BeatPulse healthcheck temp database
 healthchecksdb
 /TextFile1.txt
+
+# Compiler in Pyr, it is built next to its library
+/library/pyr
+/library/pyr2
+/library/*.exe

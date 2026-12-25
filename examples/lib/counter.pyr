@@ -1,0 +1,6 @@
+//Module for 12_modules.pyr
+#param STEP := 1;			//can be changed by import
+
+value := 0;					//every different import has its own
+
+add :: () -> s64 { value += STEP; return value; }

@@ -1,0 +1,15 @@
+LIB :: "ucrtbase.dll";
+pow :: (x: f64, y: f64) -> f64 #foreign LIB;
+ldexp :: (x: f64, n: s32) -> f64 #foreign LIB;
+lround :: (x: f64) -> s32 #foreign LIB;
+strtof :: (text: string, end: ptr) -> float #foreign LIB;
+nexttowardf :: (x: float, y: f64) -> float #foreign LIB;
+fma :: (x: f64, y: f64, z: f64) -> f64 #foreign LIB;
+sprintf :: (to: ptr, format: string, a: s32, b: f64, c: s32, d: f64, e: f64) -> s32 #foreign "msvcrt.dll"; //has ... in C
+main :: () {
+    print(pow(2, 0.5)); print(" "); print(ldexp(0.75, 10)); print(" "); print(lround(41.7)); print(" ");
+    print(strtof("2.5x", 0)); print(" "); print(nexttowardf(1, 2) > 1.0); print(" "); println(fma(2, 3, 4.5));
+    text: char[100];
+    sprintf(text.data, "%d %.2f %d %.3f %g", 1, 2.5, -3, 4.125, 0.5);
+    println(cast(string) text.data);
+}

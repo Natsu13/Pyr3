@@ -1,0 +1,6 @@
+P :: struct { x: s64; }
+U :: union { a: s64; b: float; }
+gen :: (a: $T) { }
+main :: () {
+	f := gen;
+}

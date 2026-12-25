@@ -1,0 +1,16 @@
+main :: () {
+    a: s32 = 1;
+    show(a); show(5); show("text"); show(1.5); show(true);
+    print("\n");
+    other :: show;
+    other("alias");
+    print("\n");
+    print(is_even(10)); print(is_odd(10)); print("\n");
+}
+show :: (x: s32) { print("s32 "); }
+show :: (x: s64) { print("s64 "); }
+show :: (x: string) { print("string "); }
+show :: (x: float) { print("float "); }
+show :: (x: bool) { print("bool "); }
+is_even :: (x: s64) -> bool { if x == 0 { return true; } return is_odd(x - 1); }
+is_odd :: (x: s64) -> bool { if x == 0 { return false; } return is_even(x - 1); }

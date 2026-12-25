@@ -1,0 +1,2 @@
+view_from_pointer.pyr:1,36
+Type '*s64' can't be converted to 's64[]'

@@ -1,0 +1,23 @@
+//print of struct and array and %s for everything
+Color :: enum { RED; GREEN; }
+Point :: struct { x: s64; y: float; }
+Shape :: union { radius: float; side: s64; }
+Node :: struct { name: string; color: Color; letter: char; is_big: bool; small: u8; place: Point; list: Point[2]; children: Node[]; next: *Node; }
+Empty :: struct { }
+
+main :: () {
+	p: Point = { 1, 2.5 }; print(p); println(); println(p);
+	numbers: s64[] = { 1, 2, 3 }; println(numbers);
+	names: string[2] = { "a", "" }; println(names);
+	grid: s64[2][3]; grid[1][2] = 5; println(grid);
+	nothing: Point[]; println(nothing);
+	children: Node[1] = { { name = "inner" } };
+	node: Node = { "first", Color.GREEN, 'z', true, 200, { 3, 4 }, children = children }; println(node);
+	color := cast(Color) 7; colors: Color[2] = { Color.RED, color }; println(colors);
+	empty: Empty; println(empty);
+	print("%v and %s\n", p, numbers);
+	print("[%s] [%5s] [%-5s] [%05s] [%s] [%s] [%3s] [%s]\n", 42, 42, 42, 42, 1.5, true, 'x', Color.GREEN);
+	print("[%s] [%5s]\n", color, color);
+	big: f64 = 0.1; print("%s %s\n", big, cast(*s64) 0);
+	format := "%s-%s\n"; print(format, 1, p);
+}

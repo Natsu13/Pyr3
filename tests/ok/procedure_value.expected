@@ -1,0 +1,38 @@
+10
+25
+36
+true
+42
+25
+10
+105
+2.25
+[1, 2, 3]
+[3, 2, 1]
+3;2;1;
+hello one
+hello three
+8
+4
+nothing a
+hello ok
+4 9 16 81
+16
+{ x = 11, y = 2, z = 10 }
+{ x = 1, y = 2, z = 3 }
+3 true half
+6.5
+5 4 3 2 1
+610
+true
+empty
+full
+true
+true
+true
+(s64) -> s64
+(s64) -> (s64, bool, string)
+8
+144
+20
+double

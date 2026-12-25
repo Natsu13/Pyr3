@@ -1,0 +1,2 @@
+read_only_returned.pyr:1
+This array ends with the procedure, so it can't be returned as 's64[..]'

@@ -1,0 +1,30 @@
+P :: struct { x: s64; y: s64; z: s64; }
+add :: (a: s64, b: s64) -> s64 #inline { return a + b; }
+sign :: (x: s64) -> s64 #inline { if x < 0 { return -1; } if x > 0 { return 1; } return 0; }
+swap :: (a: s64, b: s64) -> s64, s64 #inline { return b, a; }
+make :: (x: s64) -> P #inline { p: P = { x, x + 1, x + 2 }; defer p.x = 1000; return p; }
+change :: (p: P) -> P #inline { p.x = 5; return p; }
+fact :: (n: s64) -> s64 #inline { if n < 2 { return 1; } return n * fact(n - 1); }
+even :: (n: s64) -> bool #inline { if n == 0 { return true; } return odd(n - 1); }
+odd :: (n: s64) -> bool #inline { if n == 0 { return false; } return even(n - 1); }
+twice :: (x: $T) -> T #inline { return x + x; }
+grow :: (p: *s64) #inline { if *p > 100 { return; } *p += 7; }
+find :: (text: string, l: s64) -> s64 #inline { for letter, i: 0..text.count - 1 { if text[i] == l { return i; } } return -1; }
+each :: (n: s64, block: #block (i: s64)) { for i: 1..n { block(add(i, 1)); } }
+sum :: (n: s64) -> s64 #inline { r := 0; each(n) { if i == 6 { return r; } r = add(r, i); } return r; }
+rep :: (block: #block) { hop(); block(); }
+hop :: () #inline { rep_count++; if rep_count < 3 { rep() { rep_count++; } } }
+rep_count := 0;
+addr :: (x: s64) -> s64 #inline { q := &x; *q = 9; return x; }
+operator + :: (a: P, b: P) -> P #inline { r: P = { a.x + b.x, a.y + b.y, a.z + b.z }; return r; }
+main :: () {
+    a := 3; print(add(a, 4)); print(" "); print(add(add(1, 2), add(3, add(4, 5)))); print(" "); print(add(a, a++)); print(" "); println(a);
+    for i: -1..1 { print(sign(i)); print(" "); } println();
+    x, y := swap(1, 2); print(x); println(y); x, y = swap(x, y); print(x); println(y);
+    p := make(1); q := make(10); c := change(p); print(p.x); print(" "); print(q.z); print(" "); print(c.x); print(c.y); println((p + q + c).y);
+    print(fact(10)); print(even(7)); println(odd(7)); print(twice(1.5)); println(twice(4));
+    n := 95; for 1..4 { grow(&n); } println(n);
+    println(find("hello", 108)); println(find("hello", 1));
+    println(sum(3)); println(sum(10)); rep() { print("x"); } println(rep_count);
+    b := 1; print(addr(b)); println(b);
+}

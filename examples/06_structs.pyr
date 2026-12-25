@@ -1,0 +1,66 @@
+//Structs, pointers to them, unions and linked list
+
+Point :: struct { x: s64; y: s64; }
+
+Player :: struct {
+	name: string;
+	position: Point;		//struct in struct
+	health: s64 = 100;		//default value
+}
+
+Node :: struct {
+	value: s64;
+	next: *Node;
+}
+
+Shape :: struct {
+	is_circle: bool;
+	size: union {			//all members are in the same place
+		radius: float;
+		side: s64;
+	}
+}
+
+main :: () {
+	a: Point;				//filled with zeros
+	a.x = 3;
+	b: Point = { 10, 20 };	//values in order of members
+	c := b;					//copy
+	c.x = 99;
+	print(a.x); print(" "); print(b.x); print(" "); println(c.x);
+
+	player: Player = { position = b, name = "Natsu" };	//names of members, health is the default one
+	hit(&player, 30);		//pointer, so the procedure can change it
+	move(player, 5);		//copy, nothing changes here
+	println(player);		//with all members
+
+	player.hit(5);			//the same as hit(&player, 5)
+	println(player.health);
+	println(b.middle(a));	//middle(b, a)
+
+	center := middle(a, { 7, 8 });	//struct as argument without variable and as result
+	print(center.x); print(","); println(center.y);
+
+	//list from the last one
+	first: *Node = 0;
+	for i: 1..5 {
+		node: *Node = malloc(sizeof(Node));
+		node.value = i;
+		node.next = first;
+		first = node;
+	}
+	node := first;
+	while node != 0 { print(node.value); print(" -> "); node = node.next; }
+	println("end");
+	while first != 0 { next := first.next; free(first); first = next; }
+
+	shape: Shape;
+	shape.is_circle = true;
+	shape.size.radius = 1.5;
+	if shape.is_circle { println(shape.size.radius); }
+	println(sizeof(Point));
+}
+
+hit :: (player: *Player, damage: s64) { player.health = max(player.health - damage, 0); }
+move :: (player: Player, x: s64) { player.position.x += x; }
+middle :: (a: Point, b: Point) -> Point { return { (a.x + b.x) / 2, (a.y + b.y) / 2 }; }

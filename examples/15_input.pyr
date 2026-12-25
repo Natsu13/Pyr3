@@ -1,0 +1,18 @@
+//Reading from keyboard, small calculator. Empty line ends it
+
+Input :: #import "input";
+
+main :: () {
+	name := Input.ask("What's your name? ");
+	print("Hello "); println(name);
+
+	total := 0;
+	while true {
+		print("Add number: ");
+		number, ok := Input.read_number();
+		if !ok { break; }
+		total += number;
+		print("Total is "); println(total);
+	}
+	println("Bye!");
+}

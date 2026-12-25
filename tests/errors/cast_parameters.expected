@@ -1,0 +1,2 @@
+cast_parameters.pyr:1,1
+Operator cast must have one parameter without generic types, one return type and body

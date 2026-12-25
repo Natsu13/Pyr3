@@ -1,14 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
-    <ProjectConfiguration Include="Debug|Win32">
-      <Configuration>Debug</Configuration>
-      <Platform>Win32</Platform>
-    </ProjectConfiguration>
-    <ProjectConfiguration Include="Release|Win32">
-      <Configuration>Release</Configuration>
-      <Platform>Win32</Platform>
-    </ProjectConfiguration>
     <ProjectConfiguration Include="Debug|x64">
       <Configuration>Debug</Configuration>
       <Platform>x64</Platform>
@@ -26,29 +18,16 @@
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
@@ -57,12 +36,6 @@
   </ImportGroup>
   <ImportGroup Label="Shared">
   </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
@@ -70,54 +43,22 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <LinkIncremental>true</LinkIncremental>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <LinkIncremental>false</LinkIncremental>
-  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <LinkIncremental>true</LinkIncremental>
+    <OutDir>$(SolutionDir)$(Configuration)\</OutDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <LinkIncremental>false</LinkIncremental>
+    <OutDir>$(SolutionDir)$(Configuration)\</OutDir>
   </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <LanguageStandard>stdcpp17</LanguageStandard>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-    </Link>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <FunctionLevelLinking>true</FunctionLevelLinking>
-      <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <LanguageStandard>stdcpp17</LanguageStandard>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <EnableCOMDATFolding>true</EnableCOMDATFolding>
-      <OptimizeReferences>true</OptimizeReferences>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-    </Link>
-  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -132,6 +73,8 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -147,40 +90,95 @@
     <ClCompile Include="BytecodeRunner.cpp" />
     <ClCompile Include="CodeManager.cpp" />
     <ClCompile Include="Copier.cpp" />
-    <ClCompile Include="Pipes.cpp" />
-    <ClCompile Include="String.cpp" />
     <ClCompile Include="DirectiveResolver.cpp" />
-    <ClCompile Include="Headers.cpp" />
     <ClCompile Include="Interpret.cpp" />
     <ClCompile Include="Lexer.cpp" />
+    <ClCompile Include="MemoryDebuger.cpp" />
+    <ClCompile Include="ModuleResolver.cpp" />
+    <ClCompile Include="Target.cpp" />
+    <ClCompile Include="BytecodeOptimizer.cpp" />
+    <ClCompile Include="NativeCode.cpp" />
+    <ClCompile Include="X64Assembler.cpp" />
+    <ClCompile Include="AsmEncoder.cpp" />
+    <ClCompile Include="X64Generator.cpp" />
+    <ClCompile Include="PeWriter.cpp" />
+    <ClCompile Include="ElfWriter.cpp" />
+    <ClCompile Include="NativeRunner.cpp" />
     <ClCompile Include="Parser.cpp" />
     <ClCompile Include="Pyr3.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="TypeResolver.cpp" />
     <ClCompile Include="Utils.cpp" />
-    <ClCompile Include="Yield.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Array.h" />
     <ClInclude Include="Bytecode.h" />
     <ClInclude Include="BytecodeBuilder.h" />
     <ClInclude Include="BytecodeDebuger.h" />
     <ClInclude Include="BytecodeRunner.h" />
     <ClInclude Include="CodeManager.h" />
     <ClInclude Include="Copier.h" />
-    <ClInclude Include="Pipes.h" />
-    <ClInclude Include="String.h" />
     <ClInclude Include="DirectiveResolver.h" />
     <ClInclude Include="Headers.h" />
     <ClInclude Include="Interpret.h" />
     <ClInclude Include="Lexer.h" />
+    <ClInclude Include="MemoryDebuger.h" />
+    <ClInclude Include="ModuleResolver.h" />
+    <ClInclude Include="Target.h" />
+    <ClInclude Include="BytecodeOptimizer.h" />
+    <ClInclude Include="NativeCode.h" />
+    <ClInclude Include="X64Assembler.h" />
+    <ClInclude Include="AsmEncoder.h" />
+    <ClInclude Include="X64Generator.h" />
+    <ClInclude Include="PeWriter.h" />
+    <ClInclude Include="ElfWriter.h" />
+    <ClInclude Include="NativeImage.h" />
+    <ClInclude Include="NativeRunner.h" />
     <ClInclude Include="Parser.h" />
-    <ClInclude Include="Pyr3.h" />
-    <ClInclude Include="Table.h" />
     <ClInclude Include="Token.h" />
     <ClInclude Include="TypeResolver.h" />
     <ClInclude Include="Utils.h" />
-    <ClInclude Include="Yield.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <CopyFileToFolders Include="..\library\prelude.pyr">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\windows.pyr">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\linux.pyr">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\runtime.pyr">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\array.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\input.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\file.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\map.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\arguments.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\string.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\format.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

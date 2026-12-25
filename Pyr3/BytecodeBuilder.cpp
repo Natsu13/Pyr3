@@ -1,1321 +1,2716 @@
-#pragma once
 #include "BytecodeBuilder.h"
+#include "BytecodeRunner.h"
+#include "Target.h"
+#include "AsmEncoder.h"
+#include "CodeManager.h"
+#include "Copier.h"
+#include "Utils.h"
+#include <functional>
 
-BytecodeBuilder::BytecodeBuilder(Interpret* interpret, TypeResolver* typeResolver) {
+BytecodeBuilder::BytecodeBuilder(Interpret* interpret, TypeResolver* types) : KIND_POINTER(interpret->pointer_size == 8 ? KIND_U64 : KIND_U32) {
 	this->interpret = interpret;
-	this->typeResolver = typeResolver;
+	this->types = types;
 }
 
-ByteCode* BytecodeBuilder::instruction(Bytecode_Instruction instruction, int a, int b, int result, int line_number) {
-	ByteCode* bc = new ByteCode();
+// ---------------------------------------------------------------- helpers
 
-	bc->instruction = instruction;
-	bc->index_a = a;
-	bc->index_b = b;
-	bc->index_r = result;
-	bc->flags = 0;
-	bc->index_instruction = ++instruction_index;
-
-	bc->line_number = line_number;
-	bc->serial = serial_counter++;
-
-	return bc;
+int BytecodeBuilder::emit(Bytecode_Instruction instruction, int r, int a, int b, long long imm) {
+	ByteCode bc = { instruction, r, a, b, {}, caller != NULL ? caller : where };
+	bc.imm._s64 = imm;
+	program.code.push_back(bc);
+	return (int)program.code.size() - 1;
 }
 
-int BytecodeBuilder::get_current_bytecode_address(int offset) {
-	if (current_bytecode != NULL)
-		return current_bytecode->index_instruction + offset;
-	return 0;
+int BytecodeBuilder::emit_typed(TypedInstruction instruction, ValueKind kind, int r, int a, int b, long long imm) {
+	return emit(typed_instruction(instruction, kind), r, a, b, imm);
 }
 
-vector<ByteCode*> BytecodeBuilder::get_instructions() {
-	return bytecodes;
+int BytecodeBuilder::new_register(int count) {
+	int first = next_register;
+	next_register += count;
+	auto& procedure = program.procedures[current];
+	procedure.register_count = max(procedure.register_count, next_register);
+	return first;
 }
 
-vector<AST_Type*> BytecodeBuilder::get_types() {
-	return bytecode_types;
+int BytecodeBuilder::new_memory(int size) {
+	int offset = next_memory;
+	next_memory += (size + 7) & ~7;
+	auto& procedure = program.procedures[current];
+	procedure.memory_size = max(procedure.memory_size, next_memory);
+	return offset;
 }
 
-int BytecodeBuilder::get_output_register_size() {
-	return output_registers_index;
+int BytecodeBuilder::constant(long long value) {
+	int reg = new_register();
+	emit(OP_CONST, reg, -1, -1, value);
+	return reg;
 }
 
-int BytecodeBuilder::get_output_stack_size() {
-	return output_registers_end;
+int BytecodeBuilder::constant_float(double number, AST_Type* type) {
+	bool is_double = types->is_basic(type, AST_Type_f64);
+	Register value;
+	value._u64 = 0;
+	if (is_double) value._double = number;
+	else value._float = (float)number;
+	int reg = new_register();
+	emit(OP_CONST, reg, -1, is_double ? CONSTANT_DOUBLE : CONSTANT_FLOAT, value._s64);
+	return reg;
 }
 
-int BytecodeBuilder::allocate_output_register(AST_Type* type) {
-	int save_index = output_registers_index;
-	int array_size = typeResolver->calculate_array_size(type);
-
-	if (bytecode_types.size() <= save_index) {
-		int resize = (save_index * 2 < 30) ? save_index * 2 : bytecode_types.size() + 30;
-		bytecode_types.resize(resize);
-	}
-	if (bytecode_types.size() == save_index) {
-		bytecode_types.push_back(type);
-	}
-	else {
-		bytecode_types[save_index] = type;
-	}
-
-	if (type->kind == AST_TYPE_DEFINITION) {
-		AST_Type_Definition* typdef = static_cast<AST_Type_Definition*>(type);
-				
-		int save_end = output_registers_end;
-		output_registers_end += typdef->size * array_size;
-		output_registers.push_back(new output_register(save_end, output_registers_end));
-	}
-
-	output_registers_index += 1;
-
-	return save_index;
+int BytecodeBuilder::constant_string(const string& text) {
+	int reg = new_register();
+	emit(OP_CONST, reg, -1, CONSTANT_STRING, (long long)(uintptr_t)program.add_string(text));
+	return reg;
 }
 
-void BytecodeBuilder::build(AST_Block* block) {
-	//First we build everything except functions
-	vector<AST_Expression*> build_after;
+int BytecodeBuilder::constant_type(AST_Type* type) {
+	auto same = [&](auto& it) { return types->same_type(it.first, type); };
+	auto found = find_if(type_values.begin(), type_values.end(), same);
+	if (found == type_values.end()) found = type_values.insert(found, { type, program.add_string(types->type_to_string(type)) });
 
-	for (auto index = 0; index < block->expressions.size(); index++) {
-		auto it = block->expressions[index];
-		if (it->type == AST_DECLARATION) {
-			auto declaration = static_cast<AST_Declaration*>(it);
-			if (declaration->value != NULL && declaration->value->type == AST_PROCEDURE) {
-				int output_register = allocate_output_register(interpret->type_s64);
-				declaration->register_index = output_register;
+	int reg = new_register();
+	emit(OP_CONST, reg, -1, CONSTANT_TYPE, (long long)(uintptr_t)found->second);
+	return reg;
+}
 
-				build_after.push_back(it);
-				continue;
-			}
+// ---------------------------------------------------------------- informations for debugers
+
+void BytecodeBuilder::add_variable_info(AST_Declaration* declaration, AST_Type* type, const Variable& variable) {
+	if (caller != NULL) return;
+	int position = (int)program.code.size();
+	auto& list = variable.storage == STORAGE_GLOBAL ? program.globals : program.procedures[current].variables;
+	list.push_back({ declaration->ident->name, type, variable.storage == STORAGE_REGISTER, variable.index, position, position, -1 });
+}
+
+void BytecodeBuilder::set_variable_ready(AST_Declaration* declaration) {
+	if (caller != NULL) return;
+	for (auto list : { &program.globals, &program.procedures[current].variables }) {
+		for (auto it = list->rbegin(); it != list->rend(); it++) {
+			if (it->name != declaration->ident->name) continue;
+			it->ready = (int)program.code.size();
+			return;
 		}
-		build_expression(it);
-	}	
-
-	for (auto index = 0; index < build_after.size(); index++) {		
-		build_expression(build_after[index]);
 	}
 }
 
-int BytecodeBuilder::build_expression(AST_Expression* expression) {
-	while (expression->substitution != NULL) {
-		expression = expression->substitution;
+void BytecodeBuilder::close_variables(size_t first) {
+	auto& list = program.procedures[current].variables;
+	for (size_t i = first; i < list.size(); i++)
+		if (list[i].to == -1) list[i].to = (int)program.code.size();
+}
+
+//Only once for more statements on the same line
+void BytecodeBuilder::print_memory_on_line(Token* token) {
+	if (token->row == last_line) return;
+	last_line = token->row;
+	if (memory_lines.count(token->row) && strcmp(token->file_name, main_file) == 0) {
+		emit(OP_MEMORY, -1);
+		used_lines.insert(token->row);
+	}
+}
+
+// ---------------------------------------------------------------- runtime of exe
+
+bool BytecodeBuilder::is_in_runtime(Token* token) {
+	return token != NULL && program.runtime_files.count(token->file_name) != 0;
+}
+
+int BytecodeBuilder::runtime_procedure(const char* name) {
+	for (auto it : runtime->expressions) {
+		if (it->type != AST_DECLARATION || ((AST_Declaration*)it)->param_list != NULL || ((AST_Declaration*)it)->ident->name->value != name) continue;
+		auto value = ((AST_Declaration*)it)->value;
+		if (value != NULL && value->type == AST_PROCEDURE) return procedure_index((AST_Procedure*)value);
+	}
+	interpret->fail(runtime->token, "Procedure %s not found", name);
+}
+
+int BytecodeBuilder::call_runtime(const char* name, const vector<int>& arguments) {
+	int count = (int)arguments.size();
+	int first = new_register(max(count, 1));
+	for (int i = 0; i < count; i++) emit(OP_MOVE, first + i, arguments[i]);
+	emit(OP_CALL, first, first, count, runtime_procedure(name));
+	return first;
+}
+
+//Runtime must be ready before the first code of the program
+void BytecodeBuilder::build_startup() {
+	for (auto it : runtime->expressions) if (it->token != NULL) program.runtime_files.insert(it->token->file_name);
+	build_module(runtime);
+	try {
+		vector<int> values;
+		for (int i = 0; i < NATIVE_COUNT; i++) {
+			values.push_back(new_register());
+			emit(OP_NATIVE, values.back(), -1, -1, i);
+		}
+		call_runtime("start", values);
+		program.fail_procedure = runtime_procedure("fail");
+		program.fail_index_procedure = runtime_procedure("fail_index");
+	}
+	catch (CompileError&) {} //already reported
+}
+
+int BytecodeBuilder::build_string_from_c(int pointer) {
+	if (runtime != NULL) return call_runtime("string_from_c", { pointer });
+	int result = new_register();
+	emit(OP_STRING_FROM_C, result, pointer);
+	return result;
+}
+
+//Empty string for value without name
+int BytecodeBuilder::build_enum_name(AST_Enum* type, int reg) {
+	types->size_of(type); //values must be ready
+	auto& procedure = enum_names[type];
+	if (procedure == NULL) procedure = CodeManager(interpret).create_enum_name(type, prelude);
+	int result = new_register();
+	emit(OP_MOVE, result, reg);
+	emit(OP_CALL, result, result, 1, procedure_index(procedure));
+	return result;
+}
+
+ValueKind BytecodeBuilder::kind_of(AST_Type* type) {
+	type = types->base_type(type);
+	if (type->kind == AST_TYPE_DEFINITION) {
+		switch (((AST_Type_Definition*)type)->internal_type) {
+		case AST_Type_s8:		return KIND_S8;
+		case AST_Type_s16:		return KIND_S16;
+		case AST_Type_s32:		return KIND_S32;
+		case AST_Type_s64:		return KIND_S64;
+		case AST_Type_u8:
+		case AST_Type_char:
+		case AST_Type_bool:		return KIND_U8;
+		case AST_Type_u16:		return KIND_U16;
+		case AST_Type_u32:		return KIND_U32;
+		case AST_Type_u64:		return KIND_U64;
+		case AST_Type_float:	return KIND_F32;
+		case AST_Type_f64:		return KIND_F64;
+		}
+	}
+	return KIND_POINTER;
+}
+
+// ---------------------------------------------------------------- procedures
+
+Program& BytecodeBuilder::build(const vector<AST_Block*>& modules) {
+	program.procedures.emplace_back();
+	program.procedures[0].name = "initialization";
+	program.init_procedure = 0;
+	main_file = modules[0]->token->file_name;
+
+	//First we build everything except procedures, it fills the global variables
+	current = 0;
+	program.procedures[0].address = 0;
+	prelude = modules[0]->scope;
+	if (interpret->target != NULL) {
+		runtime = modules.back();
+		build_startup();
+	}
+	build_module(prelude); //program is module of prelude
+	close_variables(0);
+	where = NULL;
+	emit(OP_RETURN, -1, -1, 0);
+
+	for (auto module : modules) {
+		for (auto it : module->expressions) {
+			if (it->type != AST_OPERATOR || ((AST_Operator*)it)->operation != TOKEN_KEYWORD_CAST) continue;
+			try {
+				types->check_conversion(module, (AST_Operator*)it);
+			}
+			catch (CompileError&) {} //already reported
+		}
+		if (module == prelude) continue;
+		for (auto it : module->expressions)
+			if (it->type == AST_OPERATOR) procedure_index(((AST_Operator*)it)->procedure);
+	}
+
+	if (!find_entry_points(modules[0])) return program;
+
+	//Building of procedure can add next procedures
+	build_procedures();
+	if (runtime != NULL && interpret->get_error_count() < 20) { //everything what the program uses is known
+		program.startup = { program.init_procedure, program.start_procedure };
+		for (auto& it : program.foreigns) {
+			if (_stricmp(it.library.substr(0, it.library.find('.')).c_str(), interpret->target->library) != 0) continue;
+			program.startup.push_back(runtime_procedure(interpret->target->library_end));
+			break;
+		}
+		program.startup.push_back(runtime_procedure("finish"));
+		build_procedures();
+	}
+
+	find_text_procedures();
+	for (int line : memory_lines)
+		if (!used_lines.count(line) && !interpret->isError()) interpret->report_warning(NULL, "Memory can't be printed, there is no code on line %d\n", line);
+
+	return program;
+}
+
+void BytecodeBuilder::find_text_procedures() {
+	if (program.join_procedure < 0) return;
+	for (int i = 1; i < (int)program.procedures.size(); i++) {
+		auto procedure = program.procedures[i].procedure;
+		if (procedure == NULL || procedure->name == NULL || strcmp(procedure->token->file_name, prelude->token->file_name) != 0) continue;
+		auto& name = program.procedures[i].name;
+		if (name == "concat" && program.procedures[i].parameter_count == 2) program.concat_procedure = i;
+		if (name == "concat" || name == "join" || name == "to_string") program.text_procedures.insert(i);
+	}
+}
+
+//The program starts in procedure start in prelude, it calls main
+bool BytecodeBuilder::find_entry_points(AST_Block* main_block) {
+	auto find_procedure = [&](AST_Block* block, const char* name) {
+		AST_Procedure* found = NULL;
+		for (auto it : block->expressions) {
+			if (it->type != AST_DECLARATION || ((AST_Declaration*)it)->ident->name->value != name) continue;
+			auto value = ((AST_Declaration*)it)->value;
+			if (value == NULL || value->type != AST_PROCEDURE) continue;
+			if (found != NULL) interpret->fail(it->token, "Procedure %s is already defined", name);
+			found = (AST_Procedure*)value;
+			if (!types->parameters(found).empty()) interpret->fail(it->token, "Procedure %s can't have parameters", name);
+		}
+		if (found == NULL) interpret->fail(block->token, "Procedure %s not found", name);
+		return procedure_index(found);
+	};
+
+	try {
+		program.main_procedure = find_procedure(main_block, "main");
+		program.start_procedure = find_procedure(prelude, "start");
+	}
+	catch (CompileError&) {
+		return false;
+	}
+	return true;
+}
+
+int BytecodeBuilder::procedure_index(AST_Procedure* procedure) {
+	auto found = procedure_indexes.find(procedure);
+	if (found != procedure_indexes.end()) return found->second;
+
+	int index = (int)program.procedures.size();
+	program.procedures.emplace_back();
+	program.procedures[index].procedure = procedure;
+	program.procedures[index].name = procedure->name != NULL ? procedure->name->value : "operator";
+	program.procedures[index].is_runtime = is_in_runtime(procedure->token);
+	procedure_indexes[procedure] = index;
+	return index;
+}
+
+//Code behind it never runs
+static bool ends_with_jump(AST_Block* block) {
+	if (block->expressions.empty()) return false;
+	int type = block->expressions.back()->type;
+	return type == AST_RETURN || type == AST_JUMP;
+}
+
+void BytecodeBuilder::build_procedures() {
+	for (; built_procedures < (int)program.procedures.size() && interpret->get_error_count() < 20; built_procedures++) build_procedure(built_procedures);
+}
+
+void BytecodeBuilder::build_procedure(int index) {
+	auto& code = program.procedures[index];
+	auto procedure = code.procedure;
+
+	current = index;
+	next_register = 0;
+	next_memory = 0;
+	last_line = -1;
+	where = procedure != NULL ? procedure->token : NULL;
+	caller = NULL;
+	code.address = (int)program.code.size();
+
+	try {
+		if (procedure->body == NULL) interpret->fail(procedure->token, "Procedure '%s' has no body", code.name.c_str());
+
+		auto params = types->parameters(procedure);
+		code.parameter_count = (int)params.size();
+		new_register(code.parameter_count); //caller fills these
+
+		for (int i = 0; i < code.parameter_count; i++) {
+			AST_Type* type = types->type_of_declaration(params[i]);
+			if (!types->is_aggregate(type) && !interpret->is_address_taken(params[i]->ident->name)) {
+				variables[params[i]] = { STORAGE_REGISTER, i, current };
+				add_variable_info(params[i], type, variables[params[i]]);
+			}
+			else
+				store(new_variable(params[i], type), i); //procedure has its own copy
+		}
+		types->return_types(procedure);
+	}
+	catch (CompileError&) {
+		return;
+	}
+
+	types->expand_conditions(procedure->body);
+	check_redefinition(procedure->body);
+	scopes.assign(1, {});
+	build_statements(procedure->body);
+	if (!ends_with_jump(procedure->body)) run_defers(0);
+	scopes.clear();
+
+	bool returns = procedure->returnType != NULL;
+	try { returns = !types->return_types(procedure).empty(); }
+	catch (CompileError&) {}
+
+	if (returns) emit(OP_NO_RETURN, -1, -1, -1, index);
+	else {
+		if (memory_at_end && index == program.main_procedure) emit(OP_MEMORY, -1);
+		emit(OP_RETURN, -1, -1, 0);
+	}
+	close_variables(0);
+}
+
+// ---------------------------------------------------------------- statements
+
+void BytecodeBuilder::check_redefinition(AST_Block* block) {
+	set<string> names;
+	auto check = [&](AST_Declaration* declaration) {
+		auto& name = declaration->ident->name->value;
+		if (!names.insert(name).second) {
+			interpret->report_error(declaration->token, "'%s' is already defined in this block", name.c_str());
+			declaration->failed = true;
+		}
+	};
+
+	for (auto it : block->expressions) {
+		if (it->type != AST_DECLARATION) continue;
+		auto declaration = (AST_Declaration*)it;
+		if (declaration->param_list != NULL) {
+			for (auto item : declaration->param_list->expressions) check((AST_Declaration*)item);
+		}
+		else if (declaration->value == NULL || declaration->value->type != AST_PROCEDURE) check(declaration); //procedures can be overloaded
+	}
+}
+
+//Code outside of procedures runs only once, when the module is imported for the first time
+void BytecodeBuilder::build_module(AST_Block* block) {
+	if (!built_modules.insert(block).second) return;
+	types->expand_conditions(block);
+	check_redefinition(block);
+	build_statements(block);
+}
+
+void BytecodeBuilder::build_block(AST_Block* block) {
+	int saved_register = next_register;
+	int saved_memory = next_memory;
+	size_t saved_variables = program.procedures[current].variables.size();
+
+	types->expand_conditions(block);
+	check_redefinition(block);
+	scopes.emplace_back();
+	int errors = interpret->get_error_count();
+	build_statements(block);
+	if ((block->flags & AST_BLOCK_FLAG_SWITCH) && interpret->get_error_count() == errors) check_cases(block);
+	if (!ends_with_jump(block)) run_defers(scopes.size() - 1);
+	scopes.pop_back();
+	close_variables(saved_variables);
+
+	next_register = saved_register;
+	next_memory = saved_memory;
+}
+
+void BytecodeBuilder::build_statements(AST_Block* block) {
+	for (auto it : block->expressions) {
+		int saved_register = next_register;
+		int saved_memory = next_memory;
+		size_t saved_variables = program.procedures[current].variables.size();
+
+		try {
+			build_statement(it);
+		}
+		catch (CompileError&) { //continue with next statement, so we can report more errors at once
+			if (it->type == AST_DECLARATION) ((AST_Declaration*)it)->failed = true;
+		}
+
+		if (it->type != AST_DECLARATION) {
+			close_variables(saved_variables);
+			next_register = saved_register;
+			next_memory = saved_memory;
+		}
+	}
+}
+
+void BytecodeBuilder::build_statement(AST_Expression* expression) {
+	if (expression->token != NULL) {
+		where = expression->token;
+		bool is_code = expression->type != AST_DECLARATION || !(expression->flags & AST_DECLARATION_FLAG_CONSTANT);
+		if (!memory_lines.empty() && caller == NULL && is_code && expression->type != AST_BLOCK) print_memory_on_line(where);
 	}
 
 	switch (expression->type) {
-	case AST_IDENT: {
-		AST_Ident* ident = static_cast<AST_Ident*>(expression);
-
-		//auto type_def = typeResolver->find_declaration(ident, ident->scope);
-		if (ident->type_declaration != NULL && ident->type_declaration->value != NULL && ident->type_declaration->value->type == AST_PROCEDURE) {
-			AST_Procedure* proc = (AST_Procedure*)ident->type_declaration->value;
-			if (proc->flags & AST_PROCEDURE_FLAG_C_CALL) {
-				int reg_c = allocate_output_register(interpret->type_c_call);
-				auto inst_c = Instruction(BYTECODE_C_CALL_FROM_PROCEDURE, -1, -1, reg_c);
-				inst_c->big_constant._pointer = proc;
-				return reg_c;
-			}
-		}
-		if (ident->type_declaration != NULL && ident->type_declaration->value != NULL && ident->type_declaration->value->type == AST_TYPE) {
-			return build_type((AST_Type*)ident->type_declaration->value);
-		}
-		if (ident->type_declaration != NULL && ident->type_declaration->type == AST_DECLARATION) {
-			if ((ident->type_declaration->flags & DECLARATION_IS_GENERIC_TYPE_DEFINTION) == DECLARATION_IS_GENERIC_TYPE_DEFINTION) {
-				return build_type((AST_Type*)ident->type_declaration->assigmet_type);
-			}
-		}
-		/*
-		if (member->value != NULL && member->value->type == AST_PROCEDURE) {
-		AST_Procedure* proc = (AST_Procedure*)member->value;
-		if (proc->flags & AST_PROCEDURE_FLAG_C_CALL) {
-			int reg_c = allocate_output_register(interpret->type_c_call);
-			auto inst_c = Instruction(BYTECODE_C_CALL_FROM_PROCEDURE, -1, -1, reg_c);
-			inst_c->big_constant._pointer = proc;
-
-			auto inst = Instruction(BYTECODE_MOVE_A_PLUS_OFFSET_TO_R, addrStruct, member->offset, reg);
-
-			return reg;
-		}
+	case AST_BLOCK:			build_block((AST_Block*)expression); return;
+	case AST_DECLARATION:	build_declaration((AST_Declaration*)expression); return;
+	case AST_CONDITION:		build_condition((AST_Condition*)expression); return;
+	case AST_WHILE:			build_while((AST_While*)expression); return;
+	case AST_FOR:			build_for((AST_For*)expression); return;
+	case AST_RETURN:		build_return((AST_Return*)expression); return;
+	case AST_BLOCK_CALL:	build_block_call((AST_BlockCall*)expression); return;
+	case AST_DEFER:			build_defer((AST_Defer*)expression); return;
+	case AST_JUMP:			build_jump((AST_Jump*)expression); return;
+	case AST_ASM:			build_asm((AST_Asm*)expression); return;
+	case AST_OPERATOR:
+	case AST_DIRECTIVE:		return;
 	}
-		*/
-		/*
-		if (ident->flags & AST_IDENT_FLAG_C_CALL) {
-			auto reg = allocate_output_register(interpret->type_pointer);
-			auto decl = typeResolver->find_declaration(ident, ident->scope);
-
-			assert(decl->value->type == AST_PROCEDURE);
-
-			auto instr = Instruction(BYTECODE_C_CALL_FROM_PROCEDURE, -1, -1, reg);
-			instr->big_constant._pointer = decl;
-
-			return reg;
-		}
-		*/
-		return ident->type_declaration->register_index;
-	}break;
-	case AST_BLOCK: {
-		AST_Block* _block = static_cast<AST_Block*>(expression);
-		build(_block);
-		return -1;//maybe return something?
-	}break;
-	case AST_CONDITION: {
-		AST_Condition* condition = static_cast<AST_Condition*>(expression);
-		return build_condition(condition);
-	}break;
-	case AST_DECLARATION: {
-		AST_Declaration* declaration = static_cast<AST_Declaration*>(expression);
-		return build_declaration(declaration);
-	}break;
-	case AST_TYPE: {
-		AST_Type* type = static_cast<AST_Type*>(expression);
-		return build_type(type);
-	}break;
-	case AST_LITERAL: {
-		AST_Literal* literal = static_cast<AST_Literal*>(expression);
-
-		//There is two literal resolve fix me!
-		if (literal->value_type == LITERAL_NUMBER) {
-			AST_Type_Definition* def = interpret->type_s64;
-			if (literal->number_flags & NUMBER_FLAG_FLOAT) 
-				def = interpret->type_float;
-			//else if (literal->number_flags & NUMBER_FLAG_SIGNED)
-			//	def = interpret->type_s64;
-			else
-				def = interpret->type_s64; //auto signed for literar numbers
-
-			int output_register = allocate_output_register(def);
-			auto instr = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, output_register);
-
-			if (literal->number_flags & NUMBER_FLAG_FLOAT) 
-				instr->big_constant._float = literal->float_value;
-			//else if(literal->number_flags & NUMBER_FLAG_SIGNED)
-			//	instr->big_constant._s64 = literal->integer_value;
-			else
-				instr->big_constant._s64 = literal->integer_value; //auto signed for literar numbers
-
-			return output_register;
-		}
-		else if (literal->value_type == LITERAL_STRING) {
-			int output_register = allocate_output_register(interpret->type_string);
-			auto instr = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, output_register);
-
-			instr->big_constant._pointer = new New_String{ literal->string_value.data, literal->string_value.size };
-
-			return output_register;
-		}
-		break;
-	}
-	case AST_BINARY: {
-		AST_Binary* binary = static_cast<AST_Binary*>(expression);		
-		return build_binary(binary);
-	}
-	case AST_PROCEDURE: {
-		AST_Procedure* procedure = static_cast<AST_Procedure*>(expression);
-		return build_procedure(procedure);
-	}
-	case AST_PARAMLIST: {
-		AST_ParamList* param_list = static_cast<AST_ParamList*>(expression);
-		For(param_list->expressions) {
-			build_expression(it);
-		}
-		break;
-	}
-	case AST_UNARYOP: {
-		AST_Unary* unary = static_cast<AST_Unary*>(expression);
-		return build_unary(unary);
-	}
-	case AST_RETURN: {
-		AST_Return* retu = static_cast<AST_Return*>(expression);
-		return build_return(retu);
-	}
-	case AST_DIRECTIVE: {
-		AST_Directive* directive = static_cast<AST_Directive*>(expression);
-		break;
-	}
-	case AST_POINTER: {
-		AST_Pointer* pointer = static_cast<AST_Pointer*>(expression);
-		return build_pointer(pointer);
-	}
-	case AST_CAST: {
-		AST_Cast* cast = static_cast<AST_Cast*>(expression);
-
-		if (cast->flags & CAST_NOCHECK) {
-			//need to create new value and return the new value
-			return build_expression(cast->cast_expression);
-		}
-
-		AST_Type* type = static_cast<AST_Type*>(cast->cast_to);
-		int result_register = allocate_output_register(type);
-		int from_register = build_expression(cast->cast_expression);
-
-		auto inst = Instruction(BYTECODE_CAST, from_register, -1, result_register);
-
-		if(!(type->kind == AST_TYPE_DEFINITION || type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION || type->kind == AST_TYPE_POINTER)) {
-			assert(false);
-		}
-
-		return result_register;
-	}
-	case AST_WHILE: {
-		AST_While* whl = static_cast<AST_While*>(expression);
-		return build_while(whl);
-	}
-	case AST_OPERATOR: {
-		AST_Operator* op = static_cast<AST_Operator*>(expression);
-		return build_expression(op->procedure);
-	}
-	case AST_FOR: {
-		AST_For* ast_for = static_cast<AST_For*>(expression);
-		return build_for(ast_for);
-	}
-	default:
-		assert(false);
-		break;
-	}
-
-	assert(false);
-	return -1;
+	if (expression->type == AST_UNARYOP) ((AST_Unary*)expression)->used_values = 0;
+	auto block = types->find_block(expression);
+	if (block != NULL) build_given_block((AST_Unary*)expression, block);
+	else build_expression(expression);
 }
 
-int BytecodeBuilder::build_for(AST_For* ast_for) {
-	int pre_condition_address = get_current_bytecode_address();
+//Variables are copied to registers in one row, the changed ones are first and they are copied back
+void BytecodeBuilder::build_asm(AST_Asm* code) {
+	if (interpret->target == NULL) interpret->fail(code->token, "#asm can't be used with --memory");
 
-	int value_reg = -1;
-	int key_reg = -1;
-	if (ast_for->value != NULL) value_reg = build_expression(ast_for->value);
-	if (ast_for->key != NULL) key_reg = build_expression(ast_for->key);
-	
-	ByteCode* inst_jump_to_block = NULL;
-	ByteCode* inst_jump_to_end = NULL;
-
-	if (ast_for->each->type == AST_RANGE) { //this is the default compiler iterator throught range
-		auto range = (AST_Range*)ast_for->each;
-		auto from = range->from;
-		auto to = range->to;
-
-		auto from_reg = build_expression(from);
-		auto to_reg = build_expression(to);
-
-		auto inst_from_to_value = Instruction(BYTECODE_MOVE_A_TO_R, from_reg, -1, value_reg);
-		if (key_reg != -1) {
-			auto inst_0_to_key = Instruction(BYTECODE_INTEGER_ADD_TO_CONSTANT, -1, -1, key_reg);
-			inst_0_to_key->big_constant._s64 = 0;
+	struct Used {
+		AST_Declaration* declaration;
+		AST_Ident* ident;
+		bool is_address;
+	};
+	vector<Used> used;
+	vector<AsmEncoder::Variable> names;
+	vector<ValueKind> kinds;
+	for (auto& instruction : code->code) for (auto& operand : instruction.operands) for (auto& it : operand.names) {
+		long long number;
+		if (!types->const_int(code->variables[it.first], &number))
+			interpret->fail(code->variables[it.first]->token, "Only constant can be in address, load the variable to register first");
+	}
+	for (size_t i = 0; i < code->variables.size(); i++) {
+		auto ident = (AST_Ident*)code->variables[i];
+		auto& name = ident->name->value;
+		AsmEncoder::Variable variable;
+		AST_Type* type = types->type_of(ident);
+		variable.is_number = types->const_int(ident, &variable.number);
+		auto declaration = types->find_declaration(name, ident->scope);
+		if (variable.is_number && !code->addresses[i]) {
+			names.push_back(variable);
+			continue;
 		}
+		if ((declaration->flags & (AST_DECLARATION_FLAG_CONSTANT | DECLARATION_IS_GENERIC_TYPE_DEFINTION)) || (declaration->value != NULL && declaration->value->type == AST_PROCEDURE))
+			interpret->fail(ident->name, "'%s' can't be used in #asm, only variables and integer constants", name.c_str());
+		if (!code->addresses[i] && types->is_aggregate(type))
+			interpret->fail(ident->name, "'%s' of type '%s' is too big for register, use its address: lea rax, %s", name.c_str(), types->type_to_string(type).c_str(), name.c_str());
 
-		inst_jump_to_block = Instruction(BYTECODE_JUMP, -1, -1, 0);
-		pre_condition_address = get_current_bytecode_address();
-
-		auto instr_incr_value = Instruction(BYTECODE_INTEGER_ADD_TO_CONSTANT, -1, -1, value_reg);
-		instr_incr_value->big_constant._s64 = 1;
-		if (key_reg != -1) {
-			auto instr_incr_key = Instruction(BYTECODE_INTEGER_ADD_TO_CONSTANT, -1, -1, key_reg);
-			instr_incr_key->big_constant._s64 = 1;
+		for (size_t q = 0; q < used.size(); q++) {
+			if (used[q].declaration != declaration) continue;
+			if (used[q].is_address != code->addresses[i]) interpret->fail(ident->name, "'%s' is used with lea, so in this #asm work with it only by its address", name.c_str());
+			variable.slot = (int)q;
 		}
-
-		auto result_compare = allocate_output_register(interpret->type_s64);
-		auto compare = Instruction(BYTECODE_BINOP_GREATER, value_reg, to_reg, result_compare);
-		auto result_compare_s8 = allocate_output_register(interpret->type_s8);
-		auto intst_cast_to_s8 = Instruction(BYTECODE_CAST, result_compare, -1, result_compare_s8);
-		inst_jump_to_end = Instruction(BYTECODE_JUMP_IF, result_compare_s8, -1, -1);
-	}
-	else if(ast_for->each->type == AST_TYPE) {
-		auto type = (AST_Type*)ast_for->each;
-		if (type->kind == AST_TYPE_ARRAY) { //this is the default compiler iterator throught array
-			auto arr = (AST_Array*)type;
-			if ((arr->flags & ARRAY_DYNAMIC) == ARRAY_DYNAMIC) {
-
-			}
-			else if ((arr->flags & ARRAY_FIXED) == ARRAY_FIXED) {
-
-			}
+		if (variable.slot < 0) {
+			variable.slot = (int)used.size();
+			used.push_back({ declaration, ident, code->addresses[i] });
+			kinds.push_back(code->addresses[i] ? KIND_POINTER : kind_of(type));
 		}
-	}
-	else {
-		interpret->report_error(ast_for->token, "Can't iterate throught %", token_to_string(ast_for->each->token->type));
-		return 0;
+		variable.size = kind_size(kinds[variable.slot]);
+		names.push_back(variable);
 	}
 
-	if (inst_jump_to_block != NULL) {
-		inst_jump_to_block->index_r = get_current_bytecode_address();
-	}	
-
-	build_expression(ast_for->block);
-	auto jump_instr = Instruction(BYTECODE_JUMP, -1, -1, pre_condition_address);
-	if (inst_jump_to_end != NULL) {
-		inst_jump_to_end->index_r = get_current_bytecode_address();
+	auto result = AsmEncoder(interpret, names).encode(code);
+	vector<int> order;
+	vector<int> positions(used.size());
+	result.written.resize(used.size());
+	for (bool written : { true, false }) {
+		for (size_t i = 0; i < used.size(); i++) {
+			if (result.written[i] != written) continue;
+			positions[i] = (int)order.size();
+			order.push_back((int)i);
+			result.kinds.push_back(kinds[i]);
+		}
+		if (written) result.result_count = (int)order.size();
 	}
-	return 0;
+	for (auto& it : result.places) it.slot = positions[it.slot];
+
+	int count = (int)order.size();
+	int first = new_register(max(count, 1));
+	vector<Place> places;
+	for (int i = 0; i < count; i++) {
+		auto& it = used[order[i]];
+		places.push_back(place_of(it.ident));
+		int value = places[i].address;
+		if (!it.is_address) value = load(places[i]);
+		emit(OP_MOVE, first + i, value);
+	}
+	where = code->token;
+	emit(OP_ASM, first, first, count, (long long)program.asms.size());
+	for (int i = 0; i < result.result_count; i++) store(places[i], first + i);
+	program.asms.push_back(result);
 }
 
-int BytecodeBuilder::build_while(AST_While* whl) {
-	int pre_condition_address = get_current_bytecode_address(0);
-	int condition = build_expression(whl->condition);
-	auto instr_while = Instruction(BYTECODE_JUMP_IF_NOT, condition, -1, -1);
+void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
+	if (declaration->failed) throw CompileError();
 
-	build_expression(whl->block);
-
-	Instruction(BYTECODE_JUMP, -1, -1, pre_condition_address);
-	instr_while->index_r = get_current_bytecode_address(0);
-
-	return instr_while->index_r;
-}
-
-int BytecodeBuilder::build_procedure(AST_Procedure* procedure) {
-	if (procedure->flags & AST_PROCEDURE_FLAG_INTRINSIC) return -1;
-	if (procedure->flags & AST_PROCEDURE_FLAG_GENERIC) return -1; //don't build generic procedures
-
-#if _DEBUG
-	auto inoop = Instruction(BYTECODE_NOOP, -1, -1, -1);	
-	if(procedure->name != NULL)
-		inoop->comment = (String)"Procedure  " + procedure->name->value;
-	else
-		inoop->comment = "Procedure";
-#endif
-
-	int result_register = 0;
-	if (procedure->returnType != NULL && procedure->returnType->type == AST_TYPE) {
-		result_register = allocate_output_register((AST_Type*)procedure->returnType);
-	}
-	else {
-		result_register = allocate_output_register(interpret->type_pointer);
-	}
-
-	procedure->bytecode_address = get_current_bytecode_address();
-	procedure->bytecode_index = output_registers_index;
-
-	//build(procedure->header);
-	if (!(procedure->flags & AST_PROCEDURE_FLAG_FOREIGN)) {
-		auto size = procedure->header->expressions.size();
-		for (int i = size - 1; i >= 0; i--) {
-			auto it = procedure->header->expressions[i];
-			if ((it->flags & DECLARATION_IS_GENERIC_TYPE_DEFINTION) == DECLARATION_IS_GENERIC_TYPE_DEFINTION) continue; //generic definition
-
-			auto addr = build_expression(it);
-			Instruction(BYTECODE_POP_FROM_STACK, -1, -1, addr);
-		}
-
-		if (procedure->body != NULL) {
-			build(procedure->body);
-		}
-
-		if (procedure->returnType == NULL) {
-			Instruction(BYTECODE_RETURN, -1, -1, -1);
-		}
-	}
-
-	//return result_register; //???
-	return -1;
-}
-
-void BytecodeBuilder::build_array(int register_index, AST_Array* _array) {
-	assert(typeResolver->is_static(_array->size));
-	int size = typeResolver->calculate_array_size(_array);
-	assert(size > 0);
-	Instruction(BYTECODE_RESERVE_MEMORY_TO_R, size, -1, register_index);
-}
-
-int BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
-	if (declaration->value != NULL && declaration->value->type == AST_TYPE) {
-		auto type = static_cast<AST_Type*>(declaration->value);
-		if (type->kind != AST_TYPE_ARRAY) {
-			return -1;
-		}
-	}
-
-	AST_Type* type = static_cast<AST_Type*>(declaration->assigmet_type);
+	auto value = declaration->value;
 
 	if (declaration->param_list != NULL) {
-		if (declaration->register_index == -1) {
-			For(declaration->param_list->expressions) {
-				assert(it->type == AST_DECLARATION);
-				auto decl = (AST_Declaration*)it;				
-
-				auto type = typeResolver->find_typeof(it);
-				int output_register = allocate_output_register(type);
-				decl->register_index = output_register;
-
-				if (it_index == 0) {
-					declaration->register_index = output_register;
-				}
-			}
-		}
-
-		auto index = build_expression(declaration->value);
-
-		For(declaration->param_list->expressions) {
-			auto instr = Instruction(BYTECODE_MOVE_A_TO_R, index + it_index, -1, declaration->register_index + it_index);
-		}
-
-		return declaration->register_index;
-	} 
-
-	if (declaration->register_index == -1 && type->kind != AST_TYPE_ARRAY) {
-		int output_register = allocate_output_register(static_cast<AST_Type_Definition*>(declaration->assigmet_type));
-		declaration->register_index = output_register;	
-	}	
-
-	if (!(declaration->flags & DECLARATION_IN_HEAD) && declaration->value == NULL) {
-		if (type->kind == AST_TYPE_STRUCT) {
-			auto _struct = static_cast<AST_Struct*>(type);
-			Instruction(BYTECODE_RESERVE_MEMORY_TO_R, _struct->size, -1, declaration->register_index);
-		}
-		else if (type->kind == AST_TYPE_UNION) {
-			auto _union = static_cast<AST_Union*>(type);
-			Instruction(BYTECODE_RESERVE_MEMORY_TO_R, _union->size, -1, declaration->register_index);
-		}
-		else if (type->kind == AST_TYPE_ARRAY) {
-			//allocate interpret->declaration_array
-			//fill the first element that is pointer to data soo array.size * Type
-			//fill the second element with size of the array
-			int output_register = allocate_output_register((AST_Type_Definition*)((AST_Declaration*)interpret->declaration_array)->assigmet_type);
-			declaration->register_index = output_register;
-			auto _struct = (AST_Struct*)(((AST_Declaration*)interpret->declaration_array)->value);
-			int size = typeResolver->calculate_array_size(type);
-			int amount_elements = typeResolver->calculate_size_of_static_expression(((AST_Array*)type)->size);
-			Instruction(BYTECODE_RESERVE_MEMORY_TO_R, _struct->size, -1, declaration->register_index);
-			auto re_inst = Instruction(BYTECODE_RESERVE_MEMORY_TO_R, size, -1, declaration->register_index);
-			re_inst->options = OPTION_RESERVE_MEMORY_TO_R_BY_ADDRESS;
-			Instruction(BYTECODE_MOVE_CONSTANT_TO_R_PLUS_OFFSET, amount_elements, interpret->type_pointer->size, declaration->register_index);
-			//Instruction(BYTECODE_RESERVE_MEMORY_TO_R_PLUS_OFFSET, amount_elements, interpret->type_pointer->size, declaration->register_index)
-
-			//build_array(declaration->register_index, (AST_Array*)type);
-		}
+		build_param_list(declaration);
+		return;
 	}
 
-	if (declaration->value != NULL) {
-		switch (declaration->value->type) {
-		case AST_LITERAL: {
-			auto literal = static_cast<AST_Literal*>(declaration->value);
-
-			auto instr = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, declaration->register_index);
-			if (literal->value_type == LITERAL_NUMBER) {			
-				if (literal->number_flags & NUMBER_FLAG_FLOAT)
-					instr->big_constant._float = literal->float_value;
-				else if (literal->number_flags & NUMBER_FLAG_SIGNED)
-					instr->big_constant._s64 = literal->integer_value;
-				else
-					instr->big_constant._u64 = literal->integer_value;
-			}else if (literal->value_type == LITERAL_STRING) {				
-				instr->big_constant._pointer = new New_String{ literal->string_value.data, literal->string_value.size };
-			}
-
-			break;
-		}
-		case AST_BLOCK: {
-			if (type->kind == AST_TYPE_ARRAY) {
-				auto arr = (AST_Array*)type;
-				build_array(declaration->register_index, arr);
-				
-				auto block = (AST_Block*)declaration->value;
-				auto typeSize = typeResolver->find_typeof(arr->point_to);
-				int size = 0;
-				if (typeSize->kind == AST_TYPE_DEFINITION) {
-					auto typeDef = (AST_Type_Definition*)typeSize;
-					size = typeDef->size;
-				}
-
-				assert(size != 0);
-
-				for (int i = 0; i < block->expressions.size(); i++) {
-					auto in = build_expression(block->expressions[i]);
-					Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET, in, size * i, declaration->register_index);
-				}
-			}
-			else if (type->kind == AST_TYPE_STRUCT) {
-				auto _struct = static_cast<AST_Struct*>(type);
-				Instruction(BYTECODE_RESERVE_MEMORY_TO_R, _struct->size, -1, declaration->register_index);
-
-				auto block = (AST_Block*)declaration->value;
-
-				int size = 0;
-				for (int i = 0; i < _struct->members->expressions.size(); i++) {
-					auto expr = _struct->members->expressions[i];										
-					auto in = build_expression(block->expressions[i]);
-					Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET, in, size, declaration->register_index);
-					size += typeResolver->get_size_of(expr);
-				}
-			}
-			break;
-		} 
-		default: {
-			/*
-			auto instr_initialize = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, declaration->register_index);
-			instr_initialize->big_constant._s64 = 0;
-			*/
-			auto index = build_expression(declaration->value);
-			if (index != -1) {
-				auto instr = Instruction(BYTECODE_MOVE_A_TO_R, index, -1, declaration->register_index);
-			}
-			break;
-		}
-		}
+	if (value != NULL && value->type == AST_DIRECTIVE) {
+		auto directive = (AST_Directive*)value;
+		if (declaration->scope == prelude && directive->directive_type != AST_DIRECTIVE_TYPE_PROGRAM) prelude_modules.insert(directive->module);
+		build_module(directive->module);
+		return;
 	}
 
-	return declaration->register_index;
-}
+	if (value != NULL && value->type == AST_PROCEDURE) {
+		auto procedure = (AST_Procedure*)value;
+		if (declaration->scope == prelude || (runtime != NULL && declaration->scope == runtime) || prelude_modules.count(declaration->scope)) return; //only used procedures are built
+		if (procedure->body != NULL && !(procedure->flags & (AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_FOREIGN)))
+			procedure_index(procedure);
+		return;
+	}
 
-int BytecodeBuilder::build_return(AST_Return* ret) {
-	//ret->scope->
-	//int output = allocate_output_register(static_cast<AST_Type_Definition*>(interpret->type_u64));
-
-	if (ret->value->type == AST_PARAMLIST) {
-		auto param_list = (AST_ParamList*)ret->value;
-		For(param_list->expressions) {
-			int addr = build_expression(it);
-			auto stackPush = Instruction(BYTECODE_PUSH_TO_STACK, -1, -1, addr);
+	if (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) { //constants are placed directly where they are used
+		AST_Type* type = types->static_type(value);
+		if (type != NULL) {
+			types->size_of(type); //check of members
+			return;
 		}
+		if (value->type == AST_BLOCK) interpret->fail(declaration->token, "List of values can't be constant");
+		if (value->type == AST_IDENT) {
+			auto target = types->find_declaration(((AST_Ident*)value)->name->value, value->scope);
+			if (target != NULL && target->value != NULL && target->value->type == AST_PROCEDURE) return; //other name of procedure
+		}
+		type = types->type_of_declaration(declaration);
+		if (!types->is_constant(value)) interpret->fail(value->token, "You must pass only constant values to constant declaration");
+		if (types->can_convert_alone(types->type_of(value), type, value) == CONVERSION_NONE)
+			interpret->fail(value->token, "Value can't be converted to '%s'", types->type_to_string(type).c_str());
+		return;
+	}
+
+	AST_Type* type = types->type_of_declaration(declaration);
+
+	auto place = new_variable(declaration, type);
+	auto variable = variables[declaration];
+	variables.erase(declaration); //variable is not visible in its own value
+
+	//temporary values are not needed after the declaration
+	int saved_register = next_register;
+	int saved_memory = next_memory;
+
+	if (value != NULL && !(value->type == AST_BLOCK && (value->flags & AST_BLOCK_FLAG_LIST))) {
+		check_view(value, type);
+		store(place, build_value(value, type));
+	}
+	else if (types->is_aggregate(type)) {
+		int address = load(place);
+		emit(OP_ZERO, address, -1, -1, types->size_of(type));
+		if (value != NULL) build_list((AST_Block*)value, type, address, 0);
+		else if (types->has_defaults(type)) build_defaults(type, address, 0);
 	}
 	else {
-		int addr = build_expression(ret->value);
-		//auto address_reg = Instruction(BYTECODE_MOVE_A_TO_R, addr, -1, output);
-		auto stackPush = Instruction(BYTECODE_PUSH_TO_STACK, -1, -1, addr);
+		if (value != NULL) interpret->fail(value->token, "List of values can be used only for array or struct");
+		store(place, types->is_basic(type, AST_Type_string) ? constant_string("") : constant(0));
 	}
 
-	Instruction(BYTECODE_RETURN, -1, -1, -1);
-	return -1;
+	next_register = saved_register;
+	next_memory = saved_memory;
+	variables[declaration] = variable;
+	set_variable_ready(declaration);
 }
 
-int BytecodeBuilder::find_address_of_type(AST_Expression* expression) {
-	if (expression->type == AST_DECLARATION) {
-		auto declaration = static_cast<AST_Declaration*>(expression);
-		if (declaration->assigmet_type->type == AST_TYPE) {
-			auto type = static_cast<AST_Type*>(declaration->assigmet_type);
-			if (type->kind == AST_TYPE_POINTER) {
-				auto pointer = static_cast<AST_Pointer*>(type);
-				return find_address_of_type(pointer->point_to);
+// a, b := call();
+void BytecodeBuilder::build_param_list(AST_Declaration* declaration) {
+	auto& items = declaration->param_list->expressions;
+	if (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) interpret->fail(declaration->token, "More values can't be constant, use ':=' instead of '::'");
+
+	vector<Place> places;
+	vector<Variable> created;
+	for (auto it : items) {
+		auto item = (AST_Declaration*)it;
+		places.push_back(new_variable(item, types->type_of_declaration(item)));
+		created.push_back(variables[item]);
+		variables.erase(item);
+	}
+
+	int saved_register = next_register;
+	int saved_memory = next_memory;
+
+	if (declaration->value->type == AST_PARAMLIST) {
+		auto& values = ((AST_ParamList*)declaration->value)->expressions;
+		for (size_t i = 0; i < values.size(); i++) store(places[i], build_expression(values[i]));
+	}
+	else {
+		if (declaration->value->type == AST_UNARYOP) ((AST_Unary*)declaration->value)->used_values = (int)items.size();
+		int first = build_expression(declaration->value);
+		for (size_t i = 0; i < items.size(); i++) store(places[i], first + (int)i);
+	}
+
+	next_register = saved_register;
+	next_memory = saved_memory;
+	for (size_t i = 0; i < items.size(); i++) {
+		variables[(AST_Declaration*)items[i]] = created[i];
+		set_variable_ready((AST_Declaration*)items[i]);
+	}
+}
+
+// { 1, 2, 3 } to memory which is already filled with zeros
+void BytecodeBuilder::build_list(AST_Block* list, AST_Type* type, int address, long long offset) {
+	auto& values = list->expressions;
+	if (types->is_view(type)) {
+		if (!values.empty()) interpret->fail(list->token, "'%s' has no memory for values, save them to array with size first", types->type_to_string(type).c_str());
+		return;
+	}
+	Place place;
+	place.address = address;
+	if (type->kind == AST_TYPE_ARRAY) {
+		long long count = ((AST_Array*)type)->count;
+		if (!list->names.empty()) interpret->fail(list->names[0], "Values of array can't have names");
+		if ((long long)values.size() > count) interpret->fail(list->token, "Too many values, '%s' has only %d", types->type_to_string(type).c_str(), (int)count);
+		place.type = ((AST_Array*)type)->element;
+		for (size_t i = 0; i < values.size(); i++) {
+			place.offset = offset + (long long)i * types->size_of(place.type);
+			build_member(place, values[i]);
+		}
+		if ((long long)values.size() < count && types->has_defaults(type)) build_defaults(type, address, offset, (long long)values.size());
+		return;
+	}
+	if (type->kind != AST_TYPE_STRUCT) interpret->fail(list->token, "List of values can be used only for array or struct");
+
+	vector<AST_Expression*> members;
+	types->arrange_list(list, (AST_Struct*)type, members, true);
+	for (size_t i = 0; i < members.size(); i++) {
+		auto member = (AST_Declaration*)((AST_Struct*)type)->members->expressions[i];
+		place.type = types->type_of_declaration(member);
+		place.offset = offset + member->offset;
+		if (members[i] != NULL) build_member(place, members[i]);
+		else if (member->value != NULL) build_member(place, member->value);
+		else if (types->has_defaults(place.type)) build_defaults(place.type, address, place.offset);
+	}
+}
+
+void BytecodeBuilder::build_member(const Place& place, AST_Expression* value) {
+	if (types->is_list(value)) return build_list((AST_Block*)value, place.type, place.address, place.offset);
+	check_view(value, place.type);
+	store(place, build_value(value, place.type));
+}
+
+void BytecodeBuilder::build_defaults(AST_Type* type, int address, long long offset, long long first) {
+	if (type->kind == AST_TYPE_STRUCT) {
+		for (auto it : ((AST_Struct*)type)->members->expressions) {
+			auto member = (AST_Declaration*)it;
+			Place place;
+			place.type = types->type_of_declaration(member);
+			place.address = address;
+			place.offset = offset + member->offset;
+			if (member->value != NULL) build_member(place, member->value);
+			else if (types->has_defaults(place.type)) build_defaults(place.type, address, place.offset);
+		}
+		return;
+	}
+
+	//for position: first..count - 1 { }
+	AST_Type* element = ((AST_Array*)type)->element;
+	int size = types->size_of(element);
+	int position = new_register();
+	emit(OP_MOVE, position, constant(first));
+	int start = (int)program.code.size();
+	int pass = new_register();
+	emit_typed(TYPED_LT, KIND_S64, pass, position, constant(((AST_Array*)type)->count));
+	int jump_to_end = emit(OP_JUMP_IF_NOT, -1, pass);
+	int place = new_register();
+	emit(OP_OFFSET, place, address, constant(1), offset);
+	emit(OP_OFFSET, place, place, position, size);
+	build_defaults(element, place, 0);
+	emit_typed(TYPED_ADD, KIND_S64, position, position, constant(1));
+	emit(OP_JUMP, -1, -1, -1, start);
+	set_jump(jump_to_end);
+}
+
+int BytecodeBuilder::build_list_value(AST_Block* list, AST_Type* type) {
+	where = list->token;
+	bool is_view = types->is_view(type);
+	AST_Type* memory = is_view && !list->expressions.empty() ? types->make_array(((AST_Array*)type)->element, (long long)list->expressions.size()) : type;
+	if (!types->is_aggregate(memory) || memory->kind == AST_TYPE_UNION) interpret->fail(list->token, "List of values can be used only for array or struct");
+
+	int size = types->size_of(memory);
+	int address = new_register();
+	emit(OP_LOCAL_ADDRESS, address, -1, -1, new_memory(size));
+	emit(OP_ZERO, address, -1, -1, size);
+	build_list(list, memory, address, 0);
+	return memory != type ? build_view(address, memory) : address;
+}
+
+//Branches are converted directly to the type, so 0.1 for f64 has the full precision
+int BytecodeBuilder::build_choice(AST_Condition* condition, AST_Type* type) {
+	int result = new_register();
+	int jump_to_else = emit(OP_JUMP_IF_NOT, -1, build_truth(condition->condition));
+	emit(OP_MOVE, result, build_value(condition->body_pass, type));
+	int jump_to_end = emit(OP_JUMP, -1);
+	set_jump(jump_to_else);
+	emit(OP_MOVE, result, build_value(condition->body_fail, type));
+	set_jump(jump_to_end);
+	return result;
+}
+
+//Both ends are included as in for, so a[2..1] is empty
+int BytecodeBuilder::build_part(AST_Array* index) {
+	auto range = (AST_Range*)index->size;
+	AST_Type* type = types->type_of(index->point_to);
+	bool is_text = types->is_basic(type, AST_Type_string);
+	bool is_view = types->is_view(type);
+	for (auto it : { range->from, range->to })
+		if (it != NULL && !types->is_integer(types->type_of(it))) interpret->fail(it->token, "Index must be integer");
+
+	long long first = 0, last = 0;
+	if (types->is_fixed_array(type)) {
+		long long count = ((AST_Array*)type)->count;
+		bool is_known = (range->from == NULL || types->const_int(range->from, &first)) && (range->to == NULL || types->const_int(range->to, &last));
+		if (range->to == NULL) last = count - 1;
+		if (is_known && first <= last && (first < 0 || last >= count))
+			interpret->fail(range->token, "Index %lld is out of array with %lld elements", first < 0 ? first : last, count);
+	}
+
+	int whole = new_register();
+	emit(OP_MOVE, whole, build_expression(index->point_to));
+	int from = new_register();
+	emit(OP_MOVE, from, range->from != NULL ? build_value(range->from, interpret->type_s64) : constant(0));
+	int count = -1;
+	if (is_text || is_view) {
+		count = new_register();
+		emit_typed(TYPED_LOAD, KIND_S64, count, whole, -1, is_text ? (long long)offsetof(StringValue, count) : VIEW_COUNT);
+	}
+	else if (types->is_fixed_array(type)) count = constant(((AST_Array*)type)->count);
+
+	int to = new_register();
+	if (range->to != NULL) emit(OP_MOVE, to, build_value(range->to, interpret->type_s64));
+	else emit_typed(TYPED_SUB, KIND_S64, to, count, constant(1));
+	where = index->token;
+
+	int size = new_register();
+	emit(OP_MOVE, size, constant(0));
+	int pass = new_register();
+	emit_typed(TYPED_LE, KIND_S64, pass, from, to);
+	int jump_to_end = emit(OP_JUMP_IF_NOT, -1, pass);
+	if (count >= 0) {
+		bool in_register = is_text || is_view;
+		long long known = is_text ? 0 : is_view ? 1 : ((AST_Array*)type)->count;
+		check_index(from, in_register ? count : -1, known);
+		check_index(to, in_register ? count : -1, known);
+	}
+	emit_typed(TYPED_SUB, KIND_S64, size, to, from);
+	emit_typed(TYPED_ADD, KIND_S64, size, size, constant(1));
+	set_jump(jump_to_end);
+
+	if (is_text) { //string is copied, so it can live longer than the original
+		auto declaration = types->find_declaration("substring", prelude);
+		if (declaration == NULL || declaration->value == NULL || declaration->value->type != AST_PROCEDURE) interpret->fail(index->token, "Prelude has no procedure substring");
+		int arguments = new_register(3);
+		emit(OP_MOVE, arguments, whole);
+		emit(OP_MOVE, arguments + 1, from);
+		emit(OP_MOVE, arguments + 2, size);
+		return build_call((AST_Procedure*)declaration->value, arguments, 3);
+	}
+
+	int data = whole;
+	if (is_view) {
+		data = new_register();
+		emit_typed(TYPED_LOAD, KIND_POINTER, data, whole);
+	}
+	int start = new_register();
+	emit(OP_OFFSET, start, data, from, types->size_of(((AST_Array*)types->type_of(index))->element));
+	int view = new_register();
+	emit(OP_LOCAL_ADDRESS, view, -1, -1, new_memory(VIEW_SIZE));
+	emit_typed(TYPED_STORE, KIND_POINTER, view, start);
+	emit_typed(TYPED_STORE, KIND_S64, view, size, -1, VIEW_COUNT);
+	return view;
+}
+
+//The same value can't be in switch twice, the second one would never run
+void BytecodeBuilder::check_cases(AST_Block* block) {
+	set<string> used;
+	vector<pair<long long, long long>> ranges;	//constants from all cases
+	AST_Type* type = types->type_of_declaration((AST_Declaration*)block->expressions[0]);
+	bool is_enum = type->kind == AST_TYPE_ENUM;
+	types->size_of(type); //values of the enum must be ready
+	bool is_signed = types->is_signed(type);
+	auto is_inside = [&](long long value, const pair<long long, long long>& range) {
+		if (is_signed) return range.first <= value && value <= range.second;
+		return (unsigned long long)range.first <= (unsigned long long)value && (unsigned long long)value <= (unsigned long long)range.second;
+	};
+	//Number without name would never be there, it must be written as cast(Color) 10
+	auto add_range = [&](AST_Expression* value, long long from, long long to) {
+		ranges.push_back({ from, to });
+		if (!is_enum || types->type_of(value)->kind == AST_TYPE_ENUM) return;
+		for (auto member : ((AST_Enum*)type)->members->expressions) if (is_inside(((AST_Declaration*)member)->enum_value, ranges.back())) return;
+		string text = to_string(from) + (from == to ? "" : ".." + to_string(to));
+		interpret->report_error(value->token, "'%s' is not value of the enum", text.c_str());
+	};
+	function<void(AST_Expression*)> check = [&](AST_Expression* condition) {
+		auto binary = (AST_Binary*)condition;
+		if (binary->operation == BINOP_LOGIC_OR) {
+			check(binary->left);
+			check(binary->right);
+		}
+		if (binary->operation == BINOP_LOGIC_AND) { //range
+			long long from, to;
+			if (types->const_int(((AST_Binary*)binary->left)->right, &from) && types->const_int(((AST_Binary*)binary->right)->right, &to)) add_range(((AST_Binary*)binary->left)->right, from, to);
+		}
+		if (binary->operation != BINOP_ISEQUAL) return;
+
+		auto value = binary->right;
+		long long number;
+		string key;
+		if (value->type == AST_LITERAL && ((AST_Literal*)value)->value_type == LITERAL_STRING) key = "\"" + ((AST_Literal*)value)->string_value;
+		else if (types->is_integer(types->type_of(value)) && types->const_int(value, &number)) {
+			key = to_string(number);
+			add_range(value, number, number);
+		}
+		else return;
+		if (!used.insert(key).second) interpret->report_error(binary->token, "This value is already in the switch");
+	};
+
+	auto it = block->expressions.size() > 1 ? block->expressions[1] : NULL;
+	while (it != NULL && it->type == AST_CONDITION) {
+		check(((AST_Condition*)it)->condition);
+		it = ((AST_Condition*)it)->body_fail;
+	}
+
+	if (!(block->flags & AST_BLOCK_FLAG_COMPLETE)) return;
+	if (!is_enum) interpret->fail(block->token, "#complete can be used only with enum, this is '%s'", types->type_to_string(type).c_str());
+
+	string missing;
+	for (auto member : ((AST_Enum*)type)->members->expressions) {
+		long long value = ((AST_Declaration*)member)->enum_value;
+		bool is_used = any_of(ranges.begin(), ranges.end(), [&](auto& range) { return is_inside(value, range); });
+		if (!is_used) missing += (missing.empty() ? "" : ", ") + ((AST_Declaration*)member)->ident->name->value;
+	}
+	if (!missing.empty()) interpret->fail(block->token, "Switch doesn't have all values of the enum, missing: %s", missing.c_str());
+}
+
+void BytecodeBuilder::build_condition(AST_Condition* condition) {
+	if (condition->flags & AST_CONDITION_FLAG_STATIC) { //only when it isn't directly in block: if x #if y { }
+		auto branch = types->static_branch(condition);
+		if (branch != NULL) build_block(branch);
+		return;
+	}
+
+	int jump_to_else = emit(OP_JUMP_IF_NOT, -1, build_truth(condition->condition));
+
+	auto build_branch = [&](AST_Expression* body) {
+		if (body->type == AST_BLOCK) build_block((AST_Block*)body);
+		else {
+			scopes.emplace_back(); //if x defer y;
+			build_statement(body);
+			run_defers(scopes.size() - 1);
+			scopes.pop_back();
+		}
+	};
+
+	build_branch(condition->body_pass);
+	if (condition->body_fail == NULL) {
+		set_jump(jump_to_else);
+		return;
+	}
+
+	int jump_to_end = emit(OP_JUMP, -1);
+	set_jump(jump_to_else);
+	build_branch(condition->body_fail);
+	set_jump(jump_to_end);
+}
+
+void BytecodeBuilder::build_defer(AST_Defer* defer) {
+	if (scopes.empty()) interpret->fail(defer->token, "defer can be used only in block");
+	Deferred deferred = { defer->body, expansion };
+
+	//Only check, here must be everything what it uses already declared. The code is placed to all ends of the block later
+	int errors = interpret->get_error_count();
+	size_t saved_code = program.code.size();
+	size_t saved_variables = program.procedures[current].variables.size();
+	int saved_line = last_line;
+	build_deferred(deferred);
+	program.code.resize(saved_code);
+	program.procedures[current].variables.resize(saved_variables);
+	last_line = saved_line;
+	if (interpret->get_error_count() == errors) scopes.back().push_back(deferred);
+}
+
+void BytecodeBuilder::build_deferred(const Deferred& deferred) {
+	auto saved_expansion = expansion;
+	auto saved_defer_expansion = defer_expansion;
+	bool saved_in_defer = in_defer;
+	Token* saved_where = where;
+	vector<Loop> saved_loops;
+	saved_loops.swap(loops); //it can't jump out
+	in_defer = true;
+	expansion = defer_expansion = deferred.expansion;
+	build_block(deferred.body);
+	saved_loops.swap(loops);
+	in_defer = saved_in_defer;
+	defer_expansion = saved_defer_expansion;
+	expansion = saved_expansion;
+	where = saved_where;
+}
+
+//The last one is first
+void BytecodeBuilder::run_defers(size_t first_scope) {
+	for (size_t i = scopes.size(); i > first_scope; i--) {
+		auto deferred = scopes[i - 1]; //building can add next scopes
+		for (auto it = deferred.rbegin(); it != deferred.rend(); it++) build_deferred(*it);
+	}
+}
+
+void BytecodeBuilder::build_jump(AST_Jump* jump) {
+	if (loops.empty()) interpret->fail(jump->token, "'%s' can be used only in loop", jump->is_break ? "break" : "continue");
+	run_defers(jump->is_break ? loops.back().break_scope : loops.back().continue_scope);
+	int instruction = emit(OP_JUMP, -1);
+	(jump->is_break ? loops.back().breaks : loops.back().continues).push_back(instruction);
+}
+
+BytecodeBuilder::Loop BytecodeBuilder::build_loop_body(AST_Block* block, size_t break_scope) {
+	loops.push_back({ {}, {}, break_scope, scopes.size() });
+	build_block(block);
+	Loop loop = loops.back();
+	loops.pop_back();
+	return loop;
+}
+
+void BytecodeBuilder::build_while(AST_While* ast_while) {
+	int start = (int)program.code.size();
+	int jump_to_end = emit(OP_JUMP_IF_NOT, -1, build_truth(ast_while->condition));
+	auto loop = build_loop_body(ast_while->block, scopes.size());
+	set_jumps(loop.continues);
+	emit(OP_JUMP, -1, -1, -1, start);
+	set_jump(jump_to_end);
+	set_jumps(loop.breaks);
+}
+
+void BytecodeBuilder::build_for(AST_For* ast_for) {
+	auto one = [&]() { return constant(1); };
+	bool is_reversed = ast_for->flags & AST_FOR_FLAG_REVERSED;
+	auto increment = [&](const Place& place) {
+		int value = load(place);
+		int result = new_register();
+		emit_typed(is_reversed ? TYPED_SUB : TYPED_ADD, KIND_S64, result, value, one());
+		store(place, result);
+	};
+
+	Place key;
+	if (ast_for->key != NULL) key = new_variable(ast_for->key, interpret->type_s64);
+	else {
+		key.type = interpret->type_s64;
+		key.reg = new_register();
+	}
+
+	if (ast_for->each->type == AST_RANGE) {
+		auto range = (AST_Range*)ast_for->each;
+		Place value;
+		if (ast_for->flags & AST_FOR_FLAG_ADDRESS) interpret->fail(ast_for->value->token, "'for *' can be used only for array");
+		if (ast_for->value != NULL) value = new_variable(ast_for->value, interpret->type_s64);
+		else {
+			value.type = interpret->type_s64;
+			value.reg = new_register();
+		}
+
+		int end; //the loop goes from value to this one
+		if (is_reversed) {
+			end = new_register();
+			emit(OP_MOVE, end, build_value(range->from, interpret->type_s64));
+			store(value, build_value(range->to, interpret->type_s64));
+			if (ast_for->key != NULL) {
+				int count = new_register();
+				emit_typed(TYPED_SUB, KIND_S64, count, load(value), end);
+				store(key, count);
 			}
 		}
-		return declaration->register_index;
+		else {
+			store(value, build_value(range->from, interpret->type_s64));
+			end = new_register();
+			emit(OP_MOVE, end, build_value(range->to, interpret->type_s64));
+			store(key, constant(0));
+		}
+
+		int start = (int)program.code.size();
+		int pass = new_register();
+		if (is_reversed) emit_typed(TYPED_LE, KIND_S64, pass, end, load(value));
+		else emit_typed(TYPED_LE, KIND_S64, pass, load(value), end); //the end of range is included
+		int jump_to_end = emit(OP_JUMP_IF_NOT, -1, pass);
+
+		auto loop = build_loop_body(ast_for->block, scopes.size());
+		set_jumps(loop.continues);
+		increment(value);
+		if (ast_for->key != NULL) increment(key);
+		emit(OP_JUMP, -1, -1, -1, start);
+		set_jump(jump_to_end);
+		set_jumps(loop.breaks);
+		return;
 	}
 
-	//assert(false);
-	return -1;
+	auto ast_enum = types->enum_in_for(ast_for->each);
+	AST_Type* type = ast_enum != NULL ? NULL : types->type_of(ast_for->each);
+	if (type != NULL && type->kind != AST_TYPE_ARRAY)
+		interpret->fail(ast_for->each->token != NULL ? ast_for->each->token : ast_for->token, "Can't iterate through '%s'", types->type_to_string(type).c_str());
+
+	AST_Type* element_type = ast_enum != NULL ? ast_enum : ((AST_Array*)type)->element;
+	Place value;
+	bool is_address = ast_for->flags & AST_FOR_FLAG_ADDRESS;
+	if (is_address && ast_enum != NULL) interpret->fail(ast_for->value->token, "'for *' can be used only for array");
+	if (is_address && (types->is_read_only_view(type) || (types->is_fixed_array(type) && types->is_read_only(ast_for->each))))
+		interpret->fail(ast_for->value->token, "This memory is only for reading");
+	if (ast_for->value != NULL) value = new_variable(ast_for->value, is_address ? types->make_pointer(element_type) : element_type);
+
+	int address = -1;
+	int count;
+	bool in_row = true; //values of the enum are 3, 4, 5...
+	if (ast_enum != NULL) {
+		auto& members = ast_enum->members->expressions;
+		auto number = [&](size_t i) { return ((AST_Declaration*)members[i])->enum_value; };
+		count = constant((long long)members.size());
+		for (size_t i = 1; i < members.size(); i++) if (number(i) - 1 != number(i - 1)) in_row = false;
+
+		if (ast_for->value != NULL && !in_row) { //they are read from table
+			address = new_register();
+			emit(OP_LOCAL_ADDRESS, address, -1, -1, new_memory((int)members.size() * 8));
+			for (size_t i = 0; i < members.size(); i++) emit_typed(TYPED_STORE, KIND_S64, address, constant(number(i)), -1, (long long)i * 8);
+		}
+		else if (ast_for->value != NULL) address = constant(members.empty() ? 0 : number(0));
+	}
+	else {
+		address = build_expression(ast_for->each);
+		if (types->is_view(type)) { //the loop goes through the elements which were there at the start
+			int view = address;
+			address = new_register();
+			count = new_register();
+			emit_typed(TYPED_LOAD, KIND_POINTER, address, view);
+			emit_typed(TYPED_LOAD, KIND_S64, count, view, -1, VIEW_COUNT);
+		}
+		else count = constant(((AST_Array*)type)->count);
+	}
+	if (is_reversed) {
+		int last = new_register();
+		emit_typed(TYPED_SUB, KIND_S64, last, count, one());
+		store(key, last);
+	}
+	else store(key, constant(0));
+
+	int start = (int)program.code.size();
+	int pass = new_register();
+	int index = load(key);
+	if (is_reversed) emit_typed(TYPED_LE, KIND_S64, pass, constant(0), index);
+	else emit_typed(TYPED_LT, KIND_S64, pass, index, count);
+	int jump_to_end = emit(OP_JUMP_IF_NOT, -1, pass);
+
+	if (ast_for->value != NULL) {
+		int result = new_register();
+		if (ast_enum == NULL) {
+			Place element;
+			element.type = element_type;
+			element.address = result;
+			emit(OP_OFFSET, element.address, address, index, types->size_of(element_type));
+			store(value, is_address ? result : load(element));
+		}
+		else if (in_row) {
+			emit_typed(TYPED_ADD, KIND_S64, result, address, index);
+			store(value, result);
+		}
+		else {
+			emit(OP_OFFSET, result, address, index, 8);
+			emit_typed(TYPED_LOAD, KIND_S64, result, result);
+			store(value, result);
+		}
+	}
+	auto loop = build_loop_body(ast_for->block, scopes.size());
+	set_jumps(loop.continues);
+	increment(key);
+	emit(OP_JUMP, -1, -1, -1, start);
+	set_jump(jump_to_end);
+	set_jumps(loop.breaks);
 }
 
-int BytecodeBuilder::find_address_of(AST_Expression* expression) {
+void BytecodeBuilder::build_parameter(AST_Declaration* parameter, AST_Type* type, AST_Expression* value) {
+	int reg = build_value(value, type);
+	parameter->inferred_type = type;
+	store(new_variable(parameter, type), reg);
+	set_variable_ready(parameter);
+}
+
+//Content of the procedure and of the block is placed directly here. Names are found by the place where they are written,
+//so the procedure can't see variables of the caller and the block sees only its parameters from the procedure
+void BytecodeBuilder::build_block_call(AST_BlockCall* block_call) {
+	auto call = block_call->call;
+	auto original = types->resolve_call(call);
+	for (auto it = expansion; it != NULL && it->call != NULL; it = it->caller)
+		if (it->procedure == original) interpret->fail(call->token, "Procedure '%s' with #block can't call itself", original->name->value.c_str());
+
+	auto procedure = Copier(interpret).copy_procedure(original); //every call has its own variables
+	auto block = (AST_Declaration*)NULL;
+	for (auto it : procedure->header->expressions) if (it->flags & AST_DECLARATION_FLAG_BLOCK) block = (AST_Declaration*)it;
+
+	auto& names = block_call->names;
+	auto& parameters = block->block_parameters->expressions;
+	if (names.size() > parameters.size())
+		interpret->fail(names[parameters.size()], "Block of '%s' has only %d parameters", original->name->value.c_str(), (int)parameters.size());
+
+	auto header = interpret->create<AST_Block>(block_call->token, block_call->scope);
+	set<string> used;
+	for (size_t i = 0; i < parameters.size(); i++) {
+		auto declaration = interpret->create<AST_Declaration>(block_call->token, header);
+		declaration->ident = interpret->create<AST_Ident>(block_call->token, header);
+		declaration->ident->name = i < names.size() ? names[i] : ((AST_Declaration*)parameters[i])->ident->name;
+		if (!used.insert(declaration->ident->name->value).second)
+			interpret->fail(block_call->token, "Block has two parameters '%s'", declaration->ident->name->value.c_str());
+		header->expressions.push_back(declaration);
+	}
+	block_call->body->belongs_to_header = header;
+
+	auto params = types->parameters(procedure);
+	for (size_t i = 0; i < params.size(); i++)
+		build_parameter(params[i], types->type_of_declaration(params[i]), call->values[i]);
+
+	Expansion inside = { block_call, original, expansion, current, scopes.size() };
+	expansions[block] = &inside;
+	expansion = &inside;
+	vector<Loop> saved_loops;
+	saved_loops.swap(loops); //break can't end loop of the caller
+	build_block(procedure->body);
+	saved_loops.swap(loops);
+	expansion = inside.caller;
+	expansions.erase(block);
+	set_jumps(inside.ends);
+}
+
+// block(i);
+void BytecodeBuilder::build_given_block(AST_Unary* call, AST_Declaration* parameter) {
+	auto found = expansions.find(parameter);
+	if (found == expansions.end() || found->second->procedure_index != current)
+		interpret->fail(call->token, "Block can be called only directly in its procedure");
+	auto inside = found->second;
+
+	auto& parameters = parameter->block_parameters->expressions;
+	auto& arguments = call->arguments->expressions;
+	if (!call->names.empty()) interpret->fail(call->names[0], "Arguments of block can't have names");
+	if (arguments.size() != parameters.size())
+		interpret->fail(call->token, "Block needs %d arguments but got %d", (int)parameters.size(), (int)arguments.size());
+	auto body = inside->call->body;
+	for (size_t i = 0; i < parameters.size(); i++)
+		build_parameter((AST_Declaration*)body->belongs_to_header->expressions[i], types->type_of_declaration((AST_Declaration*)parameters[i]), arguments[i]);
+
+	auto saved_expansion = expansion;
+	vector<Loop> saved_loops;
+	saved_loops.swap(loops);
+	expansion = inside->caller;
+	auto loop = build_loop_body(body, inside->scope);
+	expansion = saved_expansion;
+	saved_loops.swap(loops);
+	set_jumps(loop.continues);
+	inside->ends.insert(inside->ends.end(), loop.breaks.begin(), loop.breaks.end());
+}
+
+void BytecodeBuilder::build_return(AST_Return* ast_return) {
+	if (in_defer && expansion == defer_expansion) interpret->fail(ast_return->token, "return can't be used in defer");
+	bool is_inlined = expansion != NULL && expansion->call == NULL;
+	if (expansion != NULL && !is_inlined) { //it's written in procedure with #block, only that one ends
+		if (ast_return->value != NULL) interpret->fail(ast_return->token, "Procedure with #block can't return value");
+		run_defers(expansion->scope);
+		expansion->ends.push_back(emit(OP_JUMP, -1));
+		return;
+	}
+	auto procedure = is_inlined ? expansion->procedure : program.procedures[current].procedure;
+	size_t first_scope = is_inlined ? expansion->scope : 0;
+	if (procedure == NULL) interpret->fail(ast_return->token, "Return can be used only in procedure");
+	auto wanted = types->return_types(procedure);
+
+	vector<AST_Expression*> values;
+	if (ast_return->value != NULL && ast_return->value->type == AST_PARAMLIST) values = ((AST_ParamList*)ast_return->value)->expressions;
+	else if (ast_return->value != NULL) values.push_back(ast_return->value);
+
+	if (values.size() != wanted.size())
+		interpret->fail(ast_return->token, "Procedure returns %d values but return has %d", (int)wanted.size(), (int)values.size());
+
+	int first = is_inlined ? expansion->results : new_register((int)values.size());
+	bool has_defers = any_of(scopes.begin() + first_scope, scopes.end(), [](auto& it) { return !it.empty(); });
+	for (size_t i = 0; i < values.size(); i++) {
+		check_view(values[i], wanted[i], true);
+		int value = build_value(values[i], wanted[i]);
+		if ((has_defers || is_inlined) && types->is_aggregate(wanted[i])) { //defer or the caller can change the original
+			int copy = new_register();
+			int size = types->size_of(wanted[i]);
+			emit(OP_LOCAL_ADDRESS, copy, -1, -1, is_inlined ? expansion->result_memory[i] : new_memory(size));
+			emit(OP_COPY, copy, value, -1, size);
+			value = copy;
+		}
+		emit(OP_MOVE, first + (int)i, value);
+	}
+	run_defers(first_scope);
+	if (is_inlined) {
+		expansion->ends.push_back(emit(OP_JUMP, -1));
+		return;
+	}
+	where = ast_return->token;
+	if (memory_at_end && current == program.main_procedure) emit(OP_MEMORY, -1);
+	emit(OP_RETURN, -1, first, (int)values.size());
+}
+
+// ---------------------------------------------------------------- #run and #embed
+
+int BytecodeBuilder::build_stored(AST_Stored* stored) {
+	if (stored->kind == STORED_RUN) {
+		if (stored->index < 0) {
+			stored->index = (int)runs.size();
+			Token* token = stored->token;
+			string key = to_string(token->row) + ":" + to_string(token->column) + ":" + token->file_name + "|" + types->type_to_string(types->type_of(stored));
+			key += "|" + to_string(run_counts[key]++); //every copy of the procedure has its own value
+			runs.push_back({ stored, key });
+		}
+		return build_run(stored->index);
+	}
+
+	if (stored->index < 0) {
+		auto& name = ((AST_Literal*)stored->value)->string_value;
+		string content;
+		error_code error;
+		auto path = fs::u8path(stored->token->file_name).parent_path() / fs::u8path(name);
+		if (!fs::is_regular_file(path, error) || !Utils::load_file(path, content)) interpret->fail(stored->value->token, "File '%s' can't be opened", name.c_str());
+
+		Embedded file;
+		if (stored->kind == STORED_TEXT) file.text = program.add_string(content);
+		else {
+			long long count = (long long)content.size();
+			program.blocks.emplace_back();
+			auto& view = program.blocks.back();
+			view.bytes.assign(VIEW_SIZE, 0);
+			memcpy(&view.bytes[VIEW_COUNT], &count, 8);
+			if (count > 0) {
+				program.blocks.push_back({ content });
+				auto address = program.blocks.back().bytes.data();
+				memcpy(&view.bytes[0], &address, sizeof(address));
+				view.places.push_back({ 0, NULL, &program.blocks.back(), 0 });
+			}
+			file.block = &view;
+		}
+		stored->index = (int)embedded.size();
+		embedded.push_back(file);
+	}
+
+	auto& file = embedded[stored->index];
+	int reg = new_register();
+	if (file.text != NULL) emit(OP_CONST, reg, -1, CONSTANT_STRING, (long long)(uintptr_t)file.text);
+	else emit(OP_CONST, reg, -1, CONSTANT_DATA, (long long)(uintptr_t)file.block->bytes.data());
+	return reg;
+}
+
+int BytecodeBuilder::build_run(int index) {
+	int reg = new_register();
+	int use = emit(OP_CONST, reg, -1, CONSTANT_RUN, index);
+	runs[index].uses.push_back(use);
+	return reg;
+}
+
+//Procedures with the expressions are built behind the program, BytecodeRunner runs them and then they are removed again.
+//Globals are initialized before it, but main isn't called
+void BytecodeBuilder::evaluate_runs() {
+	size_t code_count = program.code.size(), foreign_count = program.foreigns.size(), asm_count = program.asms.size();
+	size_t procedure_count = program.procedures.size(), run_count = runs.size();
+	int globals_size = program.globals_size;
+
+	for (size_t i = 0; i < runs.size(); i++) { //next #run can be in the procedures
+		AST_Stored* node = runs[i].node;
+		auto procedure = interpret->create<AST_Procedure>(node->token, node->scope);
+		procedure->name = interpret->arena.make<Token>();
+		*procedure->name = *node->token;
+		procedure->name->value = "#run";
+		procedure->returnType = types->type_of(node);
+		procedure->header = interpret->create<AST_Block>(node->token, node->scope);
+		procedure->body = interpret->create<AST_Block>(node->token, node->scope);
+		auto result = interpret->create<AST_Return>(node->token, procedure->body);
+		result->value = node->value;
+		procedure->body->expressions.push_back(result);
+		runs[i].procedure = procedure_index(procedure);
+		build_procedures();
+	}
+	if (interpret->isError()) return;
+
+	BytecodeRunner local(program, types);
+	runner = &local;
+	local.evaluate(runs[0].node->token, (int)run_count, [this](int index) { evaluate_run(index); });
+	runner = NULL;
+
+	program.code.resize(code_count);
+	program.foreigns.resize(foreign_count);
+	program.asms.resize(asm_count);
+	program.procedures.resize(procedure_count);
+	program.globals_size = globals_size;
+	program.text_joins.erase(program.text_joins.lower_bound((int)code_count), program.text_joins.end());
+	runs.resize(run_count);
+}
+
+//Called by the runner for every #run and also when the code comes to its value sooner
+void BytecodeBuilder::evaluate_run(int index) {
+	auto& run = runs[index];
+	if (run.is_ready) return;
+	if (run.is_running) runner->error("Value of #run needs itself");
+	run.is_running = true;
+	Token* last = runner->change_run(run.node->token);
+
+	AST_Type* type = types->type_of(run.node);
+	Register result = runner->call(run.procedure);
+	bool is_block = types->is_aggregate(type);
+	int size = types->size_of(type);
+	DataBlock value;
+	value.bytes.assign(max(size, 8), 0);
+	DataBlock* block = &value;
+	if (is_block) {
+		program.blocks.push_back(value);
+		block = &program.blocks.back();
+	}
+	copy_value(is_block ? to_address(result) : (const char*)&result, type, *block, 0);
+	for (size_t i = 0; i < copied.size(); i++) {
+		auto it = copied[i];
+		size_t element = types->size_of(it.type);
+		if (types->is_flat(it.type) && !types->is_aggregate(it.type)) memcpy(&it.block->bytes[0], it.from, (size_t)it.count * element);
+		else for (long long q = 0; q < it.count; q++) copy_value(it.from + q * element, it.type, *it.block, (size_t)q * element);
+	}
+	copied.clear();
+	copied_blocks.clear();
+
+	memcpy(&run.number, block->bytes.data(), 8);
+	if (is_block) {
+		run.kind = CONSTANT_DATA;
+		run.number = (long long)(uintptr_t)block->bytes.data();
+	}
+	else if (types->is_basic(type, AST_Type_string)) run.kind = CONSTANT_STRING;
+	else if (type->kind == AST_TYPE_POINTER) run.kind = run.number == 0 ? CONSTANT_NUMBER : CONSTANT_DATA;
+	else if (types->is_float(type)) run.kind = types->is_basic(type, AST_Type_f64) ? CONSTANT_DOUBLE : CONSTANT_FLOAT;
+	else if (types->is_signed(type)) {
+		int unused = 64 - size * 8;
+		run.number = (long long)((unsigned long long)run.number << unused) >> unused;
+	}
+	set_uses(run);
+	run.is_ready = true;
+	runner->change_run(last);
+}
+
+void BytecodeBuilder::set_uses(const Run& run) {
+	for (int it : run.uses) {
+		program.code[it].b = run.kind;
+		program.code[it].imm._s64 = run.number;
+	}
+}
+
+//Unused bytes between members stay zero, so the exe is always the same
+void BytecodeBuilder::copy_flat(const char* from, AST_Type* type, char* to) {
+	if (type->kind == AST_TYPE_STRUCT) {
+		for (auto it : ((AST_Struct*)type)->members->expressions) {
+			auto member = (AST_Declaration*)it;
+			copy_flat(from + member->offset, types->type_of_declaration(member), to + member->offset);
+		}
+	}
+	else if (types->is_fixed_array(type) && types->is_aggregate(((AST_Array*)type)->element)) {
+		AST_Type* element = ((AST_Array*)type)->element;
+		size_t size = types->size_of(element);
+		for (long long i = 0; i < ((AST_Array*)type)->count; i++) copy_flat(from + i * size, element, to + i * size);
+	}
+	else memcpy(to, from, types->size_of(type));
+}
+
+//The same elements are copied only once, so pointers to them stay the same as they were
+DataBlock* BytecodeBuilder::copy_block(const char* from, AST_Type* type, long long count) {
+	auto& block = copied_blocks[make_tuple(from, type, count)];
+	if (block != NULL) return block;
+	program.blocks.emplace_back();
+	block = &program.blocks.back();
+	block->bytes.assign((size_t)count * types->size_of(type), 0);
+	copied.push_back({ from, type, count, block });
+	return block;
+}
+
+void BytecodeBuilder::copy_value(const char* from, AST_Type* type, DataBlock& block, size_t offset) {
+	if (types->is_flat(type)) {
+		copy_flat(from, type, &block.bytes[offset]);
+		return;
+	}
+	auto add_place = [&](const DataBlock* target, size_t inside) {
+		const char* address = target->bytes.data() + inside;
+		memcpy(&block.bytes[offset], &address, 8);
+		block.places.push_back({ offset, NULL, target, inside });
+	};
+	if (type->kind == AST_TYPE_STRUCT) {
+		for (auto it : ((AST_Struct*)type)->members->expressions) {
+			auto member = (AST_Declaration*)it;
+			copy_value(from + member->offset, types->type_of_declaration(member), block, offset + member->offset);
+		}
+		return;
+	}
+	if (types->is_fixed_array(type)) {
+		AST_Type* element = ((AST_Array*)type)->element;
+		size_t size = types->size_of(element);
+		for (long long i = 0; i < ((AST_Array*)type)->count; i++) copy_value(from + i * size, element, block, offset + (size_t)i * size);
+		return;
+	}
+
+	const char* address;
+	memcpy(&address, from, 8);
+	if (types->is_basic(type, AST_Type_string)) {
+		auto value = (const StringValue*)address;
+		bool is_empty = value == NULL || value->count <= 0;
+		auto text = program.add_string(is_empty ? "" : string(value->data, (size_t)value->count));
+		memcpy(&block.bytes[offset], &text, 8);
+		block.places.push_back({ offset, text, NULL, 0 });
+		return;
+	}
+	if (type->kind == AST_TYPE_ARRAY) {
+		long long count;
+		memcpy(&count, from + VIEW_COUNT, 8);
+		if (count <= 0) return;
+		memcpy(&block.bytes[offset + VIEW_COUNT], &count, 8);
+		add_place(copy_block(address, ((AST_Array*)type)->element, count), 0);
+		return;
+	}
+
+	//Pointer, size of the memory is known only when it's from malloc
+	if (address == NULL) return;
+	AST_Type* pointed = ((AST_Pointer*)type)->point_type;
+	const char* start;
+	size_t size;
+	if (runner->find_memory(address, start, size)) {
+		add_place(copy_block(start, pointed, (long long)(size / max(types->size_of(pointed), 1))), address - start);
+		return;
+	}
+	auto known = program.find_block(address); //value of other #run
+	if (known == NULL) runner->end("Pointer in value of #run must have address from malloc");
+	add_place(known, address - known->bytes.data());
+}
+
+//Both programs are from the same source code, so #run in them have the same keys
+void BytecodeBuilder::take_values(BytecodeBuilder& other) {
+	map<string, const Run*> values;
+	for (auto& it : other.runs) values[it.key] = &it;
+	program.blocks.splice(program.blocks.end(), other.program.blocks);
+	for (auto& it : runs) {
+		auto found = values.find(it.key);
+		if (found == values.end()) {
+			interpret->report_error(it.node->token, "Value of #run is missing, this code isn't for this system");
+			continue;
+		}
+		it.kind = found->second->kind;
+		it.number = found->second->number;
+		set_uses(it);
+	}
+}
+
+// ---------------------------------------------------------------- variables and memory
+
+BytecodeBuilder::Place BytecodeBuilder::new_variable(AST_Declaration* declaration, AST_Type* type) {
+	Variable variable = { STORAGE_REGISTER, 0, current };
+
+	bool is_global = declaration->scope->flags & AST_BLOCK_FLAG_MAIN_BLOCK;
+	if (is_global && declaration->belongs_to_for == NULL) {
+		variable.storage = STORAGE_GLOBAL;
+		variable.index = program.globals_size;
+		program.globals_size += (types->size_of(type) + 7) & ~7;
+	}
+	else if (types->is_aggregate(type) || interpret->is_address_taken(declaration->ident->name)) {
+		variable.storage = STORAGE_LOCAL;
+		variable.index = new_memory(types->size_of(type));
+	}
+	else variable.index = new_register();
+
+	variables[declaration] = variable;
+	add_variable_info(declaration, type, variable);
+	declaration->inferred_type = type;
+	return place_of_variable(declaration, declaration->token);
+}
+
+BytecodeBuilder::Place BytecodeBuilder::place_of_variable(AST_Declaration* declaration, Token* token) {
+	const char* name = declaration->ident->name->value.c_str();
+	if (declaration->failed || (declaration->belongs_to != NULL && declaration->belongs_to->failed)) throw CompileError();
+
+	auto found = variables.find(declaration);
+	if (found == variables.end()) interpret->fail(token, "'%s' is used before its declaration", name);
+	auto& variable = found->second;
+	if (variable.storage != STORAGE_GLOBAL && variable.procedure != current)
+		interpret->fail(token, "'%s' is variable of other procedure", name);
+
+	Place place;
+	place.type = types->type_of_declaration(declaration);
+	if (variable.storage == STORAGE_REGISTER) {
+		place.reg = variable.index;
+		return place;
+	}
+	place.address = new_register();
+	emit(variable.storage == STORAGE_LOCAL ? OP_LOCAL_ADDRESS : OP_GLOBAL_ADDRESS, place.address, -1, -1, variable.index);
+	return place;
+}
+
+BytecodeBuilder::Place BytecodeBuilder::place_of(AST_Expression* expression) {
 	if (expression->type == AST_IDENT) {
-		auto ident = static_cast<AST_Ident*>(expression);
-		if (ident->type_declaration != NULL) {
-			auto re = find_address_of_type(ident->type_declaration);
-			if (re >= 0) {
-				return re;
+		auto name = ((AST_Ident*)expression)->name;
+		types->type_of(expression); //reports unknown identifier
+		auto declaration = types->find_declaration(name->value, expression->scope);
+		if ((declaration->flags & (AST_DECLARATION_FLAG_CONSTANT | DECLARATION_IS_GENERIC_TYPE_DEFINTION))
+			|| (declaration->value != NULL && declaration->value->type == AST_PROCEDURE))
+			interpret->fail(name, "'%s' is constant", name->value.c_str());
+		return place_of_variable(declaration, name);
+	}
+	types->type_of(expression);
+	if (types->is_read_only(expression)) interpret->fail(expression->token, "This memory is only for reading");
+	if (expression->type == AST_BINARY && ((AST_Binary*)expression)->operation == BINOP_DOT) return place_of_member((AST_Binary*)expression);
+	if (expression->type == AST_TYPE && (expression->flags & ARRAY_IDENT)) return place_of_index((AST_Array*)expression);
+	if (expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_DEF) {
+		Place place;
+		place.type = types->type_of(expression);
+		place.address = build_expression(((AST_Unary*)expression)->left);
+		return place;
+	}
+	interpret->fail(expression->token, "This is not variable");
+}
+
+BytecodeBuilder::Place BytecodeBuilder::place_of_member(AST_Binary* binary) {
+	Place place;
+	place.type = types->type_of(binary);
+
+	AST_Type* type = types->type_of(binary->left);
+	if (type->kind == AST_TYPE_POINTER) type = ((AST_Pointer*)type)->point_type;
+	if (types->is_view(type)) {
+		place.address = build_expression(binary->left);
+		place.offset = ((AST_Ident*)binary->right)->name->value == "count" ? VIEW_COUNT : 0;
+		return place;
+	}
+	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_UNION)
+		interpret->fail(binary->token, "Member '%s' can't be changed", ((AST_Ident*)binary->right)->name->value.c_str());
+
+	place.address = build_expression(binary->left); //pointer or address of struct
+	place.offset = types->find_member(type, ((AST_Ident*)binary->right)->name->value)->offset;
+	return place;
+}
+
+BytecodeBuilder::Place BytecodeBuilder::place_of_index(AST_Array* index) {
+	Place place;
+	place.type = types->type_of(index);
+
+	AST_Type* type = types->type_of(index->point_to);
+	if (index->size->type == AST_RANGE) interpret->fail(index->token, "Part of array can't be changed at once");
+	if (type->kind != AST_TYPE_ARRAY && type->kind != AST_TYPE_POINTER)
+		interpret->fail(index->token, "Element of '%s' can't be changed", types->type_to_string(type).c_str());
+	if (!types->is_integer(types->type_of(index->size))) interpret->fail(index->size->token, "Index must be integer");
+
+	int address = build_expression(index->point_to);
+	int size = types->size_of(place.type);
+
+	long long number;
+	bool is_const = types->const_int(index->size, &number);
+	if (types->is_view(type)) {
+		if (is_const && number < 0) interpret->fail(index->size->token, "Index %lld is out of array", number);
+		address = keep_value(address, index->size);
+		int position = build_expression(index->size);
+		if (check_indexes && !is_in_runtime(where)) {
+			int count = new_register();
+			emit_typed(TYPED_LOAD, KIND_S64, count, address, -1, VIEW_COUNT);
+			check_index(position, count, 1);
+		}
+		int data = new_register();
+		emit_typed(TYPED_LOAD, KIND_POINTER, data, address);
+		place.address = data;
+		if (is_const) place.offset = number * size;
+		else {
+			place.address = new_register();
+			emit(OP_OFFSET, place.address, data, position, size);
+		}
+		return place;
+	}
+	if (is_const) {
+		if (types->is_aggregate(type) && (number < 0 || number >= ((AST_Array*)type)->count))
+			interpret->fail(index->size->token, "Index %lld is out of array with %lld elements", number, ((AST_Array*)type)->count);
+		place.address = address;
+		place.offset = number * size;
+		return place;
+	}
+
+	address = keep_value(address, index->size);
+	int position = build_expression(index->size);
+	if (types->is_aggregate(type)) check_index(position, -1, ((AST_Array*)type)->count);
+	place.address = new_register();
+	emit(OP_OFFSET, place.address, address, position, size);
+	return place;
+}
+
+int BytecodeBuilder::build_view(int address, AST_Type* array) {
+	int view = new_register();
+	emit(OP_LOCAL_ADDRESS, view, -1, -1, new_memory(VIEW_SIZE));
+	emit_typed(TYPED_STORE, KIND_POINTER, view, address);
+	emit_typed(TYPED_STORE, KIND_S64, view, constant(((AST_Array*)array)->count), -1, VIEW_COUNT);
+	return view;
+}
+
+bool BytecodeBuilder::is_short_lived(AST_Expression* expression, bool with_locals) {
+	if (expression->type == AST_IDENT) {
+		auto declaration = types->find_declaration(((AST_Ident*)expression)->name->value, expression->scope);
+		return with_locals && !(declaration->scope->flags & AST_BLOCK_FLAG_MAIN_BLOCK);
+	}
+	if (expression->type == AST_STORED || (expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_DEF)) return false;
+
+	AST_Expression* inside = NULL;
+	if (expression->type == AST_BINARY && ((AST_Binary*)expression)->operation == BINOP_DOT) inside = ((AST_Binary*)expression)->left;
+	else if (expression->type == AST_TYPE && (expression->flags & ARRAY_IDENT)) {
+		inside = ((AST_Array*)expression)->point_to;
+		AST_Type* type = types->type_of(inside);
+		if (types->is_aggregate(type) && type->kind != AST_TYPE_ARRAY) return true; //value from operator []
+	}
+	if (inside == NULL) return true;
+	AST_Type* type = types->type_of(inside);
+	return !types->is_pointer(type) && !types->is_view(type) && is_short_lived(inside, with_locals);
+}
+
+//s64[] doesn't own its elements, so it can't stay longer than they
+void BytecodeBuilder::check_view(AST_Expression* value, AST_Type* type, bool is_return) {
+	if (!types->is_view(type)) return;
+	if (types->is_list(value)) {
+		if (((AST_Block*)value)->expressions.empty()) return;
+		interpret->fail(value->token, "'%s' has no memory for values, save them to array with size first", types->type_to_string(type).c_str());
+	}
+	if (value->type == AST_CONDITION) {
+		check_view(((AST_Condition*)value)->body_pass, type, is_return);
+		check_view(((AST_Condition*)value)->body_fail, type, is_return);
+		return;
+	}
+	while (value->type == AST_CAST || (value->type == AST_TYPE && (value->flags & ARRAY_IDENT) && ((AST_Array*)value)->size->type == AST_RANGE))
+		value = value->type == AST_CAST ? ((AST_Cast*)value)->cast_expression : ((AST_Array*)value)->point_to;
+	if (!types->is_fixed_array(types->type_of(value)) || !is_short_lived(value, is_return)) return;
+	interpret->fail(value->token, is_return ? "This array ends with the procedure, so it can't be returned as '%s'"
+		: "This array is only temporary, save it to variable before it's used as '%s'", types->type_to_string(type).c_str());
+}
+
+//Count is in register for string (known_count is 0) and s64[] (known_count is 1), for s64[3] it's always known
+void BytecodeBuilder::check_index(int index, int count, long long known_count) {
+	if (check_indexes && !is_in_runtime(where)) emit(OP_CHECK_INDEX, -1, index, count, known_count);
+}
+
+int BytecodeBuilder::load(const Place& place) {
+	if (place.reg >= 0) return place.reg;
+	if (types->is_aggregate(place.type) && place.offset == 0) return place.address;
+
+	int result = new_register();
+	if (types->is_aggregate(place.type)) emit(OP_OFFSET, result, place.address, constant(1), place.offset);
+	else emit_typed(TYPED_LOAD, kind_of(place.type), result, place.address, -1, place.offset);
+	return result;
+}
+
+void BytecodeBuilder::store(const Place& place, int value) {
+	if (place.reg >= 0) emit(OP_MOVE, place.reg, value);
+	else if (types->is_aggregate(place.type)) emit(OP_COPY, load(place), value, -1, types->size_of(place.type));
+	else emit_typed(TYPED_STORE, kind_of(place.type), place.address, value, -1, place.offset);
+}
+
+// ---------------------------------------------------------------- expressions
+
+int BytecodeBuilder::build_expression(AST_Expression* expression) {
+	if (expression->token != NULL) where = expression->token;
+
+	AST_Type* type = types->type_of(expression);
+	if (types->is_basic(type, AST_Type_definition)) {
+		AST_Type* value = types->static_type(expression);
+		if (value != NULL) {
+			return constant_type(value);
+		}
+	}
+
+	switch (expression->type) {
+	case AST_LITERAL: {
+		auto literal = (AST_Literal*)expression;
+		if (literal->value_type == LITERAL_STRING) return constant_string(literal->string_value);
+		if (literal->value_type == LITERAL_FLOAT) return constant_float(literal->float_value, type);
+		return constant(literal->integer_value);
+	}
+	case AST_IDENT:		return build_ident((AST_Ident*)expression);
+	case AST_PROCEDURE:
+		if (expression->flags & AST_PROCEDURE_FLAG_C_CALL) return build_callback((AST_Procedure*)expression, expression->token);
+		return build_procedure_value((AST_Procedure*)expression);
+	case AST_BINARY:	return build_binary((AST_Binary*)expression);
+	case AST_UNARYOP:	return build_unary((AST_Unary*)expression);
+	case AST_CONDITION:	return build_choice((AST_Condition*)expression, type);
+	case AST_STORED:	return build_stored((AST_Stored*)expression);
+	case AST_TYPESIZEOF: {
+		long long size;
+		types->const_int(expression, &size);
+		return constant(size);
+	}
+	case AST_CAST: {
+		auto cast = (AST_Cast*)expression;
+		double number;
+		if (types->is_basic(type, AST_Type_f64) && types->const_float(cast->cast_expression, &number)) return constant_float(number, type);
+		auto conversion = types->find_conversion(types->type_of(cast->cast_expression), type, true);
+		if (conversion != NULL) return build_call_procedure(conversion->procedure, { cast->cast_expression });
+		AST_Type* from = types->type_of(cast->cast_expression);
+		if (types->is_view(type) && !types->is_read_only_view(type) && (types->is_read_only_view(from) || (types->is_fixed_array(from) && types->is_read_only(cast->cast_expression))))
+			interpret->fail(cast->token, "This memory is only for reading, so it can't be used as '%s'", types->type_to_string(type).c_str());
+		int value = build_expression(cast->cast_expression);
+		where = cast->token;
+		return convert(value, types->type_of(cast->cast_expression), type, true);
+	}
+	case AST_TYPE: {
+		auto index = (AST_Array*)expression;
+		AST_Type* left = types->type_of(index->point_to);
+		if (index->size->type == AST_RANGE) return build_part(index);
+
+		if (types->is_basic(left, AST_Type_string)) {
+			if (!types->is_integer(types->type_of(index->size))) interpret->fail(index->size->token, "Index must be integer");
+			int text = keep_value(build_expression(index->point_to), index->size);
+			int position = build_expression(index->size);
+			int count = new_register();
+			if (check_indexes) emit_typed(TYPED_LOAD, KIND_S64, count, text, -1, offsetof(StringValue, count));
+			check_index(position, count);
+			int address = new_register();
+			emit_typed(TYPED_LOAD, KIND_POINTER, address, text, -1, offsetof(StringValue, data));
+			emit(OP_OFFSET, address, address, position, 1);
+			emit_typed(TYPED_LOAD, KIND_U8, address, address);
+			return address;
+		}
+		if (left->kind == AST_TYPE_ARRAY || left->kind == AST_TYPE_POINTER) return load(place_of_index(index));
+		return build_call_procedure(types->find_operator(TOKEN_EMPTY_INDEX, index->point_to, index->size, index->token)->procedure, { index->point_to, index->size });
+	}
+	}
+	interpret->fail(expression->token, "This can't be used as value");
+}
+
+int BytecodeBuilder::build_value(AST_Expression* expression, AST_Type* type, bool is_foreign) {
+	if (types->is_list(expression)) return build_list_value((AST_Block*)expression, type);
+	if (expression->type == AST_CONDITION) {
+		types->type_of(expression); //reports different types of branches
+		where = expression->token;
+		return build_choice((AST_Condition*)expression, type);
+	}
+	if (types->is_procedure(type)) {
+		auto procedure = types->procedure_value(expression, type);
+		if (procedure != NULL) return build_procedure_value(procedure);
+	}
+	double constant_number;
+	if (types->is_basic(type, AST_Type_f64) && types->const_float(expression, &constant_number)) return constant_float(constant_number, type);
+
+	AST_Type* from = types->type_of(expression);
+	if (types->can_convert_alone(from, type, expression, is_foreign) == CONVERSION_NONE) {
+		auto conversion = types->find_conversion(from, type, false);
+		if (conversion != NULL) {
+			if (expression->token != NULL) where = expression->token;
+			return build_call_procedure(conversion->procedure, { expression });
+		}
+	}
+
+	int value = build_expression(expression);
+	if (types->is_basic(from, AST_Type_void)) interpret->fail(expression->token, "This has no value");
+	if (types->same_type(from, type)) return value;
+
+	bool allowed = types->can_convert_alone(from, type, expression, is_foreign) != CONVERSION_NONE;
+
+	//assigment can make number smaller, but constant must always fit
+	long long number;
+	if (!allowed && types->is_integer(from) && types->is_integer(type) && type->kind != AST_TYPE_ENUM
+		&& !types->is_basic(type, AST_Type_bool) && !types->const_int(expression, &number)) allowed = true;
+
+	if (!allowed) {
+		if (from->kind == AST_TYPE_ARRAY && (types->is_view(type) || types->is_pointer(type)) && types->can_cast_alone(types->make_array(((AST_Array*)from)->element, 1), type))
+			interpret->fail(expression->token, "This memory is only for reading, so it can't be used as '%s'", types->type_to_string(type).c_str());
+		if (types->is_integer(from) && types->is_integer(type) && types->const_int(expression, &number))
+			interpret->fail(expression->token, "Number %lld can't be converted to '%s'", number, types->type_to_string(type).c_str());
+		interpret->fail(expression->token, "Type '%s' can't be converted to '%s'", types->type_to_string(from).c_str(), types->type_to_string(type).c_str());
+	}
+
+	return convert(value, from, type, false);
+}
+
+int BytecodeBuilder::convert(int reg, AST_Type* from, AST_Type* to, bool is_cast) {
+	if (types->same_type(from, to)) return reg;
+
+	if (types->is_view(to) && types->is_fixed_array(from)) return build_view(reg, from);
+	if (types->is_read_only_view(to) && types->is_view(from) && types->can_cast_alone(from, to)) return reg;
+	if (types->is_view(from) && types->is_pointer(to)) {
+		int data = new_register();
+		emit_typed(TYPED_LOAD, KIND_POINTER, data, reg);
+		return data;
+	}
+
+	bool from_int = types->is_integer(from);
+	bool to_int = types->is_integer(to);
+	bool from_float = types->is_float(from);
+	bool to_float = types->is_float(to);
+	bool from_pointer = types->is_pointer(from);
+	bool to_pointer = types->is_pointer(to);
+
+	if (from_pointer && to_pointer) return reg;
+	if ((types->is_procedure(from) && to_pointer) || (types->is_procedure(to) && (from_pointer || from_int))) return reg; //number can be only 0
+	if (types->is_aggregate(from) && (to_pointer || types->is_aggregate(to)) && !is_cast) return reg;
+	if (from->kind == AST_TYPE_ARRAY && to_pointer) return reg; //value of array is its address
+	if (from_pointer && types->is_aggregate(to) && !is_cast) return reg;
+
+	if (from_pointer && types->is_basic(to, AST_Type_string)) return build_string_from_c(reg);
+	int result = new_register();
+
+	if (types->is_basic(from, AST_Type_string) && to_pointer) {
+		emit_typed(TYPED_LOAD, KIND_POINTER, result, reg, -1, offsetof(StringValue, data));
+		return result;
+	}
+
+	if (types->is_basic(to, AST_Type_bool) && (from_int || from_float || from_pointer)) {
+		emit_typed(TYPED_NE, kind_of(from), result, reg, constant(0));
+		return result;
+	}
+	if (from_int && to_float) {
+		if (kind_of(from) == KIND_U64) emit(kind_of(to) == KIND_F32 ? OP_U64_TO_F32 : OP_U64_TO_F64, result, reg);
+		else emit_typed(TYPED_FROM_INT, kind_of(to), result, reg);
+		return result;
+	}
+	if (from_float && (to_int || to_float)) {
+		emit_typed(kind_of(from) == KIND_F32 ? TYPED_FROM_F32 : TYPED_FROM_F64, kind_of(to), result, reg);
+		return result;
+	}
+	if ((from_int || from_pointer) && (to_int || to_pointer)) {
+		emit_typed(TYPED_FROM_INT, kind_of(to), result, reg);
+		return result;
+	}
+
+	interpret->fail(where, "Type '%s' can't be converted to '%s'", types->type_to_string(from).c_str(), types->type_to_string(to).c_str());
+}
+
+int BytecodeBuilder::build_truth(AST_Expression* expression) {
+	int value = build_expression(expression);
+	AST_Type* type = types->type_of(expression);
+	if (types->is_basic(type, AST_Type_bool)) return value;
+	if (!types->is_integer(type) && !types->is_pointer(type) && !types->is_float(type) && !types->is_procedure(type))
+		interpret->fail(expression->token, "Type '%s' can't be used as condition", types->type_to_string(type).c_str());
+
+	int result = new_register();
+	emit_typed(TYPED_NE, kind_of(type), result, value, constant(0));
+	return result;
+}
+
+//Value can be in register of variable, so next expression could change it: x + x++
+int BytecodeBuilder::keep_value(int reg, AST_Expression* next) {
+	if (next->type == AST_LITERAL || next->type == AST_IDENT) return reg;
+	int copy = new_register();
+	emit(OP_MOVE, copy, reg);
+	return copy;
+}
+
+//Address for system, it calls the procedure as C
+int BytecodeBuilder::build_callback(AST_Procedure* procedure, Token* token) {
+	if (types->parameters(procedure).size() != 4)
+		interpret->fail(token, "Procedure with #c_call must have four parameters like window procedure");
+	vector<ValueKind> kinds;
+	for (auto param : types->parameters(procedure)) {
+		AST_Type* type = types->type_of_declaration(param);
+		if (!types->is_integer(type) && !types->is_pointer(type)) interpret->fail(param->token, "Parameter of #c_call can be only number or pointer");
+		kinds.push_back(kind_of(type));
+	}
+	int index = procedure_index(procedure);
+	program.procedures[index].callback_parameters = kinds;
+	program.procedures[index].callback_returns = !types->return_types(procedure).empty();
+	int result = new_register();
+	emit(OP_CALLBACK, result, -1, -1, index);
+	return result;
+}
+
+//f: (s64) -> s64 = add;
+int BytecodeBuilder::build_procedure_value(AST_Procedure* procedure) {
+	int result = new_register();
+	emit(OP_CALLBACK, result, -1, CALLBACK_VALUE, procedure_index(procedure));
+	return result;
+}
+
+int BytecodeBuilder::build_ident(AST_Ident* ident) {
+	auto declaration = types->find_declaration(ident->name->value, ident->scope);
+
+	if (declaration->value != NULL && declaration->value->type == AST_PROCEDURE) {
+		auto procedure = (AST_Procedure*)declaration->value;
+		if (procedure->flags & AST_PROCEDURE_FLAG_C_CALL) return build_callback(procedure, ident->name);
+		return build_procedure_value(types->procedure_value(ident, NULL));
+	}
+
+	if (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) {
+		long long number;
+		types->const_int(ident, &number); //reports a: s64 : a;
+	}
+	if (declaration->flags & AST_DECLARATION_FLAG_CONSTANT)
+		return build_value(declaration->value, types->type_of_declaration(declaration));
+
+	return load(place_of(ident));
+}
+
+//Other prelude doesn't have to have join, then + is only normal operator
+AST_Procedure* BytecodeBuilder::find_join(AST_Operator* op) {
+	if (op->operation != BINOP_PLUS || find(prelude->expressions.begin(), prelude->expressions.end(), op) == prelude->expressions.end()) return NULL;
+	for (auto it : types->parameters(op->procedure)) if (!types->is_basic(types->type_of_declaration(it), AST_Type_string)) return NULL;
+
+	for (auto it : prelude->expressions) {
+		if (it->type != AST_DECLARATION || ((AST_Declaration*)it)->param_list != NULL || ((AST_Declaration*)it)->ident->name->value != "join") continue;
+		auto value = ((AST_Declaration*)it)->value;
+		if (value == NULL || value->type != AST_PROCEDURE) continue;
+		auto procedure = (AST_Procedure*)value;
+		if (procedure->flags != 0 || procedure->body == NULL) continue;
+		auto params = types->parameters(procedure);
+		auto returned = types->return_types(procedure);
+		if (params.size() != 2 || returned.size() != 1 || !types->is_basic(returned[0], AST_Type_string)) continue;
+		AST_Type* list = types->type_of_declaration(params[0]);
+		if (list->kind != AST_TYPE_POINTER || !types->is_basic(((AST_Pointer*)list)->point_type, AST_Type_string)) continue;
+		if (types->is_basic(types->type_of_declaration(params[1]), AST_Type_s64)) return procedure;
+	}
+	return NULL;
+}
+
+void BytecodeBuilder::collect_texts(AST_Expression* expression, AST_Operator* op, vector<AST_Expression*>& parts) {
+	auto binary = (AST_Binary*)expression;
+	if (expression->type != AST_BINARY || binary->operation != BINOP_PLUS || types->find_operator(BINOP_PLUS, binary->left, binary->right, binary->token) != op) {
+		parts.push_back(expression);
+		return;
+	}
+	collect_texts(binary->left, op, parts);
+	collect_texts(binary->right, op, parts);
+}
+
+// a + b + c is one call with all texts, texts written in the code next to each other are joined already now
+int BytecodeBuilder::build_join(AST_Binary* binary, AST_Operator* op) {
+	auto join = find_join(op);
+	if (join == NULL) return -1;
+	vector<AST_Expression*> parts;
+	collect_texts(binary, op, parts);
+
+	auto is_text = [](AST_Expression* it) { return it->type == AST_LITERAL && ((AST_Literal*)it)->value_type == LITERAL_STRING; };
+	int count = 0;
+	for (size_t i = 0; i < parts.size(); i++) if (i == 0 || !is_text(parts[i]) || !is_text(parts[i - 1])) count++;
+	program.join_procedure = procedure_index(join); //optimizer can need it also for two texts
+	if (parts.size() == 2 && count == 2) return -1;
+
+	int size = types->size_of(interpret->type_string);
+	int list = -1;
+	if (count > 1) {
+		list = new_register();
+		emit(OP_LOCAL_ADDRESS, list, -1, -1, new_memory(count * size));
+	}
+	int index = 0;
+	for (size_t i = 0; i < parts.size(); i++) {
+		int value;
+		if (is_text(parts[i])) {
+			string text = ((AST_Literal*)parts[i])->string_value;
+			while (i + 1 < parts.size() && is_text(parts[i + 1])) text += ((AST_Literal*)parts[++i])->string_value;
+			value = constant_string(text);
+			if (count == 1) return value;
+		}
+		else value = build_value(parts[i], interpret->type_string);
+		emit_typed(TYPED_STORE, kind_of(interpret->type_string), list, value, -1, (long long)index++ * size);
+	}
+
+	where = binary->token;
+	int first = new_register(2);
+	emit(OP_MOVE, first, list);
+	emit(OP_MOVE, first + 1, constant(count));
+	int result = build_call(join, first, 2);
+	program.text_joins.insert((int)program.code.size() - 1);
+	return result;
+}
+
+int BytecodeBuilder::build_binary(AST_Binary* binary) {
+	if (binary->operation == BINOP_ASIGN || assigned_operation(binary->operation) != 0) return build_assigment(binary);
+	switch (binary->operation) {
+	case BINOP_LOGIC_AND:
+	case BINOP_LOGIC_OR:
+		return build_logic(binary);
+	case BINOP_DOT: {
+		long long enum_count;
+		if (types->is_enum_count(binary, &enum_count) || types->is_type_question(binary, &enum_count)) return constant(enum_count);
+		auto member = types->find_enum_member(binary);
+		if (member != NULL) return constant(member->enum_value);
+
+		AST_Type* type = types->type_of(binary->left);
+		auto& name = ((AST_Ident*)binary->right)->name->value;
+		if (type->kind == AST_TYPE_ENUM) {
+			long long number;
+			if (types->const_int(binary->left, &number)) {
+				types->size_of(type);
+				for (auto it : ((AST_Enum*)type)->members->expressions)
+					if (((AST_Declaration*)it)->enum_value == number) return constant_string(((AST_Declaration*)it)->ident->name->value);
+			}
+			return build_enum_name((AST_Enum*)type, build_expression(binary->left));
+		}
+		if (types->is_basic(type, AST_Type_definition)) return build_expression(binary->left);	//name of the type is its value
+		if (types->is_basic(type, AST_Type_string)) {
+			int text = build_expression(binary->left);
+			int result = new_register();
+			if (name == "data") emit_typed(TYPED_LOAD, KIND_POINTER, result, text, -1, offsetof(StringValue, data));
+			else emit_typed(TYPED_LOAD, KIND_S64, result, text, -1, offsetof(StringValue, count));
+			return result;
+		}
+		if (types->is_fixed_array(type))
+			return name == "data" ? build_expression(binary->left) : constant(((AST_Array*)type)->count);
+		return load(place_of_member(binary));
+	}
+	}
+
+	auto op = types->find_operator(binary->operation, binary->left, binary->right, binary->token);
+	if (op != NULL) {
+		int text = build_join(binary, op);
+		return text >= 0 ? text : build_call_procedure(op->procedure, { binary->left, binary->right });
+	}
+
+	AST_Type* left_type = types->type_of(binary->left);
+	AST_Type* right_type = types->type_of(binary->right);
+
+	//comparing of types is known already now
+	AST_Type* left_static = types->static_type(binary->left);
+	AST_Type* right_static = types->static_type(binary->right);
+	if (left_static != NULL && right_static != NULL)
+		return constant(types->same_type(left_static, right_static) == (binary->operation == BINOP_ISEQUAL));
+
+	if (binary->operation == BINOP_SHIFT_LEFT || binary->operation == BINOP_SHIFT_RIGHT) {
+		AST_Type* type = types->type_of(binary);
+		long long count;
+		if (types->const_int(binary->right, &count) && (count < 0 || count > 63)) interpret->fail(binary->token, "Shift must be from 0 to 63");
+		int left = keep_value(build_expression(binary->left), binary->right);
+		int right = build_expression(binary->right);
+		where = binary->token;
+		return build_operation(binary->operation, left, right, type);
+	}
+
+	if (types->is_compared_struct(binary)) {
+		types->type_of(binary); //checks members
+		int left = keep_value(build_expression(binary->left), binary->right);
+		int right = build_expression(binary->right);
+		where = binary->token;
+		return build_compare(left, right, left_type, binary->operation == BINOP_ISEQUAL);
+	}
+
+	AST_Type* common = types->common_type(binary->left, binary->right, binary->token);
+	if (types->is_basic(common, AST_Type_f64)) { //number in the code must have the full precision
+		int left = keep_value(build_value(binary->left, common), binary->right);
+		int right = build_value(binary->right, common);
+		where = binary->token;
+		return build_operation(binary->operation, left, right, common);
+	}
+
+	int left = keep_value(build_expression(binary->left), binary->right);
+	int right = build_expression(binary->right);
+	where = binary->token;
+
+	bool is_sum = binary->operation == BINOP_PLUS || binary->operation == BINOP_MINUS;
+	if (is_sum && (types->is_pointer(left_type) || types->is_pointer(right_type))) { //pointer moves by elements
+		if (types->is_pointer(right_type)) {
+			swap(left, right);
+			swap(left_type, right_type);
+		}
+		int size = 1;
+		if (left_type->kind == AST_TYPE_POINTER) size = max(1, types->size_of(((AST_Pointer*)left_type)->point_type));
+		int result = new_register();
+		emit(OP_OFFSET, result, left, right, binary->operation == BINOP_PLUS ? size : -size);
+		return result;
+	}
+
+	if ((types->is_basic(common, AST_Type_bool) || types->is_basic(common, AST_Type_char)) && types->is_basic(types->type_of(binary), AST_Type_s64)) common = interpret->type_s64;
+	left = convert(left, left_type, common, true);
+	right = convert(right, right_type, common, true);
+	return build_operation(binary->operation, left, right, common);
+}
+
+int BytecodeBuilder::build_compare(int left, int right, AST_Type* type, bool is_equal) {
+	int result = new_register();
+	vector<int> differences;
+	compare_parts(left, right, type, differences);
+	emit(OP_MOVE, result, constant(is_equal));
+	int jump_to_end = emit(OP_JUMP, -1);
+	set_jumps(differences);
+	emit(OP_MOVE, result, constant(!is_equal));
+	set_jump(jump_to_end);
+	return result;
+}
+
+//Jumps away with the first difference. Values of structs and arrays are addresses
+void BytecodeBuilder::compare_parts(int left, int right, AST_Type* type, vector<int>& differences) {
+	if (!types->is_aggregate(type)) {
+		differences.push_back(emit(OP_JUMP_IF_NOT, -1, build_operation(BINOP_ISEQUAL, left, right, type)));
+		return;
+	}
+	Place a, b;
+	if (types->is_fixed_array(type)) {
+		a.type = b.type = ((AST_Array*)type)->element;
+		int position = new_register();
+		emit(OP_MOVE, position, constant(0));
+		int start = (int)program.code.size();
+		int pass = new_register();
+		emit_typed(TYPED_LT, KIND_S64, pass, position, constant(((AST_Array*)type)->count));
+		int jump_to_end = emit(OP_JUMP_IF_NOT, -1, pass);
+		a.address = new_register();
+		b.address = new_register();
+		emit(OP_OFFSET, a.address, left, position, types->size_of(a.type));
+		emit(OP_OFFSET, b.address, right, position, types->size_of(b.type));
+		int left_element = load(a);
+		int right_element = load(b);
+		compare_parts(left_element, right_element, a.type, differences);
+		emit_typed(TYPED_ADD, KIND_S64, position, position, constant(1));
+		emit(OP_JUMP, -1, -1, -1, start);
+		set_jump(jump_to_end);
+		return;
+	}
+	for (auto it : ((AST_Struct*)type)->members->expressions) {
+		auto member = (AST_Declaration*)it;
+		a.type = b.type = types->type_of_declaration(member);
+		a.address = left;
+		b.address = right;
+		a.offset = b.offset = member->offset;
+		int left_member = load(a);
+		int right_member = load(b);
+		auto own = types->is_aggregate(a.type) ? types->find_own_compare(a.type) : NULL;
+		if (own == NULL) {
+			compare_parts(left_member, right_member, a.type, differences);
+			continue;
+		}
+		int first = new_register(2);
+		emit(OP_MOVE, first, left_member);
+		emit(OP_MOVE, first + 1, right_member);
+		differences.push_back(emit(OP_JUMP_IF_NOT, -1, build_call(own, first, 2)));
+	}
+}
+
+int BytecodeBuilder::build_operation(int operation, int left, int right, AST_Type* type) {
+	int result = new_register();
+
+	if (types->is_basic(type, AST_Type_string)) {
+		if (runtime != NULL) result = call_runtime("string_equal", { left, right });
+		else emit(OP_STRING_EQ, result, left, right);
+		if (operation == BINOP_ISNOTEQUAL) emit(OP_NOT, result, result);
+		return result;
+	}
+
+	TypedInstruction instruction = TYPED_ADD;
+	switch (operation) {
+	case BINOP_PLUS:			instruction = TYPED_ADD; break;
+	case BINOP_MINUS:			instruction = TYPED_SUB; break;
+	case BINOP_TIMES:			instruction = TYPED_MUL; break;
+	case BINOP_DIV:				instruction = TYPED_DIV; break;
+	case BINOP_MOD:				instruction = TYPED_MOD; break;
+	case BINOP_BITWISE_AND:		instruction = TYPED_BIT_AND; break;
+	case BINOP_BITWISE_OR:		instruction = TYPED_BIT_OR; break;
+	case BINOP_BITWISE_XOR:		instruction = TYPED_BIT_XOR; break;
+	case BINOP_SHIFT_LEFT:		instruction = TYPED_SHIFT_LEFT; break;
+	case BINOP_SHIFT_RIGHT:		instruction = TYPED_SHIFT_RIGHT; break;
+	case BINOP_ISEQUAL:			instruction = TYPED_EQ; break;
+	case BINOP_ISNOTEQUAL:		instruction = TYPED_NE; break;
+	case BINOP_LESS:			instruction = TYPED_LT; break;
+	case BINOP_LESSEQUAL:		instruction = TYPED_LE; break;
+	case BINOP_GREATER:			instruction = TYPED_LT; swap(left, right); break; // a > b is b < a
+	case BINOP_GREATEREQUAL:	instruction = TYPED_LE; swap(left, right); break;
+	default: interpret->fail(where, "Unknown binary operation");
+	}
+	emit_typed(instruction, kind_of(type), result, left, right);
+	return result;
+}
+
+int BytecodeBuilder::build_assigment(AST_Binary* binary) {
+	if (binary->left->type == AST_PARAMLIST) { // a, b = b, a;
+		auto& targets = ((AST_ParamList*)binary->left)->expressions;
+		int first;
+
+		if (binary->right->type == AST_PARAMLIST) {
+			auto& values = ((AST_ParamList*)binary->right)->expressions;
+			if (values.size() != targets.size()) interpret->fail(binary->token, "Expected %d values but got %d", (int)targets.size(), (int)values.size());
+
+			first = new_register((int)values.size());
+			for (size_t i = 0; i < values.size(); i++) {
+				AST_Type* type = types->type_of(targets[i]);
+				check_view(values[i], type);
+				int value = build_value(values[i], type);
+				if (types->is_aggregate(type)) { //value is only address, target could be overwritten by the previous one
+					int copy = new_register();
+					int size = types->size_of(type);
+					emit(OP_LOCAL_ADDRESS, copy, -1, -1, new_memory(size));
+					emit(OP_COPY, copy, value, -1, size);
+					value = copy;
+				}
+				emit(OP_MOVE, first + (int)i, value);
+			}
+		}
+		else {
+			if (binary->right->type != AST_UNARYOP || ((AST_Unary*)binary->right)->operation != UNOP_CALL)
+				interpret->fail(binary->token, "Expected %d values", (int)targets.size());
+			auto returned = types->return_types(types->resolve_call((AST_Unary*)binary->right));
+			if (returned.size() < targets.size())
+				interpret->fail(binary->token, "Expected %d values but got %d", (int)targets.size(), (int)returned.size());
+			((AST_Unary*)binary->right)->used_values = (int)targets.size();
+			first = build_expression(binary->right);
+			for (size_t i = 0; i < targets.size(); i++) {
+				AST_Type* type = types->type_of(targets[i]);
+				if (types->can_convert(returned[i], type, NULL) == CONVERSION_NONE)
+					interpret->fail(targets[i]->token, "Type '%s' can't be converted to '%s'",
+						types->type_to_string(returned[i]).c_str(), types->type_to_string(type).c_str());
+				if (types->is_view(type) && types->is_fixed_array(returned[i]))
+					interpret->fail(targets[i]->token, "This array is only temporary, save it to variable before it's used as '%s'", types->type_to_string(type).c_str());
+				int converted;
+				auto conversion = types->can_convert_alone(returned[i], type, NULL) == CONVERSION_NONE ? types->find_conversion(returned[i], type, false) : NULL;
+				if (conversion != NULL) {
+					AST_Type* need = types->type_of_declaration(types->parameters(conversion->procedure).front());
+					int value = convert(first + (int)i, returned[i], need, false);
+					converted = new_register();
+					emit(OP_MOVE, converted, value);
+					converted = build_call(conversion->procedure, converted, 1);
+				}
+				else converted = convert(first + (int)i, returned[i], type, false);
+				if (converted != first + (int)i) emit(OP_MOVE, first + (int)i, converted);
 			}
 		}
 
-		auto declaration = typeResolver->find_declaration(ident, ident->scope);
-		return declaration->register_index;
-	}
-	else if (expression->type == AST_UNARYOP) {
-		auto unary = static_cast<AST_Unary*>(expression);
-		return find_address_of(unary->left);
-	}
-	else if (expression->type == AST_BINARY) {
-		auto binary = static_cast<AST_Binary*>(expression);
-		
-		return find_address_of(binary->left);
-	}
-	else if (expression->type == AST_TYPE) {
-		auto type = static_cast<AST_Type*>(expression);
-		if (type->kind == AST_TYPE_ARRAY) {
-			auto arr = static_cast<AST_Array*>(type);
-			return find_address_of(arr->point_to);
-		}
+		for (size_t i = 0; i < targets.size(); i++) store(place_of(targets[i]), first + (int)i);
+		return first;
 	}
 
-	assert(false);
-	return 0;
+	AST_Type* type = types->type_of(binary->left);
+
+	if (binary->operation == BINOP_ASIGN) {
+		check_view(binary->right, type);
+		int value = keep_value(build_value(binary->right, type), binary->left);
+		store(place_of(binary->left), value);
+		return value;
+	}
+
+	int operation = assigned_operation(binary->operation);
+	AST_Type* right_type = types->type_of(binary->right);
+	if (types->is_basic(type, AST_Type_f64) && types->can_convert(right_type, type, binary->right) != CONVERSION_NONE) right_type = type;
+	int right = keep_value(build_value(binary->right, right_type), binary->left);
+	auto place = place_of(binary->left);
+	where = binary->token;
+	int value = load(place);
+
+	if (types->is_pointer(type) && types->is_integer(right_type) && (operation == BINOP_PLUS || operation == BINOP_MINUS)) {
+		int size = type->kind == AST_TYPE_POINTER ? max(1, types->size_of(((AST_Pointer*)type)->point_type)) : 1;
+		int result = new_register();
+		emit(OP_OFFSET, result, value, right, operation == BINOP_PLUS ? size : -size);
+		store(place, result);
+		return result;
+	}
+
+	if (operation == BINOP_SHIFT_LEFT || operation == BINOP_SHIFT_RIGHT) {
+		if (!types->is_integer(type) || !types->is_integer(right_type) || types->is_basic(type, AST_Type_bool) || type->kind == AST_TYPE_ENUM)
+			interpret->fail(binary->token, "This operator can't be used with '%s'", types->type_to_string(type).c_str());
+		long long count;
+		if (types->const_int(binary->right, &count) && (count < 0 || count > 63)) interpret->fail(binary->token, "Shift must be from 0 to 63");
+		int result = build_operation(operation, value, right, type);
+		store(place, result);
+		return result;
+	}
+
+	AST_Type* common = types->common_type(binary->left, binary->right, binary->token);
+	bool is_bitwise = operation == BINOP_BITWISE_AND || operation == BINOP_BITWISE_OR || operation == BINOP_BITWISE_XOR;
+	if (is_bitwise && types->is_integer(type) && types->same_type(type, right_type)) { //also bool and enum
+		int result = build_operation(operation, value, right, type);
+		store(place, result);
+		return result;
+	}
+	bool is_number = types->is_integer(common) || types->is_float(common);
+	if (!is_number || types->is_basic(type, AST_Type_bool) || type->kind == AST_TYPE_ENUM)
+		interpret->fail(binary->token, "This operator can't be used with '%s'", types->type_to_string(type).c_str());
+	if (types->is_float(common) && (is_bitwise || operation == BINOP_MOD)) interpret->fail(binary->token, "This operator can't be used with '%s'", types->type_to_string(common).c_str());
+	if (types->is_float(common) && !types->same_type(common, type))
+		interpret->fail(binary->token, "Type '%s' can't be converted to '%s'", types->type_to_string(common).c_str(), types->type_to_string(type).c_str());
+
+	value = convert(value, type, common, true);
+	right = convert(right, right_type, common, true);
+	int result = build_operation(operation, value, right, common);
+	result = convert(result, common, type, true);
+	store(place, result);
+	return result;
+}
+
+//Right side is executed only when it's needed
+int BytecodeBuilder::build_logic(AST_Binary* binary) {
+	int result = new_register();
+	emit(OP_MOVE, result, build_truth(binary->left));
+	int jump = emit(binary->operation == BINOP_LOGIC_AND ? OP_JUMP_IF_NOT : OP_JUMP_IF, -1, result);
+	emit(OP_MOVE, result, build_truth(binary->right));
+	set_jump(jump);
+	return result;
 }
 
 int BytecodeBuilder::build_unary(AST_Unary* unary) {
-	if (unary->operation == UNOP_CALL) {
-		return build_procedure_call(unary);
+	AST_Type* type = types->type_of(unary);
+
+	switch (unary->operation) {
+	case UNOP_CALL:	return build_call(unary);
+	case UNOP_DEF:	return load(place_of(unary));
+	case UNOP_REF: {
+		auto place = place_of(unary->left);
+		if (place.offset == 0) return place.address;
+		int result = new_register();
+		emit(OP_OFFSET, result, place.address, constant(1), place.offset);
+		return result;
 	}
-	else if (unary->operation == UNOP_DEF) { //*
-		int output = allocate_output_register(static_cast<AST_Type_Definition*>(interpret->type_pointer));
-		int addr = build_expression(unary->left);
-		auto address_reg = Instruction(BYTECODE_MOVE_A_BY_REFERENCE_TO_R, addr, -1, output);
-		return output;
+	case UNOP_NOT: {
+		int value = build_truth(unary->left);
+		int result = new_register();
+		emit(OP_NOT, result, value);
+		return result;
 	}
-	else if (unary->operation == UNOP_REF) { //&
-		int addr = build_expression(unary->left);
-		int output = allocate_output_register(static_cast<AST_Type_Definition*>(interpret->type_address));
-		auto address_reg = Instruction(BYTECODE_ADDRESS_OF, addr, -1, output);
-		return output;
+	case UNOP_BITWISE_NOT: {
+		int value = build_expression(unary->left);
+		int result = new_register();
+		emit_typed(TYPED_BIT_XOR, kind_of(type), result, value, constant(types->all_bits(type)));
+		return result;
 	}
-	else if (unary->operation == UNOP_INCREMENT) {
-		int addr = build_expression(unary->left);
-
-		AST_Literal* literal = AST_NEW_EMPTY(AST_Literal);
-		literal->value_type = LITERAL_NUMBER;
-		literal->integer_value = 1;
-		int plus1 = build_expression(literal);		
-
-		if (unary->isPreppend) {
-			auto address_reg = Instruction(BYTECODE_BINOP_PLUS, addr, plus1, addr);
-			return addr;
-		}
-
-		int output = allocate_output_register(typeResolver->find_typeof(unary->left));
-		auto address_reg = Instruction(BYTECODE_MOVE_A_TO_R, addr, -1, output);
-		auto address_reg2 = Instruction(BYTECODE_BINOP_PLUS, addr, plus1, addr);
-		return output;
+	case UNOP_MINUS: {
+		int value = build_expression(unary->left);
+		int result = new_register();
+		emit_typed(TYPED_SUB, kind_of(type), result, constant(0), value);
+		return result;
 	}
-	else if (unary->operation == UNOP_DECREMENT) {
-		int addr = build_expression(unary->left);
-
-		AST_Literal* literal = AST_NEW_EMPTY(AST_Literal);
-		literal->value_type = LITERAL_NUMBER;
-		literal->integer_value = 1;
-		int plus1 = build_expression(literal);		
-
-		if (unary->isPreppend) {
-			//int output = allocate_output_register(typeResolver->find_typeof(unary->left));
-			auto address_reg = Instruction(BYTECODE_BINOP_MINUS, addr, plus1, addr);
-			return addr;
-		}
-
-		int output = allocate_output_register(typeResolver->find_typeof(unary->left));
-		auto address_reg = Instruction(BYTECODE_MOVE_A_TO_R, addr, -1, output);
-		auto address_reg2 = Instruction(BYTECODE_BINOP_MINUS, addr, plus1, addr);
-		return output;
 	}
 
-	assert(false);
-	return -1;
+	//++ and --
+	auto place = place_of(unary->left);
+	int value = load(place);
+	int old = value;
+	if (!unary->isPreppend && place.reg >= 0) {
+		old = new_register();
+		emit(OP_MOVE, old, value);
+	}
+	int one = convert(constant(1), interpret->type_s64, type, true);
+	int result = new_register();
+	emit_typed(unary->operation == UNOP_INCREMENT ? TYPED_ADD : TYPED_SUB, kind_of(type), result, value, one);
+	store(place, result);
+	return unary->isPreppend ? result : old;
 }
 
-int BytecodeBuilder::build_procedure_call(AST_Procedure* procedure, vector<AST_Expression*> arguments) {
-	auto call = new Call_Record();
+// ---------------------------------------------------------------- calls
 
-	auto ident = (AST_Ident*)procedure->expression;
-
-	if (procedure->expression != NULL) {
-		assert(procedure->expression->type == AST_IDENT);
-		call->name = ident->name->value;
+int BytecodeBuilder::build_call(AST_Unary* call) {
+	auto procedure = types->resolve_call(call);
+	if (call->is_value_call) return build_value_call(call);
+	for (size_t i = call->used_values; i < procedure->must.size(); i++) {
+		if (procedure->must[i]) interpret->fail(call->token, "Value %d of '%s' must be used, it's marked by #must", (int)i + 1, procedure->name->value.c_str());
 	}
-	else {
-		call->name = (String)"UnamedProcedure:" + std::to_string(procedure->bytecode_address - 1).c_str();
-	}
-	call->procedure = procedure;
-	call->offset = output_registers_index;// get_current_bytecode_address();
-
-	if (call->procedure->flags & AST_PROCEDURE_FLAG_INTRINSIC) {
-		delete call;
-
-		return build_intrinsic_procedure_call(ident->name, arguments);
-	}
-
-	call->arguments.clear();
-
-	for (int i = 0; i < arguments.size(); i++) {
-		auto expr = arguments[i];
-		expr->bytecode_address = build_expression(expr);
-		call->arguments.push_back(expr);
-	}
-
-	int return_register = -1;
-	if (call->procedure->returnType != NULL) {
-		AST_Type* return_type = typeResolver->get_inferred_type(call->procedure->returnType);
-		return_register = allocate_output_register(return_type);
-		call->return_register = return_register;
-	}
-
-	auto call_instr = Instruction(BYTECODE_CALL_PROCEDURE, -1, -1, -1);
-	call_instr->big_constant._pointer = call;
-
-	if (call->procedure->returnType != NULL) {
-		//Curently we support only one return value
-		Instruction(BYTECODE_POP_FROM_STACK, -1, -1, return_register);
-
-		return return_register;
-	}
-	return 0;
+	if (procedure->flags & (AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_COMPILER)) return build_intrinsic(procedure, call->arguments->expressions[0]);
+	check_format(call);
+	return build_call_procedure(procedure, call->values, call);
 }
 
-int BytecodeBuilder::build_intrinsic_procedure_call(Token* name, vector<AST_Expression*> arguments) {
-	if (COMPARE(name->value, "print")) {
-		int arg1 = build_expression(arguments[0]);
-		Instruction(BYTECODE_INSTRICT_PRINT, -1, -1, arg1);
-		return 0;
-	}
+//Address of the procedure is behind the arguments
+int BytecodeBuilder::build_value_call(AST_Unary* call) {
+	Token* call_token = where;
+	auto params = types->parameters(call->procedure);
+	auto returned = types->return_types(call->procedure);
+	int count = (int)params.size();
 
-	if (COMPARE(name->value, "assert")) {
-		int arg1 = build_expression(arguments[0]);
-		Instruction(BYTECODE_INSTRICT_ASSERT, -1, -1, arg1);
-		return 0;
-	}
-
-	if (COMPARE(name->value, "malloc")) {
-		int arg1 = build_expression(arguments[0]);
-		int return_register = allocate_output_register(interpret->type_pointer);
-
-		auto opt = Instruction(BYTECODE_RESERVE_MEMORY_TO_R, arg1, -1, return_register);
-		opt->comment = "calling malloc()";
-		opt->options = 1;
-
-		return return_register;
-	}
-
-	interpret->report_error("Unkown intristic procedure '%s'", name->value.data);
-	return -1;
+	int address = new_register();
+	emit(OP_MOVE, address, build_expression(call->left));
+	int first = new_register(max(count + 1, (int)returned.size()));
+	for (int i = 0; i < count; i++) emit(OP_MOVE, first + i, build_value(call->values[i], types->type_of_declaration(params[i])));
+	emit(OP_MOVE, first + count, address);
+	where = call_token;
+	emit(OP_CALL_VALUE, first, first, count + 1, (long long)returned.size());
+	return copy_results(first, returned);
 }
 
-int BytecodeBuilder::build_procedure_call(AST_Unary* unary) {	
-	auto call = new Call_Record();
+//Recursion can't be placed whole, so the inner call is normal
+bool BytecodeBuilder::can_be_inlined(AST_Procedure* procedure) {
+	if (!(procedure->flags & AST_PROCEDURE_FLAG_INLINE) || program.procedures[current].procedure == procedure) return false;
+	for (auto it = expansion; it != NULL; it = it->caller) if (it->procedure == procedure) return false;
+	return true;
+}
 
-	assert(unary->left->type == AST_IDENT);
-	auto literar = static_cast<AST_Ident*>(unary->left);	
+//Body of the procedure is placed directly here, return jumps behind it
+int BytecodeBuilder::build_inline_call(AST_Procedure* original, const vector<AST_Expression*>& arguments, AST_Unary* call) {
+	Token* call_token = where;
+	Copier copier(interpret);
+	if (call != NULL && (original->flags & AST_PROCEDURE_FLAG_CALLER)) copier.place = types->place_of(call);
+	auto procedure = copier.copy_procedure(original); //every call has its own variables
+	auto params = types->parameters(procedure);
+	auto returned = types->return_types(original);
+	size_t saved_variables = program.procedures[current].variables.size();
 
-	auto procedure = (AST_Procedure*)unary->left->expression;
-	assert(procedure != NULL);
-	assert(procedure->type == AST_PROCEDURE);
-	if (procedure->flags & AST_PROCEDURE_FLAG_INTRINSIC) {
-		delete call;
-		return build_intrinsic_procedure_call(literar->name, unary->arguments->expressions);
-	}
+	Expansion inside = { NULL, original, expansion, current, scopes.size() };
+	inside.results = new_register(max((int)returned.size(), 1));
+	for (auto type : returned) inside.result_memory.push_back(types->is_aggregate(type) ? new_memory(types->size_of(type)) : 0);
 
-	call->name = procedure->name->value;
-	call->procedure = procedure;
-	call->offset = output_registers_index;// get_current_bytecode_address();
-	
-	call->arguments.clear();
+	//structs are copied after all arguments are known, the same as in normal call
+	Token* saved_caller = caller;
+	vector<int> values;
+	vector<Place> places;
+	for (size_t i = 0; i < params.size(); i++) {
+		AST_Type* type = types->type_of_declaration(params[i]);
+		caller = saved_caller;
+		values.push_back(build_value(arguments[i], type));
+		if (caller == NULL && (procedure->flags & AST_PROCEDURE_FLAG_CALLER)) caller = call_token;
 
-	for (int i = 0; i < unary->arguments->expressions.size(); i++) {
-		auto expr = unary->arguments->expressions[i];		
-		expr->bytecode_address = build_expression(expr);
-		call->arguments.push_back(expr);
-	}
-
-	bool is_paramslit = call->procedure->returnType != NULL && call->procedure->returnType->type == AST_PARAMLIST;
-	AST_ParamList* param_list = NULL;
-
-	int return_register = -1;
-	if (call->procedure->returnType != NULL) {
-		if (is_paramslit) {
-			param_list = (AST_ParamList*)call->procedure->returnType;
-			For(param_list->expressions) {
-				AST_Type* return_type = typeResolver->get_inferred_type(it);
-
-				if (it_index == 0) {					
-					return_register = allocate_output_register(return_type);
-					call->return_register = return_register;
-				}
-				else {
-					allocate_output_register(return_type);
-				}
-			}
+		auto& name = params[i]->ident->name->value;
+		if (!types->is_aggregate(type) && !interpret->is_address_taken(params[i]->ident->name) && !interpret->changed_names.count(name)) { //value doesn't have to be copied
+			for (size_t q = i + 1; q < arguments.size(); q++) values[i] = keep_value(values[i], arguments[q]);
+			variables[params[i]] = { STORAGE_REGISTER, values[i], current };
+			add_variable_info(params[i], type, variables[params[i]]);
+			params[i]->inferred_type = type;
+			places.push_back(place_of_variable(params[i], params[i]->token));
+			continue;
 		}
-		else {
-			AST_Type* return_type = typeResolver->get_inferred_type(call->procedure->returnType);
-			return_register = allocate_output_register(return_type);
-			call->return_register = return_register;
-		}
+		places.push_back(new_variable(params[i], type));
+		if (!types->is_aggregate(type)) store(places[i], values[i]);
+	}
+	for (size_t i = 0; i < params.size(); i++) {
+		if (types->is_aggregate(places[i].type)) store(places[i], values[i]);
+		set_variable_ready(params[i]);
 	}
 
-	auto call_instr = Instruction(BYTECODE_CALL_PROCEDURE, -1, -1, -1);
-	call_instr->big_constant._pointer = call;
+	if (caller == NULL && (procedure->flags & AST_PROCEDURE_FLAG_CALLER)) caller = call_token;
+	expansion = &inside;
+	vector<Loop> saved_loops;
+	saved_loops.swap(loops); //break can't end loop of the caller
+	build_block(procedure->body);
+	saved_loops.swap(loops);
+	expansion = inside.caller;
+	caller = saved_caller;
+	where = call_token;
 
-	if (call->procedure->returnType != NULL) {
-		if (is_paramslit) {
-			auto size = param_list->expressions.size() - 1;
-			For(param_list->expressions) {
-				Instruction(BYTECODE_POP_FROM_STACK, -1, -1, return_register + (size - it_index)); //it must be pushed reversed because the stack reading
-			}
-		}
-		else {			
-			Instruction(BYTECODE_POP_FROM_STACK, -1, -1, return_register);
-		}
-		return return_register; //return the first return address
-	}
-	return 0;
+	if (!returned.empty() && !ends_with_jump(procedure->body)) emit(OP_NO_RETURN, -1, -1, -1, procedure_index(original));
+	set_jumps(inside.ends);
+	close_variables(saved_variables);
+	next_register = inside.results + max((int)returned.size(), 1);
+	return inside.results;
 }
 
-int BytecodeBuilder::build_pointer(AST_Pointer* type) {
-	auto index = build_expression(type->point_to);
+int BytecodeBuilder::build_call_procedure(AST_Procedure* procedure, const vector<AST_Expression*>& arguments, AST_Unary* call) {
+	if (can_be_inlined(procedure)) return build_inline_call(procedure, arguments, call);
 
-	if (type->point_to->type == AST_DECLARATION) {
-		auto decla = static_cast<AST_Declaration*>(type->point_to);
-		return decla->register_index;
-	}
-	
-	return index;
+	Token* call_token = where;
+	bool is_foreign = procedure->flags & AST_PROCEDURE_FLAG_FOREIGN;
+	auto params = types->parameters(procedure);
+	auto returned = types->return_types(procedure);
+	int count = (int)arguments.size();
 
-	//assert(false);
-	//return 0;
-}
-
-int BytecodeBuilder::build_type(AST_Type* type) {
-	if (type->kind == AST_TYPE_POINTER) {
-		return build_pointer(static_cast<AST_Pointer*>(type));
-	}
-	if (type->kind == AST_TYPE_ARRAY) {
-		auto arr = static_cast<AST_Array*>(type);
-		auto op = typeResolver->findOperator(TOKEN_EMPTY_INDEX, typeResolver->find_typeof(arr->point_to), NULL);
-
-		if (op != NULL) {
-			//auto index = build_expression(arr->size);
-			//auto arrp = build_expression(arr->point_to);
-			return build_procedure_call((AST_Procedure*)op->procedure, vector<AST_Expression*>{ arr->point_to, arr->size });
+	//arguments must be in registers next to each other
+	int first = new_register(max(count, (int)returned.size()));
+	for (int i = 0; i < count; i++) {
+		int value = build_value(arguments[i], types->type_of_declaration(params[i]), is_foreign);
+		if (is_foreign && types->is_basic(types->type_of_declaration(params[i]), AST_Type_string)) { //system library knows only char*
+			int data = new_register();
+			emit_typed(TYPED_LOAD, KIND_POINTER, data, value, -1, offsetof(StringValue, data));
+			value = data;
 		}
-
-		auto arrAddr = find_address_of(type);
-		auto offset = build_array_offset(arr);
-		int output = allocate_output_register(interpret->type_u64);
-		auto inst = Instruction(BYTECODE_MOVE_A_BY_REFERENCE_PLUS_OFFSET_TO_R, arrAddr, offset, output);
-		inst->options = OPTION_MOVE_UNBOX;
-		return output;
+		emit(OP_MOVE, first + i, value);
 	}
-	if (type->kind == AST_TYPE_DEFINITION) {
-		//we need to somehow send the type
-		int output = allocate_output_register(interpret->type_definition);
-		auto inst = Instruction(BYTECODE_EMIT_TYPE, NULL, NULL, output);
-		inst->big_constant._pointer = type;
-		return output;
-	}
-	else {
-		//@todo: maybe something else for enum, struct
-		int output = allocate_output_register(interpret->type_definition);
-		auto inst = Instruction(BYTECODE_EMIT_TYPE, NULL, NULL, output);
-		inst->big_constant._pointer = type;
-		return output;
-	}
+	where = call_token;
 
-	assert(false);
-	return 0;
-}
+	if (is_foreign) {
+		if (returned.size() > 1) interpret->fail(procedure->token, "Foreign procedure can return only one value");
+		if (count > 12) interpret->fail(procedure->token, "Foreign procedure can have at most 12 parameters");
+		if (!returned.empty() && types->is_aggregate(returned[0]))
+			interpret->fail(procedure->token, "Foreign procedure can return only number, pointer or string");
 
-int BytecodeBuilder::build_condition(AST_Condition* condition) {
-	int condition_register = build_expression(condition->condition);
-	auto instr_if = Instruction(BYTECODE_JUMP_IF_NOT, condition_register, -1, -1);
-
-	build_expression(condition->body_pass);	
-
-	instr_if->index_r = get_current_bytecode_address(0);
-
-	if (condition->body_fail != NULL) {
-		auto instr_go_after_else = Instruction(BYTECODE_JUMP, -1, -1, -1);
-		instr_if->index_r += 1;
-
-		build_expression(condition->body_fail);
-
-		instr_go_after_else->index_r = get_current_bytecode_address(0);
-	}
-
-	return 0;
-}
-
-int BytecodeBuilder::find_offset_of(AST_Expression* expression, AST_Block* scope) {
-	if (expression->type == AST_IDENT) {
-		auto ident = static_cast<AST_Ident*>(expression);
-		auto decl = typeResolver->find_declaration(ident, ident->scope);
-		return decl->offset;
-	}
-	else if (expression->type == AST_BINARY) {
-		auto binop = static_cast<AST_Binary*>(expression);
-		return find_offset_of(binop->right, binop->left->scope);
-	}
-	else if (expression->type == AST_TYPE) {
-		auto type = (AST_Type*)expression;
-		if (type->kind == AST_TYPE_ARRAY) {
-			auto arr = (AST_Array*)type;
-			typeResolver->calculate_size_of_static_expression(arr->size);
-			return 0;//??? not finished
+		auto library = procedure->foreign_library_expression;
+		if (library->type == AST_IDENT) {
+			auto declaration = types->find_declaration(((AST_Ident*)library)->name->value, library->scope);
+			if (declaration != NULL && (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) && declaration->value != NULL) library = declaration->value;
 		}
-	}
+		if (library->type != AST_LITERAL || ((AST_Literal*)library)->value_type != LITERAL_STRING)
+			interpret->fail(procedure->token, "Name of foreign library must be constant string");
 
-	assert(false);
-}
-
-AST_Expression* BytecodeBuilder::find_last_member(AST_Expression* expression, AST_Block* scope) {
-	if (expression->type == AST_BINARY) {
-		auto binop = static_cast<AST_Binary*>(expression);
-		return find_last_member(binop->right, binop->left->scope);
-	}
-
-	return expression;
-}
-
-AST_Declaration* BytecodeBuilder::find_member_of(AST_Expression* expression, AST_Block* scope) {
-	if (expression->type == AST_IDENT) {
-		auto ident = static_cast<AST_Ident*>(expression);
-		auto decl = typeResolver->find_declaration(ident, ident->scope);
-		return decl;
-	}
-	else if (expression->type == AST_BINARY) {
-		auto binop = static_cast<AST_Binary*>(expression);
-		return find_member_of(binop->right, binop->left->scope);
-	}
-	else if (expression->type == AST_TYPE) {
-		auto type = (AST_Type*)expression;
-		if (type->kind == AST_TYPE_ARRAY) {
-			auto arr = (AST_Array*)type;
-			//typeResolver->calculate_size_of_static_expression(arr->size);
-			return find_member_of(arr->point_to, arr->scope);
+		vector<ValueKind> kinds;
+		for (auto param : params) {
+			AST_Type* type = types->type_of_declaration(param);
+			if (types->is_view(type)) interpret->fail(param->token, "Foreign procedure can't have parameter '%s', use pointer", types->type_to_string(type).c_str());
+			kinds.push_back(types->is_aggregate(type) ? KIND_POINTER : kind_of(type));
 		}
+		program.foreigns.push_back({ ((AST_Literal*)library)->string_value, procedure->name->value, kinds, returned.empty() ? KIND_S64 : kind_of(returned[0]) });
+		if (runtime != NULL && !is_in_runtime(where)) call_runtime("flush", {}); //foreign procedure can print or wait
+		emit(OP_CALL_FOREIGN, first, first, count, (long long)program.foreigns.size() - 1);
+		if (returned.empty()) return first;
+
+		AST_Type* type = returned[0];
+		if (types->is_basic(type, AST_Type_string)) emit(OP_MOVE, first, build_string_from_c(first));
+		else if (types->is_basic(type, AST_Type_bool)) emit_typed(TYPED_NE, KIND_S32, first, first, constant(0));
+		else if (!types->is_float(type)) emit_typed(TYPED_FROM_INT, kind_of(type), first, first);
+		return first;
 	}
 
-	assert(false);
+	return build_call(procedure, first, count);
 }
 
-int BytecodeBuilder::build_array_offset(AST_Array* arr) {
-	if (arr->point_to->type == AST_TYPE) {
-		auto type = static_cast<AST_Type*>(arr->point_to);
-		if (type->kind == AST_TYPE_ARRAY) {
-			auto return_register = allocate_output_register(interpret->type_s64);
-			auto left = build_expression(arr->size);
-			auto inst = Instruction(BYTECODE_BINOP_PLUS, left, build_array_offset(static_cast<AST_Array*>(type)), return_register);
-			return return_register;
-		}
-	}
-
-	auto offset = build_expression(arr->size);
-	auto basesize = typeResolver->find_typedefinition_from_type(arr)->size;
-	auto m_register = allocate_output_register(interpret->type_s64);
-	auto inst = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, m_register);
-	inst->big_constant._s64 = basesize;
-
-	auto return_register = allocate_output_register(interpret->type_s64);
-	auto inst2 = Instruction(BYTECODE_BINOP_TIMES, offset, m_register, return_register);
-
-	return return_register;
+int BytecodeBuilder::build_call(AST_Procedure* procedure, int first, int count) {
+	auto returned = types->return_types(procedure);
+	emit(OP_CALL, first, first, count, procedure_index(procedure));
+	return copy_results(first, returned);
 }
 
-int BytecodeBuilder::build_struct_offset(AST_Expression* expr, int* input_register, int* result_register, bool* is_pointer) {
-	auto scope = expr->scope;
-	auto expression = expr;
-
-	if (expression != NULL) {
-		if (expression->type == AST_IDENT) {
-			auto ident = static_cast<AST_Ident*>(expression);
-			ident->scope = scope;
-			auto decl = typeResolver->find_declaration(ident, scope);
-
-			auto return_register = allocate_output_register(interpret->type_s64);
-			//auto left = build_expression(typeResolver->make_number_literal(decl->offset));
-			auto inst = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, return_register);
-			inst->big_constant._s64 = decl->offset;
-			inst->comment = "1 ident";
-
-			if (decl->inferred_type->type == AST_TYPE) {
-				auto defn = (AST_Type*)decl->inferred_type;
-				if (defn->kind == AST_TYPE_POINTER) {
-					inst->comment = "1 ident ( -> to pointer )";
-					*is_pointer = true;
-				}
-			}
-
-			return return_register;
-		}
-		else if (expression->type == AST_BINARY) {
-			// arr[0].memb
-			// memb.arr[0]
-			// arr[0].arr[0]
-
-			auto binop = static_cast<AST_Binary*>(expression);
-			expression->scope = scope;
-
-			auto right_is_pointer = false;
-			int input_r = *input_register;
-			auto reg1 = build_struct_offset(binop->left, &input_r, result_register);
-			auto reg2 = build_struct_offset(binop->right, input_register, result_register, &right_is_pointer);
-
-			auto return_register = allocate_output_register(interpret->type_s64);
-			auto inst = Instruction(BYTECODE_BINOP_PLUS, reg1, reg2, return_register); //idk this
-
-			if (right_is_pointer) {
-				*is_pointer = true;
-				inst->comment = "2 binary -> to pointer";
-
-				auto right_type = typeResolver->find_typeof(binop->right);
-				auto addrStruct = allocate_output_register(right_type);
-				//this->bytecode_types[*input_register] = right_type;
-				auto inst_to_pointer = Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET_REG, *result_register, return_register, *input_register);
-				inst_to_pointer->comment = "move the pointer";
-				inst_to_pointer->options = 0;
-				input_register = &addrStruct;
-				
-				//auto return_register_null = allocate_output_register(interpret->type_s64);
-				//auto inst_o = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, NULL, NULL, return_register_null);
-				//inst_o->big_constant._s64 = 0;
-				return addrStruct;
-			}
-			else {
-				inst->comment = "2 binary";
-			}			
-
-			return return_register;
-		}
-		else if (expression->type == AST_TYPE) {
-			auto type = (AST_Type*)expression;
-			if (type->kind == AST_TYPE_ARRAY) {
-				auto arr = (AST_Array*)type;
-				//typeResolver->calculate_size_of_static_expression(arr->size);
-
-				auto offset = build_expression(arr->size); // [a]
-				auto basesize = typeResolver->find_typedefinition_from_type(arr)->size; //size of type of the array
-				auto m_register = allocate_output_register(interpret->type_s64);
-				auto inst = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, m_register);
-				inst->big_constant._s64 = basesize; // this is the size of type array
-
-				auto return_register = allocate_output_register(interpret->type_s64);
-				auto inst2 = Instruction(BYTECODE_BINOP_TIMES, offset, m_register, return_register); // this is size * offset (4*0) = [0] (4*1) = [1]
-
-				/*if (arr->point_to->type == AST_BINARY) {
-					auto sum = build_struct_offset(arr->point_to);
-					auto return_register2 = allocate_output_register(interpret->type_s64);
-					auto inst3 = Instruction(BYTECODE_BINOP_PLUS, return_register, sum, return_register2);
-
-					return return_register2;
-				}
-				else {
-					return return_register;
-				}*/
-
-				auto right_is_pointer = false;
-				auto sum = build_struct_offset(arr->point_to, input_register, result_register, &right_is_pointer);
-
-				if (right_is_pointer) {
-					//*is_pointer = true;
-					auto right_type = typeResolver->find_typeof(arr->point_to);
-					auto addrStruct = allocate_output_register(right_type);
-					//auto inst_to_pointer = Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET_REG, addrStruct, sum, *input_register);
-					//inst_to_pointer->comment = "move the pointer";
-					//inst_to_pointer->options = 1; //@fixme
-					auto inst_to_pointer = Instruction(BYTECODE_MOVE_A_BY_REFERENCE_PLUS_OFFSET_TO_R, *input_register, sum, addrStruct);
-					//@todo: maybe?
-					*input_register = addrStruct;
-
-					//auto return_register2 = allocate_output_register(interpret->type_s64);
-					//auto inst3 = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, return_register2);
-					//inst3->big_constant._s64 = 0;
-					return return_register;
-				}
-				else {
-					auto return_register2 = allocate_output_register(interpret->type_s64);
-					auto inst3 = Instruction(BYTECODE_BINOP_PLUS, return_register, sum, return_register2);
-					inst3->comment = "3 array";
-
-					return return_register2;
-				}
-
-				return return_register;
-			}
-		}
+//Returned struct is still in memory of the called procedure, next call would overwrite it
+int BytecodeBuilder::copy_results(int first, const vector<AST_Type*>& returned) {
+	for (size_t i = 0; i < returned.size(); i++) {
+		if (!types->is_aggregate(returned[i])) continue;
+		int size = types->size_of(returned[i]);
+		int copy = new_register();
+		emit(OP_LOCAL_ADDRESS, copy, -1, -1, new_memory(size));
+		emit(OP_COPY, copy, first + (int)i, -1, size);
+		emit(OP_MOVE, first + (int)i, copy);
 	}
-
-	return 0;
+	return first;
 }
 
-int BytecodeBuilder::build_assigment(AST_Binary* binop) {
-	int addr = build_expression(binop->right);
-	int addrResult = find_address_of(binop->left);
-	int addrResultSave = addrResult;
+int BytecodeBuilder::build_intrinsic(AST_Procedure* procedure, AST_Expression* argument) {
+	auto& name = procedure->name->value;
 
-	auto resultType = typeResolver->find_typeof(binop->left);
+	if (name == "print" || name == "print_content") { //the second one is for struct and array in runtime.pyr
+		int value = build_expression(argument);
+		print_value(value, types->type_of(argument));
+		return new_register();
+	}
+	if (name == "fail_here") {
+		emit(OP_FAIL, -1, build_expression(argument));
+		return new_register();
+	}
+	if (name == "allocate") {
+		int size = build_expression(argument);
+		int result = new_register();
+		emit(OP_MALLOC, result, size);
+		return result;
+	}
 
-	// not handling array and struct
-	if (binop->operation == BINOP_PLUS_ASIGN) {
-		//addrResult = allocate_output_register(resultType);
-		auto plus_instr = Instruction(BYTECODE_BINOP_PLUS, addrResultSave, addr, addrResult);
+	if (name == "release") {
+		emit(OP_FREE, -1, build_expression(argument));
+		return new_register();
 	}
-	else if (binop->operation == BINOP_MINUS_ASIGN) {
-		//addrResult = allocate_output_register(resultType);
-		auto plus_instr = Instruction(BYTECODE_BINOP_MINUS, addrResultSave, addr, addrResult);
-	}
-	else if (binop->operation == BINOP_TIMES_ASIGN) {
-		//addrResult = allocate_output_register(resultType);
-		auto plus_instr = Instruction(BYTECODE_BINOP_TIMES, addrResultSave, addr, addrResult);
-	}
-	else if (binop->operation == BINOP_DIV_ASIGN) {
-		//addrResult = allocate_output_register(resultType);
-		auto plus_instr = Instruction(BYTECODE_BINOP_DIV, addrResultSave, addr, addrResult);
-	}
-	else if (binop->left->type == AST_TYPE && static_cast<AST_Type*>(binop->left)->kind == AST_TYPE_ARRAY) { //this is just for the array[x]
-		auto arr = static_cast<AST_Array*>(binop->left);
-		auto offset = build_array_offset(arr);
-		auto inst = Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET_REG, addr, offset, addrResult);		
-		inst->options = OPTION_MOVE_UNBOX;
-	}
-	else if (binop->left->type == AST_BINARY) { //there is problem in struct.data[x]
-		auto _de_binop = static_cast<AST_Binary*>(binop->left);
-		int addrStruct = find_address_of(_de_binop->left);
-		//int offset = find_offset_of(_de_binop->right, _de_binop->left->scope);
-		//auto inst = Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET, addr, offset, addrStruct);
-		bool is_pointer = false;
-		auto offset = build_struct_offset(_de_binop, &addrStruct, &addr, &is_pointer);
-		if (is_pointer) {
-			//current_bytecode->options = 1;
+
+	interpret->fail(where, "Unknown intrinsic procedure '%s'", name.c_str());
+}
+
+//Text without quotes from the compiler: names of members and brackets
+void BytecodeBuilder::print_text(const string& text) {
+	print_basic(constant_string(text), interpret->type_string);
+}
+
+void BytecodeBuilder::print_value(int value, AST_Type* type) {
+	if (!types->is_aggregate(type) || type->kind == AST_TYPE_UNION) return print_basic(value, type);
+
+	int saved_register = next_register;
+	Place place;
+	auto print_inside = [&]() {
+		bool is_text = types->is_basic(place.type, AST_Type_string);
+		if (is_text) print_text("\"");
+		print_value(load(place), place.type);
+		if (is_text) print_text("\"");
+	};
+
+	if (type->kind == AST_TYPE_STRUCT) {
+		if (find(printed_types.begin(), printed_types.end(), type) != printed_types.end()) return print_text("{...}");
+		printed_types.push_back(type);
+		types->size_of(type);
+		string text = "{ ";
+		for (auto it : ((AST_Struct*)type)->members->expressions) {
+			auto member = (AST_Declaration*)it;
+			print_text(text + member->ident->name->value + " = ");
+			int inside_register = next_register;
+			place.type = types->type_of_declaration(member);
+			place.address = value;
+			place.offset = member->offset;
+			print_inside();
+			next_register = inside_register;
+			text = ", ";
 		}
-		else {
-			auto inst = Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET_REG, addr, offset, addrStruct);
+		print_text(((AST_Struct*)type)->members->expressions.empty() ? "{ }" : " }");
+		printed_types.pop_back();
+		next_register = saved_register;
+		return;
+	}
+
+	int data = value;
+	int count;
+	if (types->is_view(type)) {
+		data = new_register();
+		count = new_register();
+		emit_typed(TYPED_LOAD, KIND_POINTER, data, value);
+		emit_typed(TYPED_LOAD, KIND_S64, count, value, -1, VIEW_COUNT);
+	}
+	else count = constant(((AST_Array*)type)->count);
+
+	print_text("[");
+	int position = new_register();
+	emit(OP_MOVE, position, constant(0));
+	int start = (int)program.code.size();
+	int pass = new_register();
+	emit_typed(TYPED_LT, KIND_S64, pass, position, count);
+	int jump_to_end = emit(OP_JUMP_IF_NOT, -1, pass);
+	int jump_to_value = emit(OP_JUMP_IF_NOT, -1, position);
+	print_text(", ");
+	set_jump(jump_to_value);
+	place.type = ((AST_Array*)type)->element;
+	place.address = new_register();
+	emit(OP_OFFSET, place.address, data, position, types->size_of(place.type));
+	print_inside();
+	emit_typed(TYPED_ADD, KIND_S64, position, position, constant(1));
+	emit(OP_JUMP, -1, -1, -1, start);
+	set_jump(jump_to_end);
+	print_text("]");
+	next_register = saved_register;
+}
+
+void BytecodeBuilder::print_basic(int value, AST_Type* type) {
+	if (type->kind == AST_TYPE_ENUM) { //value without name is printed as number
+		int name = build_enum_name((AST_Enum*)type, value);
+		int count = new_register();
+		emit_typed(TYPED_LOAD, KIND_S64, count, name, -1, offsetof(StringValue, count));
+		int jump_to_number = emit(OP_JUMP_IF_NOT, -1, count);
+		print_basic(name, interpret->type_string);
+		int jump_to_end = emit(OP_JUMP, -1);
+		set_jump(jump_to_number);
+		print_basic(value, types->base_type(type));
+		set_jump(jump_to_end);
+		return;
+	}
+
+	bool is_text = types->is_basic(type, AST_Type_string);
+	if (runtime != NULL) {
+		if (is_text || types->is_basic(type, AST_Type_definition)) call_runtime("print_string", { value });
+		else if (types->is_basic(type, AST_Type_bool)) call_runtime("print_bool", { value });
+		else if (types->is_basic(type, AST_Type_char)) call_runtime("print_char", { value });
+		else if (types->is_basic(type, AST_Type_float)) call_runtime("print_float", { value });
+		else if (types->is_basic(type, AST_Type_f64)) call_runtime("print_f64", { value });
+		else if (!types->is_integer(type)) call_runtime("print_pointer", { value });
+		else if (types->is_signed(type)) call_runtime("print_signed", { convert(value, type, interpret->type_s64, true) });
+		else call_runtime("print_unsigned", { convert(value, type, interpret->type_u64, true) });
+	}
+	else if (is_text) emit(OP_PRINT_STRING, -1, value);
+	else if (types->is_basic(type, AST_Type_bool)) emit(OP_PRINT_BOOL, -1, value);
+	else if (types->is_basic(type, AST_Type_char)) emit(OP_PRINT_CHAR, -1, value);
+	else if (types->is_basic(type, AST_Type_definition)) emit(OP_PRINT_TYPE, -1, value);
+	else if (types->is_integer(type) || types->is_float(type)) emit_typed(TYPED_PRINT, kind_of(type), -1, value);
+	else emit(OP_PRINT_POINTER, -1, value);
+}
+
+// ---------------------------------------------------------------- print("%d", x)
+
+//The same rules as in modules/format.pyr, which reads the text when the program runs. Here is only the text written directly in the call
+void BytecodeBuilder::check_format(AST_Unary* call) {
+	auto name = call->procedure->name;
+	if (name == NULL || strcmp(name->file_name, prelude->token->file_name) != 0 || (name->value != "print" && name->value != "println")) return;
+	if (call->values.empty() || !types->is_basic(types->type_of(call->values[0]), AST_Type_string)) return;
+	if (types->parameters(call->procedure).front()->ident->name->value != "format") return;
+	auto expression = call->values[0];
+	for (int i = 0; i < 100 && expression->type == AST_IDENT; i++) {
+		auto declaration = types->find_declaration(((AST_Ident*)expression)->name->value, expression->scope);
+		if (declaration == NULL || declaration->value == NULL || !(declaration->flags & AST_DECLARATION_FLAG_CONSTANT)) return;
+		expression = declaration->value;
+	}
+	if (expression->type != AST_LITERAL) return;
+	auto& format = ((AST_Literal*)expression)->string_value;
+	Token* token = call->values[0]->token;
+
+	auto is_in = [](char letter, const char* letters) { return letter != 0 && strchr(letters, letter) != NULL; };
+	size_t used = 1;
+	size_t i = 0;
+	while (i < format.size()) {
+		if (format[i] != '%') { i++; continue; }
+		if (i + 1 < format.size() && format[i + 1] == '%') { i += 2; continue; }
+
+		size_t start = i++;
+		auto skip = [&](const char* letters) { while (i < format.size() && is_in(format[i], letters)) i++; };
+		skip("-+0");
+		skip("0123456789");
+		if (i < format.size() && format[i] == '.') { i++; skip("0123456789"); }
+		skip("lhz");
+		if (i >= format.size() || !is_in(format[i], "diuxXbcsfpv")) {
+			size_t end = start + 1;
+			while (end + 1 < format.size() && !(is_in(format[end], "%") || (isalpha((unsigned char)format[end]) && !is_in(format[end], "hl")))) end++;
+			interpret->fail(token, "Unknown '%s' in the text, for %% itself write %%%%", format.substr(start, end - start + 1).c_str());
 		}
-	}
-	else {		
-		auto inst = Instruction(BYTECODE_MOVE_A_TO_R, addr, -1, addrResult);
-	}
+		char letter = format[i++];
+		string place = format.substr(start, i - start);
+		if (used >= call->values.size()) interpret->fail(token, "Value for '%s' is missing", place.c_str());
 
-	return addr;
-}
-
-int BytecodeBuilder::build_dereference(AST_Binary* binary) {
-	/*
-	*	ignore left array
-	*
-	*	.struct.arra[2]
-	*	struct + arra{addr of arra (10)} = 10 + 2 * (arra.type->size) 8 = 10 + 16 = *struct + 26
-	*	.struct.prop
-	*	struct + prop{addr of prop (4)} = 2 = *struct + 4
-	*	.struct.arra[2].test
-	*	struct + arra{addr of arra (10)} + test{add of test(8)} = 10 + 2 * (arra.type->size) 8 + 8 = 10 + 16 = *struct + 26 + 8
-	*/
-	auto ident = static_cast<AST_Ident*>(binary->left); //must be struct ident
-	auto ident_type = typeResolver->find_typeof(ident, false);
-	int addrStruct = find_address_of(binary->left);
-
-	auto member = find_last_member(binary->right, binary->left->scope);
-
-	if (ident_type->kind == AST_TYPE_ARRAY) {
-		member->scope = ((AST_Struct*)interpret->declaration_array->value)->members;
+		AST_Type* type = types->type_of(call->values[used]);
+		bool is_number = types->is_integer(type) && !types->is_basic(type, AST_Type_bool);
+		bool is_right = letter == 's' || letter == 'v'
+			|| (letter == 'f' && types->is_float(type))
+			|| (letter == 'c' && is_number && type->kind != AST_TYPE_ENUM)
+			|| (letter == 'p' && types->is_pointer(type))
+			|| (is_in(letter, "diuxXb") && is_number);
+		if (!is_right) interpret->fail(call->values[used]->token, "Value for '%s' is '%s'", place.c_str(), types->type_to_string(type).c_str());
+		used++;
 	}
-	auto infern_type = typeResolver->find_typeof(member, false);
-	int reg = allocate_output_register(infern_type);
-
-	bool is_pointer = false;
-	auto offset = build_struct_offset(binary, &addrStruct, &reg, &is_pointer);
-
-	if (!is_pointer) {
-		auto inst = Instruction(BYTECODE_MOVE_A_BY_REFERENCE_PLUS_OFFSET_TO_R, addrStruct, offset, reg); //BYTECODE_MOVE_A_PLUS_OFFSET_TO_R
-	}
-	else {
-		current_bytecode->options = 1;
-	}
-
-	return reg;
-
-	/*
-	auto member = find_member_of(binary->right, binary->left->scope);
-	int reg = allocate_output_register(member->inferred_type);
-	int addrStruct = find_address_of(binary->left);
-	auto offset = build_struct_offset(binary);
-	auto inst = Instruction(BYTECODE_MOVE_A_TO_R_PLUS_OFFSET_REG, addr, offset, addrStruct);
-	*/
-}
-
-int BytecodeBuilder::build_enum_dereference(AST_Binary* binary) {
-	auto type = typeResolver->find_typeof(binary->left);
-	assert(type->kind == AST_TYPE_ENUM);
-
-	auto _enum = (AST_Enum*)type;
-	auto ident = (AST_Ident*)binary->right;
-
-	for (auto index = 0; index < _enum->members->expressions.size(); index++) {
-		auto element = _enum->members->expressions[index];
-
-		auto declaration = (AST_Declaration*)element;
-		if (declaration->ident->name->value == ident->name->value) {
-			int reg = allocate_output_register(typeResolver->find_typeof(_enum->enum_type));
-			auto inst = Instruction(BYTECODE_ASSING_TO_BIG_CONSTANT, -1, -1, reg);
-			inst->big_constant._s64 = typeResolver->calculate_size_of_static_expression(declaration->value);
-			return reg;
-		}
-	}
-
-	interpret->report_error(ident->token, "Není hodnotou enumu"); //toto by mìlo být v type resolveru!!!
-	return -1;
-}
-
-int BytecodeBuilder::build_reference(AST_Binary* binary) {	
-	if (binary->left->type == AST_IDENT) {	//propably struct on left...
-		auto type = typeResolver->find_typeof(binary->left);
-		if (type->kind == AST_TYPE_STRUCT)
-			return build_dereference(binary);
-		else if (type->kind == AST_TYPE_UNION)
-			return build_dereference(binary);
-		else if (type->kind == AST_TYPE_ARRAY)
-			return build_dereference(binary);
-		else if (type->kind == AST_TYPE_ENUM)
-			return build_enum_dereference(binary);
-		else
-			assert(false && "Can reference only ENUM and STRUCT");
-	}
-
-	assert(false && "Can reference only ENUM and STRUCT");
-}
-
-int BytecodeBuilder::build_binary(AST_Binary* binop) {
-	Bytecode_Instruction op = BYTECODE_UNINITIALIZED;
-
-	char operation = binop->operation;
-	auto defaultType = interpret->type_s64;
-
-	if (operation == '=' || operation == BINOP_PLUS_ASIGN || operation == BINOP_MINUS_ASIGN 
-		|| operation == BINOP_TIMES_ASIGN || operation == BINOP_DIV_ASIGN) {
-		return build_assigment(binop);
-	}
-	if (operation == '.') {
-		return build_reference(binop);
-	}
-
-	if (operation == '+') {
-		op = BYTECODE_BINOP_PLUS;
-	}
-	else if (operation == '-') {
-		op = BYTECODE_BINOP_MINUS;
-	}
-	else if (operation == '*') {
-		op = BYTECODE_BINOP_TIMES;
-	}
-	else if (operation == '/') {
-		op = BYTECODE_BINOP_DIV;
-	}
-	else if (operation == '%') {
-		op = BYTECODE_BINOP_MOD;
-	}
-	else if (operation == BINOP_ISEQUAL) {
-		op = BYTECODE_BINOP_ISEQUAL;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == BINOP_ISNOTEQUAL) {
-		op = BYTECODE_BINOP_ISNOTEQUAL;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == '>') {
-		op = BYTECODE_BINOP_GREATER;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == BINOP_GREATEREQUAL) {
-		op = BYTECODE_BINOP_GREATEREQUAL;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == '<') {
-		op = BYTECODE_BINOP_LESS;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == BINOP_LESSEQUAL) {
-		op = BYTECODE_BINOP_LESSEQUAL;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == BINOP_LOGIC_AND) {
-		op = BYTECODE_BINOP_LOGIC_AND;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == BINOP_LOGIC_OR) {
-		op = BYTECODE_BINOP_LOGIC_OR;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == BINOP_BITWISE_AND) {
-		op = BYTECODE_BINOP_BITWISE_AND;
-		defaultType = interpret->type_bit;
-	}
-	else if (operation == BINOP_BITWISE_OR) {
-		op = BYTECODE_BINOP_BITWISE_OR;
-		defaultType = interpret->type_bit;
-	}
-
-	int right_register = build_expression(binop->right);
-	int left_register = build_expression(binop->left);	
-	int output_register = allocate_output_register(defaultType);
-
-	auto instr = Instruction(op, left_register, right_register, output_register);
-
-	return output_register;
+	if (used < call->values.size()) interpret->fail(call->values[used]->token, "There are more values than places with %% in the text");
 }

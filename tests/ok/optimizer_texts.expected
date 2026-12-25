@@ -1,0 +1,43 @@
+
+         //Procedure initialization
+      1:       return 
+
+         //Procedure main
+      2:     constant v1 = "N"	//3: name := "N";
+      3:          mov v0(name), v1
+      4:     constant v4 = "a"	//4: text := "a" + name;
+      5:          mov v5, v1(text)	//4: operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+      6:      address v8 = memory + 24
+      7:          mov [v8 + 8], v4 u64
+      8:          mov [v8 + 16], v5 u64
+      9:     constant v5 = 1	//5: text = text + to_string(1);
+     10:         call to_string:28(v5) -> v7
+     11:          mov [v8 + 24], v7 u64	//4: operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+     12:          mov [v8], v0(name) u64	//6: text = name + text + "c";
+     13:     constant v3 = "c"
+     14:          mov [v8 + 32], v3 u64
+     15:     constant v5 = "d"	//7: text = text + "d";
+     16:          mov [v8 + 40], v5 u64	//4: operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+     17:          mov v9, v8
+     18:     constant v10 = 6
+     19:         call join:25(v9, v10) -> v4
+     20:          mov v3, [v4 + 8]	//8: print(text.count);
+     21:         call runtime.print_signed(v3)
+     22:       return 
+
+         //Procedure start
+     23:         call main:2()	//8: start :: () { program.main(); }
+     24:       return 
+
+         //Procedure join
+     25:          mov v3, [v0(parts)] u64	//6: join :: (parts: *string, count: s64) -> string { return parts[0]; }
+     26:       return v3
+
+         //Procedure concat
+     27:       return v0(a)	//5: concat :: (a: string, b: string) -> string { return a; }
+
+         //Procedure to_string
+     28:     constant v2 = "0"	//7: to_string :: (number: s64) -> string { return "0"; }
+     29:       return v2
+
+1

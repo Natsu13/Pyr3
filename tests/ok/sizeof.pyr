@@ -1,0 +1,16 @@
+main :: () {
+    print(typeof(Types)); print("\n");
+    print(sizeof(Types)); print("\n");
+    print(sizeof(Big)); print("\n");
+    print(sizeof(Test)); print("\n");
+    print(sizeof(s16[5])); print("\n");
+    x: s16;
+    print(sizeof(x)); print("\n");
+    print(typeof(Test)); print("\n");
+    print(typeof(cast(*s64) 0)); print("\n");
+    print(sizeof(TypeDefinition) == sizeof(string) + sizeof(Types)); print("\n");
+}
+Types :: enum { NUMBER; STRING; }
+Big :: enum u64 { ONE; }
+Test :: struct { a: s16; b: s64; c: union { x: s32; y: u8; } }
+TypeDefinition :: struct { name: string; type: Types; }

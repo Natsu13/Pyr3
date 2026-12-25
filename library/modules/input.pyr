@@ -1,0 +1,83 @@
+//Reading from keyboard, or from file when the program runs as: program.exe < file.txt
+//  Input :: #import "input";
+//  name := Input.ask("Name: ");
+//  number, ok := Input.read_number();
+
+//Without end of line. The second value is false when there is nothing more to read
+read_line :: () -> string, bool {
+	capacity := 64;
+	line: *char = malloc(capacity);
+	count := 0;
+	while true {
+		letter := next_byte();
+		if letter == -1 && count == 0 { free(line); return "", false; }
+		if letter == -1 || letter == 10 { break; }
+		if count + 1 == capacity {
+			bigger: *char = malloc(capacity * 2);
+			copy_memory(bigger, line, count);
+			free(line);
+			line = bigger;
+			capacity *= 2;
+		}
+		line[count] = cast(char) letter;
+		count++;
+	}
+	if count > 0 && line[count - 1] == 13 { count--; line[count] = cast(char) 0; }
+	return to_string(line, count), true;
+}
+
+ask :: (question: string) -> string, bool {
+	print(question);
+	line, ok := read_line();
+	return line, ok;
+}
+
+//The second value is false when there is no number at the start of the line
+read_number :: () -> s64, bool {
+	line, ok := read_line();
+	first := 0;
+	if line.count > 0 && line[0] == 45 { first = 1; }
+	return to_number(line), line.count > first && is_digit(line[first]);
+}
+
+// ----------------------------------------
+buffer: u8[4096];
+used := 0;
+position := 0;
+
+next_byte :: () -> s64 {
+	if position == used {
+		used = read_input(buffer.data, buffer.count);
+		position = 0;
+		if used <= 0 { used = 0; return -1; }
+	}
+	position++;
+	return buffer[position - 1];
+}
+
+#if OS == Linux {
+	read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
+	read_input :: (data: ptr, size: s64) -> s64 { return read(0, data, size); }
+}
+else {
+	GetStdHandle :: (kind: s32) -> ptr #foreign "kernel32.dll";
+	GetConsoleMode :: (file: ptr, mode: *u32) -> s32 #foreign "kernel32.dll";
+	ReadFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
+	ReadConsoleW :: (file: ptr, data: ptr, size: u32, count: *u32, control: ptr) -> s32 #foreign "kernel32.dll";
+	WideCharToMultiByte :: (page: u32, flags: u32, from: ptr, from_count: s32, to: ptr, to_size: s32, letter: ptr, used: ptr) -> s32 #foreign "kernel32.dll";
+
+	read_input :: (data: ptr, size: s64) -> s64 {
+		file := GetStdHandle(-10);
+		mode: u32 = 0;
+		count: u32 = 0;
+		if GetConsoleMode(file, &mode) == 0 {
+			if ReadFile(file, data, cast(u32) size, &count, 0) == 0 { return 0; }
+			return count;
+		}
+		//Only this way can console read all letters. One of them has at most 3 bytes in UTF-8
+		letters: u16[1024];
+		if ReadConsoleW(file, letters.data, 1024, &count, 0) == 0 || count == 0 { return 0; }
+		if letters[0] == 26 { return 0; }	//Ctrl+Z
+		return WideCharToMultiByte(65001, 0, letters.data, cast(s32) count, data, cast(s32) size, 0, 0);
+	}
+}

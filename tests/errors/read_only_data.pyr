@@ -1,0 +1,5 @@
+main :: () {
+	fixed: s64[] = { 1, 2 };
+	list: s64[..] = fixed;
+	p := list.data;
+}

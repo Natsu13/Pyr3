@@ -1,0 +1,141 @@
+//Reading and writing of whole files, names are in UTF-8
+//  File :: #import "file";
+//  text, ok := File.read("data.txt");
+//  File.write("copy.txt", text);
+
+//The second value is false when the file can't be read
+read :: (name: string) -> string, bool {
+	file := open_file(name, READ);
+	if file == NOT_OPENED { return "", false; }
+
+	capacity := size_of_file(file) + 1;
+	data: *char = malloc(capacity + 1);	//with zero at the end
+	count := 0;
+	while true {
+		part := read_part(file, data + count, capacity - count);
+		if part < 0 { free(data); close_file(file); return "", false; }
+		if part == 0 { break; }
+		count += part;
+		if count == capacity { //the file is longer than it said
+			bigger: *char = malloc(capacity * 2 + 1);
+			copy_memory(bigger, data, count);
+			free(data);
+			data = bigger;
+			capacity *= 2;
+		}
+	}
+	close_file(file);
+	return to_string(data, count), true;
+}
+
+//Old content is lost, false when it can't be written
+write :: (name: string, text: string) -> bool { return write_to(open_file(name, WRITE), text); }
+append :: (name: string, text: string) -> bool { return write_to(open_file(name, APPEND), text); }
+
+exists :: (name: string) -> bool {
+	file := open_file(name, READ);
+	if file == NOT_OPENED { return false; }
+	close_file(file);
+	return true;
+}
+
+// ----------------------------------------
+MAX_PART :: 1073741824;	//system can't work with more bytes at once
+READ :: 0;
+WRITE :: 1;
+APPEND :: 2;
+
+write_to :: (file: s64, text: string) -> bool {
+	if file == NOT_OPENED { return false; }
+	position := 0;
+	while position < text.count {
+		part := write_part(file, text.data + position, text.count - position);
+		if part <= 0 { break; }
+		position += part;
+	}
+	close_file(file);
+	return position == text.count;
+}
+
+NOT_OPENED :: -1;
+
+#if OS == Linux {
+	sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
+	sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 1";
+	sys_open :: (name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 2";
+	sys_close :: (file: s64) -> s64 #foreign "syscall 3";
+	sys_seek :: (file: s64, offset: s64, from: s64) -> s64 #foreign "syscall 8";
+	sys_unlink :: (name: string) -> s64 #foreign "syscall 87";
+
+	delete :: (name: string) -> bool { return sys_unlink(name) == 0; }
+
+	open_file :: (name: string, mode: s64) -> s64 {
+		flags := 0;
+		if mode == WRITE { flags = 0x241; }		//O_WRONLY, O_CREAT, O_TRUNC
+		if mode == APPEND { flags = 0x441; }	//O_WRONLY, O_CREAT, O_APPEND
+		file := sys_open(name, flags, 438);		//everybody can read and write, as umask says
+		if file < 0 { return NOT_OPENED; }
+		return file;
+	}
+	size_of_file :: (file: s64) -> s64 {
+		size := sys_seek(file, 0, 2);
+		sys_seek(file, 0, 0);
+		if size < 0 || size > 1099511627776 { return 0; }	//it isn't normal file
+		return size;
+	}
+	read_part :: (file: s64, data: ptr, size: s64) -> s64 { return sys_read(file, data, min(size, MAX_PART)); }
+	write_part :: (file: s64, data: ptr, size: s64) -> s64 { return sys_write(file, data, min(size, MAX_PART)); }
+	close_file :: (file: s64) { sys_close(file); }
+}
+else {
+	CreateFileW :: (name: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr #foreign "kernel32.dll";
+	GetFileSizeEx :: (file: ptr, size: *s64) -> s32 #foreign "kernel32.dll";
+	ReadFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
+	WriteFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
+	CloseHandle :: (file: ptr) -> s32 #foreign "kernel32.dll";
+	DeleteFileW :: (name: ptr) -> s32 #foreign "kernel32.dll";
+	MultiByteToWideChar :: (page: u32, flags: u32, from: string, from_count: s32, to: ptr, to_count: s32) -> s32 #foreign "kernel32.dll";
+
+	//System has names in UTF-16
+	wide_name :: (name: string) -> *u16 {
+		count := MultiByteToWideChar(65001, 0, name, -1, 0, 0);
+		wide: *u16 = malloc(count * 2 + 2);
+		MultiByteToWideChar(65001, 0, name, -1, wide, count);
+		return wide;
+	}
+
+	delete :: (name: string) -> bool {
+		wide := wide_name(name);
+		result := DeleteFileW(wide) != 0;
+		free(wide);
+		return result;
+	}
+
+	open_file :: (name: string, mode: s64) -> s64 {
+		wide := wide_name(name);
+		access: u32 = 0x80000000;		//GENERIC_READ
+		create: u32 = 3;				//OPEN_EXISTING
+		if mode == WRITE { access = 0x40000000; create = 2; }	//GENERIC_WRITE, CREATE_ALWAYS
+		if mode == APPEND { access = 4; create = 4; }			//FILE_APPEND_DATA, OPEN_ALWAYS
+		file := CreateFileW(wide, access, 3, 0, create, 128, 0);
+		free(wide);
+		if file == -1 { return NOT_OPENED; }
+		return cast(s64) file;
+	}
+	size_of_file :: (file: s64) -> s64 {
+		size := 0;
+		GetFileSizeEx(cast(ptr) file, &size);
+		return size;
+	}
+	read_part :: (file: s64, data: ptr, size: s64) -> s64 {
+		count: u32 = 0;
+		if ReadFile(cast(ptr) file, data, cast(u32) min(size, MAX_PART), &count, 0) == 0 { return -1; }
+		return count;
+	}
+	write_part :: (file: s64, data: ptr, size: s64) -> s64 {
+		count: u32 = 0;
+		if WriteFile(cast(ptr) file, data, cast(u32) min(size, MAX_PART), &count, 0) == 0 { return -1; }
+		return count;
+	}
+	close_file :: (file: s64) { CloseHandle(cast(ptr) file); }
+}

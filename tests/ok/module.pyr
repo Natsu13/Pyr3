@@ -1,0 +1,50 @@
+//Files with own names
+math :: #import "module/math" (SIZE = 2);
+rough :: #import "module/math.pyr" (SIZE = 4, PI = 3, NAME = "rough");
+same :: #import "module/math" (PI = 3.5, SIZE = 2);
+other :: #import "module/other";
+ints :: #import "module/stack" (T = s64, show = show_int);
+texts :: #import "module/stack" (T = string, show = show_text, SIZE = 2 * LIMIT);
+LIMIT :: 4;
+counter := 100; //the same names as in the module
+helper :: () -> string { return "main helper"; }
+show_int :: (x: s64) { print("<"); print(x); print(">"); }
+show_text :: (x: string) { print("'"); print(x); print("'"); }
+half :: math.half;
+
+global: math.Vector;
+
+main :: () {
+    print(math.area(2)); print(" "); print(rough.area(2)); print("\n");
+    print(math.data.count); print(rough.data.count); print(" "); print(math.PI); print("\n");
+    print(helper()); print(", "); print(math.call_helper()); print("\n");
+
+    math.add(); math.counter += 10;
+    print(counter); print(" "); print(math.counter); print(" "); print(rough.counter); print(" "); print(same.counter); print("\n");
+    other.change(); //has the same module inside
+    print(math.counter); print(" "); print(other.inner.counter); print("\n");
+
+    v: math.Vector = { 1, 2 };
+    w := math.create(3, 4) + v;
+    p: *math.Vector = &w;
+    list: math.Vector[2];
+    list[1] = w;
+    print(p.x); print(list[1].y); print(length(w)); print(global.x); print("\n");
+    print(typeof(v) == same.Vector); print(typeof(v) == rough.Vector); print(sizeof(math.Vector)); print("\n");
+
+    color := math.Color.BLUE;
+    if color == math.Color.BLUE { print("blue "); }
+    print(math.biggest(3, 8)); print(" "); print(half(9)); print("\n");
+    print(cast(math.Number) 300); print("\n");
+
+    ints.push(5); ints.push(6); ints.print_all();
+    texts.push("a"); texts.push("b"); texts.print_all();
+    print(texts.items.count); print("\n");
+    for item: ints.items { print(item); }
+    print("\n");
+    {
+        rough := v; //local variable is closer than module
+        print(rough.x); print("\n");
+    }
+}
+length :: (v: math.Vector) -> s64 { return v.x + v.y; }

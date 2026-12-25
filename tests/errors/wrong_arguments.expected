@@ -1,0 +1,3 @@
+wrong_arguments.pyr:2
+No procedure 'add' matches arguments (string)
+add :: (a: s64, b: s64)

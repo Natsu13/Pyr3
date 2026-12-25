@@ -1,0 +1,2 @@
+a :: (block: #block) { break; }
+main :: () { while true { a() { } } }

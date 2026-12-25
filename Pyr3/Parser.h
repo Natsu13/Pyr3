@@ -1,70 +1,83 @@
 #pragma once
 
-#include <cstddef>
 #include "Headers.h"
-#include "Token.h"
 #include "Lexer.h"
-#include "TypeResolver.h"
+#include "Interpret.h"
 
-class Parser
-{
+class Parser {
 private:
 	Interpret* interpret;
-	Lexer* lexer;	
-	TypeResolver* type_resolver;
-	AST_Block* current_scope = NULL;	
+	bool generic_allowed = false;	//$T can be only in type of declaration
+	bool generic_found = false;
+	bool in_c_struct = false;	//types written inside of #c_struct are the same
+	Lexer* lexer;
+	AST_Block* current_scope = NULL;
 	AST_Block* main_scope = NULL;
-	bool disable_paramlist = false;
+	string declared_name;	//of declaration whose value is parsed
+	string procedure_name;	//which is parsed, for #procedure
+	int static_depth = 0; //how many #if are around
 
-	AST_Block* parse_block(bool new_scope = false);
-	AST_Expression* parse_primary();
-	AST_Expression* parse_primary_without_paramlist();
-	AST_Expression* parse_primary(int prec);
+	Token* token() { return lexer->peek_next_token(); }
+	bool is(int type) { return token()->type == type; }
+	Token* eat();
+	bool eat_if(int type);
+	Token* expect(int type, const char* where);
+
+	template<class T> T* make(Token* at) { return interpret->create<T>(at, current_scope); }
+
+	void parse_statements(AST_Block* block);
+	AST_Block* parse_block();
+	AST_Block* parse_body();
+	AST_Expression* parse_statement();
+	AST_Expression* parse_body_or_statement();
+
+	bool is_declaration();
+	AST_Declaration* parse_declaration(AST_Block* value_scope = NULL);
+	AST_Expression* parse_list();
+	AST_Expression* parse_list_or_expression();
+	AST_Expression* parse_choice();
+
+	AST_Expression* parse_values();
 	AST_Expression* parse_expression();
-	AST_Expression* parse_ident();
-	AST_Binary* parse_assigment(AST_Expression* left);
-	AST_Literal* parse_string();
+	AST_Expression* parse_binary(int prec);
+	AST_Expression* parse_prefix();
+	AST_Expression* parse_postfix(AST_Expression* left);
+	AST_Expression* parse_operand();
 	AST_Literal* parse_number();
-	AST_While* parse_while();
-	AST_For* parse_for();
-	AST_Block* parse_list();
-	AST_Condition* parse_condition();
-	AST_Directive* parse_directive();
-	AST_Expression* parse_dereference(AST_Expression* ident = NULL);
-	AST_TypeSizeOf* parse_typesizeof();
 
-	bool expect_and_eat_bracket(bool simple = true);
-	void assign_to_ident_or_paramlist(AST_Expression* &ident_or_paramlist, AST_Expression* expression);
-	
-	AST_Struct* parse_struct();	
-	void parse_member_struct(AST_Struct* _struct);
-	
+	bool is_type_keyword();
+	AST_Expression* parse_type();
+	int end_of_bracket();			//position behind the bracket which starts here
+	bool is_list_of_types();		//(s64, bool) behind ->, but not (s64) -> bool
+	bool is_procedure_type();		//otherwise it is procedure with body
+	AST_Type* parse_procedure_type();
+	AST_Struct* parse_struct(int kind);
 	AST_Enum* parse_enum();
-	void parse_member_enum(AST_Enum* _enum);
 
-	AST_Union* parse_union();
-	void parse_member_union(AST_Union* _union);
-
-	AST_Return* parse_return();
-	AST_Cast* parse_cast();
-	AST_Operator* parse_operator();
-	void parse_directives(vector<AST_Directive*> &directives);
-	AST_Expression* parse_binop(int prec, AST_Expression* left);
-	AST_Expression* parse_param_or_function();
-	AST_Expression* parse_block_or_expression();
-	AST_Type* parse_type();
-	AST_Expression* parse_type_array(AST_Expression* type);
-	AST_Expression* parse_ident_array(AST_Expression* ident);
-	AST_Type* parse_typedefinition();
-	AST_Expression* parse_typedefinition_or_ident();
-	AST_Expression* parse_type_or_paramlist();
-	bool parse_arguments(AST_Block* block);
-	bool is_typedef_keyword();
-
-	AST_Ident* create_ident_from_current_token();
-
-	int get_current_token_prec();
+	void mark_changed(AST_Expression* expression);
+	AST_Procedure* parse_procedure(bool is_conversion = false);
+	AST_Ident* parse_ident();
+	AST_Expression* parse_condition();
+	AST_Condition* parse_static_condition(Token* start);
+	AST_Block* parse_static_body();
+	AST_Expression* parse_while();
+	AST_Expression* parse_switch();
+	AST_Expression* parse_case(Token* name);
+	AST_Expression* parse_for();
+	AST_Expression* parse_return();
+	AST_Expression* parse_cast();
+	AST_Expression* parse_typesizeof();
+	AST_Expression* parse_operator();
+	AST_Expression* parse_directive();
+	AST_Expression* parse_asm(Token* start);
+	void parse_asm_operand(AST_Asm* code, AsmInstruction& instruction);
+	int add_asm_variable(AST_Asm* code, bool is_address);
+	AST_Declaration* parse_block_parameter();
+	AST_Expression* parse_return_type(AST_Procedure* procedure);
+	AST_Expression* parse_block_call(AST_Unary* call);
+	bool is_block_call();
+	AST_Directive* parse_import(Token* start);
 public:
-	Parser(Interpret* interpret, Lexer* lexer, TypeResolver* type_resolver);
-	AST_Block* parse();
+	Parser(Interpret* interpret, Lexer* lexer);
+	AST_Block* parse(AST_Block* main_block = NULL); //adds to the main block or creates new one
 };

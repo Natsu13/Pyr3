@@ -1,0 +1,6 @@
+view_return_local.pyr:2,40
+This array ends with the procedure, so it can't be returned as 's64[]'
+view_return_local.pyr:3,45
+This array ends with the procedure, so it can't be returned as 's64[]'
+view_return_local.pyr:4,54
+This array ends with the procedure, so it can't be returned as 's64[]'

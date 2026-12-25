@@ -1,0 +1,4 @@
+main :: () {
+	x := 5;
+	#asm { mov rax rbx }
+}

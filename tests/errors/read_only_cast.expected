@@ -1,0 +1,2 @@
+read_only_cast.pyr:4
+This memory is only for reading, so it can't be used as 's64[]'

@@ -1,0 +1,352 @@
+//Program as tree of nodes. Parser creates it and next parts fill the rest
+
+#import "token";
+Nodes :: #import "array" (T = *Node);
+TokenList :: #import "array" (T = *Token);
+Names :: #import "map" (K = string, V = bool);
+AsmInstructions :: #import "array" (T = *AsmInstruction);
+AsmOperands :: #import "array" (T = AsmOperand);
+
+//Declarations of bigger block by name, so they aren't searched one by one
+SameNames :: #import "map" (K = string, V = *SameName);
+SameName :: struct {
+	declaration: *Node;
+	next: *SameName;		//with the same name in the same order as in the block
+	last: *SameName;		//only in the first one
+}
+BlockIndex :: struct {
+	names: SameNames.Map;
+	count: s64;				//items in the block when it was made, other count means that it's old
+}
+
+//One struct is for all kinds of nodes, every kind uses only some of the members
+Node :: struct {
+	kind: NodeKind;
+	flags: s64;
+	scope: *Node;			//block where it is
+	token: *Token;
+	value_type: *Node;		//type of the value of this expression, filled by types.pyr
+	is_broken: bool;		//declaration with error, it's already reported
+
+	name: *Token;			//IDENT, DECLARATION, PROCEDURE and TYPE of struct, union and enum
+	items: Nodes.Array;		//BLOCK, LIST, arguments of DIRECTIVE
+	by_name: *BlockIndex;		//BLOCK, call forget_index when items are changed and their count stays
+	operation: s64;			//UNARY, BINARY, OPERATOR
+	left: *Node;			//BINARY, UNARY, CAST, SIZEOF, call of BLOCK_CALL, start of RANGE
+	right: *Node;			//BINARY, end of RANGE
+	type: *Node;			//written type of DECLARATION, returned type of PROCEDURE, type for CAST
+							//and for TYPE: type of element, where the pointer points to, type under the enum
+	value: *Node;			//DECLARATION, RETURN, name of file for DIRECTIVE
+
+	//LITERAL
+	literal: Literal;
+	text: string;
+	integer: s64;
+	location: Location;		//#line, in copy of default value or procedure with #caller it's changed to place of the call
+	real: f64;
+
+	//UNARY
+	arguments: *Node;
+	values: Nodes.Array;	//arguments in order of parameters and with default values, filled by types.pyr
+	called_from: CallPlace;	//set only inside of procedure with #caller, it's where was the procedure called
+	procedure: *Node;		//called procedure, also for OPERATOR
+	used_values: s64;		//how many of returned values is taken, x(); is 0 and a, b := x(); is 2
+	is_prefix: bool;
+	is_value_call: bool;	//called is value, procedure has only its type
+
+	//BLOCK, header of these is visible from it
+	of_procedure: *Node;
+	of_for: *Node;			//also for DECLARATION
+	of_header: *Node;		//parameters of block given to procedure
+
+	//DECLARATION
+	list: *Node;			//a, b := x(); contains declarations
+	block_parameters: *Node;//only for #block
+	default_value: *Node;	//only for parameters, it's used when the argument is missing
+	belongs_to: *Node;		//for items of the list
+	index: s64;				//position in the list or in for (0 = value, 1 = key)
+	offset: s64;			//in struct
+	enum_value: s64;
+	is_resolving: bool;
+
+	//PROCEDURE and others with body
+	header: *Node;
+	body: *Node;			//also WHILE, FOR, DEFER, BLOCK_CALL
+	library: *Node;
+	musts: s64;				//bit for every returned value with #must
+	names: TokenList.Array;	//BLOCK_CALL, for UNARY names of the last arguments: f(1, count = 5), for BLOCK of the last values: { 1, y = 2 }
+
+	condition: *Node;		//CONDITION and WHILE
+	pass: *Node;
+	failed: *Node;			//else
+	each: *Node;			//FOR
+	key: *Node;
+	item: *Node;
+	is_break: bool;			//JUMP
+	module: *Node;			//content of file for name :: #import
+	asm: AsmInstructions.Array;	//ASM, used names are in items as IDENT
+	addresses: Numbers.Array;	//1 for every name which is used with lea
+
+	//TYPE
+	type_kind: TypeKind;
+	basic: Basic;
+	size: s64;
+	alignment: s64;
+	members: *Node;
+	layout: Layout;
+	element: *Node;			//resolved type for pointer and array
+	count: s64;				//-1 when size of the array isn't known (s64[]), READ_ONLY_VIEW for s64[..]
+	shape: *Node;			//(s64, string) -> bool, procedure without body with the same parameters
+	is_ready: bool;
+	count_value: *Node;		//size as it's written or index for x[0], RANGE is part of the array: x[1..2]
+
+	//Filled by builder.pyr
+	storage: Storage;		//DECLARATION, where is the variable
+	place: s64;				//register or offset in memory
+	place_procedure: s64;	//index of procedure where it lives
+	expansion: ptr;			//for #block parameter
+	code_index: s64;		//PROCEDURE, index of its code or 0
+	stored_kind: StoredKind;	//STORED, value is the expression or name of the file
+	stored_index: s64;		//in stored.pyr, 0 when it wasn't used yet
+	own_type: *Node;		//PROCEDURE, its type when it is used as value
+	name_procedure: *Node;	//enum, returns name of the value
+	is_built: bool;			//module
+}
+
+//Where is something written or called, for #line and others
+CallPlace :: struct {
+	token: *Token;
+	procedure: string;		//name of the procedure around, empty outside of them
+}
+Location :: enum { NONE; FILE; LINE; COLUMN; PROCEDURE; }
+
+//Numbers are the same as in Interpret.h
+NodeKind :: enum {
+	EXPRESSION; IDENT; BLOCK; DECLARATION; BINARY; PROCEDURE; LIST; UNARY; DIRECTIVE; CONDITION; LITERAL;
+	RETURN; TYPE; CAST; WHILE; OPERATOR; FOR; RANGE; SIZEOF; JUMP; BLOCK_CALL; DEFER; ASM; STORED;
+}
+TypeKind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; }
+Basic :: enum { S8; S16; S32; S64; U8; U16; U32; U64; CHAR; BOOL; FLOAT; F64; VOID; STRING; POINTER; TYPE; }
+Literal :: enum { NONE; NUMBER; TEXT; REAL :: 4; BOOL :: 8; CHAR :: 16; }
+StoredKind :: enum { RUN; FILE; TEXT; }		// #run expression, #embed "file", #embed_text "file"
+Storage :: enum { NONE; REGISTER; LOCAL; GLOBAL; }
+Layout :: enum { NONE; IN_PROGRESS; DONE; FAILED; }
+
+AsmKind :: enum { REGISTER; FLOAT_REGISTER; NUMBER; MEMORY; VARIABLE; LABEL; }
+AsmOperand :: struct {
+	kind: AsmKind;
+	token: *Token;
+	size: s64;				//in bytes, 0 when it isn't known
+	reg: s64;
+	base: s64;				//[base + index * scale + number]
+	index: s64;
+	scale: s64;
+	number: s64;
+	names: Numbers.Array;	//constants in address, it's index in items of the node
+	signs: Numbers.Array;	//1 or -1 for them
+	variable: s64;			//the same index
+	name: string;			//of label
+}
+
+AsmInstruction :: struct {
+	token: *Token;
+	label: string;			//or it's only label
+	prefixes: TokenList.Array;	//lock, rep
+	name: string;
+	operands: AsmOperands.Array;
+}
+
+//Flags, numbers can be the same for different kinds of nodes
+IS_TYPEOF :: 1;			//SIZEOF
+IS_SIZEOF :: 2;
+
+IS_MAIN_BLOCK :: 1;		//BLOCK
+IS_VALUES :: 2;			//{ 1, 2, 3 } as value of array or struct
+HAS_NO_SCOPE :: 4;		//body of #if, content belongs to the block around
+IS_SWITCH :: 8;
+IS_COMPLETE :: 16;
+
+IS_C_STRUCT :: 0x100;	//TYPE
+IS_COMPARED :: 0x200;	//struct #compare
+HAS_NO_COUNT :: 2;		//s64[]
+READ_ONLY_VIEW :: -2;	//count of s64[..], it's s64[] whose elements can't be changed
+IS_INDEX :: 4;			//x[0], it's not type but value from the array
+
+IS_FROM_MODULE :: 1;	//IDENT, it was module.name and scope is block of the module
+IS_GENERIC_NAME :: 2;	//$T
+
+IS_CONSTANT :: 1;		//DECLARATION
+IS_BOUND_TYPE :: 2;		//T in header of copy of generic procedure
+IS_GENERIC :: 8;		//x: $T
+IS_PARAM :: 16;			//#param
+IS_BLOCK_PARAMETER :: 32;
+IS_MANY :: 64;			//args: $T...
+
+WITH_BLOCK :: 1;		//UNARY, call of BLOCK_CALL
+IS_METHOD :: 2;			//it was p.length(), changed to length(p), left is name of procedure and not of variable
+IS_STATIC :: 1;			//CONDITION, #if
+IS_CHOICE :: 2;			//if a then b else c
+IS_ADDRESS :: 1;		//FOR, for *it: array, item is address of the element
+IS_REVERSED :: 2;		//for << it: array, from the last one
+
+IS_IMPORT :: 3;			//DIRECTIVE, this is not flag but value of operation
+IS_PROGRAM :: 2;
+IS_RUNTIME :: 1;
+
+IS_COMPILER :: 1;		//PROCEDURE
+IS_INTERNAL :: 2;
+IS_INTRINSIC :: 4;
+IS_FOREIGN :: 8;
+IS_C_CALL :: 16;
+IS_GENERIC_PROCEDURE :: 32;
+HAS_BLOCK :: 64;
+IS_INLINE :: 128;
+IS_CALLER :: 512;		//errors in the body are on the line of the call, it's also inline
+HAS_MANY :: 1024;		//last parameter is args: $T..., every count of arguments has its own copy. It's also generic
+IS_IMPLICIT :: 256;		//only for operator cast, it's used also without cast
+
+//Operations of UNARY
+REFERENCE :: 38;		//&
+DEREFERENCE :: 42;		//*
+NEGATIVE :: 45;
+NOT :: 33;
+BITS_NOT :: 126;		//~
+CALL :: 3;
+INCREMENT :: 4;
+DECREMENT :: 5;
+MANY :: 6;				//args... in arguments of call
+
+//Operations of BINARY, usually it's the character
+ASSIGN :: 61;
+ADD :: 43;
+ADD_ASSIGN :: 13;
+SUBTRACT :: 45;
+SUBTRACT_ASSIGN :: 14;
+MULTIPLY :: 42;
+MULTIPLY_ASSIGN :: 15;
+DIVIDE :: 47;
+DIVIDE_ASSIGN :: 16;
+MODULO :: 37;
+IS_EQUAL :: 5;
+IS_NOT_EQUAL :: 6;
+IS_MORE :: 62;
+IS_MORE_EQUAL :: 8;
+IS_LESS :: 60;
+IS_LESS_EQUAL :: 10;
+LOGIC_AND :: 11;
+LOGIC_OR :: 12;
+BITS_AND :: 38;
+BITS_OR :: 124;
+BITS_XOR :: 94;
+MOVE_LEFT :: 17;
+MOVE_RIGHT :: 18;
+MODULO_ASSIGN :: 19;
+AND_ASSIGN :: 20;
+OR_ASSIGN :: 21;
+XOR_ASSIGN :: 22;
+LEFT_ASSIGN :: 23;
+RIGHT_ASSIGN :: 24;
+MEMBER :: 46;
+INDEX :: 111;			//only for operator []
+//s64[] in memory is address of the first element and count
+VIEW_COUNT :: 8;		//offset
+VIEW_SIZE :: 16;
+
+CONVERSION :: 10027;	//only for operator cast
+
+//ADD for ADD_ASSIGN, 0 when it isn't assigment with operation
+assigned_operation :: (operation: s64) -> s64 {
+	switch operation {
+		case ADD_ASSIGN { return ADD; }
+		case SUBTRACT_ASSIGN { return SUBTRACT; }
+		case MULTIPLY_ASSIGN { return MULTIPLY; }
+		case DIVIDE_ASSIGN { return DIVIDE; }
+		case MODULO_ASSIGN { return MODULO; }
+		case AND_ASSIGN { return BITS_AND; }
+		case OR_ASSIGN { return BITS_OR; }
+		case XOR_ASSIGN { return BITS_XOR; }
+		case LEFT_ASSIGN { return MOVE_LEFT; }
+		case RIGHT_ASSIGN { return MOVE_RIGHT; }
+	}
+	return 0;
+}
+
+set_place :: (literal: *Node, place: CallPlace) {
+	literal.literal = Literal.TEXT;
+	switch #complete literal.location {
+		case Location.NONE { }
+		case Location.FILE { literal.text = file_of(place.token.code.name); }
+		case Location.LINE { literal.literal = Literal.NUMBER; literal.integer = place.token.row; }
+		case Location.COLUMN { literal.literal = Literal.NUMBER; literal.integer = place.token.column; }
+		case Location.PROCEDURE { literal.text = place.procedure; }
+	}
+}
+
+create :: (kind: NodeKind, token: *Token, scope: *Node) -> *Node {
+	node: *Node = malloc(sizeof(Node));
+	node.kind = kind;
+	node.token = token;
+	node.scope = scope;
+	node.text = "";
+	node.used_values = 1;
+	node.is_prefix = true;
+	node.alignment = 1;
+	node.count = -1;
+	return node;
+}
+
+create_type :: (kind: TypeKind, token: *Token, scope: *Node) -> *Node {
+	node := create(NodeKind.TYPE, token, scope);
+	node.type_kind = kind;
+	return node;
+}
+
+create_basic :: (basic: Basic, size: s64) -> *Node {
+	node := create_type(TypeKind.BASIC, 0, 0);
+	node.basic = basic;
+	node.size = size;
+	return node;
+}
+
+type_bool := create_basic(Basic.BOOL, 1);
+type_void := create_basic(Basic.VOID, 0);
+type_failed := create_failed_type();			//these are returned after error
+procedure_failed := create_failed_procedure();
+type_pointer := create_basic(Basic.POINTER, 8);
+type_string := create_basic(Basic.STRING, 8);
+type_type := create_basic(Basic.TYPE, 8);
+type_float := create_basic(Basic.FLOAT, 4);
+type_f64 := create_basic(Basic.F64, 8);
+type_char := create_basic(Basic.CHAR, 1);
+type_s8 := create_basic(Basic.S8, 1);
+type_s16 := create_basic(Basic.S16, 2);
+type_s32 := create_basic(Basic.S32, 4);
+type_s64 := create_basic(Basic.S64, 8);
+type_u8 := create_basic(Basic.U8, 1);
+type_u16 := create_basic(Basic.U16, 2);
+type_u32 := create_basic(Basic.U32, 4);
+type_u64 := create_basic(Basic.U64, 8);
+
+has :: (node: *Node, flag: s64) -> bool #inline { return (node.flags & flag) != 0; }
+is_literal :: (node: *Node, literal: Literal) -> bool { return node.kind == NodeKind.LITERAL && node.literal == literal; }
+is_unary :: (node: *Node, operation: s64) -> bool { return node.kind == NodeKind.UNARY && node.operation == operation; }
+//Written type, x[0] is also TYPE but it's value
+is_type_node :: (node: *Node) -> bool { return node.kind == NodeKind.TYPE && !has(node, IS_INDEX); }
+
+//{ 1, 2 }, its type is known only from the place where it's used
+is_list :: (node: *Node) -> bool { return node.kind == NodeKind.BLOCK && has(node, IS_VALUES); }
+
+//Nothing in them is empty, so the code doesn't have to check them
+create_failed_type :: () -> *Node {
+	type := create_basic(Basic.VOID, 8);
+	type.element = type;
+	type.members = create(NodeKind.BLOCK, 0, 0);
+	return type;
+}
+create_failed_procedure :: () -> *Node {
+	procedure := create(NodeKind.PROCEDURE, 0, 0);
+	procedure.name = malloc(sizeof(Token));
+	procedure.header = create(NodeKind.BLOCK, 0, 0);
+	procedure.body = create(NodeKind.BLOCK, 0, 0);
+	return procedure;
+}

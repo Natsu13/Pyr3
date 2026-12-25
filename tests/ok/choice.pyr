@@ -1,0 +1,32 @@
+//if a then b else c
+SIZE :: if sizeof(ptr) == 8 then 64 else 32;
+NAME :: if SIZE == 64 then "big" else "small";
+HALF: f64 : if true then 0.1 else 0.2;
+Point :: struct { x: s64; y: s64; }
+Color :: enum { RED; GREEN; }
+
+show :: (text: string) -> s64 { print(text); return 1; }
+sign :: (x: s64) -> s64 { return if x < 0 then -1 else if x > 0 then 1 else 0; }
+pick :: (is_first: bool) -> Point { return if is_first then make(1) else make(2); }
+make :: (x: s64) -> Point { return { x, x * 10 }; }
+biggest :: (a: $T, b: T) -> T { return if a > b then a else b; }
+
+main :: () {
+	a := 5;
+	b := if a > 3 then 1 else 2; println(b);
+	println(if a == 0 then "zero" else if a == 5 then "five" else "more");
+	print(sign(-5)); print(sign(0)); println(sign(9));
+	c := (if a > 9 then 10 else 20) + 1; println(c);
+	d := if a > 9 then 10 else 20 + 1; println(d);
+	e: f64 = if a > 3 then 0.1 else 1; println(e); println(HALF);
+	f: u8 = if a > 3 then 200 else 1; println(f);
+	show(if show("first ") == 1 then "yes\n" else "no\n");
+	g := if a > 3 then show("only one\n") else show("never\n");
+	println(pick(true)); println(pick(false).y);
+	println(if a > 3 then Color.GREEN else Color.RED);
+	numbers: s64[SIZE / 32]; println(numbers.count); println(NAME);
+	println(biggest(2.5, 1.5));
+	pointer: *s64 = if a > 3 then &a else 0; println(*pointer);
+	then := 3; println(if then == 3 then then else 0);		//then is normal name in other places
+	h: Point = if a > 3 then make(7) else make(8); println(h.x);
+}

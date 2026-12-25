@@ -1,0 +1,35 @@
+//Libraries called by #run in compilation, the compiler in Pyr loads them on Linux itself
+#if OS == Linux {
+	pow :: (a: f64, b: f64) -> f64 #foreign "libm.so.6";
+	powf :: (a: float, b: float) -> float #foreign "libm.so.6";
+	qsort :: (data: ptr, count: s64, size: s64, compare: ptr) #foreign "libc.so.6";
+	getpid :: () -> s32 #foreign "libc.so.6";
+	sys_getpid :: () -> s64 #foreign "syscall 39";
+	sprintf :: (to: ptr, format: string, a: s64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) -> s32 #foreign "libc.so.6";
+	snprintf :: (to: ptr, size: s64, format: string, a: s64, b: s64, c: s64, d: f64, e: s64, f: s64) -> s32 #foreign "libc.so.6";
+
+	compare :: (a: *s32, b: *s32, c: ptr, d: ptr) -> s32 #c_call { return *a - *b; }
+	sorted :: () -> s32[5] { list: s32[5] = { 5, -3, 9, 1, 0 }; qsort(list.data, 5, 4, compare); return list; }
+	text :: () -> string {
+		buffer: *char = malloc(200);
+		count := sprintf(buffer, "%ld %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f, ", 1, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5);
+		count += snprintf(buffer + count, 100, "%ld %ld %ld %.2f %ld %ld", 1, 2, 3, 4.25, 5, 6);
+		return to_string(buffer, count);
+	}
+	same_process :: () -> bool { return getpid() == sys_getpid(); }
+}
+else { //#run is always for the system where the compiler runs
+	pow :: (a: f64, b: f64) -> f64 { return 1024; }
+	powf :: (a: float, b: float) -> float { return 2.25; }
+	sorted :: () -> s32[5] { list: s32[5] = { -3, 0, 1, 5, 9 }; return list; }
+	text :: () -> string { return "1 2.5 3.5 4.5 5.5 6.5 7.5 8.5 9.5 10.5, 1 2 3 4.25 5 6"; }
+	same_process :: () -> bool { return true; }
+}
+
+main :: () {
+	println(#run pow(2.0, 10.0));
+	println(#run powf(1.5, 2.0));
+	println(#run sorted());
+	println(#run text());
+	println(#run same_process());
+}

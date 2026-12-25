@@ -1,0 +1,11 @@
+show :: (args: $T...) { for it: args { if it == 1 { break; } } }
+index :: (args: $T...) { i := 0; print(args[i]); }
+out :: (args: $T...) { print(args[2]); }
+alone :: (args: $T...) { x := args; }
+again :: (args: $T...) { args := 5; }
+more :: (args: $T...) { more(args..., 1); }
+ints :: (args: s64...) { }
+normal :: (x: s64) { }
+main :: () {
+	show(1); index(1); out(1, 2); alone(1); again(1); more(1); ints(1, "a"); x := 5; normal(x...);
+}

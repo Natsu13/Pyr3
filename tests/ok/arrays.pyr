@@ -1,0 +1,32 @@
+arr: *s64;
+arr= malloc(128);
+arr[0] = 50;
+arr[1] = 100;
+arr[2] = 200;
+print(arr[0]);
+print(arr[1]);
+print(arr[2]);
+print("\n");
+Item :: struct { id: s16; value: s64; }
+main :: () {
+    a: s64[2];
+    a[0] = 50;
+    a[1] = 100;
+    print(a.count); print(a[0]); print(a[1]); print("\n");
+    size :: 3;
+    items: Item[size];
+    for i: 0..size - 1 { items[i].id = i; items[i].value = i * i; }
+    total := 0;
+    for item: items { total += item.value + item.id; }
+    print(total); print("\n");
+    b := a;
+    b[0] = 1;
+    print(a[0]); print(" "); print(b[0]); print("\n");
+    grid: s32[2][3];
+    grid[1][2] = 5;
+    grid[0][1] = 4;
+    print(grid[1][2] + grid[0][1] + grid[0][0]); print("\n");
+    fill(a.data, 2);
+    print(a[0]); print(a[1]); print("\n");
+}
+fill :: (data: *s64, count: s64) { for i: 0..count - 1 { data[i] = i + 7; } }

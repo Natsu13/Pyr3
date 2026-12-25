@@ -1,0 +1,2 @@
+P :: struct { x: s64; }
+main :: () { p: P; p.z = 1; }

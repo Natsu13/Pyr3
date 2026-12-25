@@ -1,0 +1,45 @@
+//Only one branch of #if is compiled
+math :: #import "module/math" (SIZE = 2);
+DEBUG :: false;
+LEVEL :: 2;
+Point :: struct { x: s64; }
+
+#if sizeof(ptr) == 8 { platform :: 64; } else { platform :: 32; }
+#if DEBUG {
+    log :: (text: string) { nothing_like_this(text); }
+} else #if LEVEL == 2 && platform >= 32 {
+    log :: (text: string) { print("log "); println(text); }
+    operator + :: (a: Point, b: Point) -> Point { p: Point = { a.x + b.x }; return p; }
+    counter := 5;
+} else {
+    log :: 5;
+}
+#if math.SIZE == 2 { from_module :: "two"; }
+
+size :: (value: $T) -> s64 {
+    #if T == string { return value.count; }
+    else #if T == s64 { return value; }
+    else #if T == Point { return twice(value.x); }
+    else { return sizeof(T); }
+}
+twice :: (x: $T) -> T {
+    #if T == s64 { number := x * 2; } else { number := x; }
+    return number;      //declared inside of #if
+}
+describe :: (value: $T) {
+    #if T != string && T != Point { print(value + 1); } else { print("no number"); }
+    for i: 1..2 { #if T == s64 { print(" s64"); } }
+    println();
+}
+main :: () {
+    println(platform == sizeof(ptr) * 8);
+    log("hello");
+    println(from_module);
+    p: Point = { 4 };
+    q := p + p;
+    println(q.x + counter);
+    print(size("ahoj")); print(size(7)); print(size(p)); println(size(1.5));
+    describe("a"); describe(5); describe(1.5); describe(p);
+    x := 1.5;
+    #if typeof(x) == float { println("float"); } else { x.nothing(); }
+}

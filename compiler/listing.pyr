@@ -1,0 +1,216 @@
+//Prints bytecode in the same format as Pyr3 --bytecode
+
+#import "builder";
+
+listed: *ProcedureCode = 0;
+position := 0;
+numbers: Numbers.Array;		//printed before every instruction
+
+print_bytecode :: () {
+	last_file := "";
+	last_row := -1;
+
+	//Runtime is the same in every program, so it's skipped
+	count := 1;
+	for i: 0..code.count - 1 {
+		Numbers.add(&numbers, count);
+		if !is_in_runtime(code[i].token) { count++; }
+	}
+
+	for i: 0..code.count - 1 {
+		position = i;
+		for q: 0..procedures.count - 1 {
+			if procedures[q].address != position || procedures[q].is_runtime { continue; }
+			listed = procedures[q];
+			last_row = -1;
+			print("\n         //Procedure "); println(listed.name);
+		}
+
+		it := code[i];
+		if is_in_runtime(it.token) { continue; }
+		number := to_string(numbers[position]);
+		spaces(7 - number.count);
+		print(number); print(": ");
+		print_instruction(it);
+
+		//source code is only at the first instruction from the line
+		if it.token != 0 {
+			line := source_line(it.token);
+			if (it.token.row != last_row || it.token.code.name != last_file) && line.count > 0 {
+				print("\t//"); print(it.token.row); print(": "); print(line);
+			}
+			last_row = it.token.row;
+			last_file = it.token.code.name;
+		}
+		println();
+	}
+	println();
+}
+
+//Without spaces around, empty for code from compiler
+source_line :: (token: *Token) -> string {
+	if token.code.name == "builtins" { return ""; }
+	text := token.code.text;
+	start := token.position;
+	while start > 0 && text[start - 1] != 10 { start--; }
+	end := start;
+	while end < text.count && text[end] != 10 { end++; }
+	while start < end && (text[start] == 32 || text[start] == 9) { start++; }
+	while end > start && (text[end - 1] == 32 || text[end - 1] == 9 || text[end - 1] == 13) { end--; }
+	return substring(text, start, end - start);
+}
+
+line :: (name: string, text: string) {
+	spaces(12 - name.count);
+	print(name); print(" "); print(text);
+}
+line :: (name: string, text: string, a: string, b: string, c: string) { line(name, format(text, a, b, c)); }
+
+//Register with name of variable which is there: v1(count)
+reg :: (index: s64) -> string {
+	name := concat("v", to_string(index));
+	i := listed.variables.count - 1;
+	while i >= 0 {
+		it := listed.variables[i];
+		if it.in_register && it.index == index && position >= it.from && position < it.to { return format("%(%)", name, it.name, ""); }
+		i--;
+	}
+	return name;
+}
+
+registers :: (first: s64, count: s64) -> string {
+	text := "";
+	for i: 0..count - 1 {
+		if i > 0 { text = concat(text, ", "); }
+		text = concat(text, reg(first + i));
+	}
+	return text;
+}
+
+memory :: (address: s64, offset: s64) -> string {
+	if offset == 0 { return format("[%]", reg(address), "", ""); }
+	return format("[% + %]", reg(address), to_string(offset), "");
+}
+
+variable_name :: (list: Variables.Array, offset: s64, everywhere: bool) -> string {
+	for i: 0..list.count - 1 {
+		it := list[i];
+		if !it.in_register && it.index == offset && (everywhere || (position >= it.from && position < it.to)) { return format(" (%)", it.name, "", ""); }
+	}
+	return "";
+}
+
+quote :: (text: string) -> string {
+	result := "\"";
+	for i: 0..min(text.count, 40) - 1 {
+		switch cast(s64) text[i] {
+			case 10 { result = concat(result, "\\n"); }
+			case 13 { result = concat(result, "\\r"); }
+			case 9 { result = concat(result, "\\t"); }
+			case 34 { result = concat(result, "\\\""); }
+			else { result = concat(result, substring(text, i, 1)); }
+		}
+	}
+	if text.count > 40 { return concat(result, "...\""); }
+	return concat(result, "\"");
+}
+
+//add:14, procedures from runtime aren't printed
+procedure_place :: (index: s64) -> string {
+	called := procedures[index];
+	if called.is_runtime { return concat("runtime.", called.name); }
+	return format("%:%", called.name, to_string(numbers[called.address]), "");
+}
+
+print_constant :: (it: *Instruction) {
+	if it.b == CONSTANT_TYPE { line("emit_type", "% -> %", it.text, reg(it.r), ""); return; }
+	line("constant", "% = ", reg(it.r), "", "");
+	if it.b == CONSTANT_STRING { print(quote(it.text)); }
+	else if it.b == CONSTANT_FLOAT { number: *float = cast(ptr) &it.imm; print(*number); }
+	else if it.b == CONSTANT_DOUBLE { number: *f64 = cast(ptr) &it.imm; print(*number); }
+	else if it.b == CONSTANT_DATA {
+		block := data_blocks[it.imm];
+		if block.base != 0 { block = block.base; }
+		print(format("data, % bytes", to_string(block.bytes.count), "", ""));
+	}
+	else { print(it.imm); }
+}
+
+print_operation :: (it: *Instruction, operation: string) {
+	line("binop", "%, % ", reg(it.r), reg(it.a), "");
+	print(operation); print(" "); print(reg(it.b));
+}
+
+print_instruction :: (it: *Instruction) {
+	imm := to_string(it.imm);
+	jump := "";
+	if is_jump(it.op) { jump = to_string(numbers[it.imm]); }
+	r := reg(it.r);
+	a := reg(it.a);
+	switch #complete it.op {
+		case Op.CONST { print_constant(it); }
+		case Op.MOVE { line("mov", "%, %", r, a, ""); }
+		case Op.NOT { line("binop", "%, !%", r, a, ""); }
+		case Op.U64_TO_F32 { line("cast", "% u64 -> % float", a, r, ""); }
+		case Op.U64_TO_F64 { line("cast", "% u64 -> % f64", a, r, ""); }
+		case Op.LOCAL_ADDRESS { line("address", "% = memory + %%", r, imm, variable_name(listed.variables, it.imm, false)); }
+		case Op.GLOBAL_ADDRESS { line("address", "% = global + %%", r, imm, variable_name(globals, it.imm, true)); }
+		case Op.OFFSET { line("address", "% = % + ", r, a, ""); print(reg(it.b)); print(" * "); print(imm); }
+		case Op.ZERO { line("zero", "%, % bytes", memory(it.r, 0), imm, ""); }
+		case Op.COPY { line("copy", "%, %, % bytes", memory(it.r, 0), memory(it.a, 0), imm); }
+		case Op.JUMP { line("jump", jump); }
+		case Op.JUMP_IF { line("jump_if", "% == 1, %", a, jump, ""); }
+		case Op.JUMP_IF_NOT { line("jump_if", "% != 1, %", a, jump, ""); }
+		case Op.CALL {
+			line("call", "%(%)", procedure_place(it.imm), registers(it.a, it.b), "");
+			count := return_types(procedures[it.imm].procedure).count;
+			if count > 0 { print(" -> "); print(registers(it.r, count)); }
+		}
+		case Op.CALL_VALUE {
+			line("call", "%(%)", reg(it.a + it.b - 1), registers(it.a, it.b - 1), "");
+			if it.imm > 0 { print(" -> "); print(registers(it.r, it.imm)); }
+		}
+		case Op.CALL_FOREIGN {
+			line("call_dll", "%:%(%) -> ", foreigns[it.imm].library, foreigns[it.imm].name, registers(it.a, it.b));
+			print(r);
+		}
+		case Op.ASM {
+			line("asm", registers(it.a, it.b));
+			if asms[it.imm].result_count > 0 { print(" -> "); print(registers(it.r, asms[it.imm].result_count)); }
+		}
+		case Op.CALLBACK { line(if it.b == CALLBACK_VALUE then "address" else "c_call", "% -> %", procedure_place(it.imm), r, ""); }
+		case Op.RETURN { line("return", registers(it.a, it.b)); }
+		case Op.NO_RETURN { line("no_return", ""); }
+		case Op.CHECK_INDEX {
+			count := imm;
+			if it.b >= 0 { count = reg(it.b); }
+			line("check", "% < %", a, count, "");
+		}
+		case Op.NATIVE { line("native", "% -> %", imm, r, ""); }
+
+		case Op.ADD { print_operation(it, "+"); }
+		case Op.SUB { print_operation(it, "-"); }
+		case Op.MUL { print_operation(it, "*"); }
+		case Op.DIV { print_operation(it, "/"); }
+		case Op.MOD { print_operation(it, "%"); }
+		case Op.BIT_AND { print_operation(it, "&"); }
+		case Op.BIT_OR { print_operation(it, "|"); }
+		case Op.BIT_XOR { print_operation(it, "^"); }
+		case Op.SHIFT_LEFT { print_operation(it, "<<"); }
+		case Op.SHIFT_RIGHT { print_operation(it, ">>"); }
+		case Op.EQ { print_operation(it, "=="); }
+		case Op.NE { print_operation(it, "!="); }
+		case Op.LT { print_operation(it, "<"); }
+		case Op.LE { print_operation(it, "<="); }
+		case Op.LOAD { line("mov", "%, %", r, memory(it.a, it.imm), ""); }
+		case Op.STORE { line("mov", "%, %", memory(it.r, it.imm), a, ""); }
+		case Op.FROM_INT { line("cast", "% -> %", a, r, ""); }
+		case Op.FROM_F32 { line("cast", "% float -> %", a, r, ""); }
+		case Op.FROM_F64 { line("cast", "% f64 -> %", a, r, ""); }
+	}
+	switch it.kind {
+		case Kind.S64, Kind.NONE { }
+		case Kind.F32 { print(" float"); }
+		else { print(" "); print(to_lower(it.kind.name)); }
+	}
+}

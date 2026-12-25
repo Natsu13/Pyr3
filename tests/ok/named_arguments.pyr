@@ -1,0 +1,35 @@
+//Default values of parameters and arguments with names
+Defaults :: #import "module/defaults";
+SIZE :: 3;
+counter := 10;
+next :: () -> s64 { counter++; return counter; }
+f :: (a: s64, b: s64 = 1, c := "x") { print("%d %d %s\n", a, b, c); }
+g :: (value: $T, times: s64 = SIZE, big: f64 = 1.5) -> s64 { print("%v %d %v;", value, times, big); return times; }
+join_all :: (args: $T..., between: string = ", ", end: string = "\n") {
+	for it, i: args { if i > 0 { print(between); } print(it); }
+	print(end);
+}
+needed :: (args: s64..., scale: s64) -> s64 { sum := 0; for it: args { sum += it; } return sum * scale; }
+fresh :: (value: s64 = next()) #inline { print(value); print(" "); }
+small :: (x: u8 = 200, y: float = 2) -> float { return cast(float) x + y; }
+exact :: (a: s64) { println("exact"); }
+exact :: (a: s64, b: s64 = 2) { println("default"); }
+repeat :: (count: s64 = 2, block: #block (index: s64)) { for i: 1..count { block(i); } }
+pass :: (args: $T...) #caller { join_all(args..., end = "!\n", between = "-"); }
+Point :: struct { x: s64; y: s64; }
+move :: (p: *Point, x: s64 = 0, y: s64 = 0) { p.x += x; p.y += y; }
+hidden :: (counter: s64, other: s64 = counter) { print("%d %d\n", counter, other); }
+main :: () {
+	f(1, 2); f(1, b = 2); f(1); f(1, c = "named"); f(c = "all", b = 5, a = 4); f(1, 2, "three");
+	println(g("a") + g(2.5, 7) + g(true, big = 3) + g(big = 1, value = 7));
+	join_all(1, "b", 2.5); join_all(1, 2, end = ".\n"); join_all(1, 2, between = "+", end = "\n"); join_all(); join_all(end = "only\n");
+	println(needed(1, 2, 3, scale = 10)); println(needed(scale = 5));
+	fresh(); fresh(); fresh(5); fresh(value = 6); println();
+	println(small()); println(small(y = 1)); exact(1); exact(1, 5); exact(a = 1); exact(b = 1, a = 1);
+	repeat() { print(index); } repeat(count = 3) { print(index); } println();
+	pass(1, "two", 3);
+	p: Point; move(&p, y = 5); move(&p, 1); print("%d %d\n", p.x, p.y);
+	hidden(1); hidden(1, 2);
+	step := 7;
+	println(Defaults.twice()); println(Defaults.each(1, 2)); println(Defaults.each(1, from = step)); println(Defaults.base(more = step));
+}

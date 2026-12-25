@@ -1,0 +1,2 @@
+read_only_type.pyr:4
+Type 's64[..]' can't be converted to 'f64[..]'

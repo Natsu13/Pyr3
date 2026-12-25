@@ -1,0 +1,123 @@
+//Instructions of the processor directly in the program
+Point :: struct { x: s64; y: s64; }
+SIZE :: sizeof(Point) / 2;
+counter := 5;
+
+add :: (a: s64, b: s64) -> s64 {
+	result: s64;
+	#asm {
+		mov rax, a		//variables are used by name
+		add rax, b
+		mov result, rax
+	}
+	return result;
+}
+
+//Placed more times in one procedure, every copy has its own labels
+sum :: (data: *s32, count: s64) -> s64 #inline {
+	total := 0;
+	#asm {
+		mov rsi, data
+		mov rcx, count
+		xor eax, eax
+	next:
+		test rcx, rcx
+		jz done
+		movsxd rdx, dword [rsi + rcx * 4 - 4]
+		add rax, rdx
+		dec rcx
+		jmp next
+	done:
+		mov total, rax
+	}
+	return total;
+}
+
+root :: (x: f64) -> f64 {
+	#asm { sqrtsd xmm0, x; movsd x, xmm0 }
+	return x;
+}
+
+//Size of the variable is known, so it's the same code for all of them
+double :: (value: $T) -> T {
+	#asm { shl value, 1 }
+	return value;
+}
+
+fill :: (to: ptr, letter: char, count: s64) {
+	#asm {
+		mov rdi, to
+		mov al, letter
+		mov rcx, count
+		rep stosb
+	}
+}
+
+main :: () {
+	println(add(2, 40));
+	list: s32[] = { 1, -2, 3, 40 };
+	print(sum(list.data, 4)); print(" "); println(sum(list.data, 2));
+	println(root(2.0));
+
+	p: Point = { 3, 4 };
+	#asm {
+		lea rbx, p
+		push qword [rbx]
+		push [rbx + SIZE]
+		pop [rbx]
+		pop [rbx + SIZE]
+	}
+	print(p.x); print(" "); println(p.y);
+
+	small: u8 = 250;
+	flag := false;
+	#asm {
+		add small, 10
+		setc flag
+	}
+	print(small); print(" "); println(flag);
+
+	a := -100; quotient := 0; rest := 0;
+	#asm { mov rax, a; cqo; mov rcx, 7; idiv rcx; mov quotient, rax; mov rest, rdx }
+	print(quotient); print(" "); println(rest);
+
+	byte: u8 = 100; number: s32 = -5;
+	print(double(byte)); print(" "); print(double(number)); print(" "); println(double(21));
+
+	#asm { lock add counter, 10; push counter; pop rax; inc rax; mov counter, rax }
+	println(counter);
+
+	text: char[6];
+	fill(text.data, "x"[0], 5);
+	println(to_string(text.data, 5));
+
+	//Changed registers aren't used for variables around it
+	b := 1; c := 2; d := 3; e := 4; f := 5; g := 6; h := 7;
+	for i: 1..3 {
+		#asm { mov rbx, 0; mov rsi, 0; mov rdi, 0; mov r12, 0; mov r13, 0; mov r14, 0; mov r15, 0; mov rbp, 0 }
+		b += c; c += d; d += e; e += f; f += g; g += h; h += i;
+	}
+	println(b + c * 10 + d * 100 + e * 1000 + f * 10000 + g * 100000 + h * 1000000);
+
+	x := 1.5; y: f64 = 0.25; whole := 7; biggest: float = 0.0;
+	#asm {
+		cvtss2sd xmm0, x
+		addsd xmm0, y
+		cvtsi2sd xmm1, whole
+		mulsd xmm0, xmm1
+		movsd y, xmm0
+		movss xmm2, x
+		maxss xmm2, biggest
+		movss biggest, xmm2
+		ucomisd xmm0, xmm1
+		mov eax, 1
+		mov ecx, 0
+		cmova ecx, eax
+		mov whole, rcx
+	}
+	print(y); print(" "); print(biggest); print(" "); println(whole);
+
+	big: u64 = 0;
+	#asm { mov rax, 0xFF00FF00FF00FF00; bswap rax; not rax; mov big, rax; }
+	println(big == 0xFF00FF00FF00FF00);
+}

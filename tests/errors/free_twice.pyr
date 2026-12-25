@@ -1,0 +1,5 @@
+main :: () {
+    p := malloc(50);
+    free(p);
+    free(p);
+}

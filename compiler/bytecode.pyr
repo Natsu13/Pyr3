@@ -1,0 +1,198 @@
+//Instructions of the whole program, they are the same as in Bytecode.h
+
+#import "tree";
+Instructions :: #import "array" (T = *Instruction);
+Procedures :: #import "array" (T = *ProcedureCode);
+Foreigns :: #import "array" (T = *Foreign);
+Variables :: #import "array" (T = *VariableInfo);
+Numbers :: #import "array" (T = s64);
+DataBlocks :: #import "array" (T = *DataBlock);
+DataPlaces :: #import "array" (T = DataPlace);
+AsmCodes :: #import "array" (T = *AsmCode);
+AsmPlaces :: #import "array" (T = AsmPlace);
+AsmLines :: #import "array" (T = AsmLine);
+
+//Kinds of values which the instructions work with
+Kind :: enum { S8; S16; S32; S64; U8; U16; U32; U64; F32; F64; NONE; }
+
+Op :: enum {
+	CONST;			// r = imm
+	MOVE;			// r = a
+	U64_TO_F32;
+	U64_TO_F64;
+	NOT;			// r = a == 0
+	LOCAL_ADDRESS;	// r = memory of procedure + imm
+	GLOBAL_ADDRESS;	// r = memory of globals + imm
+	OFFSET;			// r = a + b * imm
+	ZERO;			//zero imm bytes on address r
+	COPY;			//copy imm bytes from address a to address r
+	JUMP;			//to imm
+	JUMP_IF;		// a != 0
+	JUMP_IF_NOT;
+	CALL;			//procedure imm, arguments are in a.., count is b, results go to r..
+	CALL_FOREIGN;
+	CALL_VALUE;		//as CALL, address of the procedure is the last argument and imm is count of results
+	ASM;			//asms[imm], variables are in a.., count is b, changed ones go to r..
+	RETURN;			//values are in a.., count is b
+	NO_RETURN;		//end of procedure which should return value
+	CALLBACK;		// r = address of native function calling procedure imm, with CALLBACK_VALUE (index b) address of the procedure
+	NATIVE;			// r = NativeValue imm
+	CHECK_INDEX;	//error when a is not 0..count - 1, count is in b (imm is 0 for string and 1 for array) or in imm
+
+	//These work with values of one kind
+	ADD;			// r = a + b
+	SUB;
+	MUL;
+	DIV;
+	MOD;
+	BIT_AND;
+	BIT_OR;
+	BIT_XOR;
+	SHIFT_LEFT;		//only the lowest 6 bits of b are used
+	SHIFT_RIGHT;
+	EQ;				// r = a == b
+	NE;
+	LT;
+	LE;
+	LOAD;			// r = *(a + imm)
+	STORE;			// *(r + imm) = a
+	FROM_INT;		// r = a, a is any integer
+	FROM_F32;
+	FROM_F64;
+}
+
+Instruction :: struct {
+	op: Op;
+	kind: Kind;
+	r: s64;
+	a: s64;
+	b: s64;
+	imm: s64;
+	text: string;		//for CONST with string or name of type
+	token: *Token;		//place in the source code
+	is_text_join: bool;	//call of join made from a + b + c
+
+	//Only for optimizer
+	origin: s64;		//index in the original procedure
+	is_removed: bool;
+	is_harmless: bool;	//it can be between two joins of texts
+	target: s64;		//variable where it writes and place in it, -1 for other memory
+	to: s64;
+	source: s64;		//the same for reading
+	from: s64;
+	loop_end: s64;		//what is added before start of loop is out of the loop, it's index of the end + 1
+	added: *Instruction;	//new instructions before this one
+	next_added: *Instruction;
+
+	loaded: s64;		//for #run, address of the text or data
+}
+
+//What is in CONST, it's in b
+CONSTANT_NUMBER :: -1;
+CALLBACK_VALUE :: 1;
+CONSTANT_STRING :: 1;
+CONSTANT_TYPE :: 2;		//name of the type
+CONSTANT_FLOAT :: 3;
+CONSTANT_DOUBLE :: 4;
+CONSTANT_DATA :: 5;		//address of the block, imm is its index
+CONSTANT_RUN :: 6;		// #run without value yet, imm is its index
+
+//Finished value of struct or array, places are addresses in it
+DataBlock :: struct {
+	bytes: Bytes.Array;
+	places: DataPlaces.Array;
+	address: s64;			//in the exe, -1 when it isn't there yet
+	index: s64;				//in data_blocks
+	loaded: *u8;			//in memory for #run
+	base: *DataBlock;		//this is only address in other block
+	inside: s64;
+}
+DataPlace :: struct {
+	offset: s64;
+	text: string;
+	block: *DataBlock;		//0 when it is text
+	inside: s64;			//where in the block
+}
+data_blocks: DataBlocks.Array;
+
+//What the exe knows about itself, for start in runtime
+NativeValue :: enum { CODE; CODE_SIZE; LINES; LINE_COUNT; PLACE; }
+
+//Value of type string is pointer to { data, count }
+STRING_DATA :: 0;
+STRING_COUNT :: 8;
+
+//It exists only in part of the code because its place is reused
+VariableInfo :: struct {
+	name: string;
+	in_register: bool;
+	index: s64;			//register or offset in memory
+	from: s64;
+	to: s64;			//-1 when it's still open
+}
+
+ProcedureCode :: struct {
+	procedure: *Node;	//0 for initialization of globals
+	name: string;
+	address: s64;
+	parameter_count: s64;
+	register_count: s64;
+	memory_size: s64;
+	callback_kinds: Numbers.Array;	//parameters, only for procedures called by system
+	callback_returns: bool;
+	is_runtime: bool;	//from file with runtime
+	makes_text: bool;	//it only makes new text, nothing else changes
+	variables: Variables.Array;
+	service: Service;		//for #run
+	callback_address: s64;
+}
+
+Foreign :: struct {
+	library: string;
+	name: string;
+	parameters: Numbers.Array;		//their kinds
+	result: Kind;
+	address: ptr;			//for #run
+}
+
+//Machine code from #asm, variables are in it on the stack
+AsmCode :: struct {
+	code: Bytes.Array;
+	places: AsmPlaces.Array;
+	lines: AsmLines.Array;
+	kinds: Numbers.Array;	//of the variables
+	written: Numbers.Array;	//0 or 1 for them
+	result_count: s64;		//the changed ones are first
+	used_registers: s64;	//bit for every register
+	loaded: ptr;			//for #run, procedure with this code
+	loaded_start: s64;
+}
+AsmPlace :: struct {
+	offset: s64;			//in code, there must be 4 bytes with place of the variable
+	slot: s64;
+	depth: s64;				//how many bytes were put on the stack by the code
+}
+AsmLine :: struct { offset: s64; token: *Token; }
+
+code: Instructions.Array;
+asms: AsmCodes.Array;
+procedures: Procedures.Array;
+foreigns: Foreigns.Array;
+globals: Variables.Array;
+globals_size := 0;
+startup: Numbers.Array;				//procedures called one after another
+fail_procedure := -1;				//gets place in source code and message
+fail_index_procedure := -1;			//gets place, index, count and if it was string
+join_procedure := -1;				//for joining of texts, -1 when prelude doesn't have them
+concat_procedure := -1;
+runtime_files: Names.Map;
+
+is_float_kind :: (kind: Kind) -> bool { return kind == Kind.F32 || kind == Kind.F64; }
+is_signed_kind :: (kind: Kind) -> bool { return kind <= Kind.S64; }
+kind_size :: (kind: Kind) -> s64 {
+	if kind == Kind.F32 { return 4; }
+	if kind == Kind.F64 { return 8; }
+	return 1 << (cast(s64) kind % 4);
+}
+
+is_in_runtime :: (token: *Token) -> bool { return token != 0 && Names.contains(&runtime_files, token.code.name); }

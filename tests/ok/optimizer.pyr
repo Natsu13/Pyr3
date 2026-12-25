@@ -1,0 +1,94 @@
+//Results must be the same as without the optimizer
+Data :: struct { a: s64; b: u8; c: s16; text: string; }
+calls := 0;
+total := 5;
+
+next :: () -> s64 { calls++; return calls; }
+shout :: (text: string) -> string { print("<" + text + ">"); return text + "!"; }
+change :: (text: string) -> string { text.data[0] = 88; return "-"; }
+set :: (place: *s64, value: s64) -> s64 { *place = value; return value; }
+touch :: () { total += 10; }
+pair :: (a: s64) -> s64, s64 { return a + 1, a * 2; }
+
+texts :: (name: string, count: s64) {
+    text := "a" + name;
+    text = text + "b";
+    text = text + to_string(count);
+    text = text + name + "c";
+    println(text);
+
+    front := "1" + name; front = "2" + front; front = "3" + name + front + "4"; println(front);
+    both := name + "x"; both = both + both; println(both);
+    first := name + "1"; second := first + "2"; print(first); println(second);
+    left := name + "L"; right := name + "R"; middle := left + right; println(middle);
+    spoken := name + "s"; spoken = spoken + shout("in"); spoken = spoken + "e"; println(spoken);
+    line := ""; for i: 0..3 { line = line + to_string(i); line = line + ","; } println(line);
+    if count > 2 { line = line + "more"; line = line + name; } line = line + "."; println(line);
+
+    //characters are changed between joins
+    letters: char[3]; letters[0] = 65; letters[1] = 66; letters[2] = 67;
+    own := to_string(letters.data, 3);
+    copy := own + "1"; letters[0] = 90; copy = copy + own; println(copy);
+    copy = own + "2"; copy = copy + change(own); copy = copy + own; println(copy);
+
+    //own array for join is still needed
+    parts: string[3] = { "x", "y", "z" };
+    all := join(parts.data, 3); all = all + parts[1]; all = all + parts[2]; println(all);
+    parts[0] = name + "0"; all = join(parts.data, 2) + parts[0]; println(all);
+}
+
+main :: () {
+    texts("N", 3);
+
+    //numbers
+    small: u8 = 200; small = cast(u8) (small + 100); println(small);
+    negative: s8 = 100; negative = cast(s8) (negative * 2); println(negative);
+    println(7 / 2 * 2 - 7 % 4); println(-7 / 2); println(1 << 62 >> 60); println(-16 >> 2);
+    big: u64 = 18446744073709551615; println(big / 2 > 5); println(big % 10); println(3 < -big);
+    zero := 0; x := 5; println(x + zero); println(x * 1); println((x | 0) << 0); println(!(!(x > 3)));
+    println(1.5 * 2.0 + 0.25);
+
+    //memory is read again only when something could change it
+    list: s64[4]; i := 1; list[i] = 5; list[i] = list[i] + list[i]; println(list[i]);
+    a := list[i]; pointer := &list[1]; *pointer = 7; println(a + list[i]);
+    b := list[2]; list[1] = 1; println(b + list[2] + list[1]);
+    place := &x; y := x + 1; *place = 50; println(y + x + 1); println(x + set(&x, 4) + x);
+    c := total; touch(); println(c + total);
+    data: Data; data.b = 255; data.c = -3; data.a = data.b + data.c; data.text = "t"; other := data; data.a = 1; print(other.a); print(data.a); println(other.text + data.text);
+    list[0] = 1; list[3] = 9; list[0], list[3] = list[3], list[0]; print(list[0]); println(list[3]);
+    m, n := pair(3); m, n = n, m; print(m); println(n);
+
+    //jumps
+    q := 0; while true { q++; if q == 3 { continue; } if q > 5 { break; } print(q); } println();
+    if q > 1 && q < 10 && !(q == 7) || q == 100 { println("in"); } else { println("out"); }
+    if 1 > 2 { println("never"); } else if 2 > 1 { println("always"); }
+    for w: 0..6 { switch w { case 1, 2 { print("a"); } case 4 { print("b"); } else { print("-"); } } } println();
+    println(next() + next() * next());
+    structs();
+}
+
+//Members in registers and constants in loops
+Vector :: struct { x: f64; y: f64; }
+Box :: struct { place: Vector; small: u8; count: s64; }
+Pair :: union { whole: s64; low: u8; }
+
+plus :: (a: Vector, b: Vector) -> Vector { r: Vector; r.x = a.x + b.x; r.y = a.y + b.y; return r; }
+turn :: (a: Vector) -> Vector #inline { r := a; r.x = a.y; r.y = -a.x; return r; }
+grow :: (a: *Vector) { a.x *= 2.0; }
+sum :: (list: s64[]) -> s64 { result := 0; for it: list { result += it; } return result; }
+
+structs :: () {
+    p: Vector; p.x = 1.0; p.y = 2.0; q := p; q.x = 3.0;
+    r := plus(p, q); print(r.x); print(" "); println(r.y); r = turn(r); print(r.x); print(" "); println(r.y);
+    grow(&r); println(r.x);
+    box: Box; box.place = r; box.small = 7; other := box; other.place.y += 0.5; other.count = 3;
+    print(other.place.y); print(" "); print(box.place.y); print(" "); print(other.small); print(other.count); println(box.count);
+    p, q = q, p; print(p.x); println(q.x);
+    pair: Pair; pair.whole = 513; println(pair.low);
+    for i: 0..2 { inside: Box; inside.count += i; inside.place.x += 0.5; print(inside.count); print(inside.place.x); print(" "); } println();
+    if p.x > 1.0 { first: s64[2]; first[1] = 4; println(first[0] + first[1]); } else { second: Vector; second.x = 1.0; println(second.x); }
+
+    numbers: s64[4] = { 1, 2, 3, 4 }; view: s64[] = numbers; view.count = 3; println(sum(view)); view[0] = 10; println(sum(numbers));
+    total: f64 = 0.0; w := 0;
+    while w < 5 { w++; if w == 2 { continue; } for z: 0..2 { total += 0.25; if z == 1 { break; } } total += 1.5; } println(total);
+}

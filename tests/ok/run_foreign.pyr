@@ -1,0 +1,10 @@
+#if OS == Windows {
+qsort :: (data: ptr, count: s64, size: s64, compare: ptr) #foreign "msvcrt.dll";
+pow :: (a: f64, b: f64) -> f64 #foreign "msvcrt.dll";
+powf :: (a: float, b: float) -> float #foreign "msvcrt.dll";
+cmp :: (a: *s32, b: *s32, c: ptr, d: ptr) -> s32 #c_call { return *a - *b; }
+sorted :: () -> s32[5] { list: s32[5] = { 5, -3, 9, 1, 0 }; qsort(list.data, 5, 4, cmp); return list; }
+P :: #run pow(2.0, 10.0);
+}
+else { sorted :: () -> s32[5] { list: s32[5] = { -3, 0, 1, 5, 9 }; return list; } P :: 1024.0; }
+main :: () { println(#run sorted()); println(P); }

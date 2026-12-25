@@ -1,0 +1,2 @@
+repeat :: (count: s64, block: #block (index: s64)) { for i: 1..count { block(i); } }
+main :: () { repeat(2); }

@@ -1,0 +1,2 @@
+choice_without_else.pyr:7
+Expected 'else' after value for 'then' but found ';'

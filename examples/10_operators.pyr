@@ -1,0 +1,55 @@
+//Own operators for structs
+
+Vector :: struct { x: float; y: float; }
+Fraction :: struct { top: s64; bottom: s64; }
+Meters :: struct { value: s64; }
+Grid :: struct { data: *s64; width: s64; }
+
+operator + :: (a: Vector, b: Vector) -> Vector { return vector(a.x + b.x, a.y + b.y); }
+operator - :: (a: Vector, b: Vector) -> Vector { return vector(a.x - b.x, a.y - b.y); }
+operator * :: (a: Vector, b: float) -> Vector { return vector(a.x * b, a.y * b); }
+operator == :: (a: Vector, b: Vector) -> bool { return a.x == b.x && a.y == b.y; }
+
+operator * :: (a: Fraction, b: Fraction) -> Fraction { return fraction(a.top * b.top, a.bottom * b.bottom); }
+operator + :: (a: Fraction, b: Fraction) -> Fraction { return fraction(a.top * b.bottom + b.top * a.bottom, a.bottom * b.bottom); }
+
+operator [] :: (grid: Grid, place: Vector) -> s64 { return grid.data[cast(s64) place.y * grid.width + cast(s64) place.x]; }
+
+//Own conversions. With #implicit it works also without writing cast
+operator cast :: (number: s64) -> Fraction #implicit { return fraction(number, 1); }
+operator cast :: (number: s64) -> string #implicit { return to_string(number); }
+operator cast :: (distance: Meters) -> string { return distance.value + " m"; }
+
+vector :: (x: float, y: float) -> Vector { result: Vector = { x, y }; return result; }
+fraction :: (top: s64, bottom: s64) -> Fraction {
+	divisor := common_divisor(top, bottom);
+	result: Fraction = { top / divisor, bottom / divisor };
+	return result;
+}
+common_divisor :: (a: s64, b: s64) -> s64 { if b == 0 { return a; } return common_divisor(b, a % b); }
+
+show :: (v: Vector) { print("("); print(v.x); print(", "); print(v.y); println(")"); }
+show :: (f: Fraction) { print(f.top); print("/"); println(f.bottom); }
+
+main :: () {
+	position := vector(1, 2);
+	speed := vector(0.5, 0);
+	show(position + speed * 4);
+	show(position - speed);
+	println(position == vector(1, 2));
+
+	show(fraction(1, 2) + fraction(1, 3));
+	show(fraction(2, 3) * fraction(3, 4));
+
+	show(fraction(1, 2) + 3);
+	println("Answer is " + 42);
+	distance: Meters = { 15 };
+	println("Distance is " + cast(string) distance);
+
+	grid: Grid;
+	grid.width = 3;
+	grid.data = malloc(9 * sizeof(s64));
+	defer free(grid.data);
+	grid.data[5] = 42;
+	println(grid[vector(2, 1)]);
+}

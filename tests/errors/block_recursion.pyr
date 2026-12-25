@@ -1,0 +1,3 @@
+a :: (block: #block) { b() { block(); } }
+b :: (block: #block) { a() { block(); } }
+main :: () { a() { } }

@@ -1,0 +1,40 @@
+//Procedures from system libraries
+
+#if OS == Windows {
+	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
+	GetTickCount64 :: () -> u64 #foreign "kernel32.dll";
+	Sleep :: (miliseconds: u32) #foreign "kernel32.dll";
+	GetLocalTime :: (time: *Time) #foreign "kernel32.dll";
+
+	//#c_struct has members in memory as in C
+	Time :: struct #c_struct {
+		year: u16; month: u16; day_of_week: u16; day: u16;
+		hour: u16; minute: u16; second: u16; miliseconds: u16;
+	}
+
+	process_id :: () -> s64 { return GetCurrentProcessId(); }
+	show_time :: () {
+		time: Time;
+		GetLocalTime(&time);
+		print(time.day); print("."); print(time.month); print("."); println(time.year);
+
+		start := GetTickCount64();
+		Sleep(100);
+		print("slept enough: "); println(GetTickCount64() - start >= 90);
+	}
+}
+else {
+	//"syscall 39" is direct call of Linux
+	process_id :: () -> s64 #foreign "syscall 39";
+	show_time :: () {
+		seconds: s64 = 0;
+		get_time(&seconds);
+		print("seconds from 1970: "); println(seconds);
+	}
+	get_time :: (seconds: *s64) -> s64 #foreign "syscall 201";
+}
+
+main :: () {
+	print("process has number: "); println(process_id() > 0);
+	show_time();
+}

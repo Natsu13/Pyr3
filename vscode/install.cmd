@@ -1,0 +1,1 @@
+code --install-extension pyr3.vsix --force

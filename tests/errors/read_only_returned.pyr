@@ -1,0 +1,2 @@
+give :: () -> s64[..] { a: s64[3]; return a; }
+main :: () { give(); }

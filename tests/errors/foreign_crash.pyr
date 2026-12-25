@@ -1,0 +1,6 @@
+//Error is inside of the system library, place is where it was called
+strlen :: (text: ptr) -> s64 #foreign "msvcrt.dll";
+main :: () {
+	print("before");
+	strlen(cast(ptr) 5);
+}

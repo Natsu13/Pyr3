@@ -1,0 +1,47 @@
+//Conway's Game of Life, glider flies through the board
+
+WIDTH :: 20;
+HEIGHT :: 10;
+
+Board :: struct { cells: bool[HEIGHT][WIDTH]; }
+
+main :: () {
+	board: Board;
+	glider: s64[5][2] = { { 1, 0 }, { 2, 1 }, { 0, 2 }, { 1, 2 }, { 2, 2 } };
+	for cell: glider { board.cells[cell[1]][cell[0]] = true; }
+
+	for generation: 0..12 {
+		if generation % 4 == 0 {
+			print("generation "); println(generation);
+			show(&board);
+		}
+		step(&board);
+	}
+}
+
+//edges are connected to the other side
+is_alive :: (board: *Board, x: s64, y: s64) -> bool { return board.cells[(y + HEIGHT) % HEIGHT][(x + WIDTH) % WIDTH]; }
+
+neighbours :: (board: *Board, x: s64, y: s64) -> s64 {
+	count := 0;
+	for dy: -1..1 { for dx: -1..1 {
+		if (dx != 0 || dy != 0) && is_alive(board, x + dx, y + dy) { count++; }
+	} }
+	return count;
+}
+
+step :: (board: *Board) {
+	next: Board;
+	for y: 0..HEIGHT - 1 { for x: 0..WIDTH - 1 {
+		count := neighbours(board, x, y);
+		next.cells[y][x] = count == 3 || (count == 2 && is_alive(board, x, y));
+	} }
+	*board = next;
+}
+
+show :: (board: *Board) {
+	for y: 0..HEIGHT - 1 {
+		for x: 0..WIDTH - 1 { if is_alive(board, x, y) { print("#"); } else { print("."); } }
+		println();
+	}
+}

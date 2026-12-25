@@ -1,0 +1,16 @@
+Vector :: struct { x: s64; y: s64; }
+List :: struct { size: s64; data: *s64; }
+operator + :: (a: Vector, b: Vector) -> Vector { return create(a.x + b.x, a.y + b.y); }
+operator * :: (a: Vector, b: s64) -> Vector { return create(a.x * b, a.y * b); }
+operator == :: (a: Vector, b: Vector) -> bool { return a.x == b.x && a.y == b.y; }
+operator [] :: (list: List, index: s64) -> s64 { return list.data[index]; }
+create :: (x: s64, y: s64) -> Vector { v: Vector; v.x = x; v.y = y; return v; }
+main :: () {
+    v := create(1, 2) + create(3, 4) * 10;
+    print(v.x); print(" "); print(v.y); print("\n");
+    print(v == create(31, 42)); print(v == create(1, 1)); print("\n");
+    list: List;
+    list.data = malloc(16);
+    list.data[1] = 150;
+    print(list[1]); print("\n");
+}

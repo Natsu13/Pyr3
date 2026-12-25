@@ -1,0 +1,52 @@
+Blocks :: #import "module/blocks" (STEP = 10);
+repeat :: (count: s64, block: #block (index: s64)) {
+    for i: 0..count - 1 { block(i); }
+}
+test :: (a: s64, block: #block) { a = 10; print("["); block(); print(a); println("]"); }
+each :: (array: *Point, count: s64, block: #block (value: Point, position: s64)) {
+    i := 0;
+    while i < count { block(array[i], i); i++; }
+}
+grid :: (size: s64, block: #block (x: s64, y: s64)) { //block goes to the next procedure
+    repeat(size) row: { repeat(size) { block(index, row); } }
+}
+with_copy :: (value: $T, block: #block (copy: T)) { copy: T = value; block(copy); }
+twice :: (block: #block) { block(); block(); }
+first_only :: (block: #block (n: s64)) { block(1); if true { return; } block(2); }
+half :: (count: s64, block: #block (value: f64)) { repeat(count) { block(index / 2.0); } }
+Point :: struct { x: s64; y: s64; }
+
+find_square :: (wanted: s64) -> s64 {
+    repeat(100) { if index * index == wanted { return index; } } //ends find_square
+    return -1;
+}
+colors :: (block: #block (color: Color)) { block(Color.RED); block(Color.BLUE); }
+Color :: enum { RED; BLUE; }
+
+repeat(2) { print(index); } println("global");
+
+main :: () {
+    test(10) { print("Hello world"); }
+    sum := 0; count := 5;               //count in repeat is other variable
+    repeat(4) { sum += index; count++; index = 100; }
+    print(sum); print(" "); println(count);
+
+    repeat(3) row: { repeat(3) column: { print(row * column); } print(" "); } println();
+    repeat(10) i: { if i == 2 { continue; } if i == 5 { break; } print(i); } println();
+    repeat(3) { for q: 0..9 { if q == 2 { break; } print(q); } } println();
+    for i: 0..2 { repeat(5) { if index == 1 { break; } print(i); } } println();
+    print(find_square(49)); println(find_square(50));
+
+    points: Point[2]; points[1].x = 7;
+    each(points.data, 2) p: { print(p.x); print(position); } println();
+    with_copy("text") { print(copy); } with_copy(1.5) { print(copy); } with_copy(points[1]) { copy.x++; print(copy.x); print(points[1].x); } println();
+    grid(2) { print(x); print(y); print(" "); } println();
+    grid(3) x, z: { if x == 1 { continue; } if z == 2 { break; } print(x); print(z); print(" "); } println();
+    twice() { local := 1; local++; print(local); twice() { print("."); } } println();
+    first_only() { print(n); } println();
+    half(3) { print(value); print(" "); } println();
+    colors() { print(color); } println();
+    if sum == 6 repeat(2) { print("x"); } println();
+    calls := 5;
+    Blocks.times(3) { Blocks.times(1) small: { print(value + small + calls); } print(" "); } println(Blocks.calls);
+}

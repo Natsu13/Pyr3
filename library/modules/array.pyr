@@ -1,0 +1,82 @@
+//Growing array. Every type needs its own import:
+//  Numbers :: #import "array" (T = s64);
+//  numbers: Numbers.Array;
+//  Numbers.add(&numbers, 5);
+//  print(numbers[0]);
+//Wrong index ends the program. Memory is returned by Numbers.free(&numbers)
+#param T := s64;
+
+Array :: struct {
+	data: *T;
+	count: s64;
+	capacity: s64;	//elements for which is there place in memory
+}
+
+operator [] :: (array: Array, index: s64) -> T {
+	assert(index >= 0 && index < array.count);
+	return array.data[index];
+}
+
+//The same elements as normal array, without copy. It's valid until the next change of the count
+//  for it: Numbers.list(numbers) { print(it); }
+list :: (array: Array) -> T[] {
+	result: T[];
+	result.data = array.data;
+	result.count = array.count;
+	return result;
+}
+operator cast :: (array: Array) -> T[] #implicit { return list(array); }
+
+set :: (array: *Array, index: s64, value: T) {
+	assert(index >= 0 && index < array.count);
+	array.data[index] = value;
+}
+
+add :: (array: *Array, value: T) {
+	if array.count == array.capacity { reserve(array, array.count * 2 + 8); }
+	array.data[array.count] = value;
+	array.count++;
+}
+
+//Elements from the index move by one
+insert :: (array: *Array, index: s64, value: T) {
+	assert(index >= 0 && index <= array.count);
+	add(array, value);
+	i := array.count - 1;
+	while i > index { array.data[i] = array.data[i - 1]; i--; }
+	array.data[index] = value;
+}
+
+remove :: (array: *Array, index: s64) -> T {
+	assert(index >= 0 && index < array.count);
+	removed := array.data[index];
+	array.count--;
+	for i: index..array.count - 1 { array.data[i] = array.data[i + 1]; }
+	return removed;
+}
+
+//Removes the last element
+pop :: (array: *Array) -> T {
+	assert(array.count > 0);
+	array.count--;
+	return array.data[array.count];
+}
+
+//Memory stays for next elements
+clear :: (array: *Array) { array.count = 0; }
+
+reserve :: (array: *Array, capacity: s64) {
+	if capacity <= array.capacity { return; }
+	data: *T = malloc(capacity * sizeof(T));
+	for i: 0..array.count - 1 { data[i] = array.data[i]; }
+	free(array.data);
+	array.data = data;
+	array.capacity = capacity;
+}
+
+free :: (array: *Array) {
+	free(array.data);
+	array.data = 0;
+	array.count = 0;
+	array.capacity = 0;
+}

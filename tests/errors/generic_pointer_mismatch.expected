@@ -1,0 +1,3 @@
+generic_pointer_mismatch.pyr:2
+No procedure 'f' matches arguments (*s64, *string)
+f :: (a: *$T, b: *T)

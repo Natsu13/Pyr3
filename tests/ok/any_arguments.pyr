@@ -1,0 +1,35 @@
+//args: $T... takes any count of values
+P :: struct { x: s64; }
+show :: (name: string, args: $T...) {
+	print(name); print(": "); print(args.count);
+	for it, i: args { print(" "); print(i); print("="); print(it); print(typeof(args[i])); }
+	println();
+}
+sum :: (args: s64...) -> s64 { result := 0; for it: args { result += it; } return result; }
+pass :: (args: $T...) #inline { show("passed", 1, args..., true); }
+last :: () { println("end"); }
+last :: (head: $T, rest: $R...) { print(head); print(";"); last(rest...); }
+change :: (args: $T...) -> s64 {
+	args[0] = args[0] + 5; args[1]++; q := &args[1]; *q = *q * 2;
+	#if args.count > 2 { return 100; }
+	return args[0] * 1000 + args[1];
+}
+pointers :: (args: *$T...) { for it: args { *it = 0; } }
+repeat :: (args: $T..., block: #block (value: s64)) { for it: args { block(it); } }
+find :: (x: $T, args: T...) -> s64 { for it, i: args { if it == x { return i; } } return -1; }
+kind :: (args: $T...) { for it: args { #if typeof(it) == string { print("text "); } else #if typeof(it) == s64 { print("number "); } else { print("other "); } } println(); }
+inside :: (args: $T...) {
+	for a: args { for i: 1..5 { if i == 2 { continue; } if i == 4 { break; } print(a); } for b, k: args { if k == 0 { print("<"); } print(b); } }
+	args2 :: (x: s64) -> s64 { args := x; return args * 2; }
+	println(args2(args.count));
+}
+main :: () {
+	show("none"); show("one", 5); show("more", 5, "text", 1.5, true); 
+	println(sum()); println(sum(1, 2, 3)); pass("a", 2); pass(); last(1, "b", 2.5);
+	println(change(1, 2)); println(change(1, 2, 3));
+	a := 5; b: u8 = 7; pointers(&a, &b); print(a); println(b);
+	repeat(4, 5, 6) { print(value); if value == 5 { break; } } println();
+	println(find("b", "a", "b")); println(find(3, 1, 2));
+	p: P; p.x = 9; show("p", typeof(p)); last(p.x, "x"[0]);
+	kind(1, "a", true); inside("a", 7);
+}

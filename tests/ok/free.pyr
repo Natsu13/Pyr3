@@ -1,0 +1,16 @@
+main :: () {
+    ok := true;
+    for i: 0..20000 { //returned memory is used again and it's always empty
+        size := i % 700 + 8;
+        p: *s64 = malloc(size);
+        if p[0] != 0 || p[size / 8 - 1] != 0 { ok = false; }
+        p[0] = i; p[size / 8 - 1] = i;
+        free(p);
+    }
+    big: *u8 = malloc(5000000); big[4999999] = 7; print(big[4999999]); free(big);
+    free(0);
+    a: *s64 = malloc(16); b: *s64 = malloc(16);
+    a[1] = 1; b[1] = 2; free(a);
+    c: *s64 = malloc(16);
+    print(b[1]); print(c[1]); println(ok);
+}

@@ -1,0 +1,2 @@
+beep :: (a: u32, b: u32) -> bool #inline #foreign "kernel32.dll";
+main :: () { }

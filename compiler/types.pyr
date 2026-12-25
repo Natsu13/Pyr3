@@ -1,0 +1,2011 @@
+//Answers what type has the expression. Types are resolved when somebody asks for them,
+//so order of declarations in the file doesn't matter
+
+#import "copier";
+Bindings :: #import "array" (T = *Binding);
+Candidates :: #import "array" (T = *Candidate);
+Instances :: #import "array" (T = *Instance);
+Counted :: #import "array" (T = CountedCopy);
+
+Binding :: struct {			//what is T
+	name: string;
+	type: *Node;
+}
+Candidate :: struct {		//procedure which could be called
+	procedure: *Node;
+	level: *Node;			//where is its name declared
+}
+CountedCopy :: struct { original: *Node; count: s64; procedure: *Node; }
+Instance :: struct {		//copy of generic procedure for some types
+	generic: *Node;
+	bindings: Bindings.Array;
+	procedure: *Node;
+}
+
+modules: Nodes.Array;		//main block is first
+operators: Nodes.Array;		//from all modules, filled by find_operators
+operators_modules := 0;		//how many modules are in operators, 0 when they must be searched again
+instances: Instances.Array;
+counted: Counted.Array;		//copies of procedures with args: $T... for count of arguments
+
+//How can be value converted, bigger is better
+NO_CONVERSION :: 0;
+BY_OPERATOR :: 1;			//operator cast with #implicit
+IMPLICIT :: 2;				//for example number literal to u8
+READ_ONLY :: 3;				//s64[3] or s64[] to s64[..]
+VIEW :: 4;					//s64[3] to s64[]
+EXACT :: 5;
+
+// ---------------------------------------- questions about types
+is_basic :: (type: *Node, basic: Basic) -> bool { return type.type_kind == TypeKind.BASIC && type.basic == basic; }
+
+//Type under the enum
+base_type :: (type: *Node) -> *Node {
+	if type.type_kind != TypeKind.ENUM { return type; }
+	if type.type == 0 { return type_s32; }
+	base := resolve_type(type.type);
+	if base.type_kind == TypeKind.ENUM || !is_integer(base) { fail(type.token, "Type of enum must be integer"); return type_failed; }
+	return base;
+}
+
+//With bool, char and enum
+is_integer :: (type: *Node) -> bool {
+	return type.type_kind == TypeKind.ENUM || (type.type_kind == TypeKind.BASIC && cast(s64) type.basic <= cast(s64) Basic.BOOL);
+}
+is_float :: (type: *Node) -> bool { return is_basic(type, Basic.FLOAT) || is_basic(type, Basic.F64); }
+is_signed :: (type: *Node) -> bool {
+	base := base_type(type);
+	return base.type_kind == TypeKind.BASIC && cast(s64) base.basic <= cast(s64) Basic.S64;
+}
+//Anything what is only address
+is_pointer :: (type: *Node) -> bool {
+	return type.type_kind == TypeKind.POINTER || is_basic(type, Basic.POINTER);
+}
+//Lives only in memory
+is_aggregate :: (type: *Node) -> bool {
+	return type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION || type.type_kind == TypeKind.ARRAY;
+}
+//s64[], address of the first element and count, elements are somewhere else
+is_view :: (type: *Node) -> bool { return type.type_kind == TypeKind.ARRAY && type.count < 0; }
+//s64[3]
+is_fixed_array :: (type: *Node) -> bool { return type.type_kind == TypeKind.ARRAY && type.count >= 0; }
+//s64[..], the same in memory as s64[]
+is_read_only_view :: (type: *Node) -> bool { return type.type_kind == TypeKind.ARRAY && type.count == READ_ONLY_VIEW; }
+
+//Value is in memory behind s64[..] or it's result of #run
+is_read_only :: (node: *Node) -> bool {
+	if is_failed { return false; }
+	if node.kind == NodeKind.STORED { return true; }
+	if node.kind == NodeKind.IDENT {
+		declaration := find_declaration(node.name.value, node.scope);
+		return declaration != 0 && has(declaration, IS_CONSTANT) && declaration.value != 0 && is_read_only(declaration.value);
+	}
+	if node.kind == NodeKind.CAST { return is_read_only(node.left); }
+	if node.kind == NodeKind.CONDITION { return is_read_only(node.pass) || is_read_only(node.failed); }
+	if node.kind == NodeKind.BINARY && node.operation == MEMBER { return !is_pointer(type_of(node.left)) && is_read_only(node.left); }
+	if node.kind == NodeKind.TYPE && has(node, IS_INDEX) {
+		if node.count_value.kind == NodeKind.RANGE { return false; }	//its type knows it
+		return is_read_only_array(type_of(node.type), node.type);
+	}
+	return false;
+}
+//Elements of the array can't be changed, node can be 0
+is_read_only_array :: (type: *Node, node: *Node) -> bool {
+	return is_read_only_view(type) || (is_fixed_array(type) && node != 0 && is_read_only(node));
+}
+
+same_type :: (left: *Node, right: *Node) -> bool {
+	if left == right { return true; }
+	if left == 0 || right == 0 || left.type_kind != right.type_kind { return false; }
+	if left.type_kind == TypeKind.POINTER { return same_type(left.element, right.element); }
+	if left.type_kind == TypeKind.PROCEDURE { return same_shape(left.shape, right.shape); }
+	return left.type_kind == TypeKind.ARRAY && left.count == right.count && same_type(left.element, right.element);
+}
+is_procedure :: (type: *Node) -> bool { return type.type_kind == TypeKind.PROCEDURE; }
+
+same_shape :: (left: *Node, right: *Node) -> bool {
+	left_params := parameters(left);
+	right_params := parameters(right);
+	left_types := return_types(left);
+	right_types := return_types(right);
+	if is_failed || left_params.count != right_params.count || left_types.count != right_types.count { return false; }
+	for i: 0..left_params.count - 1 { if !same_type(type_of_declaration(left_params[i]), type_of_declaration(right_params[i])) { return false; } }
+	for i: 0..left_types.count - 1 { if !same_type(left_types[i], right_types[i]) { return false; } }
+	return !is_failed;
+}
+
+size_of :: (type: *Node) -> s64 {
+	switch #complete type.type_kind {
+		case TypeKind.BASIC { return type.size; }
+		case TypeKind.POINTER, TypeKind.PROCEDURE { return 8; }
+		case TypeKind.ENUM {
+			layout_enum(type);
+			return size_of(base_type(type));
+		}
+		case TypeKind.ARRAY {
+			if type.count < 0 { return VIEW_SIZE; }
+			size := type.count * size_of(type.element);
+			if size > 1 << 28 { fail(type.token, "Array is too big"); }
+			return size;
+		}
+		case TypeKind.STRUCT, TypeKind.UNION {
+			layout_struct(type);
+			return type.size;
+		}
+	}
+}
+
+align_of :: (type: *Node) -> s64 {
+	size := size_of(type);
+	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION { return type.alignment; }
+	if is_view(type) { return 8; }
+	if type.type_kind == TypeKind.ARRAY { return align_of(type.element); }
+	return size;
+}
+
+layout_struct :: (type: *Node) {
+	if type.layout == Layout.DONE || is_failed { return; }
+	if type.layout == Layout.FAILED { fail_again(); return; }
+	if type.layout == Layout.IN_PROGRESS { fail(type.token, "Type '%' contains itself, use pointer", type_to_string(type)); return; }
+	type.layout = Layout.IN_PROGRESS;
+
+	size := 0;
+	biggest := 0;
+	names: Names.Map;
+	for i: 0..type.members.items.count - 1 {
+		member := type.members.items[i];
+		is_value := member.value == 0 || (member.value.kind != NodeKind.PROCEDURE && member.value.kind != NodeKind.DIRECTIVE);
+		if (member.type == 0 && member.value == 0) || !is_value || member.list != 0 || has(member, IS_GENERIC | IS_CONSTANT) {
+			fail(member.token, "Member of struct must be only 'name: type' or 'name: type = value'");
+			break;
+		}
+		if member.value != 0 && type.type_kind == TypeKind.UNION { fail(member.token, "Member of union can't have default value"); break; }
+		if Names.contains(&names, member.name.value) { fail(member.token, "Member '%' is already defined", member.name.value); }
+		Names.set(&names, member.name.value, true);
+
+		member_size := size_of(type_of_declaration(member));
+		if has(type, IS_C_STRUCT) {
+			alignment := align_of(type_of_declaration(member));
+			size = (size + alignment - 1) / alignment * alignment;
+			type.alignment = max(type.alignment, alignment);
+		}
+		if is_failed { break; }
+		if type.type_kind == TypeKind.STRUCT { member.offset = size; }
+		size += member_size;
+		biggest = max(biggest, member_size);
+	}
+	Names.free(&names);
+	if is_failed { type.layout = Layout.FAILED; return; }
+
+	if type.type_kind == TypeKind.UNION { size = biggest; }
+	type.size = (size + type.alignment - 1) / type.alignment * type.alignment;
+	type.layout = Layout.DONE;
+}
+
+layout_enum :: (type: *Node) {
+	if type.layout != Layout.NONE || is_failed { return; }
+	type.layout = Layout.DONE;
+	next := 0;
+	for i: 0..type.members.items.count - 1 {
+		member := type.members.items[i];
+		if member.value != 0 {
+			value, ok := const_int(member.value);
+			if !ok { fail(member.token, "Value in enum must be constant number"); return; }
+			next = value;
+		}
+		member.enum_value = next;
+		next++;
+	}
+}
+
+type_to_string :: (type: *Node) -> string {
+	switch type.type_kind {
+		case TypeKind.STRUCT, TypeKind.UNION {
+			name := "";
+			if type.name != 0 { name = type.name.value; }
+			if type.type_kind == TypeKind.STRUCT { return format("struct<%>", name, "", ""); }
+			return format("union<%>", name, "", "");
+		}
+		case TypeKind.ENUM { return "enum"; }
+		case TypeKind.POINTER { return concat("*", type_to_string(type.element)); }
+		case TypeKind.ARRAY {
+			sizes := "";
+			element := type;
+			while element.type_kind == TypeKind.ARRAY {
+				count := "";
+				if element.count >= 0 { count = to_string(element.count); }
+				if element.count == READ_ONLY_VIEW { count = ".."; }
+				sizes = format("%[%]", sizes, count, "");
+				element = element.element;
+			}
+			if is_procedure(element) { return "(" + type_to_string(element) + ")" + sizes; }
+			return concat(type_to_string(element), sizes);
+		}
+		case TypeKind.PROCEDURE {
+			text := "(";
+			params := parameters(type.shape);
+			for it, i: Nodes.list(params) { text = text + (if i > 0 then ", " else "") + type_to_string(type_of_declaration(it)); }
+			returned := return_types(type.shape);
+			return text + ")" + returned_to_string(returned, false);
+		}
+	}
+	switch #complete type.basic {
+		case Basic.S8 { return "s8"; }
+		case Basic.S16 { return "s16"; }
+		case Basic.S32 { return "s32"; }
+		case Basic.S64 { return "s64"; }
+		case Basic.U8 { return "u8"; }
+		case Basic.U16 { return "u16"; }
+		case Basic.U32 { return "u32"; }
+		case Basic.U64 { return "u64"; }
+		case Basic.CHAR { return "char"; }
+		case Basic.BOOL { return "bool"; }
+		case Basic.FLOAT { return "float"; }
+		case Basic.F64 { return "f64"; }
+		case Basic.STRING { return "string"; }
+		case Basic.POINTER { return "ptr"; }
+		case Basic.TYPE { return "type"; }
+		case Basic.VOID { return "void"; }
+	}
+}
+
+// -> (s64, bool)
+returned_to_string :: (types: Nodes.Array, are_patterns: bool) -> string {
+	if types.count == 0 { return ""; }
+	text := "";
+	for it, i: Nodes.list(types) { text = text + (if i > 0 then ", " else "") + (if are_patterns then pattern_to_string(it) else type_to_string(it)); }
+	return if types.count > 1 then " -> (" + text + ")" else " -> " + text;
+}
+
+// ---------------------------------------- searching in scopes
+INDEXED_BLOCK :: 16;		//smaller blocks are faster without index
+
+forget_index :: (block: *Node) {
+	if block.by_name == 0 { return; }
+	for i: 0..block.by_name.names.count - 1 {
+		same := block.by_name.names.values[i];
+		while same != 0 { next := same.next; free(same); same = next; }
+	}
+	SameNames.free(&block.by_name.names);
+	free(block.by_name);
+	block.by_name = 0;
+}
+
+add_to_index :: (index: *BlockIndex, declaration: *Node) {
+	same: *SameName = malloc(sizeof(SameName));
+	same.declaration = declaration;
+	same.next = 0;
+	same.last = same;
+	first, is_known := SameNames.get(&index.names, declaration.name.value);
+	if !is_known { SameNames.set(&index.names, declaration.name.value, same); return; }
+	first.last.next = same;
+	first.last = same;
+}
+
+//Prepares the index, false for small block
+has_index :: (block: *Node) -> bool {
+	if block.items.count < INDEXED_BLOCK { return false; }
+	if block.by_name != 0 && block.by_name.count == block.items.count { return true; }
+
+	forget_index(block);
+	empty: BlockIndex;
+	block.by_name = malloc(sizeof(BlockIndex));
+	*block.by_name = empty;
+	block.by_name.count = block.items.count;
+	for i: 0..block.items.count - 1 {
+		declaration := block.items.data[i];
+		if declaration.kind != NodeKind.DECLARATION { continue; }
+		if declaration.list != 0 {
+			for q: 0..declaration.list.items.count - 1 { add_to_index(block.by_name, declaration.list.items.data[q]); }
+		}
+		else { add_to_index(block.by_name, declaration); }
+	}
+	return true;
+}
+
+find_in_block :: (name: string, block: *Node) -> *Node {
+	if has_index(block) {
+		same, is_known := SameNames.get(&block.by_name.names, name);
+		return if is_known then same.declaration else 0;
+	}
+	for i: 0..block.items.count - 1 {
+		declaration := block.items.data[i];
+		if declaration.kind != NodeKind.DECLARATION { continue; }
+		if declaration.list != 0 {
+			for q: 0..declaration.list.items.count - 1 {
+				if declaration.list.items.data[q].name.value == name { return declaration.list.items.data[q]; }
+			}
+		}
+		else if declaration.name.value == name { return declaration; }
+	}
+	return 0;
+}
+
+//The nearest declaration or 0
+find_declaration :: (name: string, scope: *Node) -> *Node {
+	block := scope;
+	while block != 0 {
+		found := find_in_block(name, block);
+		if found == 0 && block.of_procedure != 0 { found = find_in_block(name, block.of_procedure.header); }
+		if found == 0 && block.of_header != 0 { found = find_in_block(name, block.of_header); }
+		if found == 0 && block.of_for != 0 { found = find_in_block(name, block.of_for.header); }
+		if found != 0 { return found; }
+		block = block.scope;
+	}
+	return 0;
+}
+
+find_all_in_block :: (name: string, block: *Node, found: *Nodes.Array) {
+	if has_index(block) {
+		same, _ := SameNames.get(&block.by_name.names, name);
+		while same != 0 { Nodes.add(found, same.declaration); same = same.next; }
+		return;
+	}
+	for i: 0..block.items.count - 1 {
+		declaration := block.items.data[i];
+		if declaration.kind != NodeKind.DECLARATION { continue; }
+		if declaration.list != 0 {
+			for q: 0..declaration.list.items.count - 1 {
+				if declaration.list.items.data[q].name.value == name { Nodes.add(found, declaration.list.items.data[q]); }
+			}
+		}
+		else if declaration.name.value == name { Nodes.add(found, declaration); }
+	}
+}
+
+//The nearest declaration is first
+find_declarations :: (name: string, scope: *Node) -> Nodes.Array {
+	found: Nodes.Array;
+	block := scope;
+	while block != 0 {
+		find_all_in_block(name, block, &found);
+		if block.of_procedure != 0 { find_all_in_block(name, block.of_procedure.header, &found); }
+		if block.of_header != 0 { find_all_in_block(name, block.of_header, &found); }
+		if block.of_for != 0 { find_all_in_block(name, block.of_for.header, &found); }
+		block = block.scope;
+	}
+	return found;
+}
+
+//Parameter with #block when it's call of block, otherwise 0
+find_block :: (node: *Node) -> *Node {
+	if !is_unary(node, CALL) || node.left.kind != NodeKind.IDENT || has(node, IS_METHOD) { return 0; }
+	declaration := find_declaration(node.left.name.value, node.left.scope);
+	if declaration != 0 && has(declaration, IS_BLOCK_PARAMETER) { return declaration; }
+	return 0;
+}
+
+find_member :: (type: *Node, name: string) -> *Node {
+	size_of(type);			//offsets must be ready
+	return find_in_block(name, type.members);
+}
+
+//Type.MEMBER, returns 0 when left side is not enum
+find_enum_member :: (binary: *Node) -> *Node {
+	if binary.left.kind != NodeKind.IDENT { return 0; }
+	type := static_type(binary.left);
+	if type == 0 || type.type_kind != TypeKind.ENUM { return 0; }
+
+	layout_enum(type);
+	name := binary.right.name;
+	member := find_in_block(name.value, type.members);
+	if member == 0 && name.value != "count" { fail(name, "'%' is not value of the enum", name.value); }
+	return member;
+}
+
+//Color.count, when the enum has no own value with this name
+is_enum_count :: (binary: *Node) -> bool {
+	if binary.right.kind != NodeKind.IDENT || binary.right.name.value != "count" { return false; }
+	type := static_type(binary.left);
+	return type != 0 && type.type_kind == TypeKind.ENUM && find_in_block("count", type.members) == 0;
+}
+
+//T.is_enum, T.is_integer, T.is_signed, T.is_type. Returns the answer and if it was this question
+type_question :: (binary: *Node) -> bool, bool {
+	if binary.right.kind != NodeKind.IDENT { return false, false; }
+	name := binary.right.name.value;
+	if name != "is_enum" && name != "is_integer" && name != "is_signed" && name != "is_type" { return false, false; }
+	type := static_type(binary.left);
+	if type == 0 { return false, false; }
+
+	is_enum := type.type_kind == TypeKind.ENUM;
+	if is_enum && find_in_block(name, type.members) != 0 {
+		declaration: *Node = 0;
+		if binary.left.kind == NodeKind.IDENT { declaration = find_declaration(binary.left.name.value, binary.left.scope); }
+		if declaration == 0 || !has(declaration, IS_BOUND_TYPE) { return false, false; }	//T can be any enum, so its values can't change the meaning
+	}
+	if name == "is_enum" { return is_enum, true; }
+	if name == "is_integer" { return is_integer(type) && !is_enum && !is_basic(type, Basic.CHAR) && !is_basic(type, Basic.BOOL), true; }
+	if name == "is_signed" { return is_signed(type), true; }
+	return is_basic(type, Basic.TYPE), true;
+}
+
+//for color: Color, otherwise 0
+enum_in_for :: (each: *Node) -> *Node {
+	if each.kind == NodeKind.RANGE { return 0; }
+	type := static_type(each);
+	if type == 0 || type.type_kind != TypeKind.ENUM { return 0; }
+	layout_enum(type);
+	return type;
+}
+
+// ---------------------------------------- types written in code
+//Type known in compilation or 0 when it's not type
+static_type :: (node: *Node) -> *Node {
+	if is_failed { return 0; }
+	if is_type_node(node) { return resolve_type(node); }
+
+	if node.kind == NodeKind.SIZEOF && has(node, IS_TYPEOF) {
+		type := static_type(node.left);
+		if type != 0 { return type; }
+		return type_of(node.left);
+	}
+	if is_unary(node, DEREFERENCE) { //*Node as value: T = *Node
+		type := static_type(node.left);
+		if type != 0 { return make_pointer(type); }
+		return 0;
+	}
+	if node.kind != NodeKind.IDENT { return 0; }
+
+	declaration := find_declaration(node.name.value, node.scope);
+	if declaration == 0 { return 0; }
+	if has(declaration, IS_BOUND_TYPE) { return declaration.type; }
+	if !has(declaration, IS_CONSTANT) || declaration.value == 0 { return 0; }
+
+	if declaration.is_resolving { return 0; }	// a :: a;
+	declaration.is_resolving = true;
+	type := static_type(declaration.value);
+	declaration.is_resolving = false;
+	return type;
+}
+
+//Node must be type or name of type
+resolve_type :: (node: *Node) -> *Node {
+	if is_failed { return type_failed; }
+	if !is_type_node(node) {
+		type := static_type(node);
+		if type != 0 { return type; }
+		if node.kind == NodeKind.IDENT { fail(node.token, "Unknown type '%'", node.name.value); }
+		fail(node.token, "Expected type");
+		return type_failed;
+	}
+
+	if node.type_kind == TypeKind.POINTER {
+		if node.element != 0 { return node; }
+		element := resolve_type(node.type);
+		if is_failed { return type_failed; }
+		node.element = element;
+	}
+	else if node.type_kind == TypeKind.ARRAY && node.element == 0 {
+		element := resolve_type(node.type);
+		if is_basic(element, Basic.VOID) { fail(node.token, "Array can't contain void"); }
+		if node.count_value != 0 {
+			count, ok := const_int(node.count_value);
+			if !ok { fail(node.token, "Size of array must be constant"); }
+			if count < 1 { fail(node.token, "Size of array must be more than 0"); }
+			if is_failed { return type_failed; }
+			node.count = count;
+		}
+		if is_failed { return type_failed; }
+		node.element = element;
+	}
+	else if node.type_kind == TypeKind.PROCEDURE && !node.is_ready {
+		for it: Nodes.list(parameters(node.shape)) {
+			if is_basic(resolve_type(it.type), Basic.VOID) { fail(it.token, "Parameter can't be void"); }
+			if is_failed { return type_failed; }
+		}
+		return_types(node.shape);
+		if is_failed { return type_failed; }
+		node.is_ready = true;
+	}
+	return node;
+}
+
+//There is no address in it, so it can be saved as it is in memory
+is_flat :: (type: *Node) -> bool {
+	if is_fixed_array(type) { return is_flat(type.element); }
+	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION {
+		for it: Nodes.list(type.members.items) { if !is_flat(type_of_declaration(it)) { return false; } }
+		return true;
+	}
+	return type.type_kind == TypeKind.ENUM || is_integer(type) || is_float(type) || is_basic(type, Basic.BOOL) || is_basic(type, Basic.CHAR);
+}
+
+//Result of #run
+can_be_stored :: (type: *Node, checked: *Nodes.Array) -> bool {
+	if type.type_kind == TypeKind.ARRAY || type.type_kind == TypeKind.POINTER { return can_be_stored(type.element, checked); }
+	if type.type_kind == TypeKind.STRUCT {
+		for it: Nodes.list(*checked) { if it == type { return true; } }		//it contains itself
+		Nodes.add(checked, type);
+		size_of(type);
+		for it: Nodes.list(type.members.items) { if !can_be_stored(type_of_declaration(it), checked) { return false; } }
+		return true;
+	}
+	return is_basic(type, Basic.STRING) || is_flat(type);
+}
+
+procedure_type :: (procedure: *Node) -> *Node {
+	if procedure.own_type == 0 {
+		type := create_type(TypeKind.PROCEDURE, procedure.token, 0);
+		type.shape = procedure;
+		type.is_ready = true;
+		procedure.own_type = type;
+	}
+	return procedure.own_type;
+}
+
+//Also other :: name;
+is_procedure_name :: (value: *Node) -> bool {
+	for i: 0..99 {
+		if value.kind != NodeKind.IDENT { return false; }
+		declaration := find_declaration(value.name.value, value.scope);
+		if declaration == 0 || declaration.value == 0 { return false; }
+		if declaration.value.kind == NodeKind.PROCEDURE { return true; }
+		if !has(declaration, IS_CONSTANT) { return false; }
+		value = declaration.value;
+	}
+	return false;
+}
+
+//Procedure used as value, 0 when there isn't any for the wanted type. The second is count of possible ones in the same scope
+procedure_value :: (value: *Node, wanted: *Node) -> *Node, s64 {
+	if is_failed { return 0, 0; }
+	candidates: Candidates.Array;
+	if value.kind == NodeKind.PROCEDURE {
+		candidate: *Candidate = malloc(sizeof(Candidate));
+		candidate.procedure = value;
+		Candidates.add(&candidates, candidate);
+	}
+	else if is_procedure_name(value) { collect_procedures(value.name.value, value.scope, &candidates, 0, 0); }
+
+	found: *Node = 0;
+	level: *Node = 0;
+	count := 0;
+	for it: Candidates.list(candidates) {
+		if has(it.procedure, IS_GENERIC_PROCEDURE | HAS_BLOCK | IS_FOREIGN | IS_INTRINSIC | IS_COMPILER | IS_INTERNAL) || it.procedure.body == 0 { continue; }
+		if wanted != 0 && !same_type(procedure_type(it.procedure), wanted) { continue; }
+		if found == 0 { found = it.procedure; level = it.level; }
+		if it.level == level { count++; }
+	}
+	if is_failed { return 0, 0; }
+	return found, count;
+}
+
+make_pointer :: (type: *Node) -> *Node {
+	pointer := create_type(TypeKind.POINTER, 0, 0);
+	pointer.type = type;
+	pointer.element = type;
+	return pointer;
+}
+
+make_array :: (element: *Node, count: s64) -> *Node {	//count -1 is s64[]
+	array := create_type(TypeKind.ARRAY, element.token, 0);
+	array.type = element;
+	array.element = element;
+	array.count = count;
+	return array;
+}
+
+// ---------------------------------------- list of values
+//To order of members, 0 is missing one
+arrange_list :: (list: *Node, type: *Node, values: *Nodes.Array, with_error: bool) -> bool {
+	size_of(type);
+	if is_failed { return false; }
+	members := type.members.items;
+	count := list.items.count - list.names.count;
+	if list.items.count > members.count || count > members.count {
+		if with_error { fail(list.token, "Too many values, '%' has only %", type_to_string(type), to_string(members.count)); }
+		return false;
+	}
+	for i: 0..members.count - 1 { if i < count { Nodes.add(values, list.items[i]); } else { Nodes.add(values, 0); } }
+	for i: 0..list.names.count - 1 {
+		name := list.names[i];
+		index := 0;
+		while index < members.count && members[index].name.value != name.value { index++; }
+		if with_error && index == members.count { fail(name, "'%' has no member '%'", type_to_string(type), name.value); }
+		else if with_error && values.data[index] != 0 { fail(name, "Value of '%' is already there", name.value); }
+		if index == members.count || values.data[index] != 0 { return false; }
+		values.data[index] = list.items[count + i];
+	}
+	return true;
+}
+
+//Values are converted, so it's never exact match
+list_matches :: (list: *Node, type: *Node) -> s64 {
+	result := IMPLICIT;
+	if type.type_kind == TypeKind.ARRAY {
+		if list.names.count > 0 || (type.count >= 0 && list.items.count > type.count) { return NO_CONVERSION; }
+		for i: 0..list.items.count - 1 { result = min(result, value_matches(list.items[i], type.element)); }
+		return result;
+	}
+	if type.type_kind != TypeKind.STRUCT { return NO_CONVERSION; }
+	values: Nodes.Array;
+	defer Nodes.free(&values);
+	if !arrange_list(list, type, &values, false) { return NO_CONVERSION; }
+	for i: 0..values.count - 1 { if values[i] != 0 { result = min(result, value_matches(values[i], type_of_declaration(type.members.items[i]))); } }
+	return result;
+}
+value_matches :: (value: *Node, need: *Node) -> s64 {
+	if is_failed { return NO_CONVERSION; }
+	if is_list(value) { return list_matches(value, need); }
+	have := type_of(value);
+	if is_failed { return NO_CONVERSION; }
+	return can_convert(have, need, value, false);
+}
+
+//Some member of the struct has default value
+has_defaults :: (type: *Node) -> bool {
+	if is_fixed_array(type) { return has_defaults(type.element); }
+	if type.type_kind != TypeKind.STRUCT { return false; }
+	size_of(type);			//reports struct in itself
+	if is_failed { return false; }
+	for i: 0..type.members.items.count - 1 {
+		member := type.members.items[i];
+		if member.value != 0 || has_defaults(type_of_declaration(member)) { return true; }
+	}
+	return false;
+}
+
+// ---------------------------------------- constants
+//Number with all bits which the type has: 255 for u8, -1 for signed ones
+all_bits :: (type: *Node) -> s64 {
+	size := size_of(type);
+	if size == 8 || is_signed(type) { return -1; }
+	return (1 << size * 8) - 1;
+}
+
+const_int :: (node: *Node) -> s64, bool {
+	value, ok := const_int(node, 0);
+	return value, ok;
+}
+
+const_int :: (node: *Node, depth: s64) -> s64, bool {
+	if depth > 200 { fail(node.token, "Constant depends on itself"); }
+	if is_failed { return 0, false; }
+
+	switch node.kind {
+		case NodeKind.LITERAL {
+			if node.literal != Literal.NUMBER && node.literal != Literal.BOOL && node.literal != Literal.CHAR { return 0, false; }
+			return node.integer, true;
+		}
+		case NodeKind.IDENT {
+			declaration := find_declaration(node.name.value, node.scope);
+			if declaration == 0 || declaration.value == 0 || !has(declaration, IS_CONSTANT) { return 0, false; }
+			value, ok := const_int(declaration.value, depth + 1);
+			return value, ok;
+		}
+		case NodeKind.SIZEOF {
+			if !has(node, IS_SIZEOF) { return 0, false; }
+			type := static_type(node.left);
+			if type == 0 { type = type_of(node.left); }
+			return size_of(type), true;
+		}
+		case NodeKind.UNARY {
+			if node.operation == BITS_NOT {
+				bits, is_known := const_int(node.left, depth + 1);
+				if !is_known { return 0, false; }
+				type := type_of(node);
+				if is_failed { return 0, false; }
+				return ~bits & all_bits(type), true;
+			}
+			if node.operation != NEGATIVE && node.operation != NOT { return 0, false; }
+			value, ok := const_int(node.left, depth + 1);
+			if !ok { return 0, false; }
+			if node.operation == NEGATIVE { return 0 - value, true; }
+			return cast(s64) (value == 0), true;
+		}
+		case NodeKind.CONDITION {
+			if !is_integer(type_of(node)) { return 0, false; }
+			pass, is_known := const_int(node.condition, depth + 1);
+			if !is_known { return 0, false; }
+			branch := node.failed;
+			if pass != 0 { branch = node.pass; }
+			value, ok := const_int(branch, depth + 1);
+			return value, ok;
+		}
+		case NodeKind.BINARY {
+			value, ok := const_binary(node, depth);
+			return value, ok;
+		}
+	}
+	return 0, false;
+}
+
+const_binary :: (node: *Node, depth: s64) -> s64, bool {
+	if node.operation == MEMBER {
+		if is_enum_count(node) { return static_type(node.left).members.items.count, true; }
+		answer, is_question := type_question(node);
+		if is_question { return cast(s64) answer, true; }
+		member := find_enum_member(node);
+		if member == 0 { return 0, false; }
+		return member.enum_value, true;
+	}
+
+	if node.operation == IS_EQUAL || node.operation == IS_NOT_EQUAL { // T == string
+		left_type := static_type(node.left);
+		if left_type != 0 {
+			right_type := static_type(node.right);
+			if right_type != 0 { return cast(s64) (same_type(left_type, right_type) == (node.operation == IS_EQUAL)), true; }
+		}
+	}
+
+	left, left_ok := const_int(node.left, depth + 1);
+	if !left_ok { return 0, false; }
+	right, right_ok := const_int(node.right, depth + 1);
+	if !right_ok { return 0, false; }
+
+	switch node.operation {
+		case ADD { return left + right, true; }
+		case SUBTRACT { return left - right, true; }
+		case MULTIPLY { return left * right, true; }
+		case DIVIDE, MODULO {
+			if right == 0 { fail(node.token, "Division by zero"); return 0, false; }
+			if right == -1 {
+				if node.operation == DIVIDE { return 0 - left, true; }
+				return 0, true;
+			}
+			if node.operation == DIVIDE { return left / right, true; }
+			return left % right, true;
+		}
+		case IS_EQUAL { return cast(s64) (left == right), true; }
+		case IS_NOT_EQUAL { return cast(s64) (left != right), true; }
+		case IS_MORE { return cast(s64) (left > right), true; }
+		case IS_MORE_EQUAL { return cast(s64) (left >= right), true; }
+		case IS_LESS { return cast(s64) (left < right), true; }
+		case IS_LESS_EQUAL { return cast(s64) (left <= right), true; }
+		case LOGIC_AND { return cast(s64) (left != 0 && right != 0), true; }
+		case LOGIC_OR { return cast(s64) (left != 0 || right != 0), true; }
+		case BITS_AND { return left & right, true; }
+		case BITS_OR { return left | right, true; }
+		case BITS_XOR { return left ^ right, true; }
+		case MOVE_LEFT, MOVE_RIGHT {
+			if right < 0 || right > 63 { fail(node.token, "Shift must be from 0 to 63"); }
+			if node.operation == MOVE_LEFT { return left << right, true; }
+			if is_signed(type_of(node.left)) { return left >> right, true; }
+			return cast(s64) (cast(u64) left >> right), true;
+		}
+	}
+	return 0, false;
+}
+
+//0.1 is float, but as value for f64 it must not lose its precision
+const_float :: (node: *Node) -> f64, bool {
+	if is_failed { return 0, false; }
+	type := type_of(node);
+	if is_integer(type) {
+		if type.type_kind == TypeKind.ENUM { return 0, false; }
+		number, ok := const_int(node);
+		if !ok { return 0, false; }
+		if is_signed(type) { return cast(f64) number, true; }
+		return cast(f64) cast(u64) number, true;
+	}
+	if !is_float(type) { return 0, false; }
+
+	switch node.kind {
+		case NodeKind.LITERAL { return node.real, true; }
+		case NodeKind.IDENT {
+			declaration := find_declaration(node.name.value, node.scope);
+			if declaration.value == 0 || !has(declaration, IS_CONSTANT) { return 0, false; }
+			value, ok := const_float(declaration.value);
+			if !ok { return 0, false; }
+			if declaration.type != 0 && is_basic(type, Basic.FLOAT) { return cast(f64) cast(float) value, true; }
+			return value, true;
+		}
+		case NodeKind.UNARY {
+			if node.operation != NEGATIVE { return 0, false; }
+			value, ok := const_float(node.left);
+			return 0 - value, ok;
+		}
+		case NodeKind.CONDITION {
+			pass, is_known := const_int(node.condition);
+			if !is_known { return 0, false; }
+			branch := node.failed;
+			if pass != 0 { branch = node.pass; }
+			value, ok := const_float(branch);
+			return value, ok;
+		}
+		case NodeKind.BINARY {
+			if node.operation == MEMBER || node.operation == ASSIGN { return 0, false; }
+			left, left_ok := const_float(node.left);
+			if !left_ok { return 0, false; }
+			right, right_ok := const_float(node.right);
+			if !right_ok { return 0, false; }
+			switch node.operation {
+				case ADD { return left + right, true; }
+				case SUBTRACT { return left - right, true; }
+				case MULTIPLY { return left * right, true; }
+				case DIVIDE { return left / right, true; }
+			}
+		}
+	}
+	return 0, false;
+}
+
+//Content of #if which is used, 0 when there is no else
+static_branch :: (condition: *Node) -> *Node {
+	type_of(condition.condition);		//reports unknown names
+	value, ok := const_int(condition.condition);
+	if !ok { fail(condition.token, "Condition of #if must be known in compilation"); return 0; }
+	if value != 0 { return condition.pass; }
+	return condition.failed;
+}
+
+//The other branch disappears, so it can contain things which are wrong for this type
+expand_conditions :: (block: *Node) {
+	if is_failed { return; }
+	i := 0;
+	while i < block.items.count {
+		node := block.items[i];
+		if node.kind != NodeKind.CONDITION || !has(node, IS_STATIC) { i++; continue; }
+
+		Nodes.remove(&block.items, i);
+		forget_index(block);
+		start_catching();
+		branch := static_branch(node);
+		if stop_catching() || branch == 0 { continue; }
+		for q: 0..branch.items.count - 1 { Nodes.insert(&block.items, i + q, branch.items[q]); }
+		forget_index(block);
+		operators_modules = 0;		//there can be new ones
+	}
+}
+
+is_constant :: (node: *Node) -> bool {
+	if node.kind == NodeKind.LITERAL || node.kind == NodeKind.STORED || static_type(node) != 0 { return true; }
+	value, ok := const_int(node);
+	if ok { return true; }
+
+	switch node.kind {
+		case NodeKind.IDENT {
+			declaration := find_declaration(node.name.value, node.scope);
+			return declaration != 0 && has(declaration, IS_CONSTANT);
+		}
+		case NodeKind.CAST { return is_constant(node.left) && find_conversion(type_of(node.left), type_of(node), true) == 0; }
+		case NodeKind.CONDITION {
+			pass, is_known := const_int(node.condition);
+			return is_known && is_constant(node.pass) && is_constant(node.failed);
+		}
+		case NodeKind.UNARY { return node.operation == NEGATIVE && is_constant(node.left); }
+		case NodeKind.BINARY {
+			return node.operation != MEMBER && node.operation != ASSIGN && is_constant(node.left) && is_constant(node.right)
+				&& find_operator(node.operation, node.left, node.right, node.token) == 0;
+		}
+	}
+	return false;
+}
+
+// ---------------------------------------- types of values
+//void for nothing
+type_of :: (node: *Node) -> *Node {
+	if is_failed { return type_failed; }
+	if node.value_type != 0 { return node.value_type; }
+	type := resolve_type_of(node);
+	if is_failed { return type_failed; }
+	node.value_type = type;
+	return type;
+}
+
+resolve_type_of :: (node: *Node) -> *Node {
+	switch node.kind {
+		case NodeKind.LITERAL {
+			switch node.literal {
+				case Literal.TEXT { return type_string; }
+				case Literal.REAL { return type_float; }
+				case Literal.BOOL { return type_bool; }
+				case Literal.CHAR { return type_char; }
+			}
+			return type_s64;
+		}
+		case NodeKind.IDENT {
+			declaration := find_declaration(node.name.value, node.scope);
+			if declaration == 0 { fail(node.name, "Unknown identifier '%'", node.name.value); return type_failed; }
+			if static_type(node) != 0 { return type_type; }
+			if declaration.value != 0 && declaration.value.kind == NodeKind.PROCEDURE && !has(declaration.value, IS_C_CALL) {
+				procedure := procedure_value(node, 0);
+				if is_failed { return type_failed; }
+				if procedure == 0 { fail(node.name, "Procedure '%' can't be used as value, it must be normal procedure with body", node.name.value); return type_failed; }
+				return procedure_type(procedure);
+			}
+			return type_of_declaration(declaration);
+		}
+		case NodeKind.TYPE {
+			if has(node, IS_INDEX) { return resolve_index(node); }
+			resolve_type(node);
+			return type_type;
+		}
+		case NodeKind.SIZEOF {
+			if has(node, IS_TYPEOF) { return type_type; }
+			return type_s64;
+		}
+		case NodeKind.STORED {
+			if node.stored_kind == StoredKind.TEXT { return type_string; }
+			if node.stored_kind == StoredKind.FILE { return make_array(type_u8, READ_ONLY_VIEW); }
+			type := type_of(node.value);
+			if is_failed { return type_failed; }
+			checked: Nodes.Array;
+			is_right := can_be_stored(type, &checked);
+			Nodes.free(&checked);
+			if is_failed { return type_failed; }
+			if !is_right { fail(node.token, "Value of type '%' can't be result of #run", type_to_string(type)); return type_failed; }
+			if is_view(type) { return make_array(type.element, READ_ONLY_VIEW); }
+			return type;
+		}
+		case NodeKind.CAST { return resolve_type(node.type); }
+		case NodeKind.BINARY { return resolve_binary(node); }
+		case NodeKind.UNARY {
+			if static_type(node) != 0 { return type_type; }
+			return resolve_unary(node);
+		}
+		case NodeKind.PROCEDURE {
+			if has(node, IS_C_CALL) { return type_pointer; }
+			procedure := procedure_value(node, 0);
+			if is_failed { return type_failed; }
+			if procedure == 0 { fail(node.token, "This procedure can't be used as value, it must be normal procedure with body"); return type_failed; }
+			return procedure_type(procedure);
+		}
+		case NodeKind.CONDITION {
+			if has(node, IS_CHOICE) {
+				pass := type_of(node.pass);
+				if !is_basic(pass, Basic.VOID) && same_type(pass, type_of(node.failed)) { return pass; }
+				if is_failed { return type_failed; }
+				return common_type(node.pass, node.failed, node.token);
+			}
+		}
+		case NodeKind.DIRECTIVE { fail(node.token, "Module can't be used as value"); }
+	}
+	if is_list(node) { fail(node.token, "Type of the list of values isn't known here"); }
+	fail(node.token, "This can't be used as value");
+	return type_failed;
+}
+
+type_of_declaration :: (declaration: *Node) -> *Node {
+	if is_failed { return type_failed; }
+	if declaration.value_type != 0 { return declaration.value_type; }
+	if declaration.is_broken { fail_again(); return type_failed; }
+	if declaration.is_resolving { fail(declaration.token, "Type of '%' depends on itself", declaration.name.value); return type_failed; }
+	declaration.is_resolving = true;
+	type := resolve_declaration(declaration);
+	declaration.is_resolving = false;
+	if is_failed { declaration.is_broken = true; return type_failed; }
+	declaration.value_type = type;
+	return type;
+}
+
+resolve_declaration :: (declaration: *Node) -> *Node {
+	name := declaration.name.value;
+
+	if declaration.of_for != 0 {
+		each := declaration.of_for.each;
+		if declaration.index == 1 || each.kind == NodeKind.RANGE { return type_s64; }
+		values := enum_in_for(each);
+		if values != 0 { return values; }
+		type := type_of(each);
+		if type.type_kind != TypeKind.ARRAY {
+			place := each.token;
+			if place == 0 { place = declaration.token; }
+			fail(place, "Can't iterate through '%'", type_to_string(type));
+		}
+		if has(declaration.of_for, IS_ADDRESS) { return make_pointer(type.element); }
+		return type.element;
+	}
+
+	if declaration.belongs_to != 0 { // a, b := ...;
+		parent := declaration.belongs_to;
+		if parent.value == 0 { fail(parent.token, "Param list declaration must have value"); return type_failed; }
+		wanted := parent.list.items.count;
+
+		types: Nodes.Array;
+		is_call := is_unary(parent.value, CALL);
+		if parent.value.kind == NodeKind.LIST {
+			for i: 0..parent.value.items.count - 1 { Nodes.add(&types, type_of(parent.value.items[i])); }
+		}
+		else if is_call { types = return_types(resolve_call(parent.value)); }
+		else { fail(parent.token, "Expected % values", to_string(wanted)); }
+
+		if types.count < wanted || (types.count > wanted && !is_call) { //the last values of call can be omitted
+			fail(parent.token, "Expected % values but got %", to_string(wanted), to_string(types.count));
+		}
+		if is_failed { return type_failed; }
+		return types[declaration.index];
+	}
+
+	if declaration.default_value != 0 && declaration.type == 0 {	//count := 1 in parameters
+		type := type_of(declaration.default_value);
+		if is_basic(type, Basic.VOID) { fail(declaration.token, "'%' can't be void", name); }
+		return type;
+	}
+
+	value := declaration.value;
+	if declaration.type != 0 {
+		if has(declaration, IS_GENERIC) { fail(declaration.token, "Generic type can be used only in parameters"); }
+		type := resolve_type(declaration.type);
+		if is_basic(type, Basic.VOID) { fail(declaration.token, "'%' can't be void", name); }
+
+		//size of s64[] is from the list of values
+		if type.type_kind == TypeKind.ARRAY && type.count == -1 && value != 0 && value.kind == NodeKind.BLOCK && has(value, IS_VALUES) && value.items.count > 0 {
+			array := create_type(TypeKind.ARRAY, type.token, 0);
+			array.element = type.element;
+			array.count = value.items.count;
+			return array;
+		}
+		return type;
+	}
+
+	if has(declaration, IS_BLOCK_PARAMETER) { fail(declaration.token, "Block '%' can be only called", name); }
+	if value == 0 { fail(declaration.token, "'%' has no type and no value", name); return type_failed; }
+	if value.kind == NodeKind.BLOCK { fail(declaration.token, "Type of '%' must be specified for list of values", name); }
+
+	if value.kind == NodeKind.IDENT && !has(declaration, IS_CONSTANT) {
+		procedure, count := procedure_value(value, 0);
+		if count > 1 { fail(declaration.token, "There are more procedures '%', so type of '%' must be specified", value.name.value, name); return type_failed; }
+	}
+	type := type_of(value);
+	if is_basic(type, Basic.VOID) { fail(declaration.token, "Value for '%' is void", name); }
+	return type;
+}
+
+resolve_member :: (binary: *Node) -> *Node {
+	if is_enum_count(binary) { return type_s64; }
+	answer, is_question := type_question(binary);
+	if is_question { return type_bool; }
+	if find_enum_member(binary) != 0 { return static_type(binary.left); }
+
+	name := binary.right.name;
+	type := type_of(binary.left);
+	if (type.type_kind == TypeKind.ENUM || is_basic(type, Basic.TYPE)) && name.value == "name" { return type_string; }
+	if type.type_kind == TypeKind.POINTER { type = type.element; }	//pointer to struct
+
+	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION {
+		member := find_member(type, name.value);
+		if member == 0 { fail(name, "'%' has no member '%'", type_to_string(type), name.value); return type_failed; }
+		return type_of_declaration(member);
+	}
+	if is_basic(type, Basic.STRING) {
+		if name.value == "data" { return make_pointer(type_char); }
+		if name.value == "count" || name.value == "size" { return type_s64; }
+	}
+	if type.type_kind == TypeKind.ARRAY {
+		left: *Node = 0;
+		if type == type_of(binary.left) { left = binary.left; }
+		if name.value == "data" && is_read_only_array(type, left) { fail(name, "This array is only for reading, its address can be only from cast"); return type_failed; }
+		if name.value == "data" { return make_pointer(type.element); }
+		if name.value == "count" { return type_s64; }
+	}
+	fail(name, "Type '%' has no member '%'", type_to_string(type), name.value);
+	return type_failed;
+}
+
+resolve_index :: (index: *Node) -> *Node {
+	type := type_of(index.type);
+	if index.count_value.kind == NodeKind.RANGE { //part is string for string and s64[] for the others
+		if is_basic(type, Basic.STRING) || is_failed { return type; }
+		if type.element == 0 || is_basic(type.element, Basic.VOID) { fail(index.token, "Type '%' can't be divided to parts", type_to_string(type)); return type_failed; }
+		if type.type_kind == TypeKind.POINTER && index.count_value.right == 0 { fail(index.count_value.token, "Pointer doesn't know its end, it must be behind '..'"); }
+		if is_read_only_array(type, index.type) { return make_array(type.element, READ_ONLY_VIEW); }
+		return make_array(type.element, -1);
+	}
+	if is_basic(type, Basic.STRING) { return type_char; }
+	if type.element != 0 {
+		if is_basic(type.element, Basic.VOID) { fail(index.token, "Can't index pointer to void"); }
+		return type.element;
+	}
+	found := find_operator(INDEX, index.type, index.count_value, index.token);
+	if found != 0 { return first_of(return_types(found.procedure)); }
+	fail(index.token, "Type '%' can't be indexed", type_to_string(type));
+	return type_failed;
+}
+
+first_of :: (types: Nodes.Array) -> *Node { if is_failed { return type_failed; } return types[0]; }
+
+resolve_binary :: (binary: *Node) -> *Node {
+	operation := binary.operation;
+	switch operation {
+		case MEMBER { return resolve_member(binary); }
+		case ASSIGN {
+			if binary.left.kind == NodeKind.LIST { return type_void; }
+			return type_of(binary.left);
+		}
+		case LOGIC_AND, LOGIC_OR { return type_bool; }
+	}
+	if assigned_operation(operation) != 0 { return type_of(binary.left); }
+
+	found := find_operator(operation, binary.left, binary.right, binary.token);
+	if found != 0 { return first_of(return_types(found.procedure)); }
+
+	if operation == MOVE_LEFT || operation == MOVE_RIGHT {
+		left := type_of(binary.left);
+		if !is_integer(left) || !is_integer(type_of(binary.right)) { fail_operator(binary); }
+		if is_basic(left, Basic.BOOL) { return type_s64; }
+		return base_type(left);
+	}
+
+	if is_compared_struct(binary) { check_comparable(type_of(binary.left), binary.token); return type_bool; }
+	common := common_type(binary.left, binary.right, binary.token);
+	switch operation {
+		case IS_EQUAL, IS_NOT_EQUAL { return type_bool; }
+		case IS_MORE, IS_MORE_EQUAL, IS_LESS, IS_LESS_EQUAL {
+			if is_basic(common, Basic.STRING) || is_basic(common, Basic.TYPE) || is_procedure(common) { fail_operator(binary); }
+			return type_bool;
+		}
+		case ADD, SUBTRACT {
+			left := type_of(binary.left);
+			right := type_of(binary.right);
+			if is_pointer(left) || is_pointer(right) {
+				if operation == ADD && is_integer(left) { return right; }
+				if is_integer(right) { return left; }
+				fail_operator(binary);
+			}
+		}
+	}
+
+	is_bitwise := operation == BITS_AND || operation == BITS_OR || operation == BITS_XOR;
+	if is_float(common) && !is_bitwise && operation != MODULO { return common; }
+	if !is_integer(common) { fail_operator(binary); }
+	if is_basic(common, Basic.BOOL) && !is_bitwise { return type_s64; }
+	if operation == SUBTRACT && is_basic(type_of(binary.left), Basic.CHAR) && is_basic(type_of(binary.right), Basic.CHAR) { return type_s64; }	//'9' - '0' is number
+	return common;
+}
+
+fail_operator :: (binary: *Node) {
+	fail(binary.token, "This operator can't be used with '%' and '%'", type_to_string(type_of(binary.left)), type_to_string(type_of(binary.right)));
+}
+
+//Two values of the same struct without own operator
+is_compared_struct :: (binary: *Node) -> bool {
+	if binary.operation != IS_EQUAL && binary.operation != IS_NOT_EQUAL { return false; }
+	type := type_of(binary.left);
+	return type.type_kind == TypeKind.STRUCT && same_type(type, type_of(binary.right));
+}
+
+//Operator == for two values of this type
+find_own_compare :: (type: *Node) -> *Node {
+	for i: 0..modules.count - 1 {
+		module := modules[i];
+		for q: 0..module.items.count - 1 {
+			node := module.items.data[q];
+			if node.kind != NodeKind.OPERATOR || node.operation != IS_EQUAL { continue; }
+			params := parameters(node.procedure);
+			if is_failed { return 0; }
+			if !same_type(type_of_declaration(params[0]), type) || !same_type(type_of_declaration(params[1]), type) { continue; }
+			if is_basic(first_of(return_types(node.procedure)), Basic.BOOL) { return node.procedure; }
+		}
+	}
+	return 0;
+}
+
+check_comparable :: (type: *Node, token: *Token) {
+	if is_failed { return; }
+	name := type_to_string(type);
+	if !has(type, IS_COMPARED) { fail(token, "Values of '%' can't be compared, it needs 'struct #compare' or own operator ==", name); return; }
+	size_of(type);
+	for i: 0..type.members.items.count - 1 {
+		it := type.members.items[i];
+		member := type_of_declaration(it);
+		while is_fixed_array(member) { member = member.element; }
+		if !is_aggregate(member) || find_own_compare(member) != 0 { continue; }
+		if member.type_kind == TypeKind.STRUCT { check_comparable(member, it.token); }
+		else { fail(it.token, "Member of type '%' can't be compared, so '%' can't be #compare", type_to_string(member), name); }
+		if is_failed { return; }
+	}
+}
+
+//Type in which are both sides compared or counted
+common_type :: (left_value: *Node, right_value: *Node, token: *Token) -> *Node {
+	left := type_of(left_value);
+	right := type_of(right_value);
+	if !is_aggregate(left) && !is_basic(left, Basic.VOID) && same_type(left, right) { return left; }
+
+	number, left_const := const_int(left_value);
+	other, right_const := const_int(right_value);
+
+	if is_procedure(left) && can_convert_alone(right, left, right_value, false) != NO_CONVERSION { return left; }
+	if is_procedure(right) && can_convert_alone(left, right, left_value, false) != NO_CONVERSION { return right; }
+	if is_pointer(left) && (is_pointer(right) || is_integer(right)) { return left; }
+	if is_pointer(right) && is_integer(left) { return right; }
+
+	if (is_float(left) && (is_float(right) || is_integer(right))) || (is_float(right) && is_integer(left)) {
+		if is_basic(left, Basic.F64) || is_basic(right, Basic.F64) { return type_f64; }
+		return type_float;
+	}
+
+	if is_integer(left) && is_integer(right) {
+		//number literal takes type from the other side when it fits there
+		if right_const && !left_const && can_convert(right, base_type(left), right_value, false) != NO_CONVERSION { return left; }
+		if left_const && !right_const && can_convert(left, base_type(right), left_value, false) != NO_CONVERSION { return right; }
+		left = base_type(left);
+		right = base_type(right);
+		if is_basic(left, Basic.BOOL) { return right; }
+		if is_basic(right, Basic.BOOL) { return left; }
+		if size_of(left) > size_of(right) || (size_of(left) == size_of(right) && !is_signed(left)) { return left; }
+		return right;
+	}
+
+	fail(token, "Types '%' and '%' can't be used together", type_to_string(left), type_to_string(right));
+	return type_failed;
+}
+
+resolve_unary :: (unary: *Node) -> *Node {
+	if unary.operation == CALL {
+		types := return_types(resolve_call(unary));
+		if types.count == 0 { return type_void; }
+		return types[0];
+	}
+
+	if unary.operation == MANY { fail(unary.token, "Only parameter with '...' can be given this way"); }
+	type := type_of(unary.left);
+	switch unary.operation {
+		case REFERENCE { return make_pointer(type); }
+		case NOT { return type_bool; }
+		case DEREFERENCE {
+			if !is_pointer(type) || type.element == 0 || is_basic(type.element, Basic.VOID) {
+				fail(unary.token, "Type '%' can't be dereferenced", type_to_string(type));
+				return type_failed;
+			}
+			return type.element;
+		}
+	}
+	if type.type_kind == TypeKind.ENUM || is_basic(type, Basic.BOOL) || (!is_integer(type) && (!is_float(type) || unary.operation == BITS_NOT)) {
+		fail(unary.token, "This operator can't be used with '%'", type_to_string(type));
+	}
+	return type;
+}
+
+// ---------------------------------------- conversions
+fits_in :: (number: s64, size: s64, with_sign: bool) -> bool {
+	if size == 8 { return true; }
+	if with_sign {
+		limit := 1 << (size * 8 - 1);
+		return number < limit && number >= -limit;
+	}
+	return number >= 0 && number < 1 << (size * 8);
+}
+
+implicit_when :: (condition: bool) -> s64 #inline { if condition { return IMPLICIT; } return NO_CONVERSION; }
+
+//Value can be 0 when it isn't known
+can_convert :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) -> s64 {
+	conversion := can_convert_alone(from, to, value, is_foreign);
+	if conversion == NO_CONVERSION && find_conversion(from, to, false) != 0 { return BY_OPERATOR; }
+	return conversion;
+}
+
+//The same what does convert for cast
+can_cast_alone :: (from: *Node, to: *Node) -> bool {
+	if same_type(from, to) { return true; }
+	if is_view(to) { return (is_fixed_array(from) || (is_view(from) && is_read_only_view(to))) && same_type(from.element, to.element); }
+	if is_procedure(from) { return is_pointer(to); }
+	if is_procedure(to) { return is_pointer(from) || is_integer(from); }
+	if is_pointer(from) { return is_pointer(to) || is_integer(to) || is_basic(to, Basic.STRING); }
+	if is_pointer(to) { return is_integer(from) || is_basic(from, Basic.STRING) || from.type_kind == TypeKind.ARRAY; }
+	return (is_integer(from) || is_float(from)) && (is_integer(to) || is_float(to));
+}
+
+is_number :: (type: *Node) -> bool {
+	return is_float(type) || (is_integer(type) && type.type_kind != TypeKind.ENUM && !is_basic(type, Basic.BOOL) && !is_basic(type, Basic.CHAR));
+}
+
+//Prepares operators from all modules in the same order, there is only a few of them
+find_operators :: () {
+	if operators_modules == modules.count { return; }
+	Nodes.clear(&operators);
+	for i: 0..modules.count - 1 {
+		module := modules[i];
+		for q: 0..module.items.count - 1 {
+			if module.items.data[q].kind == NodeKind.OPERATOR { Nodes.add(&operators, module.items.data[q]); }
+		}
+	}
+	operators_modules = modules.count;
+}
+
+//Only one operator is used, they are never chained. Smaller number can be given to bigger parameter (s32 to s64),
+//but not bool, char and enum, for them it would be only surprise
+find_conversion :: (from: *Node, to: *Node, is_cast: bool) -> *Node {
+	if is_failed || can_cast_alone(from, to) { return 0; }
+
+	best: *Node = 0;
+	best_score := 0;
+	find_operators();
+	for i: 0..operators.count - 1 {
+		node := operators.data[i];
+		if node.operation != CONVERSION { continue; }
+		if !is_cast && !has(node.procedure, IS_IMPLICIT) { continue; }
+		returned := resolve_type(node.procedure.type);
+		if is_failed { return 0; }
+		if !same_type(returned, to) { continue; }
+
+		need := type_of_declaration(parameters(node.procedure)[0]);
+		if is_failed { return 0; }
+		score := 0;
+		if same_type(from, need) { score = 100; }
+		else if is_number(from) && is_number(need) && is_float(from) == is_float(need) && can_convert_alone(from, need, 0, false) != NO_CONVERSION {
+			score = 50 - size_of(need) * 2 + cast(s64) (is_signed(from) == is_signed(need));	//the nearest one
+		}
+		if score > best_score { best = node; best_score = score; }
+	}
+	//s64[] from the operator is also good for s64[..]
+	if best == 0 && is_read_only_view(to) { return find_conversion(from, make_array(to.element, -1), is_cast); }
+	return best;
+}
+
+//Reports operator cast which could never be used
+check_conversion :: (module: *Node, conversion: *Node) {
+	from := type_of_declaration(parameters(conversion.procedure)[0]);
+	returned := return_types(conversion.procedure);
+	if is_failed { return; }
+	if returned.count == 0 { fail(conversion.token, "Operator cast must return value"); return; }
+	to := returned[0];
+	if can_cast_alone(from, to) {
+		fail(conversion.token, "Cast from '%' to '%' already exists and can't be changed", type_to_string(from), type_to_string(to));
+		return;
+	}
+
+	for i: 0..module.items.count - 1 {
+		node := module.items.data[i];
+		if node == conversion { return; }
+		if node.kind != NodeKind.OPERATOR || node.operation != CONVERSION { continue; }
+		other := return_types(node.procedure);
+		if is_failed { return; }
+		if other.count == 0 || !same_type(other[0], to) { continue; }
+		if same_type(type_of_declaration(parameters(node.procedure)[0]), from) {
+			fail(conversion.token, "Cast from '%' to '%' is already defined", type_to_string(from), type_to_string(to));
+			return;
+		}
+	}
+}
+
+//Without operators of the program
+can_convert_alone :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) -> s64 {
+	if is_procedure(to) && value != 0 {
+		procedure := procedure_value(value, to);
+		if procedure != 0 { return EXACT; }
+	}
+	if same_type(from, to) { return EXACT; }
+	if is_view(to) {
+		if from.type_kind != TypeKind.ARRAY || !same_type(from.element, to.element) { return NO_CONVERSION; }
+		if is_read_only_view(to) { return READ_ONLY; }
+		if is_fixed_array(from) && (value == 0 || !is_read_only(value)) { return VIEW; }
+		return NO_CONVERSION;
+	}
+
+	number := 0;
+	is_const := false;
+	if value != 0 && is_integer(from) { number, is_const = const_int(value); }
+
+	if is_basic(from, Basic.FLOAT) && is_basic(to, Basic.F64) { return IMPLICIT; }
+	if is_integer(from) {
+		if is_float(to) { return IMPLICIT; }
+		if is_pointer(to) || is_procedure(to) { return implicit_when(is_const && number == 0); }
+		if is_basic(to, Basic.BOOL) { return implicit_when(is_const && (number == 0 || number == 1)); }
+		if to.type_kind == TypeKind.ENUM || !is_integer(to) { return NO_CONVERSION; }
+		if is_const { return implicit_when(fits_in(number, size_of(to), is_signed(to))); }
+
+		from_size := size_of(from);
+		to_size := size_of(to);
+		if is_signed(from) == is_signed(to) { return implicit_when(from_size <= to_size); }
+		return implicit_when(!is_signed(from) && from_size < to_size);
+	}
+
+	if is_pointer(to) {
+		if is_pointer(from) {
+			if is_basic(from, Basic.POINTER) || is_basic(to, Basic.POINTER) { return IMPLICIT; }
+			if is_basic(from.element, Basic.VOID) || is_basic(to.element, Basic.VOID) { return IMPLICIT; }
+			return implicit_when(same_type(from.element, to.element));
+		}
+		//only system can get address of memory which is only for reading, the same as with string
+		if !is_foreign && is_read_only_array(from, value) { return NO_CONVERSION; }
+		if from.type_kind == TypeKind.ARRAY { //array is address of the first element
+			return implicit_when(is_basic(to, Basic.POINTER) || same_type(from.element, to.element));
+		}
+		if is_foreign && is_basic(from, Basic.STRING) { return IMPLICIT; }
+	}
+
+	//Procedures from system libraries take structs by address
+	return implicit_when(is_foreign && to.type_kind == TypeKind.STRUCT && from.type_kind == TypeKind.POINTER && same_type(from.element, to));
+}
+
+// ---------------------------------------- procedures
+//Without generic types and #block
+parameters :: (procedure: *Node) -> Nodes.Array {
+	found: Nodes.Array;
+	for i: 0..procedure.header.items.count - 1 {
+		if !has(procedure.header.items[i], IS_BOUND_TYPE | IS_BLOCK_PARAMETER) { Nodes.add(&found, procedure.header.items[i]); }
+	}
+	return found;
+}
+
+return_types :: (procedure: *Node) -> Nodes.Array {
+	types: Nodes.Array;
+	if is_failed { return types; }
+	if procedure.type != 0 && procedure.type.kind == NodeKind.LIST {
+		for i: 0..procedure.type.items.count - 1 { Nodes.add(&types, resolve_type(procedure.type.items[i])); }
+	}
+	else if procedure.type != 0 {
+		type := resolve_type(procedure.type);
+		if !is_basic(type, Basic.VOID) { Nodes.add(&types, type); }
+	}
+	if is_failed { Nodes.clear(&types); }
+	return types;
+}
+
+//Follows aliases: test :: other_procedure;
+collect_procedures :: (name: string, scope: *Node, found: *Candidates.Array, level: *Node, depth: s64) {
+	if depth > 100 { return; }	// a :: b; b :: a;
+	declarations := find_declarations(name, scope);
+	for i: 0..declarations.count - 1 {
+		declaration := declarations[i];
+		if declaration.value == 0 { continue; }
+		where := level;
+		if where == 0 { where = declaration.scope; }
+
+		if declaration.value.kind == NodeKind.PROCEDURE {
+			is_known := false;
+			for q: 0..found.count - 1 { if found.data[q].procedure == declaration.value { is_known = true; } }
+			if is_known { continue; }
+			candidate: *Candidate = malloc(sizeof(Candidate));
+			candidate.procedure = declaration.value;
+			candidate.level = where;
+			Candidates.add(found, candidate);
+		}
+		else if declaration.value.kind == NodeKind.IDENT && has(declaration, IS_CONSTANT) {
+			collect_procedures(declaration.value.name.value, declaration.value.scope, found, where, depth + 1);
+		}
+	}
+	Nodes.free(&declarations);
+}
+
+//Types behind -> as they are written, void is nothing
+return_patterns :: (shape: *Node) -> Nodes.Array {
+	patterns: Nodes.Array;
+	if shape.type == 0 { return patterns; }
+	if shape.type.kind == NodeKind.LIST { return shape.type.items; }
+	if shape.type.kind != NodeKind.TYPE || !is_basic(shape.type, Basic.VOID) { Nodes.add(&patterns, shape.type); }
+	return patterns;
+}
+is_procedure_pattern :: (pattern: *Node) -> bool { return pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.PROCEDURE; }
+
+infer_shape :: (shape: *Node, other: *Node, bindings: *Bindings.Array) -> bool {
+	params := parameters(shape);
+	other_params := parameters(other);
+	patterns := return_patterns(shape);
+	returned := return_types(other);
+	if is_failed || params.count != other_params.count || patterns.count != returned.count { return false; }
+	for i: 0..params.count - 1 { if !infer_generic(params[i].type, type_of_declaration(other_params[i]), bindings) { return false; } }
+	for i: 0..patterns.count - 1 { if !infer_generic(patterns[i], returned[i], bindings) { return false; } }
+	return true;
+}
+
+//Finds what is T in *$T
+infer_generic :: (pattern: *Node, type: *Node, bindings: *Bindings.Array) -> bool {
+	if pattern.kind == NodeKind.IDENT {
+		if !has(pattern, IS_GENERIC_NAME) { return true; }
+		if is_basic(type, Basic.VOID) { return false; }
+		for i: 0..bindings.count - 1 { if bindings.data[i].name == pattern.name.value { return true; } }
+		binding: *Binding = malloc(sizeof(Binding));
+		binding.name = pattern.name.value;
+		binding.type = type;
+		Bindings.add(bindings, binding);
+		return true;
+	}
+	if is_procedure_pattern(pattern) { return is_procedure(type) && infer_shape(pattern.shape, type.shape, bindings); }
+	//array is also address of its first element
+	if pattern.kind != NodeKind.TYPE || (pattern.type_kind != TypeKind.POINTER && pattern.type_kind != TypeKind.ARRAY) { return true; }
+	if type.element == 0 { return false; }
+	return infer_generic(pattern.type, type.element, bindings);
+}
+
+//Type with known types instead of T
+bound_type :: (pattern: *Node, bindings: *Bindings.Array) -> *Node {
+	if is_failed { return type_failed; }
+	if pattern.kind == NodeKind.IDENT {
+		for i: 0..bindings.count - 1 { if bindings.data[i].name == pattern.name.value { return bindings.data[i].type; } }
+	}
+	if pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.POINTER { return make_pointer(bound_type(pattern.type, bindings)); }
+	if pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.ARRAY {
+		array := create_type(TypeKind.ARRAY, pattern.token, 0);
+		array.element = bound_type(pattern.type, bindings);
+		array.count = pattern.count;
+		if pattern.count_value != 0 {
+			count, ok := const_int(pattern.count_value);
+			if !ok || count < 1 { fail(pattern.token, "Size of array must be constant and more than 0"); return type_failed; }
+			array.count = count;
+		}
+		return array;
+	}
+	if is_procedure_pattern(pattern) {
+		type := create_type(TypeKind.PROCEDURE, pattern.token, 0);
+		type.shape = create(NodeKind.PROCEDURE, pattern.token, pattern.scope);
+		type.shape.header = create(NodeKind.BLOCK, pattern.token, pattern.scope);
+		for it: Nodes.list(parameters(pattern.shape)) {
+			parameter := create(NodeKind.DECLARATION, it.token, type.shape.header);
+			parameter.name = it.name;
+			parameter.type = bound_type(it.type, bindings);
+			Nodes.add(&type.shape.header.items, parameter);
+		}
+		type.shape.type = create(NodeKind.LIST, pattern.token, pattern.scope);
+		for it: Nodes.list(return_patterns(pattern.shape)) { Nodes.add(&type.shape.type.items, bound_type(it, bindings)); }
+		return type;
+	}
+	return resolve_type(pattern);
+}
+
+//*$T is better than $T
+generic_depth :: (pattern: *Node) -> s64 {
+	if pattern != 0 && is_procedure_pattern(pattern) { return 1; }
+	if pattern == 0 || pattern.kind != NodeKind.TYPE || (pattern.type_kind != TypeKind.POINTER && pattern.type_kind != TypeKind.ARRAY) { return 0; }
+	return 1 + generic_depth(pattern.type);
+}
+
+//To order of parameters. Limit is count of parameters which can be without name
+arrange_arguments :: (procedure: *Node, call: *Node, limit: s64, values: *Nodes.Array) -> bool, bool {
+	params := parameters(procedure);
+	defer Nodes.free(&params);
+	count := call.arguments.items.count - call.names.count;
+	if count > limit { return false, false; }
+
+	for i: 0..params.count - 1 {
+		if i < count { Nodes.add(values, call.arguments.items[i]); } else { Nodes.add(values, 0); }
+	}
+	for i: 0..call.names.count - 1 {
+		index := 0;
+		while index < params.count && params[index].name.value != call.names[i].value { index++; }
+		if index == params.count || values.data[index] != 0 { return false, false; }
+		values.data[index] = call.arguments.items[count + i];
+	}
+	has_default := false;
+	for i: 0..params.count - 1 {
+		if values.data[i] != 0 { continue; }
+		if params[i].default_value == 0 { return false, false; }
+		values.data[i] = params[i].default_value;
+		has_default = true;
+	}
+	return true, has_default;
+}
+
+has_generic :: (pattern: *Node) -> bool {
+	if is_procedure_pattern(pattern) {
+		for it: Nodes.list(pattern.shape.header.items) { if has_generic(it.type) { return true; } }
+		for it: Nodes.list(return_patterns(pattern.shape)) { if has_generic(it) { return true; } }
+	}
+	if pattern.kind == NodeKind.TYPE && (pattern.type_kind == TypeKind.POINTER || pattern.type_kind == TypeKind.ARRAY) && pattern.type != 0 { return has_generic(pattern.type); }
+	return pattern.kind == NodeKind.IDENT && has(pattern, IS_GENERIC_NAME);
+}
+
+match_arguments :: (procedure: *Node, arguments: Nodes.Array, bindings: *Bindings.Array) -> s64 {
+	params := parameters(procedure);
+	defer Nodes.free(&params);
+
+	result := EXACT;
+	for i: 0..params.count - 1 {
+		argument := arguments[i];
+		if is_list(argument) { //f({ 1, 2 })
+			pattern := params[i].type;
+			if pattern != 0 && has_generic(pattern) { return NO_CONVERSION; }
+			type: *Node = 0;
+			if pattern != 0 && has(procedure, IS_GENERIC_PROCEDURE) { type = bound_type(pattern, bindings); } else { type = type_of_declaration(params[i]); }
+			if is_failed { return NO_CONVERSION; }
+			list_match := list_matches(argument, type);
+			if is_failed { return NO_CONVERSION; }
+			if list_match == NO_CONVERSION && argument == params[i].default_value { fail(argument.token, "List of values can't be used for '%'", type_to_string(type)); }
+			result = min(result, list_match);
+			continue;
+		}
+		have := type_of(argument);
+		if is_failed { return NO_CONVERSION; }
+		need: *Node = 0;
+		if has(procedure, IS_GENERIC_PROCEDURE) && params[i].type != 0 {
+			if !infer_generic(params[i].type, have, bindings) { return NO_CONVERSION; }
+			need = bound_type(params[i].type, bindings);
+		}
+		else { need = type_of_declaration(params[i]); }
+		match := can_convert(have, need, argument, has(procedure, IS_FOREIGN));
+		if match == NO_CONVERSION && argument == params[i].default_value && !has(procedure, IS_GENERIC_PROCEDURE) {
+			fail(argument.token, "Default value of '%' is '%' but the parameter is '%'", params[i].name.value, type_to_string(have), type_to_string(need));
+		}
+		result = min(result, match);
+	}
+	return result;
+}
+
+pattern_to_string :: (pattern: *Node) -> string {
+	if pattern.kind == NodeKind.IDENT {
+		if has(pattern, IS_GENERIC_NAME) { return concat("$", pattern.name.value); }
+		return pattern.name.value;
+	}
+	if pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.POINTER { return concat("*", pattern_to_string(pattern.type)); }
+	if pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.ARRAY {
+		sizes := "";
+		element := pattern;
+		while element.kind == NodeKind.TYPE && element.type_kind == TypeKind.ARRAY {
+			size := "";
+			if element.count == READ_ONLY_VIEW { size = ".."; }
+			if element.count_value != 0 {
+				count, ok := const_int(element.count_value);
+				if ok { size = to_string(count); }
+			}
+			sizes = format("%[%]", sizes, size, "");
+			element = element.type;
+		}
+		return concat(pattern_to_string(element), sizes);
+	}
+	if is_procedure_pattern(pattern) {
+		text := "(";
+		for it, i: Nodes.list(parameters(pattern.shape)) { text = text + (if i > 0 then ", " else "") + pattern_to_string(it.type); }
+		return text + ")" + returned_to_string(return_patterns(pattern.shape), true);
+	}
+	return type_to_string(resolve_type(pattern));
+}
+
+procedure_to_string :: (procedure: *Node) -> string {
+	output := "";
+	params := parameters(procedure);
+	for i: 0..params.count - 1 {
+		if i > 0 { output = concat(output, ", "); }
+		type := "";
+		if params[i].type != 0 { type = pattern_to_string(params[i].type); } else { type = type_to_string(type_of_declaration(params[i])); }
+		output = format("%%: %", output, params[i].name.value, type);
+		if params[i].default_value != 0 { output = concat(output, " = ..."); }
+		if has(params[i], IS_MANY) { output = concat(output, "..."); }
+	}
+	if has(procedure, HAS_BLOCK) {
+		if params.count > 0 { output = concat(output, ", "); }
+		output = concat(output, "#block");
+	}
+	return format("% :: (%)", procedure.name.value, output, "");
+}
+
+//0 when it's normal call by name
+//p.length(1) to length(p, 1)
+change_method :: (call: *Node) {
+	binary := call.left;
+	if binary.kind != NodeKind.BINARY || binary.operation != MEMBER || binary.right.kind != NodeKind.IDENT { return; }
+	if static_type(binary.left) != 0 { return; }
+
+	type := type_of(binary.left);
+	if is_failed { return; }
+	if type.type_kind == TypeKind.POINTER { type = type.element; }
+	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION {
+		if find_member(type, binary.right.name.value) != 0 { return; }	//button.click(1)
+	}
+	call.left = binary.right;
+	call.flags = call.flags | IS_METHOD;
+	Nodes.insert(&call.arguments.items, 0, binary.left);
+}
+
+//Where is the type declared, 0 for types of the language
+module_of :: (type: *Node) -> *Node {
+	base := type;
+	while base.type_kind == TypeKind.POINTER || base.type_kind == TypeKind.ARRAY { base = base.element; }
+	if base.type_kind != TypeKind.STRUCT && base.type_kind != TypeKind.UNION && base.type_kind != TypeKind.ENUM { return 0; }
+	block := base.scope;
+	while block != 0 && !has(block, IS_MAIN_BLOCK) { block = block.scope; }
+	return block;
+}
+
+//&p or *p when procedure wants it, otherwise 0
+other_receiver :: (call: *Node, procedure: *Node) -> *Node {
+	receiver := call.arguments.items[0];
+	type := type_of(receiver);
+	if is_failed { return 0; }
+	operation := DEREFERENCE;
+	if type.type_kind == TypeKind.POINTER {
+		if is_basic(type.element, Basic.VOID) { return 0; }
+	}
+	else {
+		//numbers and others can be only in register, so only these have always address
+		has_address := receiver.kind == NodeKind.IDENT || (receiver.kind == NodeKind.BINARY && receiver.operation == MEMBER)
+			|| (receiver.kind == NodeKind.TYPE && has(receiver, IS_INDEX) && receiver.count_value.kind != NodeKind.RANGE) || is_unary(receiver, DEREFERENCE);
+		if !is_aggregate(type) || !has_address { return 0; }
+
+		//&p can't change to ptr alone, numbers.free() would release wrong memory
+		params := parameters(procedure);
+		param := params[0];
+		Nodes.free(&params);
+		if has(procedure, IS_GENERIC_PROCEDURE) {
+			if param.type == 0 || param.type.kind != NodeKind.TYPE || param.type.type_kind != TypeKind.POINTER { return 0; }
+		}
+		else if !same_type(type_of_declaration(param), make_pointer(type)) || is_failed { return 0; }
+		operation = REFERENCE;
+	}
+	unary := create(NodeKind.UNARY, receiver.token, call.scope);
+	unary.operation = operation;
+	unary.left = receiver;
+	return unary;
+}
+
+called_type :: (call: *Node) -> *Node {
+	if has(call, IS_METHOD) { return 0; }
+	if call.left.kind == NodeKind.IDENT {
+		declaration := find_declaration(call.left.name.value, call.left.scope);
+		if declaration == 0 || declaration.is_resolving || has(declaration, IS_BLOCK_PARAMETER) || is_procedure_name(call.left) || static_type(call.left) != 0 { return 0; }
+		if declaration.value != 0 && declaration.value.kind == NodeKind.DIRECTIVE { return 0; }
+		type := type_of_declaration(declaration);
+		if is_failed || !is_procedure(type) { return 0; }
+		return type;
+	}
+	type := type_of(call.left);
+	if is_failed { return 0; }
+	if !is_procedure(type) { fail(call.token, "Only procedure can be called"); return 0; }
+	return type;
+}
+
+given_arguments :: (call: *Node) -> string {
+	given := "";
+	for i: 0..call.arguments.items.count - 1 {
+		if i > 0 { given = concat(given, ", "); }
+		named := i + call.names.count - call.arguments.items.count;
+		if named >= 0 { given = given + call.names[named].value + " = "; }
+		if is_list(call.arguments.items[i]) { given = concat(given, "{...}"); }
+		else { given = concat(given, type_to_string(type_of(call.arguments.items[i]))); }
+	}
+	if has(call, WITH_BLOCK) {
+		if given.count > 0 { given = concat(given, ", "); }
+		given = concat(given, "#block");
+	}
+	return given;
+}
+
+resolve_value_call :: (call: *Node, type: *Node) -> *Node {
+	params := parameters(type.shape);
+	is_right := call.names.count == 0 && !has(call, WITH_BLOCK) && call.arguments.items.count == params.count;
+	if is_right {
+		bindings: Bindings.Array;
+		is_right = match_arguments(type.shape, call.arguments.items, &bindings) != NO_CONVERSION;
+	}
+	if is_failed { return procedure_failed; }
+	if !is_right {
+		token := call.token;
+		if call.left.kind == NodeKind.IDENT { token = call.left.name; }
+		given := given_arguments(call);
+		if !is_failed { fail(token, "Value of type '%' can't be called with (%)", type_to_string(type), given); }
+		return procedure_failed;
+	}
+	call.values = call.arguments.items;
+	call.is_value_call = true;
+	call.procedure = type.shape;
+	return call.procedure;
+}
+
+resolve_call :: (call: *Node) -> *Node {
+	if is_failed { return procedure_failed; }
+	if call.procedure != 0 { return call.procedure; }
+	change_method(call);
+	if is_failed { return procedure_failed; }
+	value_type := called_type(call);
+	if is_failed { return procedure_failed; }
+	if value_type != 0 { return resolve_value_call(call, value_type); }
+
+	name := call.left.name;
+	if find_block(call) != 0 { fail(name, "Block '%' can be called only as statement, it has no value", name.value); }
+	candidates: Candidates.Array;
+	is_method := has(call, IS_METHOD);
+	if is_method {	//procedures next to the type are first
+		type := type_of(call.arguments.items[0]);
+		if is_failed { return procedure_failed; }
+		module := module_of(type);
+		if module != 0 {
+			near: Candidates.Array;
+			collect_procedures(name.value, module, &near, 0, 0);
+			for it: Candidates.list(near) { if it.level == module { Candidates.add(&candidates, it); } }
+			Candidates.free(&near);
+		}
+	}
+	collect_procedures(name.value, call.left.scope, &candidates, 0, 0);
+	if candidates.count == 0 && is_method {
+		fail(name, "Type '%' has no member or procedure '%'", type_to_string(type_of(call.arguments.items[0])), name.value);
+		return procedure_failed;
+	}
+	if candidates.count == 0 { fail(name, "Unknown procedure '%'", name.value); }
+	if is_failed { return procedure_failed; }
+
+	if has(candidates[0].procedure, IS_COMPILER) {
+		if has(call, WITH_BLOCK) { fail(name, "'%' has no #block", name.value); }
+		if call.arguments.items.count != 1 || call.names.count > 0 { fail(name, "'%' needs one argument", name.value); }
+		if is_failed { return procedure_failed; }
+		call.procedure = candidates[0].procedure;
+		return call.procedure;
+	}
+
+	//Procedures from the nearest scope are first, so program can replace procedure from prelude.
+	//Order in one scope: exact match, s64[3] to s64[], generic, match with implicit conversion, match with operator cast
+	best: *Candidate = 0;
+	best_procedure: *Node = 0;
+	best_bindings: Bindings.Array;
+	best_values: Nodes.Array;
+	best_score := 0;
+	is_ambiguous := false;
+	for i: 0..candidates.count - 1 {
+		candidate := candidates[i];
+		procedure := candidate.procedure;
+		if best != 0 && candidate.level != best.level { break; }
+		if has(procedure, HAS_BLOCK) != has(call, WITH_BLOCK) { continue; }
+		limit := 0;
+		if has(procedure, HAS_MANY) {
+			params := parameters(procedure);
+			before := 0;
+			while !has(params[before], IS_MANY) { before++; }
+			count := max(call.arguments.items.count - call.names.count - before, 0);
+			procedure = with_count(procedure, count, name);
+			if is_failed { return procedure_failed; }
+			limit = before + count;
+		}
+		else {
+			params := parameters(procedure);
+			limit = params.count;
+			Nodes.free(&params);
+		}
+		values: Nodes.Array;
+		is_right, has_default := arrange_arguments(procedure, call, limit, &values);
+		if !is_right { continue; }
+		bindings: Bindings.Array;
+		match := match_arguments(procedure, values, &bindings);
+		if is_failed { return procedure_failed; }
+		is_changed := false;
+		if match == NO_CONVERSION && is_method {	//p.move() for move :: (p: *Point)
+			receiver := other_receiver(call, procedure);
+			if is_failed { return procedure_failed; }
+			if receiver == 0 { continue; }
+			values.data[0] = receiver;
+			Bindings.clear(&bindings);
+			match = match_arguments(procedure, values, &bindings);
+			if is_failed { return procedure_failed; }
+			is_changed = true;
+		}
+		if match == NO_CONVERSION { continue; }
+
+		score := 2;
+		if match == BY_OPERATOR { score = 1; }
+		if match >= READ_ONLY {
+			score = 1000;
+			if match == VIEW { score = 900; }
+			if match == READ_ONLY { score = 800; }
+			if is_changed { score -= 50; }
+			if has(procedure, IS_GENERIC_PROCEDURE) {
+				score = 3;
+				params := parameters(procedure);
+				for q: 0..params.count - 1 { score += min(generic_depth(params[q].type), 10); }
+			}
+		}
+		//exact count of parameters, then with default values, any count of arguments is the last possibility
+		if !has(candidate.procedure, HAS_MANY) { if has_default { score += 2000; } else { score += 4000; } }
+		if score > best_score {
+			best = candidate;
+			best_procedure = procedure;
+			best_bindings = bindings;
+			best_values = values;
+			best_score = score;
+			is_ambiguous = false;
+		}
+		else if score == best_score { is_ambiguous = true; }
+	}
+
+	if best == 0 || is_ambiguous {
+		given := given_arguments(call);
+		if is_failed { return procedure_failed; }
+		message := "No procedure '%' matches arguments (%)";
+		if is_ambiguous { message = "More procedures '%' match arguments (%)"; }
+		is_new := report_error(name, format(message, name.value, given, ""));
+		for i: 0..candidates.count - 1 {
+			text := procedure_to_string(candidates[i].procedure);
+			if is_failed { break; }
+			if is_new { report("info", candidates[i].procedure.token, text); }
+		}
+		if !is_failed { fail_again(); }
+		return procedure_failed;
+	}
+	Candidates.free(&candidates);
+
+	procedure := best_procedure;
+	//every call has its own copy of default values
+	params := parameters(procedure);
+	for i: 0..best_values.count - 1 { if best_values.data[i] == params[i].default_value { best_values.data[i] = copy_default(best_values.data[i], called_at(call)); } }
+	Nodes.free(&params);
+	call.values = best_values;
+	if is_method { call.arguments.items.data[0] = best_values[0]; }
+	if has(procedure, IS_GENERIC_PROCEDURE) { procedure = instantiate(procedure, best_bindings); }
+	if is_failed { return procedure_failed; }
+	call.procedure = procedure;
+	return procedure;
+}
+
+called_at :: (call: *Node) -> CallPlace {
+	if call.called_from.token != 0 { return call.called_from; }
+	place: CallPlace;
+	place.procedure = "";
+	place.token = call.token;
+	if call.left.kind == NodeKind.IDENT { place.token = call.left.name; }
+	block := call.scope;
+	while block != 0 {
+		if block.of_procedure != 0 {
+			place.procedure = "operator";
+			if block.of_procedure.name != 0 { place.procedure = block.of_procedure.name.value; }
+			break;
+		}
+		block = block.scope;
+	}
+	return place;
+}
+
+with_count :: (procedure: *Node, count: s64, name: *Token) -> *Node {
+	if count > 100 { fail(name, "Too many arguments for '%'", name.value); return procedure_failed; }	//or it calls itself with more and more
+	for i: 0..counted.count - 1 { if counted[i].original == procedure && counted[i].count == count { return counted[i].procedure; } }
+	made: CountedCopy;
+	made.original = procedure;
+	made.count = count;
+	made.procedure = copy_with_count(procedure, count);
+	if is_failed { return procedure_failed; }
+	Counted.add(&counted, made);
+	return made.procedure;
+}
+
+instantiate :: (generic: *Node, bindings: Bindings.Array) -> *Node {
+	copies := 0;
+	for i: 0..instances.count - 1 {
+		instance := instances[i];
+		if instance.generic != generic { continue; }
+		copies++;
+		same := true;
+		for q: 0..bindings.count - 1 { if !same_type(bindings[q].type, instance.bindings[q].type) { same = false; } }
+		if same { return instance.procedure; }
+	}
+	if copies > 200 { fail(generic.token, "Too many copies of generic procedure '%'", generic.name.value); }
+
+	if is_failed { return procedure_failed; }
+
+	made := copy_procedure(generic);
+	if is_failed { return procedure_failed; }
+	made.flags = made.flags - (made.flags & IS_GENERIC_PROCEDURE);
+	params := parameters(made);
+	for i: 0..params.count - 1 { params[i].flags = params[i].flags - (params[i].flags & IS_GENERIC); }
+
+	//T is visible in the whole procedure as name of the type
+	for i: 0..bindings.count - 1 {
+		declaration := create(NodeKind.DECLARATION, generic.token, made.header);
+		declaration.flags = IS_BOUND_TYPE;
+		declaration.name = malloc(sizeof(Token));
+		*declaration.name = *generic.token;
+		declaration.name.value = bindings[i].name;
+		declaration.type = bindings[i].type;
+		Nodes.add(&made.header.items, declaration);
+	}
+
+	instance: *Instance = malloc(sizeof(Instance));
+	instance.generic = generic;
+	instance.bindings = bindings;
+	instance.procedure = made;
+	Instances.add(&instances, instance);
+	return made;
+}
+
+find_operator :: (operation: s64, left: *Node, right: *Node, token: *Token) -> *Node {
+	if is_failed { return 0; }
+	left_type := type_of(left);
+	right_type := type_of(right);
+	if is_failed { return 0; }
+	if !is_aggregate(left_type) && !is_aggregate(right_type) {	//basic types have fixed operators, string has only == and !=
+		left_string := is_basic(left_type, Basic.STRING);
+		right_string := is_basic(right_type, Basic.STRING);
+		if !left_string && !right_string { return 0; }
+		if left_string && right_string && (operation == IS_EQUAL || operation == IS_NOT_EQUAL) { return 0; }
+	}
+
+	best: *Node = 0;
+	best_match := NO_CONVERSION;
+	is_ambiguous := false;
+	find_operators();
+	for i: 0..operators.count - 1 {
+		node := operators.data[i];
+		if node.operation != operation { continue; }
+		params := parameters(node.procedure);
+		if is_failed { return 0; }
+		match := can_convert(left_type, type_of_declaration(params[0]), left, false);
+		if match != NO_CONVERSION { match = min(match, can_convert(right_type, type_of_declaration(params[1]), right, false)); }
+		if is_failed { return 0; }
+		if match > best_match {
+			best = node;
+			best_match = match;
+			is_ambiguous = false;
+		}
+		else if match == best_match && match == BY_OPERATOR { is_ambiguous = true; }
+	}
+	if is_ambiguous { fail(token, "More operators match '%' and '%'", type_to_string(left_type), type_to_string(right_type)); return 0; }
+	return best;
+}

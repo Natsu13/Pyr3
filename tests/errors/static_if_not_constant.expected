@@ -1,0 +1,2 @@
+static_if_not_constant.pyr:3
+Condition of #if must be known in compilation

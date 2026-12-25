@@ -1,0 +1,10 @@
+main :: () {
+    from: u8[40]; for i: 0..39 { from[i] = i + 1; }
+    for size: 0..20 { //by 8 bytes and the rest
+        to: u8[40]; copy_memory(to.data + 3, from.data + 1, size);
+        sum := 0; for i: 0..39 { if i >= 3 && i < 3 + size { if to[i] != i - 1 { sum = -1000; } } else { sum += to[i]; } }
+        print(sum); print(" ");
+    }
+    println();
+    text := "abc"; for 1..12 { text = concat(text, text); } println(text.count); print(text); println(text);
+}

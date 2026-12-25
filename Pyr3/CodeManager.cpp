@@ -1,174 +1,64 @@
-#pragma once
-
 #include "CodeManager.h"
+#include "Lexer.h"
+#include "Parser.h"
+#include "Target.h"
 
-//This will resolver stuff like all types struct, string, int, function
-CodeManager::CodeManager(Interpret* interpret, TypeResolver* typeResolver) {
+//Only for prelude which doesn't define them, the normal ones are in prelude.pyr
+static const pair<const char*, const char*> builtins[] = {
+	{ "runtime", "runtime :: #runtime;" },
+	{ "print", "print :: (value: $T) #caller { runtime.print(value); }" },
+	{ "assert", "assert :: (condition: $T) #caller { if !condition { runtime.fail_here(\"Assert failed\"); } }" },
+	{ "malloc", "malloc :: (size: s64) -> ptr #caller { return runtime.allocate(size); }" },
+	{ "free", "free :: (address: ptr) #caller { runtime.release(address); }" },
+	{ "System", "System :: enum { Windows; Linux; }" },
+	{ "Windows", "Windows :: System.Windows;" },
+	{ "Linux", "Linux :: System.Linux;" },
+};
+
+const char* CodeManager::default_prelude() {
+	return "program :: #program; start :: () { program.main(); }";
+}
+
+//Runtime for --memory, BytecodeRunner does it itself, so it knows about all the memory
+const char* CodeManager::debug_runtime() {
+	return "print :: (value: $T) #intrinsic; fail_here :: (message: string) #intrinsic;"
+		"allocate :: (size: s64) -> ptr #intrinsic; release :: (address: ptr) #intrinsic;";
+}
+
+CodeManager::CodeManager(Interpret* interpret) {
 	this->interpret = interpret;
-	this->typeResolver = typeResolver;
 }
 
-void CodeManager::manage(AST_Block* block) {
-	if (block == NULL) return;
+void CodeManager::add_builtins(AST_Block* block) {
+	set<string> declared;
+	for (auto it : block->expressions)
+		if (it->type == AST_DECLARATION && ((AST_Declaration*)it)->param_list == NULL) declared.insert(((AST_Declaration*)it)->ident->name->value);
 
-	For(block->expressions) {
-		manageExpression(it);
+	string code;
+	for (auto& it : builtins) if (!declared.count(it.first)) code += it.second;
+	//Only compiler knows this value
+	if (!declared.count("OS")) code += string("OS :: System.") + (interpret->target != NULL ? interpret->target->system : "Windows") + ";";
+	if (!declared.count("FIRST_ARGUMENT")) code += "FIRST_ARGUMENT :: " + to_string(interpret->first_argument) + ";";
+	if (!declared.count("IS_DIRECT_RUN")) code += string("IS_DIRECT_RUN :: ") + (interpret->is_direct_run ? "true;" : "false;");
+
+	Lexer lexer(interpret, "builtins", code);
+	lexer.lex();
+	Parser(interpret, &lexer).parse(block);
+}
+
+AST_Procedure* CodeManager::create_enum_name(AST_Enum* type, AST_Block* scope) {
+	string code = "enum_name :: (value: s64) -> string {";
+	for (auto it : type->members->expressions) {
+		auto member = (AST_Declaration*)it;
+		code += " if value == " + to_string(member->enum_value) + " { return \"" + member->ident->name->value + "\"; }";
 	}
+	code += " return \"\"; }";
+
+	Lexer lexer(interpret, "builtins", code);
+	lexer.lex();
+	auto block = Parser(interpret, &lexer).parse();
+	block->scope = scope;
+	auto procedure = (AST_Procedure*)((AST_Declaration*)block->expressions[0])->value;
+	((AST_Declaration*)procedure->header->expressions[0])->assigmet_type = type;
+	return procedure;
 }
-
-void CodeManager::manageExpression(AST_Expression* expression) {
-	switch (expression->type) {
-		case AST_IDENT: {
-			break;
-		}
-		case AST_CONDITION: {
-			manageCondition((AST_Condition*)expression);
-			break;
-		}
-		case AST_BLOCK: {
-			manage((AST_Block*) expression);
-			break;
-		}
-		case AST_DECLARATION: {
-			manageDeclaration((AST_Declaration*)expression);
-			break;
-		}
-		case AST_TYPE: {
-			break;
-		}
-		case AST_LITERAL: {
-			break;
-		}
-		case AST_BINARY: {
-			manageBinary((AST_Binary*)expression);
-			break;
-		}
-		case AST_PROCEDURE: {
-			manageProcedure((AST_Procedure*)expression);
-			break;
-		}
-		case AST_PARAMLIST: {
-			break;
-		}
-		case AST_UNARYOP: {
-			manageUnary((AST_Unary*)expression);
-			break;
-		}
-		case AST_RETURN: {
-			break;
-		}
-		case AST_DIRECTIVE: {
-			break;
-		}
-		case AST_CAST: {
-			break;
-		}
-		case AST_WHILE: {
-			break;
-		}
-		case AST_OPERATOR: {
-			break;
-		}
-		case AST_FOR: {
-			break;
-		}
-		case AST_RANGE: {
-			break;
-		}
-		case AST_TYPESIZEOF: {
-			auto ast = (AST_TypeSizeOf*)expression;
-			if ((ast->flags & AST_TYPESIZEOF_IS_TYPEOF) == AST_TYPESIZEOF_IS_TYPEOF) {
-				auto type = typeResolver->find_typeof(ast->of);
-				ast->substitution = type;
-			}
-			else {
-				auto _of = ast->of;
-				auto size = 0;
-				auto mul = 0;
-				while (true) {
-					auto type = typeResolver->find_typeof(_of);
-					if (!type->is_resolved) break;
-
-					if (type->kind == AST_TYPE_DEFINITION) {
-						auto td = (AST_Type_Definition*)type;
-						ast->substitution = typeResolver->make_number_literal((size + td->size) * (mul == 0? 1: mul));
-					}
-					else if (type->kind == AST_TYPE_STRUCT) {
-						auto st = (AST_Struct*)type;
-						ast->substitution = typeResolver->make_number_literal((size + st->size) * (mul == 0 ? 1 : mul));
-					}
-					else if (type->kind == AST_TYPE_ENUM) {
-						auto en = (AST_Enum*)type;
-						_of = en->enum_type;
-						continue;
-					}
-					else if (type->kind == AST_TYPE_ARRAY) {
-						auto ar = (AST_Array*)type;
-						ast->substitution = typeResolver->make_number_literal(typeResolver->calculate_array_size(ar));					
-					}
-					else {
-						assert(false);
-					}
-					break;
-				}
-			}
-			break;
-		}
-		default:
-			assert(false);
-			break;
-	}
-}
-
-#define E(expression) if (expression != NULL) { manageExpression(expression); }
-#define B(block) if (block != NULL) { manage(block); }
-
-void CodeManager::manageCondition(AST_Condition* condition) {
-	E(condition->condition);
-	E(condition->body_pass);
-	E(condition->body_fail);
-}
-
-void CodeManager::manageBinary(AST_Binary* binary) {
-	E(binary->left);
-	E(binary->right);
-}
-
-void CodeManager::manageProcedure(AST_Procedure* procedure) {
-	E(procedure->header);
-	B(procedure->body);
-	E(procedure->returnType);
-}
-
-void CodeManager::manageDeclaration(AST_Declaration* declaration) {
-	if (declaration->param_list == NULL) {
-		auto type = typeResolver->find_typedefinition(declaration->ident, declaration->scope);
-		if (type != NULL) {
-			if (type->kind == AST_TYPE_ARRAY) {
-				//declaration->assigmet_type = interpret->declaration_array->ident;
-			}
-			else if (type->kind == AST_TYPE_STRUCT) {
-				if (COMPARE(declaration->ident->name->value, "Array")) {
-					interpret->declaration_array = declaration;
-				}
-			}
-		}
-	}
-
-	E(declaration->value);
-}
-
-void CodeManager::manageUnary(AST_Unary* unary) {
-	if (unary->operation == UNOP_CALL) {
-		B(unary->arguments);
-		return;
-	}
-
-	return;
-	//assert(false && "this type of unary not handled");
-}
-
-//lexer->current_line_number
-//current_file_name
-//add_directive_import AST_Directive_Import
-//add_directive_load AST_Directive_Load

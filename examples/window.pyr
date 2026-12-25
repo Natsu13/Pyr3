@@ -1,0 +1,48 @@
+//Window without any library, only for Windows. Every click changes the title
+
+WindowClass :: struct #c_struct {
+	style: u32;
+	procedure: ptr;
+	class_extra: s32;
+	window_extra: s32;
+	instance: ptr;
+	icon: ptr;
+	cursor: ptr;
+	background: ptr;
+	menu: *char;
+	name: *char;
+}
+
+RegisterClassA :: (class: *WindowClass) -> u16 #foreign "user32.dll";
+CreateWindowExA :: (ex_style: u32, class: string, title: string, style: u32, x: s32, y: s32, width: s32, height: s32, parent: ptr, menu: ptr, instance: ptr, param: ptr) -> ptr #foreign "user32.dll";
+DefWindowProcA :: (window: ptr, message: u32, w: ptr, l: ptr) -> ptr #foreign "user32.dll";
+SetWindowTextA :: (window: ptr, text: string) -> s32 #foreign "user32.dll";
+LoadCursorA :: (instance: ptr, name: ptr) -> ptr #foreign "user32.dll";
+
+MOUSE_DOWN :: 0x201;
+VISIBLE_WINDOW :: 0x10CF0000;
+DEFAULT_PLACE: s32 : -2147483648;
+
+clicks := 0;
+
+//Windows calls it for every event of the window
+on_event :: (window: ptr, message: u32, w: ptr, l: ptr) -> ptr #c_call {
+	if message == MOUSE_DOWN {
+		clicks++;
+		SetWindowTextA(window, concat("Clicks: ", to_string(clicks)));
+	}
+	return DefWindowProcA(window, message, w, l);
+}
+
+main :: () {
+	class: WindowClass;
+	class.procedure = on_event;
+	class.name = cast(*char) "Pyr3Window";
+	class.cursor = LoadCursorA(0, cast(ptr) 32512);		//normal arrow
+	class.background = cast(ptr) 6;						//color of window
+	if RegisterClassA(&class) == 0 { println("can't register the window"); return; }
+
+	window := CreateWindowExA(0, "Pyr3Window", "Click here!", VISIBLE_WINDOW, DEFAULT_PLACE, DEFAULT_PLACE, 500, 300, 0, 0, 0, 0);
+	if window == 0 { println("can't create the window"); }
+	//the program runs until the window is closed
+}

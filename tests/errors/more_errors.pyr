@@ -1,0 +1,5 @@
+main :: () {
+    print(x);
+    nothing(5);
+    a: s64 = "text";
+}

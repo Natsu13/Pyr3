@@ -1,0 +1,2 @@
+compare_view.pyr:2
+Member of type 's64[]' can't be compared, so 'struct<B>' can't be #compare

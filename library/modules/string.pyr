@@ -1,0 +1,225 @@
+//Bigger operations with strings, the basic ones (+, find, substring, to_string...) are in prelude
+//  String :: #import "string";
+//  text: String.Builder;
+//  for i: 0..9 { String.add(&text, i); String.add(&text, ", "); }
+//  println(String.to_string(&text));
+//  String.free(&text);
+//Letters are bytes, so to_upper, to_lower and pad work right only with ASCII
+Parts :: #import "array" (T = string);
+
+// ---------------------------------------- builder
+//Text which grows in one memory, so adding in loop doesn't copy everything again
+Builder :: struct {
+	data: *char;
+	count: s64;
+	capacity: s64;	//characters for which is there place in memory
+}
+
+add :: (builder: *Builder, text: string) {
+	size := text.count;
+	grow(builder, size);
+	copy_memory(builder.data + builder.count, text.data, size);
+	builder.count += size;
+}
+
+add :: (builder: *Builder, letter: char) {
+	grow(builder, 1);
+	builder.data[builder.count] = letter;
+	builder.count++;
+}
+
+add :: (builder: *Builder, value: bool) { if value { add(builder, "true"); } else { add(builder, "false"); } }
+
+//Without this one u8 could be letter and also number
+add :: (builder: *Builder, number: u8) { add(builder, cast(s64) number); }
+
+//Digits are written directly to the builder, without memory for other text
+add :: (builder: *Builder, number: s64) {
+	size := 1;
+	rest := number / 10;
+	while rest != 0 { size++; rest /= 10; }
+	if number < 0 { size++; }
+
+	grow(builder, size);
+	data := builder.data + builder.count;
+	rest = number;
+	if rest > 0 { rest = -rest; }	//the smallest number has no positive version
+	i := size - 1;
+	while i > 0 {
+		data[i] = cast(char) (48 - rest % 10);
+		rest /= 10;
+		i--;
+	}
+	if number < 0 { data[0] = cast(char) 45; } else { data[0] = cast(char) (48 - rest); }
+	builder.count += size;
+}
+
+add_line :: (builder: *Builder, text: string) { add(builder, text); add(builder, "\n"); }
+
+//Removes characters from the end
+remove_last :: (builder: *Builder, count: s64) {
+	assert(count >= 0 && count <= builder.count);
+	builder.count -= count;
+}
+
+//The result is copy, the builder can be used again
+to_string :: (builder: *Builder) -> string {
+	result := new_text(builder.count);
+	copy_memory(result.data, builder.data, builder.count);
+	return result;
+}
+
+//Memory stays for next text
+clear :: (builder: *Builder) { builder.count = 0; }
+
+reserve :: (builder: *Builder, capacity: s64) {
+	if capacity <= builder.capacity { return; }
+	data: *char = malloc(capacity);
+	copy_memory(data, builder.data, builder.count);
+	free(builder.data);
+	builder.data = data;
+	builder.capacity = capacity;
+}
+
+grow :: (builder: *Builder, size: s64) {
+	if builder.count + size > builder.capacity { reserve(builder, max(builder.capacity * 2, builder.count + size + 32)); }
+}
+
+free :: (builder: *Builder) {
+	free(builder.data);
+	builder.data = 0;
+	builder.count = 0;
+	builder.capacity = 0;
+}
+
+// ---------------------------------------- searching
+//Position of the part or -1, the search begins at start
+find_from :: (text: string, part: string, start: s64) -> s64 {
+	for i: max(start, 0)..text.count - part.count { if is_at(text, part, i) { return i; } }
+	return -1;
+}
+
+find_last :: (text: string, part: string) -> s64 {
+	i := text.count - part.count;
+	while i >= 0 {
+		if is_at(text, part, i) { return i; }
+		i--;
+	}
+	return -1;
+}
+
+//How many times is the part in the text, they don't overlap
+count_of :: (text: string, part: string) -> s64 {
+	assert(part.count > 0);
+	found := 0;
+	place := find_from(text, part, 0);
+	while place != -1 {
+		found++;
+		place = find_from(text, part, place + part.count);
+	}
+	return found;
+}
+
+is_at :: (text: string, part: string, place: s64) -> bool {
+	a := text.data + place;
+	b := part.data;
+	for i: 0..part.count - 1 { if a[i] != b[i] { return false; } }
+	return true;
+}
+
+//Less than 0 when a is before b, 0 for the same texts and more than 0 when a is behind b
+compare :: (a: string, b: string) -> s64 {
+	for i: 0..min(a.count, b.count) - 1 {
+		if a.data[i] != b.data[i] { return cast(s64) a.data[i] - cast(s64) b.data[i]; }
+	}
+	return a.count - b.count;
+}
+
+// ---------------------------------------- changes, the result is always new text
+replace :: (text: string, from: string, to: string) -> string {
+	result := new_text(text.count + count_of(text, from) * (to.count - from.count));
+	target := result.data;
+	start := 0;
+	while true {
+		place := find_from(text, from, start);
+		end := place;
+		if place == -1 { end = text.count; }
+		copy_memory(target, text.data + start, end - start);
+		if place == -1 { return result; }
+		target += end - start;
+		copy_memory(target, to.data, to.count);
+		target += to.count;
+		start = place + from.count;
+	}
+}
+
+//"a,,b" has three parts, the second one is empty. Memory of the array is returned by free(parts.data)
+split :: (text: string, separator: string) -> string[] {
+	assert(separator.count > 0);
+	parts: Parts.Array;
+	start := 0;
+	while true {
+		place := find_from(text, separator, start);
+		if place == -1 { break; }
+		Parts.add(&parts, substring(text, start, place - start));
+		start = place + separator.count;
+	}
+	Parts.add(&parts, substring(text, start, text.count - start));
+	return Parts.list(parts);
+}
+
+join :: (parts: string[..], separator: string) -> string {
+	size := separator.count * max(parts.count - 1, 0);
+	for i: 0..parts.count - 1 { size += parts[i].count; }
+	result := new_text(size);
+	target := result.data;
+	for i: 0..parts.count - 1 {
+		if i > 0 { copy_memory(target, separator.data, separator.count); target += separator.count; }
+		copy_memory(target, parts[i].data, parts[i].count);
+		target += parts[i].count;
+	}
+	return result;
+}
+
+repeat :: (text: string, count: s64) -> string {
+	times := max(count, 0);
+	result := new_text(text.count * times);
+	for i: 0..times - 1 { copy_memory(result.data + i * text.count, text.data, text.count); }
+	return result;
+}
+
+//Space, tab and ends of line
+is_space :: (letter: char) -> bool #inline { return letter == 32 || (letter >= 9 && letter <= 13); }
+
+trim :: (text: string) -> string { return trim(text, true, true); }
+trim_start :: (text: string) -> string { return trim(text, true, false); }
+trim_end :: (text: string) -> string { return trim(text, false, true); }
+trim :: (text: string, from_start: bool, from_end: bool) -> string {
+	start := 0;
+	end := text.count;
+	while from_start && start < end && is_space(text.data[start]) { start++; }
+	while from_end && end > start && is_space(text.data[end - 1]) { end--; }
+	return substring(text, start, end - start);
+}
+
+to_upper :: (text: string) -> string { return move_letters(text, 97, -32); }
+to_lower :: (text: string) -> string { return move_letters(text, 65, 32); }
+move_letters :: (text: string, first: s64, move: s64) -> string {
+	result := new_text(text.count);
+	for i: 0..text.count - 1 {
+		letter := cast(s64) text.data[i];
+		if letter >= first && letter < first + 26 { letter += move; }
+		result.data[i] = cast(char) letter;
+	}
+	return result;
+}
+
+//Adds spaces to have at least the width: pad_left("5", 3) is "  5"
+pad_left :: (text: string, width: s64) -> string { return pad(text, width, max(width - text.count, 0)); }
+pad_right :: (text: string, width: s64) -> string { return pad(text, width, 0); }
+pad :: (text: string, width: s64, start: s64) -> string {
+	result := new_text(max(width, text.count));
+	for i: 0..result.count - 1 { result.data[i] = cast(char) 32; }
+	copy_memory(result.data + start, text.data, text.count);
+	return result;
+}

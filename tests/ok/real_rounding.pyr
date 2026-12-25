@@ -1,0 +1,7 @@
+bits :: (number: f64) -> s64 { place: *s64 = cast(ptr) &number; return *place; }
+main :: () {
+    println(bits(20274483916111.400390625)); //exactly between two numbers, even one is right
+    println(bits(9007199254740993.0));
+    println(bits(9007199254740993.0000001));
+    println(bits(0.1));
+}

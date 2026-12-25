@@ -1,0 +1,18 @@
+//Numbers without name in switch with enum must be written as the enum
+Flags :: enum u8 { A :: 1; B :: 2; HIGH :: 128; }
+name :: (flags: Flags) -> string {
+	switch flags {
+		case Flags.A | Flags.B { return "both"; }
+		case cast(Flags) 10 { return "ten"; }
+		case 1 { return "A"; }
+		case 100..200 { return "high"; }
+	}
+	return "other";
+}
+main :: () {
+	println(name(cast(Flags) 3));
+	println(name(cast(Flags) 10));
+	println(name(Flags.A));
+	println(name(Flags.HIGH));
+	println(name(Flags.B));
+}

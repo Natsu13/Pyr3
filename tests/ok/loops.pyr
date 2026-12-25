@@ -1,0 +1,24 @@
+start :: 0;
+for index, key: start..start + 3 {
+    print(key);
+    print(": ");
+    print(index);
+    print("\n");
+}
+main :: () {
+    i := 0;
+    while i < 3 { print(i); i++; }
+    while (i < 6) { print(i); i += 1; }
+    print("\n");
+    for a: 1..3 { for b, k: 5..6 { print(a * b + k); print(" "); } }
+    print("\n");
+    for x: 3..1 { print("never"); }
+    arr: s16[] = { 5, 6, 7 };
+    for value, k: arr { print(k); print("="); print(value); print(" "); }
+    print(arr.count); print("\n");
+    print(find(4)); print("\n");
+}
+find :: (wanted: s64) -> s64 {
+    for i: 0..100 { if i * i == wanted * wanted { return i; } }
+    return -1;
+}

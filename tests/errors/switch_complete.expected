@@ -1,0 +1,2 @@
+switch_complete.pyr:4,5
+Switch doesn't have all values of the enum, missing: RED, BLUE

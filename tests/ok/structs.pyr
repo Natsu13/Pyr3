@@ -1,0 +1,37 @@
+Point :: struct { x: s32; y: s32; }
+Line :: struct { from: Point; to: Point; name: string; }
+Node :: struct { value: s64; next: *Node; }
+main :: () {
+    p: Point;
+    p.x = 3;
+    p.y = p.x + 1;
+    q := p;
+    q.x = 100;
+    print(p.x); print(" "); print(q.x); print(" "); print(q.y); print("\n");
+    l: Line;
+    l.to = q;
+    l.from.x = 7;
+    l.name = "line";
+    print(l.to.x + l.from.x); print(l.name); print("\n");
+    change(p);
+    print(p.x); print("\n");
+    change_pointer(&p);
+    print(p.x); print("\n");
+    a := make_point(1, 2);
+    b := make_point(3, 4);
+    print(a.x); print(a.y); print(b.x); print(b.y); print("\n");
+    print(sum(make_point(5, 6), make_point(7, 8))); print("\n");
+    p, q = q, p;
+    print(p.x); print(" "); print(q.x); print("\n");
+    r: Point = { 11, 12 };
+    print(r.x); print(r.y); print("\n");
+    last: Node = { 2 };
+    first: Node = { 1, &last };
+    print(first.next.value); print("\n");
+    first.next.value = 8;
+    print(last.value); print("\n");
+}
+change :: (p: Point) { p.x = 50; }
+change_pointer :: (p: *Point) { p.x = 50; }
+make_point :: (x: s32, y: s32) -> Point { p: Point; p.x = x; p.y = y; return p; }
+sum :: (a: Point, b: Point) -> s64 { return a.x + a.y + b.x + b.y; }

@@ -1,0 +1,72 @@
+Numbers :: #import "array" (T = s64);
+Point :: struct { x: s64; name: string; }
+Table :: struct { rows: s64[]; title: string; }
+Block :: struct { items: s64[4]; }
+Tree :: struct { value: s64; children: Tree[]; }
+
+sum :: (list: s64[]) -> s64 { result := 0; for it: list { result += it; } return result; }
+last :: (list: $T[]) -> T { return list[list.count - 1]; }
+fill :: (list: $T[], value: T) { for i: 0..list.count - 1 { list[i] = value; } }
+kind :: (value: $T) -> string { return "value"; }
+kind :: (value: $T[]) -> string { return "array"; }
+kind :: (value: s64[]) -> string { return "array of s64"; }
+part :: (list: $T[], start: s64, count: s64) -> T[] {
+    assert(start >= 0 && count >= 0 && start + count <= list.count);
+    result: T[]; result.data = list.data + start; result.count = count;
+    return result;
+}
+total :: (tree: Tree) -> s64 { result := tree.value; for it: tree.children { result += total(it); } return result; }
+first_two :: (list: s64[]) -> s64[] #inline { return part(list, 0, 2); }
+both :: (list: s64[]) -> s64[], bool { defer print("defer "); return list, list.count > 2; }
+address_sum :: (list: *s64, count: s64) -> s64 { result := 0; for i: 0..count - 1 { result += list[i]; } return result; }
+block_items :: (block: *Block) -> s64[] { return block.items; }
+show :: (list: $T[]) { print(list.count); print(":"); for it, i: list { print(" "); print(it); } println(); }
+
+shared: s64[3] = { 7, 8, 9 };
+shared_view: s64[] = shared;
+empty_global: string[];
+get_shared :: () -> s64[] { return shared; }
+get_new :: () -> s64[3] { a: s64[3] = { 4, 5, 6 }; return a; }
+
+main :: () {
+    numbers: s64[5] = { 1, 2, 3, 4, 5 };
+    println(sum(numbers)); println(last(numbers)); println(sum(get_new()));
+    view: s64[] = numbers;
+    view[1] = 20; println(numbers[1]); numbers[2] = 30; println(view[2]); println(view.count);
+    index := 4; view[index] += 1; println(numbers[4]); println(sizeof(s64[]));
+
+    empty: s64[]; show(empty); println(sum(empty)); show(empty_global);
+    empty = numbers; show(empty); empty.count = 2; show(empty); show(numbers);
+    show(shared_view); show(get_shared()); show(first_two(numbers)); show(part(numbers, 2, 3));
+
+    points: Point[2]; points[0].name = "a"; points[1].name = "b"; points[1].x = 3;
+    list: Point[] = points; list[0].x = 9; println(points[0].x); for it: list { print(it.name); print(it.x); } println();
+    println(last(list).name);
+    texts: string[2] = { "one", "two" }; fill(part(texts, 1, 1), "new"); show(texts);
+
+    println(kind(numbers)); println(kind(view)); println(kind(texts)); println(kind(1));
+    ok := false; view, ok = both(numbers); print(view.count); println(ok);
+    view = shared; view, ok = both(view); println(view[0]);
+    println(address_sum(view, view.count)); println(address_sum(view.data, 2)); println(sum(cast(s64[]) shared));
+    println(cast(s64) (cast(ptr) view) == cast(s64) (cast(ptr) shared));
+
+    table: Table; println(table.rows.count); table.rows = numbers; table.title = "t"; table.rows[0] = 100; println(numbers[0]);
+    pointer := &table.rows; println(pointer.count); println((*pointer)[0]); println(table.rows.data[1]);
+    copy := table; copy.rows[0] = 1; println(table.rows[0]);
+    block: Block; block_items(&block)[3] = 5; println(block.items[3]);
+
+    board: s64[2][3]; rows: s64[][3] = board; board[1][2] = 6; println(rows[1][2]); show(rows[1]);
+    println(typeof(rows)); println(rows.count);
+    lists: s64[2][]; println(typeof(lists)); lists[0] = numbers; lists[1] = shared; for it: lists { print(sum(it)); print(" "); } println();
+
+    leaves: Tree[2]; leaves[0].value = 1; leaves[1].value = 2;
+    tree: Tree; tree.value = 10; tree.children = leaves; println(total(tree));
+
+    //the loop has the elements from its start
+    view = numbers; for it: view { view.count = 0; print(it); print(" "); } println();
+
+    //growing array gives its elements without copy
+    many: Numbers.Array; for i: 1..20 { Numbers.add(&many, i); }
+    println(sum(many)); println(last(Numbers.list(many))); for it, i: Numbers.list(many) { if i % 7 == 0 { print(it); print(" "); } } println();
+    from_module: s64[] = many; println(from_module[19]);
+}

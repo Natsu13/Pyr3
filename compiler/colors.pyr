@@ -1,0 +1,94 @@
+//Colors in the console, they are written directly in the text. Without console and with NO_COLOR all texts are empty
+
+NONE   :: 0;		//the same numbers as in the console of Windows
+GRAY   :: 8;
+CYAN   :: 11;
+RED    :: 12;
+YELLOW :: 14;
+WHITE  :: 15;
+
+is_known := false;
+are_enabled := false;
+background := -1;	//of the console, -1 when it isn't known
+
+is_enabled :: () -> bool {
+	if !is_known {
+		is_known = true;
+		are_enabled = runtime.is_console && !has_no_color() && prepare();
+	}
+	return are_enabled;
+}
+
+//Text which changes color of everything after it
+start :: (color: s64) -> string {
+	if color == background || !is_enabled() { return ""; }	//for example white on white
+	switch color {
+		case GRAY { return sequence("[90m"); }
+		case CYAN { return sequence("[96m"); }
+		case RED { return sequence("[91m"); }
+		case YELLOW { return sequence("[93m"); }
+		case WHITE { return sequence("[97m"); }
+	}
+	return "";
+}
+
+//These texts start with letter ESC
+sequence :: (text: string) -> string {
+	escape: char[1];
+	escape[0] = cast(char) 27;
+	return concat(to_string(escape.data, 1), text);
+}
+
+end :: () -> string { return if is_enabled() then sequence("[0m") else ""; }
+
+#if OS == Windows {
+	GetStdHandle :: (kind: s32) -> ptr #foreign "kernel32.dll";
+	GetConsoleMode :: (file: ptr, mode: *u32) -> s32 #foreign "kernel32.dll";
+	SetConsoleMode :: (file: ptr, mode: u32) -> s32 #foreign "kernel32.dll";
+	GetConsoleScreenBufferInfo :: (file: ptr, info: ptr) -> s32 #foreign "kernel32.dll";
+	GetEnvironmentVariableW :: (name: ptr, value: ptr, size: u32) -> u32 #foreign "kernel32.dll";
+
+	has_no_color :: () -> bool {
+		text := "NO_COLOR";
+		name: u16[9];
+		for i: 0..text.count - 1 { name[i] = cast(u16) text[i]; }
+		return GetEnvironmentVariableW(name.data, 0, 0) != 0;
+	}
+
+	//Older Windows doesn't know colors in text
+	prepare :: () -> bool {
+		console := GetStdHandle(-11);
+		mode: u32 = 0;
+		if GetConsoleMode(console, &mode) == 0 || SetConsoleMode(console, mode | 4) == 0 { return false; }
+		info: u16[11];
+		if GetConsoleScreenBufferInfo(console, info.data) != 0 { background = cast(s64) info[4] >> 4 & 15; }
+		return true;
+	}
+}
+else {
+	sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
+	sys_open :: (name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 2";
+	sys_close :: (file: s64) -> s64 #foreign "syscall 3";
+
+	//Every variable ends with zero
+	has_no_color :: () -> bool {
+		file := sys_open("/proc/self/environ", 0, 0);
+		if file < 0 { return false; }
+		defer sys_close(file);
+		name := "\0NO_COLOR=";
+		same := 1;			//how many letters of the name are right
+		part: char[4096];
+		while true {
+			size := sys_read(file, part.data, 4096);
+			if size <= 0 { return false; }
+			for i: 0..size - 1 {
+				if same == name.count { if part[i] != 0 { return true; } same = 0; }	//empty value is as if it doesn't exist
+				if part[i] == name[same] { same++; }
+				else { same = if part[i] == 0 then 1 else 0; }
+			}
+		}
+		return false;
+	}
+
+	prepare :: () -> bool { return true; }
+}

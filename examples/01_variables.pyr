@@ -1,0 +1,54 @@
+//Variables, constants and basic types
+
+Speed :: 5;				//constant, its value must be known in compilation
+counter := 0;			//global variable
+
+main :: () {
+	a := 10;			//type is found from the value, here s64
+	b: s32 = 20;		//or it's written
+	c: s64;				//without value it's 0
+	println(a + b + c);
+
+	c = a * 2;			//change of existing variable
+	c += 5; c -= 1; c *= 3; c /= 2;
+	c++;
+	println(c);
+
+	x, y := 1, 2;		//more variables at once
+	x, y = y, x;		//swap
+	print(x); print(" "); println(y);
+
+	//integers s8 s16 s32 s64 and without sign u8 u16 u32 u64
+	small: u8 = 255;
+	big: u64 = 0xFFFFFFFF;
+	println(small);
+	println(big);
+
+	//float has 32 bits, f64 has 64 bits
+	half := 0.5;
+	exact: f64 = 1.0 / 3;
+	println(half);
+	println(exact);
+	println(7 / 2);					//whole numbers, 3
+	println(cast(f64) 7 / 2);		//3.5
+	println(cast(s64) 3.9);			//3
+	println(17 % 5);				//rest is 2
+
+	//bits
+	println(6 & 3);
+	println(6 | 3);
+	println(1 << 10);				//1024
+	println(0xABCD >> 8 & 0xF);		//11
+
+	yes := true;
+	println(yes && !false || a > 100);
+
+	text := "Hello\tworld";
+	println(text);
+
+	counter += Speed;
+	println(counter);
+
+	println(typeof(text));
+	println(sizeof(s32));
+}

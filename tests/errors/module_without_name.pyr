@@ -1,0 +1,2 @@
+m :: #import "import/param" (SIZE = 1);
+main :: () { size(); }

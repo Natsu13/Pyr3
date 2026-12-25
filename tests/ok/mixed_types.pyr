@@ -1,0 +1,8 @@
+//Number must not be cut to the type of the other side
+main :: () {
+    a := 5;
+    small: u8 = 44;
+    print(small == 300); print(" "); print(small < 300); print(" "); print(small + 300); print("\n");
+    print(70000 & (a == 5)); print(" "); print((a != 5) == 2); print(" "); print((a == 5) + 2); print("\n");
+    print(small == (a == 5)); print(" "); print((a == 5) == 1); print("\n");
+}

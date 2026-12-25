@@ -1,0 +1,2 @@
+run_pointer.pyr:3
+Pointer in value of #run must have address from malloc

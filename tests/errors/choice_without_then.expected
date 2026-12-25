@@ -1,0 +1,2 @@
+choice_without_then.pyr:7
+Expected 'then' after condition, value is 'if a then b else c'

@@ -1,0 +1,1 @@
+main :: () { a: s64[3]; list: s64[] = a; i := 3; print(list[1]); list[i] = 1; }

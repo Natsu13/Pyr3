@@ -1,0 +1,184 @@
+//Reports of errors, they look the same as from the compiler in C++.
+//
+//There are no exceptions, so after fail the code continues to the nearest place which can go on with something else
+//(for example with the next statement). On the way is_failed set: nothing is reported and most procedures return immediately
+
+#import "token";
+Letters :: #import "array" (T = string);
+Texts :: #import "string";
+Colors :: #import "colors";
+
+Reports :: #import "array" (T = *Report);
+
+Report :: struct {
+	token: *Token;
+	message: string;
+}
+
+error_count := 0;
+is_failed := false;
+catching := 0;				//how many places around can continue after error, without them it ends the program
+reported: Reports.Array;	//the same error can be found more times, for example in every copy of generic procedure
+
+MAX_CODE_WIDTH :: 110;		//longer line is cut around the token
+
+fail :: (token: *Token, message: string) {
+	if is_failed { return; }
+	report_error(token, message);
+	fail_again();
+}
+//The error is already reported
+fail_again :: () {
+	if catching == 0 { stop(); }
+	is_failed = true;
+}
+
+start_catching :: () { catching++; }
+//Returns if there was error
+stop_catching :: () -> bool {
+	catching--;
+	was_failed := is_failed;
+	is_failed = false;
+	return was_failed;
+}
+
+//Returns false when it was already reported before
+report_error :: (token: *Token, message: string) -> bool {
+	error_count++;
+	if token != 0 {
+		for i: 0..reported.count - 1 { if reported[i].token == token && reported[i].message == message { return false; } }
+		new_report: *Report = malloc(sizeof(Report));
+		new_report.token = token;
+		new_report.message = message;
+		Reports.add(&reported, new_report);
+	}
+	report("error", token, message);
+	return true;
+}
+//Every % in the message is replaced by next text
+fail :: (token: *Token, message: string, a: string) { fail(token, format(message, a, "", "")); }
+fail :: (token: *Token, message: string, a: string, b: string) { fail(token, format(message, a, b, "")); }
+fail :: (token: *Token, message: string, a: string, b: string, c: string) { fail(token, format(message, a, b, c)); }
+
+report :: (kind: string, token: *Token, message: string) {
+	color := if kind == "info" then Colors.CYAN else Colors.RED;
+	println();
+	if token != 0 {
+		print(Colors.start(Colors.WHITE));
+		print(file_of(token.code.name)); print(":"); print(token.row); print(","); print(token.column); print(" ");
+		print(Colors.end());
+	}
+	print(Colors.start(color)); print(kind); print(":"); print(Colors.end());
+	print(" "); println(message);
+	if token != 0 && token.position >= 0 && kind != "info" { print(marked_code(token, color)); }
+}
+
+stop :: () {
+	println();
+	println("Can't run because error occured");
+	exit(1);
+}
+
+format :: (message: string, a: string, b: string, c: string) -> string {
+	result := "";
+	used := 0;
+	start := 0;
+	for i: 0..message.count - 1 {
+		if message[i] != 37 { continue; }
+		value := a;
+		if used == 1 { value = b; } else if used == 2 { value = c; }
+		result = concat(concat(result, substring(message, start, i - start)), value);
+		start = i + 1;
+		used++;
+	}
+	return concat(result, substring(message, start, message.count - start));
+}
+
+//   12 |     print(x + 1);
+//      |           ^
+marked_code :: (token: *Token, color: s64) -> string {
+	code := token.code.text;
+	start := token.position;
+	while start > 0 && code[start - 1] != 10 { start--; }
+	if start == 0 && has_bom(code) { start = 3; }
+	end := token.position;
+	while end < code.count && code[end] != 10 && code[end] != 13 { end++; }
+
+	//Letter in UTF-8 can have more bytes, tab is 4 spaces
+	count := 0;
+	first := 0;
+	last := 0;
+	is_empty := true;
+	for i: start..end - 1 {
+		if i == token.position { first = count; }
+		letter := cast(u8) code[i];
+		if letter > 32 { is_empty = false; }
+		if letter == 9 { count += 4; }
+		else if count == 0 || !is_rest_of_letter(letter) { count++; }
+		if i < token.position + token.length { last = count; }
+	}
+	if is_empty { return ""; }	//end of file
+	if token.position >= end { first = count; }
+	last = max(last, first + 1);
+
+	from := 0;
+	to := count;
+	if to > MAX_CODE_WIDTH {
+		if first > MAX_CODE_WIDTH / 2 { from = min(first - MAX_CODE_WIDTH / 2, to - MAX_CODE_WIDTH); }
+		to = from + MAX_CODE_WIDTH;
+	}
+	last = min(last, max(to, first + 1));
+
+	text: Texts.Builder;
+	defer Texts.free(&text);
+	number := to_string(token.row);
+	Texts.add(&text, Colors.start(Colors.GRAY));
+	add_spaces(&text, 5 - number.count);
+	Texts.add(&text, number);
+	Texts.add(&text, " | ");
+	Texts.add(&text, Colors.end());
+	if from > 0 { Texts.add(&text, "..."); }
+	position := 0;
+	for i: start..end - 1 {
+		letter := cast(u8) code[i];
+		if i == token.position { Texts.add(&text, Colors.start(color)); }
+		if i == token.position + token.length { Texts.add(&text, Colors.end()); }
+		if letter == 9 {
+			for 1..4 { if position >= from && position < to { Texts.add(&text, " "); } position++; }
+			continue;
+		}
+		if position > 0 && is_rest_of_letter(letter) { position--; }
+		if position >= from && position < to { if letter < 32 { Texts.add(&text, " "); } else { Texts.add(&text, code[i]); } }
+		position++;
+	}
+	Texts.add(&text, Colors.end());
+	if to < count { Texts.add(&text, "..."); }
+	Texts.add(&text, "\n");
+
+	Texts.add(&text, Colors.start(Colors.GRAY));
+	add_spaces(&text, max(number.count, 5));
+	Texts.add(&text, " | ");
+	Texts.add(&text, Colors.end());
+	Texts.add(&text, Colors.start(color));
+	if from > 0 { add_spaces(&text, 3); }
+	add_spaces(&text, first - from);
+	Texts.add(&text, "^");
+	for first + 1..last - 1 { Texts.add(&text, "~"); }
+	Texts.add(&text, Colors.end());
+	Texts.add(&text, "\n");
+	return Texts.to_string(&text);
+}
+
+is_rest_of_letter :: (letter: u8) -> bool #inline { return (letter & 0xC0) == 0x80; }
+spaces :: (count: s64) { for 1..count { print(" "); } }
+add_spaces :: (text: *Texts.Builder, count: s64) { for 1..count { Texts.add(text, " "); } }
+
+has_bom :: (code: string) -> bool {
+	return code.count >= 3 && cast(u8) code[0] == 0xEF && cast(u8) code[1] == 0xBB && cast(u8) code[2] == 0xBF;
+}
+
+#if OS == Windows {
+	ExitProcess :: (code: u32) #foreign "kernel32.dll";
+	exit :: (code: s64) { ExitProcess(cast(u32) code); }
+}
+else { exit :: (code: s64) #foreign "syscall 231"; }

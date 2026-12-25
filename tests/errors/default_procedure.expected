@@ -1,0 +1,2 @@
+default_procedure.pyr:1
+Member of struct must be only 'name: type' or 'name: type = value'

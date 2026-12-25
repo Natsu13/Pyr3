@@ -1,0 +1,12 @@
+#import "input";
+main :: () {
+    number, ok := read_number(); print(number); println(ok);
+    number, ok = read_number(); print(number); println(ok);
+    name := ask("Name? "); println(name);
+    while true {
+        line, more := read_line();
+        if !more { break; }
+        print(line.count); print(" ");
+    }
+    println();
+}

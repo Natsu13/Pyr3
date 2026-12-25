@@ -1,0 +1,16 @@
+//Everything here is from prelude.pyr
+main :: () {
+    println("text"); println(5); println();
+    print(min(3, 8)); print(max(1.5, 2.5)); print(abs(-7)); print(clamp(20, 0, 10)); println();
+    small: u8 = 9;
+    print(max(small, 3)); print(" "); println(PI > 3.14);
+    println(concat("Hello ", concat("wor", "ld")));
+    print(find("abcabc", "ca")); print(find("abc", "x")); print(find("a", "abc")); println(find("abc", ""));
+    print(contains("abc", "bc")); print(starts_with("abc", "ab")); print(ends_with("abc", "bc")); println(ends_with("c", "abc"));
+    println(substring("abcdef", 2, 3)); println(substring("abc", 2, 100));
+    println(concat(to_string(-120), concat(" ", to_string(0))));
+    println(to_string(cast(s64) 0x8000000000000000));
+    println(to_string(2 > 1));
+    println(to_number("-12 apples") + to_number("50"));
+    println(to_number(""));
+}

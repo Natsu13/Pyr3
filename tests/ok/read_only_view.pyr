@@ -1,0 +1,84 @@
+Strings :: #import "string";
+Numbers :: #import "array" (T = s64);
+Point :: struct { x: s64; y: s64; sizes: s64[2]; }
+Number :: struct { place: *s64; }
+Holder :: struct { values: s64[..]; name: string; }
+Printer :: (s64[..]) -> s64;
+
+sum :: (list: s64[..]) -> s64 {
+	result := 0;
+	for it: list { result += it; }
+	return result;
+}
+biggest :: (list: $T[..]) -> T {
+	result := list[0];
+	for it: list { if it > result { result = it; } }
+	return result;
+}
+kind :: (list: s64[]) -> string { return "write"; }
+kind :: (list: s64[..]) -> string { return "read"; }
+name_of :: (value: $T) -> string { return if T == s64[..] then "s64[..]" else "other"; }
+tail :: (list: s64[..]) -> s64[..] { return list[1..]; }
+map :: (list: $T[..], f: (T) -> $R) { for << it: list { print("%s ", f(it)); } println(); }
+strlen :: (text: ptr) -> s64 { bytes: *u8 = text; count := 0; while bytes[count] != 0 { count++; } return count; }
+part :: (points: Point[..]) -> s64[..] { return points[1].sizes; }
+
+make :: () -> s64[4] { return { 4, 3, 2, 1 }; }
+make_view :: () -> s64[] { list: *s64 = malloc(24); for i: 0..2 { list[i] = i * 10; } result: s64[]; result.data = list; result.count = 3; return result; }
+TABLE :: #run make();
+VIEW :: #run make_view();
+DATA :: #embed "read_only_view.txt";
+global: s64[..] = TABLE;
+
+main :: () {
+	fixed: s64[] = { 1, 2, 3 };
+	view: s64[] = fixed;
+	read: s64[..] = view;
+	println("%d %d %d %d %d", sum(fixed), sum(view), sum(read), sum({ 5, 6 }), sum(TABLE));
+	view[0] = 100;							//the owner can still change it
+	println("%d %d %d", read[0], read.count, biggest(read));
+	println("%s %s %s %s %s", kind(fixed), kind(view), kind(read), kind(TABLE), kind(TABLE[1..2]));
+	println("%s %s %s", name_of(read), name_of(view), name_of(VIEW));
+	println(read);
+	println(tail(tail(read)));
+	println(read[0..1].count);
+	read = TABLE;							//variable can show something else
+	println(read);
+	for << it, i: read { print("%d:%d ", i, it); }
+	println();
+	map(read, (x: s64) -> s64 { return x * 2; });
+	f: Printer = sum;
+	println(f(VIEW));
+	holder: Holder = { VIEW, "holder" };
+	println(holder);
+	println(holder.values[2]);
+	points: Point[2];
+	points[1] = { 1, 2, { 7, 8 } };
+	println(part(points));
+	copy := points[1..][0];					//copy can be changed
+	copy.sizes[0] = 1;
+	println("%d %d", copy.sizes[0], points[1].sizes[0]);
+	shown: Point[..] = points;
+	for it: shown { it.x = 50; print("%d ", it.x); }
+	println(points[1].x);
+	numbers: Number[1];
+	numbers[0].place = &fixed[1];
+	pointers: Number[..] = numbers;
+	*pointers[0].place = 55;				//only the pointer can't be changed
+	println(fixed[1]);
+	println("%d %s", DATA.count, cast(char) DATA[0]);
+	println(cast(*u8) DATA != 0);
+	println(global);
+	println(Strings.join({ "a", "b" }, "-"));
+	println(sizeof(s64[..]));
+	numbers_array: Numbers.Array;
+	Numbers.add(&numbers_array, 30);
+	Numbers.add(&numbers_array, 12);
+	println(sum(numbers_array));
+	from_array: s64[..] = numbers_array;
+	println(from_array);
+	println((cast(s64[..]) numbers_array).count);
+	empty: s64[..];
+	println(empty.count);
+	if true { chosen: s64[..] = if fixed[0] > 5 then VIEW else read; println(chosen); }
+}

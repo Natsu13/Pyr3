@@ -1,0 +1,20 @@
+X :: 0.1;
+Y: float : 0.1;
+Z: f64 : 1.0 / 3;
+Values :: struct { a: f64; b: float; c: f64[2]; }
+half :: (x: f64) -> f64 { return x / 2; }
+kind :: (x: float) -> string { return "float"; }
+kind :: (x: f64) -> string { return "f64"; }
+show :: (x: f64) { print(x); print(" "); }
+main :: () {
+    a: f64 = 0.1; f: float = 0.1;
+    show(a + 0.2); show(a * 3 - 0.3); show(X); show(Y); show(Z); show(-X); show(PI); show(f); println();
+    a += 0.1; show(a); show(f + a); a *= 3; a++; show(a); a = -a; show(a); println();
+    print(kind(0.5)); print(kind(a)); print(typeof(a * 2)); println(sizeof(f64));
+    v: Values; v.a = 5; v.b = 2.5; v.c[1] = v.a / v.b; show(v.c[1]); show(half(9)); println(half(7) == 3.5 && a < 0.1 && !(a != a));
+    n := 9007199254740993; show(n); u: u64 = 18446744073709551615; show(u);
+    q: f64 = 10000000000000000000.0; print(cast(u64) q); print(" "); println(cast(s32) (a * 100));
+    x: f64 = 1; for i: 1..320 { x *= 10; if i == 14 || i == 15 || i == 100 || i == 308 || i == 309 { show(x); } } println();
+    x = 1; for i: 1..330 { x /= 10; if i == 4 || i == 5 || i == 307 || i == 323 || i == 325 { show(x); } } println();
+    list: f64[3] = { 1, 2.5, X }; sum: f64 = 0; for i: list { sum += i; } show(sum); println(max(a, 0.3));
+}

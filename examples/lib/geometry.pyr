@@ -1,0 +1,4 @@
+//File for 12_modules.pyr
+
+Rectangle :: struct { width: s64; height: s64; }
+area :: (r: Rectangle) -> s64 { return r.width * r.height; }

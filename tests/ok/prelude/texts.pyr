@@ -1,0 +1,8 @@
+//Only for test of joined texts, so the printed bytecode is short
+program :: #program;
+
+operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+concat :: (a: string, b: string) -> string { return a; }
+join :: (parts: *string, count: s64) -> string { return parts[0]; }
+to_string :: (number: s64) -> string { return "0"; }
+start :: () { program.main(); }

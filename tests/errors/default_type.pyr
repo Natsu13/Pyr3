@@ -1,0 +1,4 @@
+U :: struct { a: s64 = "x"; }
+main :: () {
+	u: U;
+}

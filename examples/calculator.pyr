@@ -1,0 +1,82 @@
+//Counts expression from text: + - * / and parentheses
+
+Parser :: struct { text: string; position: s64; failed: bool; }
+
+main :: () {
+	count("1 + 2 * 3");
+	count("(1 + 2) * 3");
+	count("10 / 4 - 0.5");
+	count("-(2 + 3) * 2");
+	count("2 * (3 + ");
+	count("5 / 0");
+}
+
+count :: (text: string) {
+	parser: Parser;
+	parser.text = text;
+	result := sum(&parser);
+	print(text); print(" = ");
+	if parser.failed || peek(&parser) != 0 { println("error"); } else { println(result); }
+}
+
+//next character without spaces, 0 is the end
+peek :: (parser: *Parser) -> s64 {
+	while parser.position < parser.text.count && parser.text[parser.position] == 32 { parser.position++; }
+	if parser.position >= parser.text.count { return 0; }
+	return cast(s64) parser.text[parser.position];
+}
+
+eat :: (parser: *Parser, sign: string) -> bool {
+	if peek(parser) != cast(s64) sign[0] { return false; }
+	parser.position++;
+	return true;
+}
+
+sum :: (parser: *Parser) -> f64 {
+	left := product(parser);
+	while true {
+		if eat(parser, "+") { left += product(parser); }
+		else if eat(parser, "-") { left -= product(parser); }
+		else { return left; }
+	}
+}
+
+product :: (parser: *Parser) -> f64 {
+	left := value(parser);
+	while true {
+		if eat(parser, "*") { left *= value(parser); }
+		else if eat(parser, "/") {
+			right := value(parser);
+			if right == 0 { parser.failed = true; return 0; }
+			left /= right;
+		}
+		else { return left; }
+	}
+}
+
+value :: (parser: *Parser) -> f64 {
+	if eat(parser, "-") { return -value(parser); }
+	if eat(parser, "(") {
+		inside := sum(parser);
+		if !eat(parser, ")") { parser.failed = true; }
+		return inside;
+	}
+
+	letter := peek(parser);
+	if letter < '0' || letter > '9' { parser.failed = true; return 0; }
+
+	result: f64 = 0;
+	size: f64 = 0;			//0 before the dot
+	while parser.position < parser.text.count {
+		letter := parser.text[parser.position];
+		if letter == 46 && size == 0 { size = 1; }
+		else if is_digit(letter) {
+			result = result * 10 + (letter - '0');
+			size *= 10;
+		}
+		else { break; }
+		parser.position++;
+	}
+	if size > 0 { return result / size; }
+	return result;
+}

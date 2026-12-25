@@ -1,9 +1,390 @@
 # Pyr3
-New programming language in C++
+New programming language which makes real machine code for 64 bit Windows and Linux.
 
-Some examples:
+It has two compilers and both make exactly the same exe:
+- `Pyr3` in `Pyr3/` is written in C++, it runs only on Windows
+- `pyr` in `compiler/` is written in Pyr3 itself, it runs on Windows and also on Linux
 
-Example of Factorial! Calculated in 0.005 ms
+## Build
+### Windows
+Open `Pyr3.sln` in Visual Studio 2022 (C++17) and build it for x64. The result is `Release\Pyr3.exe` (or `Debug\Pyr3.exe`) and everything what it needs is copied next to it:
+```
+Release\Pyr3.exe examples\01_variables.pyr
+```
+
+### Compiler in Pyr
+It's built by the first one and it needs nothing else, no Visual Studio and no C++. Run it in the main folder of the repository:
+```
+Release\Pyr3.exe --build=library\pyr.exe compiler\pyr3.pyr
+library\pyr.exe examples\01_variables.pyr
+```
+It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr` and `modules`, that's why it is in `library`.
+
+### Linux
+Thanks to the compiler in Pyr the language works on Linux too. The first `pyr` for Linux must be made on Windows, by any of the two compilers:
+```
+Release\Pyr3.exe --build=library\pyr --target=linux-x64 compiler\pyr3.pyr
+```
+Copy `library/pyr` to the folder `library` of the repository on Linux (x64, glibc 2.34 or newer). In WSL it's enough to go to the same folder:
+```
+chmod +x library/pyr
+./library/pyr examples/01_variables.pyr            runs the program
+./library/pyr --build examples/01_variables.pyr    creates file 01_variables for Linux
+```
+From now on Windows isn't needed, the compiler builds also itself. Running file can't be replaced, so the new one has other name first:
+```
+./library/pyr --build=library/pyr2 compiler/pyr3.pyr
+mv library/pyr2 library/pyr
+```
+Programs for Windows can be made there too, with `--target=windows-x64`. More about this compiler is in [Compiler in Pyr](#compiler-in-pyr-1).
+
+## Run
+```
+Pyr3 [options] file.pyr [arguments of the program]
+```
+The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
+
+- `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
+- `--no-console` is for `--build`, the exe opens no console window
+- `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
+- `--no-prelude` runs `main` directly, only `print`, `assert`, `malloc` and `free` are defined
+- `--no-checks` doesn't check indexes of arrays and strings, it's a bit faster but wrong index can read or damage other memory
+- `--time` prints time of compilation and run
+- `--tokens` prints only tokens of the file, nothing runs
+- `--no-optimize` leaves the bytecode as it was made, normally `BytecodeOptimizer` makes it shorter and faster
+- `--bytecode` prints bytecode of the program before run, without procedures from runtime. Every register has name of the variable which is there, `v0(count)`, and next to it is line of the source code
+- `--memory` prints variables of all running procedures, globals and memory from `malloc` at the end of `main`
+- `--memory=12` prints the same always before line 12 of the main file, it can be used more times
+
+With `--memory` the program isn't machine code, its bytecode is run by `BytecodeRunner`, because it knows about all variables. It's slower and `#asm` can't be there.
+With both of these options the memory is printed also after runtime error. `v0` is register, `+8` is place in memory.
+
+Error shows also line of the code with underlined place, in console it's in color. Environment variable `NO_COLOR` turns the colors off.
+```
+test.pyr:3,11 error: Unknown identifier 'count'
+    3 |     print(count);
+      |           ^~~~~
+```
+Exe has no source code inside, so its runtime errors have only the place.
+
+Exit code is 0 when everything is ok, 1 for error in the program and 2 for wrong arguments.
+
+## Build to exe
+```
+Pyr3 --build game.pyr
+Pyr3 --build --target=linux-x64 game.pyr
+```
+The result is real machine code for 64 bit Windows (default) or Linux. It needs no other files and no C runtime, only libraries
+used by `#foreign`, all of them must exist when the program starts. On Windows it also uses `kernel32.dll`, on Linux nothing else.
+After copying to Linux it can need `chmod +x game`.
+
+`print`, `malloc`, reports of errors and everything else what the program needs is written in Pyr3 in `runtime.pyr`, things different
+for every system are in `windows.pyr` and `linux.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
+
+Without `--build` is the program the same machine code, only it's placed directly to memory and no file is created (`NativeRunner`).
+Constant `IS_DIRECT_RUN` is `false` in the exe and `true` when the program is run without it.
+Libraries are different in every system, constant `OS` can choose, it's `Windows` or `Linux` from enum `System`. Library `"syscall 39"` is direct call of Linux:
+```
+#if OS == Linux { process_id :: () -> s64 #foreign "syscall 39"; }
+else {
+    GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
+    process_id :: () -> s64 { return GetCurrentProcessId(); }
+}
+```
+
+How it's made and what is needed for next platform:
+- `BytecodeBuilder` makes bytecode from the tree
+- `BytecodeOptimizer` changes finished bytecode: it computes known numbers (`2 * 10 * 3`), doesn't repeat the same
+  computation, reading of memory and check of index, removes useless copies and code which can't run, and joins texts at once:
+  `text = text + "a"; text = text + b;` is one `join`. Members of small structs and slices are in registers when nobody needs address of the variable,
+  and constants are set only once before the loop (only floats, other numbers are directly in the instructions). It works inside of one procedure. With `--memory` it's off, all variables must be there
+- `NativeCode` prepares it (removes useless instructions, finds which values are needed at the same time), it's same for all processors
+- `X64Generator` changes it to machine code for x64, differences between systems are in `X64Platform`
+- `AsmEncoder` changes instructions from `#asm` to machine code
+- `PeWriter` writes exe for Windows, `ElfWriter` file for Linux
+- `Target.cpp` has list of platforms for `--target=name`
+
+## Prelude
+Pyr3 doesn't run your program directly. It runs procedure `start` from `prelude.pyr` and that calls `main` of the program:
+```
+program :: #program;	//file from the command line
+runtime :: #runtime;	//windows.pyr or linux.pyr with runtime.pyr
+
+start :: () {
+    program.main();
+}
+```
+Everything from prelude can be used in all files without import. It's normal Pyr3 code, so you can add your own things or change `start`
+in `library/prelude.pyr`, the build copies it next to the exe. When the program defines the same name, its definition is used.
+Procedures from prelude are compiled only when they are used.
+
+- output: `print`, `println`, also with values in the text, see below
+- numbers: `PI`, `min`, `max`, `abs`, `clamp`
+- memory: `malloc`, `free`, `copy_memory`, `assert`
+- strings: `+`, `concat`, `join`, `new_text`, `substring`, `find`, `contains`, `starts_with`, `ends_with`, `is_digit`, `to_string`, `to_number`
+
+### Print with values
+```
+print("%d apples for %.2f\n", count, price);
+println("%-10s|%05d|%x", name, number, 255);
+```
+| | |
+|---|---|
+| `%d` | integer or enum as number, `%i` and `%u` are the same |
+| `%x` `%X` `%b` | hexadecimal and binary, negative number as bits of its type |
+| `%f` | `float` and `f64`, `%.2f` has two decimals, without it 6. Rounding is the same as in C |
+| `%s` | anything: string, bool, name of enum or type, number as `%d`, the rest as `%v`. `%.3s` is at most 3 characters |
+| `%c` `%p` | character, address |
+| `%v` | anything, the same as `print(value)`, struct is `{ x = 1, y = 2 }` and array `[1, 2, 3]` |
+| `%%` | % itself |
+
+`%8d` has at least 8 characters, `%-8d` is on the left, `%08d` has zeros and `%+d` always has sign. `l`, `h` and `z` as in `%lld` aren't needed and do nothing.
+Different type, missing value or value without place is error already in compilation when the text is written directly in the call or it is a constant.
+Text known only when the program runs is checked too, there it ends the program with error on the line of `print`.
+Text alone is printed as it is, `print("100%")`. It's normal Pyr3 code in `library/modules/format.pyr`.
+
+## Assembler
+Instructions of the processor can be written directly in procedure. Every one is on its own line or ends with `;`:
+```
+sum :: (data: *s64, count: s64) -> s64 {
+    total := 0;
+    #asm {
+        mov rsi, data
+        mov rcx, count
+        xor eax, eax
+    next:
+        test rcx, rcx
+        jz done
+        add rax, [rsi + rcx * 8 - 8]
+        dec rcx
+        jmp next
+    done:
+        mov total, rax
+    }
+    return total;
+}
+```
+- Names of variables and integer constants are used directly. Variable is as place in memory with its own size (`mov eax, x` is error for `s64`),
+  so only one operand can be variable or address. Result must be stored to variable, registers have no meaning behind the block.
+- Compiler finds which registers are changed and keeps nothing important there, nothing has to be saved. Only `xmm0` to `xmm5` can be used from the float ones.
+- Address is `[register + register * 8 + number]`, instead of number can be constant. Size is known from the other operand, otherwise it's
+  written before it: `inc dword [rax]`. For address of variable, struct or array use `lea rax, name`, then the name can't be used in other way in the same block.
+- Stack must be at the end the same as at the start. It can be changed by `push`, `pop`, `add rsp` and `sub rsp`, variables work also after it.
+- Call from the block (`call rax`) must follow rules of the system: stack aligned to 16 and on Windows 32 free bytes on it.
+- There are normal instructions for numbers and bits, jumps, `cmov` and `set`, `rep movsb` and others for texts, `lock`, `syscall`, `cpuid`, `rdtsc`
+  and SSE2 for `float`, `f64` and four numbers at once. The list is in the beginning of `AsmEncoder.cpp`. Unknown instruction or wrong operands are normal errors.
+
+`#if` can choose the right one for the system. `linux.pyr` calls Linux this way.
+
+## Modules
+Files for import in folder `library/modules`, the build copies them to `modules` next to the exe. They are written in Pyr3 and work on Windows and Linux.
+
+- `array` is growing array, every type needs its own import: `Array`, `add`, `insert`, `set`, `remove`, `pop`, `clear`, `reserve`, `free`, `list` and `a[index]` for reading
+- `string` has bigger operations with strings, the basic ones are in prelude. `Builder` is text which grows by `add` (string, number, char, bool),
+  so it's fast also in loops: `add`, `add_line`, `remove_last`, `to_string`, `clear`, `reserve`, `free`.
+  Others: `split`, `join`, `replace`, `repeat`, `trim`, `trim_start`, `trim_end`, `to_upper`, `to_lower`, `pad_left`, `pad_right`,
+  `find_from`, `find_last`, `count_of`, `compare`, `is_space`
+- `input` reads from keyboard: `read_line`, `ask`, `read_number`
+- `file` works with whole files: `read`, `write`, `append`, `exists`, `delete`
+- `map` is dictionary, every pair of types needs its own import: `Map`, `set`, `get`, `find`, `contains`, `remove`, `each`, `clear`, `free`.
+  `Ages :: #import "map" (K = string, V = s64);`, key can be string, number, char, bool, enum or pointer
+- `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
+
+```
+Numbers :: #import "array" (T = s64);
+Input :: #import "input";
+File :: #import "file";
+
+main :: () {
+    numbers: Numbers.Array;
+    while true {
+        number, ok := Input.read_number();
+        if !ok { break; }
+        Numbers.add(&numbers, number);
+    }
+    for i: 0..numbers.count - 1 { println(numbers[i]); }
+    Numbers.free(&numbers);
+
+    text, ok := File.read("data.txt");
+    if ok { File.write("copy.txt", text); }
+}
+```
+
+## Tests
+Every test is a `.pyr` file with expected output next to it. This runs all of them on the last built exe:
+```
+powershell -ExecutionPolicy Bypass -File tests\run.ps1
+powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Build
+powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-x64
+powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Pyr
+```
+With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64`.
+Options for Pyr3 are on the first line, `//run: --memory`, or there can be arguments of the program, `//arguments: one two`.
+Programs in `tests\ok` must print exactly the content of `.expected`, programs in `tests\errors` must end with error
+which contains every line of `.expected`. File `.input` is what the program reads from keyboard.
+
+## Compiler in Pyr
+In `compiler/` is the compiler written in Pyr itself. It creates the same exe as `Pyr3 --build`, byte for byte, for Windows and Linux, and it can also run programs directly.
+How to build it is in the beginning.
+```
+pyr program.pyr one two                 runs the program
+pyr --build program.pyr                 creates program.exe
+pyr --build --target=linux-x64 program.pyr
+```
+It has the same options as `Pyr3` except `--memory`, `--time` and `--tokens`, and it prints the same errors.
+
+Programs are run directly in memory too (`run.pyr`), no file is created. On Linux missing library is reported by the system.
+The compiler itself needs `libc.so.6` there (glibc 2.34 or newer), because `#run` can call procedures from any library.
+
+It builds also itself, so for next changes `Pyr3.exe` isn't needed. The result can't replace the running compiler, so it needs other name:
+```
+pyr --build=pyr2 compiler/pyr3.pyr
+```
+- `lexer.pyr` makes tokens from `token.pyr`, `parser.pyr` makes tree from `tree.pyr`, `report.pyr` prints errors with colors from `colors.pyr` and in its beginning is how the code continues after them
+- `modules.pyr` loads imported files, `types.pyr` finds types and procedures, `copier.pyr` makes copies of generic procedures
+- `builder.pyr` and `expressions.pyr` make instructions from `bytecode.pyr`, `listing.pyr` prints them
+- `stored.pyr` prepares values of `#run` and `#embed`, `runner.pyr` runs the bytecode for them as `BytecodeRunner` in C++
+- `optimizer.pyr` makes them shorter, it's the same as `BytecodeOptimizer` in C++
+- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code, `asm.pyr` is for `#asm`, `files.pyr` writes the exe and `run.pyr` runs it without file
+- `.\tests\compiler.ps1` builds the compiler by itself and compares it with the one in C++ on all programs in tests, examples and `compiler/`
+- `.\tests\lexer.ps1` compares only lexers, tokens are printed by `compiler/tokens.pyr`
+
+## Good to know
+- `print`, `assert`, `malloc` and `free` are normal procedures in `prelude.pyr`, the work is done by procedures in `runtime.pyr`.
+  Declaration of them with `#intrinsic` from old programs is ignored. Memory which wasn't returned by `free` is freed
+  at the end of the program. `free` needs the same address as `malloc` returned, for other it ends with error, `free(0)` does nothing.
+- `#inline` places the body of the procedure directly where it's called: `add :: (a: s64, b: s64) -> s64 #inline { return a + b; }`.
+  Results are the same, it's only faster because nothing is called. It's good for short procedures which run very often,
+  long ones only make the program bigger. Call of itself inside of the body is normal call.
+- `#caller` is `#inline` whose errors are reported on the line where it was called, so it's good for own checks:
+  `check :: (value: s64) #caller { assert(value >= 0); }`.
+- Parameter can have default value: `show :: (text: string, count: s64 = 1, end := "\n") { }`. It's used when the argument is missing, `show("a")`,
+  and it's computed again in every call. Parameters without it must be first. It sees names around the procedure, but not other parameters.
+  - Arguments can have names, `show("a", end = "")` or `show(count = 2, text = "a")`. The ones without name are first.
+    Values are computed in the order of parameters.
+  - Procedure where nothing is missing is used first.
+- `#file`, `#line`, `#column` and `#procedure` are name of the file, position in it and name of the procedure where they are written.
+  As default value of parameter they are the place of the call:
+  `log :: (text: string, file := #file, line := #line) { print("%s:%d %s\n", file, line, text); }` and `log("start");`.
+  - In procedure with `#caller` they are also the place of the call, and `log` called from it reports the same place.
+  - Other place can be given by name: `log(text, line = line)`. Outside of procedures is `#procedure` empty.
+- `args: $T...` takes any count of values, every one can have different type (`args: s64...` only numbers):
+  `show :: (args: $T...) { for it, i: args { print(it); } }`. Compiler makes own copy of the procedure for every count and types, so nothing is slower.
+  - `args.count` and `args[0]` are known in compilation, index can be only number or key from `for it, i: args`. `other(args...)` gives all of them to other procedure.
+  - `for it: args { }` is the body placed once for every value, so `#if typeof(it) == string { }` works there, but `break` and `continue` not.
+  - Parameters behind it can be set only by name, because all values without name belong to `args`:
+    `join_all :: (args: $T..., between := ", ") { }` and `join_all(1, 2, between = "-")`. Without default value the name is required.
+  - Procedure without `...` is always used first. `last :: (head: $T, rest: $R...) { last(rest...); }` can go through them one by one.
+- `if a > 3 then 1 else 2` is value: `b := if a > 3 then 1 else 2;`, more of them can be in a row, `if x < 0 then -1 else if x > 0 then 1 else 0`.
+  Only the right side which is needed runs. With constants it's also constant. Everything behind `else` belongs to it, `(if a then 1 else 2) + 1` needs parentheses.
+- `'a'` is `char`, also `'\n'`, `'\t'`, `'\r'`, `'\0'`, `'\''` and `'\\'`. It's one byte, so not for letters like `č`. `text[0] - '0'` is number.
+- Members of struct can have default values: `Window :: struct { title := "window"; width: s64 = 640; }`. They are set in every variable without value
+  and for members which are missing in the list. They are computed every time again. Memory from `malloc` doesn't have them.
+- List of values can have names, `p: Point = { y = 2, x = 1 };`, the ones without name are first. It can be also in assigment, `return` and arguments:
+  `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
+- `T.is_enum`, `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
+  as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
+- `break` and `continue` work in the nearest `for` or `while`.
+- `switch` runs only the first right `case`, there is no `break` at the end of it and `break` inside belongs to the loop around:
+  `switch x { case 1, 2 { } case 5..9 { } else { } }`. It works for everything what has `==`, also for strings.
+  `case` can contain variables. Constants are checked, the same one can't be there twice.
+  `switch #complete color { }` is for enum, it's error when some of its values has no `case`. `else` can be there for numbers without name.
+  Number which isn't in the enum is error in `case`, when it's really needed it can be written as `case cast(Color) 10`.
+- `for << it: list { }` goes from the end, also `for << it, index: list`, `for << *it: list` and `for << i: 0..5`, which is 5, 4, 3, 2, 1, 0. Index is always the real one.
+- `Point :: struct #compare { x: s64; y: s64; }` allows `p == q` and `p != q`, all members must be the same. Struct inside must have it too, or own `operator ==`,
+  which is always used first. Members can't be unions and `s64[]`.
+- Procedure is also value: `f: (s64) -> s64 = double;` and `f(5)`. The type can have name, `Action :: (s64) -> s64;`, and names of parameters are only for reading,
+  `(left: s64, right: s64) -> bool`. More results are in brackets, `(s64) -> (s64, bool)`. It works for variables, parameters, members of struct, arrays and returned values.
+  - When there are more procedures with the name, the right one is chosen by the type. `f := double;` works only for one procedure.
+  - It can be written directly in the place: `sort(list, (a: s64, b: s64) -> bool { return a > b; });`. It doesn't see variables around, only globals and constants.
+  - In generic procedure it can be `map :: (list: $T[], f: (T) -> $R)`. Values can be compared by `==`, without value it is 0 and call of it ends with error.
+  - It can't be generic, `#foreign` or with `#block`, arguments have no names and default values. `#c_call` procedure is `ptr` for the system.
+- `p.length()` is only shorter `length(p)` and `p.move(1, 2)` is `move(p, 1, 2)`. It works for all types, `text.trim()`, `list.sum()`, `Color.Red.next()` and `(5).double()`.
+  - When the procedure wants `*Point`, `&p` is given alone, and `p` can be also `*Point` for procedure with `Point`. `&` is added only for variables, members and elements
+    which are struct, union or array. For numbers and other small values it must be written, `(&count).change()`.
+  - Member of struct with the same name is first, so `button.click(1)` still calls procedure from the member.
+  - Procedures are searched first in the file or module where is the type declared and then as for normal call. So `numbers.add(5)` is enough for `Numbers.add(&numbers, 5)`.
+    Strings and numbers have no module, for them must be the procedure visible: `#import "string";`.
+- `TABLE :: #run make_table();` runs everything behind `#run` in compilation, also reading of files, and only the result is in the exe.
+  The result can be number, `bool`, `char`, enum, `string`, struct, `s64[3]` and also `s64[]` with all elements (it's then `s64[..]`), but not procedure or `ptr`.
+  It can't be changed, only its copy: `table := TABLE;`.
+  - Bytecode of the program runs directly in the compiler (`BytecodeRunner`), no other process is started. Globals are initialized first but `main` isn't called.
+    What it prints is visible in compilation and its error ends the compilation. It's slower than the finished program.
+  - Result can have also pointers like `*Node` to memory from `malloc`, so it can be for example list or `Map`. The whole blocks of memory are placed to the exe and pointers in them are right.
+    This memory can be changed but `free` can't be used for it, so don't add to such list. Pointer to variable is error.
+  - It runs again in every compilation, always on this computer, so also for `--target=linux-x64` it's code for Windows.
+  - Compiler knows only type of the value, so it can't be size of array or in condition of `#if`.
+- `ICON :: #embed "icon.png";` puts content of the file to the exe as `u8[..]` and `#embed_text "help.txt"` as `string`. The file is searched next to the file with the code.
+- `|`, `&`, `^` and `~` work with bits, `0b1010` is binary number. All of them have also short version: `|=`, `&=`, `^=`, `<<=`, `>>=` and `%=`.
+- `<<` and `>>` move bits, the result has type of the left side: `a: u8 = 200;` and `a << 1` is 144. `>>` of negative number stays negative.
+  Shift is 0 to 63. They are calculated after `+` and before `&`, `x >> 4 & 15` is `(x >> 4) & 15`.
+- Procedure with `#block` as the last parameter is called with block behind it: `repeat(10) { }`. Everything is placed directly where it's called,
+  so it's as fast as normal loop and the block can read and change variables around it. It doesn't see variables of the procedure.
+  - `continue` ends the block, `break` ends the whole call and `return` ends the procedure where the block is written.
+    After `break` and `return` the rest of the procedure with `#block` doesn't run, so put for example closing of file to `defer`.
+  - The call must be a statement, so not in condition of `if`. The procedure can't return value and can't call itself.
+    The block can't be stored, only called or used inside of block for other procedure.
+- `defer` runs at the end of the block where it is, also after `break`, `continue` and `return`. The last one runs first:
+  `data := malloc(8); defer free(data);`. Value of `return` is computed before it. `return` can't be used in `defer`.
+- Generic type can be also inside of pointer or array: `swap :: (a: *$T, b: *T)`, `last :: (list: $T[]) -> T { return list[list.count - 1]; }`.
+  Array can be given to `*$T` and `$T[]`, for `s64[3]` is `$T[]` better than `$T`. When more procedures match, `*s64` is better than `*$T` and that is better than `$T`.
+- `s64[3]` is array with its own memory. `s64[]` is address of elements which are somewhere else and their `count`, so it always knows its end:
+  `sum :: (list: s64[]) -> s64 { result := 0; for it: list { result += it; } return result; }`. It can be parameter, returned value, variable
+  and member of struct. Only `name: s64[] = { 1, 2, 3 };` is array with size from the list.
+  - `s64[3]` changes to `s64[]` alone and nothing is copied, change of the element is visible in both. Without value it has no elements.
+  - From pointer it must be made by hand: `list: s64[]; list.data = address; list.count = 10;`. `s64[]` can be given to `*s64`.
+  - It doesn't own the memory, so it can't be used longer than the original array. Returning of local array as `s64[]` is error,
+    but only when it's written directly in `return`.
+  - `Array` from module `array` changes to `T[]` and `T[..]` alone, for generic procedures and `for` there is `Numbers.list(numbers)`.
+    It's valid until the next change of the count.
+- `s64[..]` is `s64[]` only for reading: `sum :: (list: s64[..]) -> s64`. `list[0] = 5`, `list[0].x = 5`, `&list[0]` and `for *it: list` are errors in compilation, in the program it costs nothing.
+  - `s64[3]` and `s64[]` change to it alone and nothing is copied, but it never changes back, also not by `cast`. `list[1..3]` of it is `s64[..]` too.
+  - The variable itself can be changed to other array, `list = other;`. The owner of the original array can still change the elements and it's visible.
+  - Pointers and `s64[]` inside of elements still allow changes of what they point to.
+  - `list.data` is error, address for `#foreign` procedure is given alone and otherwise it must be written by hand, `cast(ptr) list`.
+  - When there is `show` for both `s64[]` and `s64[..]`, the first one is used for everything what can be changed.
+- `a[1..3]` is part of array as `s64[]`, both ends are included as in `for`. `a[2..]` goes to the end and `a[..3]` from the start, `a[2..1]` is empty.
+  Nothing is copied, so change is visible in the original. Part of string is new string: `"hello"[1..3]` is `ell`. Pointer needs the end, `pointer[0..9]`.
+- `for *it: list { it.x = 1; }` gives pointer to the element, so it can be changed. Number is `*it += 1;`.
+- Index of array and string is checked, wrong one ends the program with error. Pointers (`*s64`) don't know their size, so they are not checked.
+- `float` has 32 bits and `f64` has 64 bits. Number like `0.1` is `float`, but when it's used together with `f64` it has full precision.
+  `float` changes to `f64` alone, back it needs `cast(float)`.
+- `cast` belongs only to the nearest value as in C, `cast(f64) a / b` is `(cast(f64) a) / b`. For the whole expression use `cast(f64) (a / b)`.
+- `print` of enum prints name of the value, or number when the value has no name. `color.name` is the name as string, empty when there is none.
+- `for color: Color { }` goes through all values of enum in the order as they are written, `for color, index: Color` has also index.
+  `Color.count` is number of the values, it can be size of array: `names: string[Color.count];`. Own value named `count` is used first.
+- Code outside of procedures runs before `main`.
+- The end of range is included, `0..3` is 0, 1, 2, 3.
+- Members of struct are without padding. `Name :: struct #c_struct { }` has them aligned as in C, it's for structs used by foreign procedures.
+- Foreign procedures can have numbers, floats, pointers and strings as parameters. Struct is passed by its address.
+- `#c_call` procedures must have four parameters like window procedure, only numbers and pointers.
+- `#import "file.pyr";` adds everything from other file, extension `.pyr` is optional. It's searched next to the file with the import,
+  then in the current folder, next to the exe and in its folder `modules`. Every file is imported only once and only one of them can have `main`.
+- `name :: #import "file.pyr";` keeps the file in its own namespace, everything is used as `name.something`. The file doesn't see
+  the program which imports it and its `main` is ignored. Operators work everywhere.
+- `operator + :: (a: Vector, b: Vector) -> Vector { }` defines operator, at least one side must be struct, union, array or string.
+  Exact types are used first. Strings can be joined with `+` from prelude. `a + b + c` is one `join` with one block of memory
+  and texts written next to each other (`"a" + "b"`) are joined already in compilation. `free(text.data)` frees the result. `+=` can't be defined.
+- `operator cast :: (v: Vector3) -> Vector4 { }` defines own conversion for `cast(Vector4) v`. With `#implicit` after the return type it's used
+  also alone: in assigment, arguments, `return` and for sides of operators. Normal conversions are used first, they can't be changed,
+  and only one own conversion is used for one value. Number can be smaller than the parameter, so `s64` is enough also for `s32`.
+  With `operator cast :: (number: s64) -> string #implicit { return to_string(number); }` works `"count = " + 10` and `10 + " apples"`.
+  Constants can't use own operators.
+- `#param` in the imported file is constant which can be changed by the import. Without default value it's required.
+  Value can be number, text, type (also `*Node`) or procedure.
+- The same file with the same arguments is one module with common variables, different arguments create new one.
+  Only arguments written directly (`3`, `"text"`, `s64`, `*s64`) are compared, any other expression always creates new module.
+
+## Examples
+Folder `examples` has programs which can be run directly, `Pyr3 examples/01_variables.pyr`. All directives are described in `examples/20_directives.pyr`.
+
+- `01_variables`, `02_conditions_and_loops`, `03_procedures`, `04_arrays`, `05_strings`, `06_structs`, `07_enums`, `08_pointers_and_memory`
+- `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
+  `17_map`, `18_arguments`, `19_assembler`
+- `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
+  `window` opens window (only Windows)
+
+Example of Factorial!
 
 ```
 main :: () {
@@ -34,14 +415,41 @@ if typeof(number) == s16 {
 }
 ```
 
-Example of foor lopp and range operator
+Example of `#if`, only the right branch is compiled, so the other one can contain things which don't work for the type.
+The condition must be known in compilation. Outside of procedures it can choose definitions, but `#import` can't be inside.
+```
+size :: (value: $T) -> s64 {
+    #if T == string { return value.count; }
+    else #if T == s64 { return value; }
+    else { return sizeof(T); }
+}
+main :: () { print(size("hello")); }
+
+#if OS == Windows { separator :: "\\"; } else { separator :: "/"; }
+```
+
+Example of for loop and range operator
 ```
 start :: 0;
-for index, key: start..start + 10 {
-    print(key);
-    print(": ");
+for value, index: start..start + 10 {
     print(index);
+    print(": ");
+    print(value);
     print("\n");
+}
+```
+
+Example of procedure with own block. Parameters of the block are values which it gets from the procedure
+```
+repeat :: (count: s64, block: #block (index: s64)) {
+    for i: 0..count - 1 { block(i); }
+}
+
+main :: () {
+    repeat(10) { print(index); }
+    repeat(3) row: {                //other name for index
+        repeat(3) column: { print(row * column); }
+    }
 }
 ```
 
@@ -57,6 +465,13 @@ main :: (){
 swap :: (a: s64, b: s64) -> s64, s64 {
     return b, a;
 }
+```
+The last values can be omitted, `a := swap(1, 2);` takes only the first one. Value marked by `#must` can't be omitted
+```
+open :: (name: string) -> s64, bool #must { ... }
+
+file := open("a.txt");      //error, value 2 must be used
+file, ok := open("a.txt");
 ```
 
 Example of typeof, sizeof
@@ -109,10 +524,30 @@ main :: () {
     print(arr[0]);
     print(arr[1]);
 }
+```
 
-Array :: struct {
-    count: s64;
-    data: *s64;
+Example of import
+```
+//math.pyr
+square :: (x: s64) -> s64 { return x * x; }
+
+//main.pyr
+#import "math";
+main :: () { print(square(5)); }
+```
+
+Example of named import with arguments
+```
+//circle.pyr
+#param PI: float = 3.14159;
+area :: (r: float) -> float { return PI * r * r; }
+
+//main.pyr
+circle :: #import "circle";
+rough  :: #import "circle" (PI = 3);
+main :: () {
+    print(circle.area(2));
+    print(rough.area(2));
 }
 ```
 

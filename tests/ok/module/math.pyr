@@ -1,0 +1,18 @@
+#param PI: float = 3.5;
+#param SIZE: s64;
+#param NAME := "math";
+print("start "); print(NAME); print("\n");
+counter := 0;
+data: s64[SIZE];
+Vector :: struct { x: s64; y: s64; }
+Color :: enum { RED; BLUE :: 5; }
+Number :: u8;
+operator + :: (a: Vector, b: Vector) -> Vector { return create(a.x + b.x, a.y + b.y); }
+create :: (x: s64, y: s64) -> Vector { v: Vector = { x, y }; return v; }
+area :: (r: float) -> float { return PI * r * r; }
+helper :: () -> string { return "math helper"; }
+call_helper :: () -> string { return helper(); }
+add :: () { counter++; }
+half :: (x: s64) -> s64 { return x / 2; }
+biggest :: (a: $T, b: T) -> T { print(helper()); print(" "); if a > b { return a; } return b; }
+main :: () { print("this main is not used"); }

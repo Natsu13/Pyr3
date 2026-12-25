@@ -1,0 +1,32 @@
+//|=, &=, ^=, %=, <<=, >>=, ^, ~, 0b101 and 'a'
+Flags :: enum u8 { READ :: 1; WRITE :: 2; HIDDEN :: 4; }
+Set :: struct { bits: u64; }
+operator ^ :: (a: Set, b: Set) -> Set { return { a.bits ^ b.bits }; }
+MASK :: ~0b1111 & 0xFF;
+LETTER :: 'A';
+
+next := 0;
+index :: () -> s64 { next++; return next - 1; }
+
+main :: () {
+	a := 6;
+	a |= 1; print(a); a &= 0b101; print(a); a ^= 7; print(a); a <<= 3; print(a); a >>= 1; print(a); a %= 5; println(a);
+	println(5 ^ 1 | 8 & 12);
+	println(~5); println(MASK);
+	b: u8 = 0b1010; println(~b); b <<= 5; println(b); b ^= 255; println(b);
+	c: s8 = 5; println(~c); d: u32 = 1; println(~d); e: u64 = 0; println(~e);
+	negative := -16; negative >>= 2; println(negative);
+	ok := false; ok |= true; println(ok); ok &= false; println(ok); ok ^= true; println(ok);
+	flags := Flags.READ; flags |= Flags.WRITE; println(cast(s64) flags); flags &= Flags.WRITE; println(flags);
+	list: s64[3] = { 1, 2, 3 };
+	list[index()] |= 8;		//index is computed only once
+	println(list); println(next);
+	x: Set = { 5 }; y: Set = { 1 }; z := x ^ y; println(z.bits);
+	println(0b1111111111111111111111111111111111111111111111111111111111111111);
+
+	letter := 'a';
+	println(letter); println(letter - 'a'); println("7"[0] - '0'); println(LETTER);
+	print('\t'); print('\''); print('"'); print('\\'); print("\'"); println(cast(s64) '\0');
+	switch letter { case 'x', 'y' { println("x"); } case 'a'..'f' { println("hex"); } }
+	upper: char = cast(char) (letter - 32); println(upper);
+}

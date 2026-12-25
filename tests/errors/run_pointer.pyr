@@ -1,0 +1,3 @@
+x := 5;
+make :: () -> *s64 { x++; return &x; }
+main :: () { y := #run make(); }

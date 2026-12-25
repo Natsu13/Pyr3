@@ -1,0 +1,2 @@
+//run: --no-prelude
+main :: () { print("a"); println("b"); }

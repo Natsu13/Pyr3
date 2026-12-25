@@ -1,0 +1,415 @@
+//Loads imported files, prelude and runtime. Replaces module.name by the declaration from the module
+
+#import "parser";
+#import "types";
+#import "system";
+Modules :: #import "array" (T = *Module);
+ImportedFiles :: #import "array" (T = *ImportedFile);
+
+Module :: struct {
+	path: string;
+	arguments: string;		//the same for the same values of #param
+	block: *Node;
+}
+ImportedFile :: struct {	//which files are already placed in the block
+	block: *Node;
+	path: string;
+}
+
+loaded: Modules.Array;
+imported: ImportedFiles.Array;
+program: *Node = 0;			//main block
+prelude: *Node = 0;
+runtime: *Node = 0;
+runtime_uses: Nodes.Array;	//runtime :: #runtime;
+program_used := false;
+report_unknown := true;
+
+//System for which is the exe built
+target_system := "Windows";
+target_runtime := "windows.pyr";
+is_direct_run := false;		//without exe
+first_argument := 1;		//of the program on the command line, for module arguments
+
+//Fills modules, the main block is first and runtime is the last one
+load_modules :: (main_block: *Node, main_file: string, prelude_file: string) {
+	program = main_block;
+	program.scope = load_prelude(prelude_file);
+
+	path := full_path(main_file);
+	mark_imported(program, path);
+	add_module(path, set_params(program, 0), program);
+	add_module(full_path(prelude_file), "prelude", prelude);	//arguments are different from any import, so it can be imported as normal file too
+	resolve_directives(prelude);
+	if !program_used { fail(prelude.token, "Prelude must contain 'program :: #program;' and run it from procedure start"); }
+	resolve_directives(program);
+	load_runtime();
+	add_module("", "runtime", runtime);
+	for i: 0..runtime_uses.count - 1 { runtime_uses[i].module = runtime; }
+
+	for i: 0..loaded.count - 1 { Nodes.add(&modules, loaded[i].block); }
+	expand_modules();
+	add_empty_main();
+	for i: 0..modules.count - 1 { resolve_items(modules[i]); }
+}
+
+add_module :: (path: string, arguments: string, block: *Node) {
+	module: *Module = malloc(sizeof(Module));
+	module.path = path;
+	module.arguments = arguments;
+	module.block = block;
+	Modules.add(&loaded, module);
+}
+
+//False when it's already there
+mark_imported :: (block: *Node, path: string) -> bool {
+	for i: 0..imported.count - 1 { if imported[i].block == block && imported[i].path == path { return false; } }
+	file: *ImportedFile = malloc(sizeof(ImportedFile));
+	file.block = block;
+	file.path = path;
+	ImportedFiles.add(&imported, file);
+	return true;
+}
+
+parse_code :: (path: string, code: string, block: *Node) -> *Node {
+	source: *Source = malloc(sizeof(Source));
+	source.name = path;
+	source.text = code;
+	parsed := parse(lex(source), block);
+	if block == 0 { parsed.scope = prelude; }
+	return parsed;
+}
+
+//Things which can be used everywhere
+load_prelude :: (path: string) -> *Node {
+	if path == "" { prelude = parse_code("builtins", "program :: #program; start :: () { program.main(); }", 0); }
+	else {
+		code, ok := File.read(path);
+		if !ok { fail(0, "File '%' can't be opened", path); }
+		prelude = parse_code(path, code, 0);
+	}
+	set_params(prelude, 0);
+
+	//Only for prelude which doesn't define them, the normal ones are in prelude.pyr
+	code := "";
+	code = add_builtin(code, "runtime", "runtime :: #runtime;");
+	code = add_builtin(code, "print", "print :: (value: $T) #caller { runtime.print(value); }");
+	code = add_builtin(code, "assert", "assert :: (condition: $T) #caller { if !condition { runtime.fail_here(\"Assert failed\"); } }");
+	code = add_builtin(code, "malloc", "malloc :: (size: s64) -> ptr #caller { return runtime.allocate(size); }");
+	code = add_builtin(code, "free", "free :: (address: ptr) #caller { runtime.release(address); }");
+	code = add_builtin(code, "System", "System :: enum { Windows; Linux; }");
+	code = add_builtin(code, "Windows", "Windows :: System.Windows;");
+	code = add_builtin(code, "Linux", "Linux :: System.Linux;");
+	code = add_builtin(code, "OS", format("OS :: System.%;", target_system, "", ""));
+	code = add_builtin(code, "FIRST_ARGUMENT", format("FIRST_ARGUMENT :: %;", to_string(first_argument), "", ""));
+	code = add_builtin(code, "IS_DIRECT_RUN", format("IS_DIRECT_RUN :: %;", to_string(is_direct_run), "", ""));
+	parse_code("builtins", code, prelude);
+	return prelude;
+}
+
+add_builtin :: (code: string, name: string, builtin: string) -> string {
+	for i: 0..prelude.items.count - 1 {
+		node := prelude.items[i];
+		if node.kind == NodeKind.DECLARATION && node.list == 0 && node.name.value == name { return code; }
+	}
+	return concat(code, builtin);
+}
+
+//Print, malloc and others from prelude use procedures from this file
+load_runtime :: () {
+	path := join(folder_of(exe_file()), target_runtime);
+	code, ok := File.read(path);
+	if !ok { fail(0, "File '%' must be next to Pyr3.exe", target_runtime); }
+	runtime = parse_code(path, code, 0);
+	set_params(runtime, 0);
+	resolve_directives(runtime);
+}
+
+//Program can be only code outside of procedures, but prelude always calls main
+add_empty_main :: () {
+	has_code := false;
+	for i: 0..program.items.count - 1 {
+		node := program.items[i];
+		if node.kind == NodeKind.DECLARATION {
+			if node.list == 0 && node.name.value == "main" { return; }
+			if has(node, IS_CONSTANT) { continue; }
+		}
+		if node.kind != NodeKind.OPERATOR { has_code = true; }
+	}
+	if !has_code { fail(0, "Procedure main not found"); }
+
+	block := parse_code(program.token.code.name, "main :: () { }", 0);
+	block.token.code.text = program.token.code.text;	//the first line of the file is printed with bytecode
+	block.items[0].scope = program;
+	Nodes.add(&program.items, block.items[0]);
+}
+
+// ---------------------------------------- directives
+resolve_directives :: (block: *Node) {
+	result: Nodes.Array;
+	nodes := block.items;
+	nothing: Nodes.Array;
+	block.items = nothing;
+
+	for i: 0..nodes.count - 1 {
+		node := nodes[i];
+		if node.kind == NodeKind.DIRECTIVE { //content of the imported file is placed where the #import was
+			import_content(node, block);
+			for q: 0..block.items.count - 1 { Nodes.add(&result, block.items[q]); }
+			Nodes.clear(&block.items);
+			continue;
+		}
+		if node.kind == NodeKind.DECLARATION && node.value != 0 && node.value.kind == NodeKind.DIRECTIVE {
+			if node.value.operation == IS_IMPORT { import_module(node.value); }
+			else if node.value.operation == IS_RUNTIME {
+				if block != prelude { fail(node.value.token, "#runtime can be used only in prelude"); }
+				Nodes.add(&runtime_uses, node.value);
+			}
+			else {
+				if block != prelude { fail(node.value.token, "#program can be used only in prelude"); }
+				node.value.module = program;
+				program_used = true;
+			}
+		}
+		Nodes.add(&result, node);
+	}
+	Nodes.free(&block.items);
+	Nodes.free(&nodes);
+	block.items = result;
+	forget_index(block);
+}
+
+// #import "math";
+import_content :: (directive: *Node, block: *Node) {
+	path, code := find_import(directive);
+	if !mark_imported(block, full_path(path)) {
+		if directive.items.count > 0 {
+			fail(directive.token, "File '%' is already imported here, use 'name :: #import' for different arguments", name_of(path));
+		}
+		return;
+	}
+	parse_code(path, code, block);
+	set_params(block, directive);
+	resolve_directives(block);
+}
+
+// math :: #import "math";
+import_module :: (directive: *Node) {
+	path, code := find_import(directive);
+	block := parse_code(path, code, 0);
+	arguments := set_params(block, directive);
+	path = full_path(path);
+
+	for i: 0..loaded.count - 1 {
+		if loaded[i].path == path && loaded[i].arguments == arguments {
+			directive.module = loaded[i].block;
+			return;
+		}
+	}
+	if loaded.count >= 1000 { fail(directive.token, "Too many imports with different arguments"); }
+
+	directive.module = block;
+	mark_imported(block, path);
+	add_module(path, arguments, block);
+	resolve_directives(block);
+}
+
+//Next to the file with #import, then in same places as the main file and then in folder with modules. Extension .pyr is optional
+find_import :: (directive: *Node) -> string, string {
+	name := directive.value.text;
+	for i: 0..1 {
+		file := name;
+		if i == 1 { file = concat(name, ".pyr"); }
+		for place: 0..3 {
+			path := file;
+			if place == 0 { path = join(folder_of(directive.token.code.name), file); }
+			if place == 2 { path = join(folder_of(exe_file()), file); }
+			if place == 3 { path = join(join(folder_of(exe_file()), "modules"), file); }
+			code, ok := File.read(path);
+			if ok { return path, code; }
+		}
+	}
+	fail(directive.value.token, "File '%' for import not found", name);
+}
+
+//Changes params in just parsed file to constants. Returns text which is same for same arguments
+set_params :: (block: *Node, directive: *Node) -> string {
+	key := "";
+	used: Nodes.Array;
+
+	for i: 0..block.items.count - 1 {
+		param := block.items[i];
+		if param.kind != NodeKind.DECLARATION || !has(param, IS_PARAM) { continue; }
+		name := param.name.value;
+
+		is_default := true;
+		if directive != 0 {
+			for q: 0..directive.items.count - 1 {
+				argument := directive.items[q];
+				if argument.name.value != name { continue; }
+				if !is_default { fail(argument.token, "Argument '%' is already used", name); }
+				param.value = argument.value;
+				if param.value.kind == NodeKind.PROCEDURE { param.value.name = param.name; }
+				is_default = false;
+				Nodes.add(&used, argument);
+			}
+		}
+		if param.value == 0 {
+			place := param.token;
+			if directive != 0 { place = directive.token; }
+			fail(place, "Param '%' must have value", name);
+		}
+		key = concat(key, format("%=%;", name, argument_key(param.value, is_default), ""));
+	}
+
+	if directive != 0 {
+		for q: 0..directive.items.count - 1 {
+			argument := directive.items[q];
+			is_used := false;
+			for i: 0..used.count - 1 { if used[i] == argument { is_used = true; } }
+			if !is_used { fail(argument.token, "Imported file has no param '%'", argument.name.value); }
+		}
+	}
+	return key;
+}
+
+argument_key :: (value: *Node, is_default: bool) -> string {
+	minus := "";
+	literal := value;
+	if is_unary(value, NEGATIVE) { minus = "-"; literal = value.left; }
+
+	if literal.kind == NodeKind.LITERAL {
+		if literal.literal == Literal.TEXT { return format("string%:%", to_string(literal.text.count), literal.text, ""); }	//with length, so text can't look like next param
+		if literal.literal == Literal.REAL {
+			bits: *s64 = cast(ptr) &literal.real;
+			return format("%float%", minus, to_string(*bits), "");
+		}
+		if literal.literal == Literal.BOOL { return format("%bool%", minus, to_string(literal.integer), ""); }
+		if literal.literal == Literal.CHAR { return format("%char%", minus, to_string(literal.integer), ""); }
+		return concat(minus, to_string(literal.integer));
+	}
+	if is_default { return "default"; }
+	if is_unary(value, DEREFERENCE) { return concat("*", argument_key(value.left, false)); }
+	if value.kind == NodeKind.TYPE && value.type_kind == TypeKind.BASIC { return concat("type", to_string(cast(s64) value.basic)); }
+	return concat("expression", to_string(cast(s64) value));	//value is not known yet, so it's always new module
+}
+
+// ---------------------------------------- names from modules
+expand_modules :: () {
+	//Conditions of #if can use constants from modules, but not everything exists yet
+	report_unknown = false;
+	for i: 0..modules.count - 1 {
+		module := modules[i];
+		for q: 0..module.items.count - 1 {
+			node := module.items[q];
+			if node.kind == NodeKind.CONDITION && has(node, IS_STATIC) { resolve_static(node); }
+			if node.kind != NodeKind.DECLARATION || !has(node, IS_CONSTANT) { continue; }
+			if node.value != 0 && node.value.kind != NodeKind.PROCEDURE { node.value = resolve(node.value); }
+		}
+	}
+	report_unknown = true;
+	for i: 0..modules.count - 1 { expand_conditions(modules[i]); }
+}
+
+resolve_static :: (condition: *Node) {
+	condition.condition = resolve(condition.condition);
+	resolve_static_branch(condition.pass);
+	resolve_static_branch(condition.failed);
+}
+
+resolve_static_branch :: (branch: *Node) {
+	if branch == 0 { return; }
+	for i: 0..branch.items.count - 1 {
+		node := branch.items[i];
+		if node.kind == NodeKind.CONDITION && has(node, IS_STATIC) { resolve_static(node); }
+	}
+}
+
+resolve_items :: (node: *Node) {
+	if node == 0 { return; }
+	for i: 0..node.items.count - 1 { node.items.data[i] = resolve(node.items[i]); }
+}
+
+//Returns what should be on the place of the node
+resolve :: (node: *Node) -> *Node {
+	if node == 0 { return 0; }
+	switch node.kind {
+		case NodeKind.BLOCK, NodeKind.LIST { resolve_items(node); }
+		case NodeKind.TYPE {
+			node.count_value = resolve(node.count_value);
+			node.type = resolve(node.type);
+			resolve_items(node.members);
+			resolve(node.shape);
+		}
+		case NodeKind.OPERATOR { resolve(node.procedure); }
+		case NodeKind.RETURN { node.value = resolve(node.value); }
+		case NodeKind.SIZEOF { node.left = resolve(node.left); }
+		case NodeKind.DECLARATION {
+			node.type = resolve(node.type);
+			resolve_items(node.block_parameters);
+			node.value = resolve(node.value);
+			node.default_value = resolve(node.default_value);
+		}
+		case NodeKind.PROCEDURE {
+			resolve_items(node.header);
+			node.type = resolve(node.type);
+			node.library = resolve(node.library);
+			resolve_items(node.body);
+		}
+		case NodeKind.UNARY {
+			node.left = resolve(node.left);
+			resolve_items(node.arguments);
+		}
+		case NodeKind.DEFER { resolve_items(node.body); }
+		case NodeKind.BLOCK_CALL {
+			node.left = resolve(node.left);
+			resolve_items(node.body);
+		}
+		case NodeKind.CONDITION {
+			node.condition = resolve(node.condition);
+			node.pass = resolve(node.pass);
+			node.failed = resolve(node.failed);
+		}
+		case NodeKind.STORED { node.value = resolve(node.value); }
+		case NodeKind.CAST {
+			node.type = resolve(node.type);
+			node.left = resolve(node.left);
+		}
+		case NodeKind.WHILE {
+			node.condition = resolve(node.condition);
+			resolve_items(node.body);
+		}
+		case NodeKind.FOR {
+			node.each = resolve(node.each);
+			resolve_items(node.body);
+		}
+		case NodeKind.RANGE {
+			node.left = resolve(node.left);
+			node.right = resolve(node.right);
+		}
+		case NodeKind.BINARY {
+			node.left = resolve(node.left);
+			if node.operation == MEMBER { return resolve_dot(node); }
+			node.right = resolve(node.right);
+		}
+	}
+	return node;
+}
+
+resolve_dot :: (binary: *Node) -> *Node {
+	if binary.left.kind != NodeKind.IDENT || binary.right.kind != NodeKind.IDENT { return binary; }
+	name := binary.left.name;
+	declaration := find_declaration(name.value, binary.left.scope);
+	if declaration == 0 || declaration.value == 0 || declaration.value.kind != NodeKind.DIRECTIVE { return binary; }
+
+	module := declaration.value.module;
+	ident := binary.right;
+	found := find_declaration(ident.name.value, module);
+	if found == 0 || found.scope != module { //prelude is visible from the module, but it isn't part of it
+		if !report_unknown { return binary; }
+		fail(ident.name, "Module '%' has no '%'", name.value, ident.name.value);
+	}
+	ident.scope = module;
+	ident.flags = ident.flags | IS_FROM_MODULE;
+	return ident;
+}

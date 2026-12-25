@@ -1,0 +1,2 @@
+cast_not_chained.pyr:5,21
+Type 's64' can't be converted to 'struct<B>'

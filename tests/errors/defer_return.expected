@@ -1,0 +1,2 @@
+defer_return.pyr:2
+return can't be used in defer

@@ -1,0 +1,6 @@
+P :: struct { x: s64; }
+U :: union { a: s64; b: float; }
+puts :: (text: string) -> s32 #foreign "msvcrt.dll";
+main :: () {
+	f := puts;
+}

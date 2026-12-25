@@ -1,0 +1,5 @@
+own prelude
+global code
+before
+main 5
+after 42

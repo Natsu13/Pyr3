@@ -1,0 +1,140 @@
+//Runtime of built program for Linux. It doesn't need any library, it calls directly the system
+#import "runtime.pyr";
+
+system_call :: (number: s64, a: ptr, b: ptr, c: s64, d: s64, e: s64, f: s64) -> s64 {
+	result: s64;
+	#asm {
+		mov rax, number
+		mov rdi, a
+		mov rsi, b
+		mov rdx, c
+		mov r10, d
+		mov r8, e
+		mov r9, f
+		syscall			//it changes also rcx and r11
+		mov result, rax
+	}
+	return result;
+}
+system_call :: (number: s64, a: s64, b: ptr, c: s64) -> s64 { return system_call(number, cast(ptr) a, b, c, 0, 0, 0); }
+
+sys_write :: (file: s64, data: ptr, size: s64) -> s64 { return system_call(1, file, data, size); }
+sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 {
+	return system_call(9, address, cast(ptr) size, protection, flags, file, offset);
+}
+sys_munmap :: (address: ptr, size: s64) -> s64 { return system_call(11, address, cast(ptr) size, 0, 0, 0, 0); }
+sys_sigaction :: (signal: s64, action: *Action, old: s64, mask_size: s64) -> s64 { return system_call(13, cast(ptr) signal, action, old, mask_size, 0, 0); }
+sys_ioctl :: (file: s64, request: s64, data: ptr) -> s64 { return system_call(16, file, cast(ptr) request, cast(s64) data); }
+sys_getrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(97, resource, limit, 0); }
+sys_setrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(160, resource, limit, 0); }
+sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 { return system_call(131, stack, old, 0, 0, 0, 0); }
+sys_exit_group :: (code: s64) { system_call(231, code, 0, 0); }
+
+Action :: struct { handler: ptr; flags: s64; restorer: ptr; mask: u64; }
+Limit :: struct { now: u64; most: u64; }
+Signal_Stack :: struct { address: ptr; flags: s64; size: s64; }
+
+STACK_SIZE :: 67108864;		//64 MB as in Windows
+SIGNAL_STACK_SIZE :: 65536;
+BLOCK_SIZE :: 1048576;
+
+stack_start := 0;
+free_memory := 0;
+free_size := 0;
+returned: s64[16385];		//for every size / 16 the first returned block, there is address of the next one
+
+start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string) {
+	remember(code, size, all_lines, count, place);
+	terminal: u8[256];
+	is_console = sys_ioctl(1, 0x5401, terminal.data) == 0;
+	stack_start = cast(s64) cast(ptr) terminal.data;
+
+	limit: Limit;
+	if sys_getrlimit(3, &limit) == 0 && limit.now < STACK_SIZE {
+		limit.now = min_size(limit.most, STACK_SIZE);
+		sys_setrlimit(3, &limit);
+	}
+
+	//Report of stack overflow needs other stack
+	stack: Signal_Stack;
+	stack.address = get_memory(SIGNAL_STACK_SIZE);
+	stack.size = SIGNAL_STACK_SIZE;
+	sys_sigaltstack(&stack, 0);
+	action: Action;
+	action.handler = on_signal;
+	action.flags = 0x4C000004;	//SA_SIGINFO, SA_RESTORER, SA_ONSTACK, SA_NODEFER. Restorer is not needed, handler never returns
+	sys_sigaction(11, &action, 0, 8);
+	sys_sigaction(7, &action, 0, 8);
+}
+
+min_size :: (a: u64, b: u64) -> u64 { if a < b { return a; } return b; }
+
+write_output :: (data: ptr, size: s64) {
+	position: *u8 = data;
+	rest := size;
+	while rest > 0 {
+		written := sys_write(1, position, rest);
+		if written == -4 { written = 0; }	//interrupted by signal
+		if written < 0 { return; }
+		position += written;
+		rest -= written;
+	}
+}
+
+//Memory from system is always filled with zeros
+map_memory :: (size: s64) -> s64 {
+	address := sys_mmap(0, size, 3, 0x22, -1, 0);
+	if address < 0 && address > -4096 { return 0; }
+	return address;
+}
+
+round_size :: (size: s64) -> s64 {
+	if size == 0 { return 16; }
+	return (size + 15) / 16 * 16;
+}
+
+get_memory :: (size: s64) -> ptr {
+	if size > 4611686018427387904 { return 0; }
+	needed := round_size(size);
+	if needed > BLOCK_SIZE / 4 { return cast(ptr) map_memory(needed); }
+	old := returned[needed / 16];
+	if old != 0 {
+		words: *s64 = cast(ptr) old;
+		returned[needed / 16] = words[0];
+		for i: 0..needed / 8 - 1 { words[i] = 0; }
+		return words;
+	}
+	if needed > free_size {
+		free_memory = map_memory(BLOCK_SIZE);
+		if free_memory == 0 { free_size = 0; return 0; }
+		free_size = BLOCK_SIZE;
+	}
+	address := free_memory;
+	free_memory += needed;
+	free_size -= needed;
+	return cast(ptr) address;
+}
+
+return_memory :: (block: ptr, size: s64) {
+	needed := round_size(size);
+	if needed > BLOCK_SIZE / 4 { sys_munmap(block, needed); return; }
+	words: *s64 = block;
+	words[0] = returned[needed / 16];
+	returned[needed / 16] = cast(s64) block;
+}
+
+exit_program :: (code: s32) { sys_exit_group(code); }
+
+on_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
+	address := info[2];
+	message := "Access to invalid memory";
+	if address < stack_start && address > stack_start - STACK_SIZE * 2 { message = "Stack overflow"; }
+	fail_in_code(context[21], message);	//rip
+}
+
+//Compiler calls it only when the program uses libc, it can have its own not printed text
+finish_libc :: () {
+	flush();
+	exit(0);
+}
+exit :: (code: s32) #foreign "libc.so.6";

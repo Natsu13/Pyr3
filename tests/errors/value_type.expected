@@ -1,0 +1,2 @@
+value_type.pyr:6
+Type '(s64)' can't be converted to '(s64) -> s64'

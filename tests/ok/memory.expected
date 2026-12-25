@@ -1,0 +1,63 @@
+
+---------- memory at memory.pyr:9 ----------
+main, memory.pyr:9
+  +0     p              struct<Point>    = { x = 1, y = -2 }
+  v1     c              enum             = BLUE (1)
+  v3     i              s64              = 1
+start, builtins:1
+Globals: 8 bytes
+  +0     counter        s64              = 7
+Malloc: 0 blocks, 0 bytes
+----------
+
+---------- memory at memory.pyr:15 ----------
+add, memory.pyr:15
+  v0     x              s64              = 1
+  v1     y              s64              = 10
+  v2     z              s64              = 11
+main, memory.pyr:9
+  +0     p              struct<Point>    = { x = 1, y = -2 }
+  v1     c              enum             = BLUE (1)
+  v3     i              s64              = 1
+start, builtins:1
+Globals: 8 bytes
+  +0     counter        s64              = 7
+Malloc: 0 blocks, 0 bytes
+----------
+
+---------- memory at memory.pyr:9 ----------
+main, memory.pyr:9
+  +0     p              struct<Point>    = { x = 1, y = -2 }
+  v1     c              enum             = BLUE (1)
+  v3     i              s64              = 2
+start, builtins:1
+Globals: 8 bytes
+  +0     counter        s64              = 18
+Malloc: 0 blocks, 0 bytes
+----------
+
+---------- memory at memory.pyr:15 ----------
+add, memory.pyr:15
+  v0     x              s64              = 2
+  v1     y              s64              = 10
+  v2     z              s64              = 12
+main, memory.pyr:9
+  +0     p              struct<Point>    = { x = 1, y = -2 }
+  v1     c              enum             = BLUE (1)
+  v3     i              s64              = 2
+start, builtins:1
+Globals: 8 bytes
+  +0     counter        s64              = 18
+Malloc: 0 blocks, 0 bytes
+----------
+
+---------- memory at memory.pyr:11 ----------
+main, memory.pyr:11
+  +0     p              struct<Point>    = { x = 1, y = -2 }
+  v1     c              enum             = BLUE (1)
+  v2     text           string           = "end"
+start, builtins:1
+Globals: 8 bytes
+  +0     counter        s64              = 30
+Malloc: 0 blocks, 0 bytes
+----------

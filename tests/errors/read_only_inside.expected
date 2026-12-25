@@ -1,0 +1,2 @@
+read_only_inside.pyr:5
+This memory is only for reading, so it can't be used as 's64[]'

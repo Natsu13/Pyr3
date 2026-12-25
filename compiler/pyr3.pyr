@@ -1,0 +1,189 @@
+//Compiler written in Pyr, it creates the same exe as the one in C++:
+//  Pyr3 --build=pyr compiler/pyr3.pyr        the exe must be next to Pyr3.exe, prelude and modules are there
+//  pyr program.pyr one two                   runs the program
+//  pyr --build program.pyr                   creates program.exe
+
+#import "listing";
+#import "optimizer";
+#import "generator";
+#import "files";
+#import "stored";
+#import "runner";
+#import "run";
+
+to_number :: (text: string) -> s64 {
+	number := 0;
+	for i: 0..text.count - 1 { number = number * 10 + (text[i] - '0'); }
+	return number;
+}
+
+print_help :: () {
+	println("Usage: pyr [options] file.pyr [arguments of the program]");
+	println("  --build             create file.exe instead of run, --build=name.exe for other name");
+	println("  --target=name       platform for --build, windows-x64 or linux-x64");
+	println("  --no-console        built exe is without console window");
+	println("  --prelude=file.pyr  start with this file, it runs the program, default is prelude.pyr next to the exe");
+	println("  --no-prelude        only print, assert, malloc and free are defined");
+	println("  --no-checks         indexes of arrays and strings are not checked");
+	println("  --no-optimize       bytecode stays as it was made");
+	println("  --bytecode          print bytecode");
+	exit(2);
+}
+
+option_value :: (argument: string, name: string) -> string { return substring(argument, name.count, argument.count - name.count); }
+
+//In the current folder or next to the exe
+find_file :: (name: string) -> string {
+	if File.exists(name) { return name; }
+	path := join(folder_of(exe_file()), name);
+	if File.exists(path) { return path; }
+	print("File '"); print(name); println("' can't be opened");
+	exit(2);
+}
+
+main :: () {
+	source := "";
+	build_name := "";
+	prelude_file := join(folder_of(exe_file()), "prelude.pyr");
+	with_bytecode := false;
+	with_optimizer := true;
+	without_console := false;
+	is_build := false;
+	if OS == Linux { set_target("linux-x64"); }
+
+	for i: 0..System.count - 1 {
+		argument := System.get(i);
+		if starts_with(argument, "--build=") { is_build = true; build_name = option_value(argument, "--build="); }
+		else if argument == "--build" { is_build = true; }
+		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); }
+		else if argument == "--no-console" { without_console = true; }
+		else if starts_with(argument, "--prelude=") { prelude_file = find_file(option_value(argument, "--prelude=")); }
+		else if argument == "--no-prelude" { prelude_file = ""; }
+		else if argument == "--no-checks" { check_indexes = false; }
+		else if argument == "--no-optimize" { with_optimizer = false; }
+		else if argument == "--bytecode" { with_bytecode = true; }
+		else if starts_with(argument, "--") { print_help(); }
+		else { //everything behind it belongs to the program
+			source = argument;
+			first_argument = i + 2;
+			break;
+		}
+	}
+	if source.count == 0 || (without_console && !is_build) { print_help(); }
+	if is_build {
+		if first_argument <= System.count {
+			println("Options must be before the file and arguments of the program are used when the exe is started");
+			exit(2);
+		}
+		first_argument = 1;
+	}
+	else {
+		is_direct_run = true;
+		if OS == Linux { set_target("linux-x64"); } else { set_target("windows-x64"); }
+	}
+
+	path := find_file(source);
+	text := File.read(path);
+	compile(path, text, prelude_file);
+	if runs.count > 0 {
+		if target_system == OS.name { evaluate_runs(); }
+		else {
+			//#run is always for this system, so the source code is compiled for it only because of the values and then again for the target
+			target := if OS == Linux then "windows-x64" else "linux-x64";
+			set_target(if OS == Linux then "linux-x64" else "windows-x64");
+			is_direct_run = true;
+			forget_program();
+			compile(path, text, prelude_file);
+			if runs.count > 0 { evaluate_runs(); }
+			values := runs;
+
+			set_target(target);
+			is_direct_run = false;
+			forget_program();
+			compile(path, text, prelude_file);
+			take_values(values);
+		}
+	}
+	if with_optimizer { optimize(); }
+	if with_bytecode { print_bytecode(); }
+
+	if target_system == "Linux" { use_linux_calls(); }
+	generate();
+	if is_direct_run { run_program(); }
+
+	exe := build_name;
+	if exe == "" { exe = without_extension(name_of(path)); }
+	written := false;
+	if target_system == "Linux" { written = write_elf(exe); }
+	else {
+		if !ends_with(to_lower(exe), ".exe") { exe = concat(exe, ".exe"); }
+		written = full_path(exe) != full_path(exe_file()) && write_exe(exe, without_console);
+	}
+	if !written { print("File '"); print(exe); println("' can't be written"); exit(2); }
+	print(exe); println(" created");
+}
+
+compile :: (path: string, text: string, prelude_file: string) {
+	load_modules(parse_code(path, text, 0), path, prelude_file);
+	build();
+}
+
+//Everything what compile left in global variables, so it can be called again. Only data_blocks stay, the values are there
+forget_program :: () {
+	Names.clear(&changed_names);
+	Names.clear(&address_taken);
+	Names.clear(&runtime_files);
+	Modules.clear(&loaded);
+	ImportedFiles.clear(&imported);
+	Nodes.clear(&runtime_uses);
+	Nodes.clear(&modules);
+	operators_modules = 0;
+	Nodes.clear(&prelude_modules);
+	Instances.clear(&instances);
+	Counted.clear(&counted);
+	Instructions.clear(&code);
+	AsmCodes.clear(&asms);
+	Procedures.clear(&procedures);
+	Foreigns.clear(&foreigns);
+	Variables.clear(&globals);
+	Numbers.clear(&startup);
+	RunCounts.clear(&run_counts);
+	nothing: Runs.Array;
+	runs = nothing;
+	program = 0;
+	prelude = 0;
+	runtime = 0;
+	program_used = false;
+	globals_size = 0;
+	built_procedures = 1;
+	join_procedure = -1;
+	concat_procedure = -1;
+}
+
+without_extension :: (name: string) -> string {
+	end := name.count - 1;
+	while end > 0 && name[end] != 46 { end--; }
+	if end <= 0 { return name; }
+	return substring(name, 0, end);
+}
+
+set_target :: (name: string) {
+	switch name {
+		case "windows-x64" {
+			target_system = "Windows";
+			target_runtime = "windows.pyr";
+			library_name = "user32";
+			library_end = "message_loop";
+		}
+		case "linux-x64" {
+			target_system = "Linux";
+			target_runtime = "linux.pyr";
+			library_name = "libc";
+			library_end = "finish_libc";
+		}
+		else {
+			println("Unknown target, possible are:\n  windows-x64\n  linux-x64");
+			exit(2);
+		}
+	}
+}

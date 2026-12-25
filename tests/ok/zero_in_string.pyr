@@ -1,0 +1,9 @@
+main :: () {
+    text := concat("a\0b", "\0c");
+    println(text.count);
+    println(text[4] == 99);
+    part := substring(text, 1, 3);
+    println(part.count);
+    println(part == "\0b\0");
+    println(concat("", "").count);
+}

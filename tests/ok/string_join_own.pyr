@@ -1,0 +1,10 @@
+//Own operator is used instead of the one from prelude and own join has no influence
+join :: (parts: *string, count: s64) -> string { return "wrong"; }
+Name :: struct { text: string; }
+operator + :: (a: Name, b: string) -> string { return a.text + "+" + b; }
+main :: () {
+    name: Name;
+    name.text = "name";
+    println("a" + to_string(1) + "b");
+    println(name + "x" + "y" + "z");
+}

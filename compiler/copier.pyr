@@ -1,0 +1,375 @@
+//Copies of procedures: every type of generic procedure and every call of #inline or #block has its own
+
+#import "tree";
+#import "report";
+#import "parser";
+Keys :: #import "array" (T = Key);
+
+call_place: CallPlace;		//#line and others are changed to it when it's set
+outer_scope: *Node = 0;		//around the procedure, default values of its parameters are there
+copy_scope: *Node = 0;		//new block instead of the old one, 0 when the scope doesn't change
+
+//Only for copy of procedure with args: $T...
+Many :: struct {
+	name: string;				//args, empty when nothing is expanded
+	count: s64;
+	type: s64;					//which copy of the parameter is made, $T is there $T[0]
+	is_in_for: bool;			//directly in for it: args, so without loops inside
+	keys: Keys.Array;			//i in for it, i: args
+}
+Key :: struct { name: string; index: s64; }
+many: Many = no_many();
+no_many :: () -> Many { empty: Many; empty.name = ""; empty.type = -1; return empty; }
+
+copy_node :: (old: *Node) -> *Node {
+	scope := old.scope;
+	if copy_scope != 0 { scope = copy_scope; }
+	node := create(old.kind, old.token, scope);
+	node.flags = old.flags;
+	return node;
+}
+
+copy :: (old: *Node) -> *Node {
+	if old == 0 { return 0; }
+	if old.kind == NodeKind.BLOCK { return copy_block(old); }
+	if old.kind == NodeKind.PROCEDURE { return copy_procedure(old); }
+	if old.kind == NodeKind.TYPE { return copy_type(old); }
+	if old.kind == NodeKind.FOR && is_many(old.each) { return copy_many_for(old); }
+	if old.kind == NodeKind.BINARY && old.operation == MEMBER && is_many(old.left) && old.right.kind == NodeKind.IDENT && old.right.name.value == "count" {
+		return many_number(old, many.count);
+	}
+
+	node := copy_node(old);
+	switch old.kind {
+		case NodeKind.IDENT {
+			if is_many(old) {
+				name := many.name;
+				fail(old.token, "'" + name + "' can be used only as 'for it: " + name + "', '" + name + ".count', '" + name + "[0]' or '" + name + "...' in call");
+			}
+			node.name = old.name;
+			if many.type != -1 && has(old, IS_GENERIC_NAME) { node.name = many_name(old.name, old.name.value, many.type); }
+			if has(old, IS_FROM_MODULE) { node.scope = old.scope; }
+		}
+		case NodeKind.LITERAL {
+			node.literal = old.literal;
+			node.text = old.text;
+			node.integer = old.integer;
+			node.real = old.real;
+			node.location = old.location;
+			if node.location != Location.NONE && call_place.token != 0 { set_place(node, call_place); }
+		}
+		case NodeKind.DECLARATION {
+			if many.type == -1 && old.name != 0 {
+				is_used := many.name.count > 0 && old.name.value == many.name;
+				for i: 0..many.keys.count - 1 { if many.keys[i].name == old.name.value { is_used = true; } }
+				if is_used { fail(old.token, "Name '%' is already used by the parameter or 'for' around", old.name.value); }
+			}
+			node.name = old.name;
+			//struct bound to T must stay the same type
+			if has(old, IS_BOUND_TYPE) { node.type = old.type; } else { node.type = copy(old.type); }
+			node.block_parameters = copy(old.block_parameters);
+			node.value = copy(old.value);
+			node.index = old.index;
+			if old.default_value != 0 {
+				saved := copy_scope;
+				saved_name := many.name;
+				copy_scope = outer_scope;
+				many.name = "";
+				node.default_value = copy(old.default_value);
+				copy_scope = saved;
+				many.name = saved_name;
+			}
+			if old.list != 0 {
+				node.list = copy(old.list);
+				for i: 0..node.list.items.count - 1 { node.list.items[i].belongs_to = node; }
+			}
+			if node.value != 0 && node.value.kind == NodeKind.PROCEDURE { node.value.name = node.name; }
+		}
+		case NodeKind.LIST { copy_items(node, old); }
+		case NodeKind.BINARY {
+			node.operation = old.operation;
+			node.left = copy(old.left);
+			if old.operation == MEMBER && old.right.kind == NodeKind.IDENT {	//name of member isn't the parameter
+				saved := many.name;
+				many.name = "";
+				node.right = copy(old.right);
+				many.name = saved;
+			}
+			else { node.right = copy(old.right); }
+			if old.operation == ASSIGN || assigned_operation(old.operation) != 0 { mark_many(old.left, node.left, false); }
+		}
+		case NodeKind.UNARY {
+			node.operation = old.operation;
+			node.is_prefix = old.is_prefix;
+			node.names = old.names;
+			node.called_from = old.called_from;
+			if call_place.token != 0 { node.called_from = call_place; }
+			node.left = copy(old.left);
+			if old.arguments != 0 {
+				node.arguments = copy_node(old.arguments);
+				copy_items(node.arguments, old.arguments);
+			}
+			if old.operation == INCREMENT || old.operation == DECREMENT || old.operation == REFERENCE { mark_many(old.left, node.left, old.operation == REFERENCE); }
+		}
+		case NodeKind.CONDITION {
+			node.condition = copy(old.condition);
+			node.pass = copy(old.pass);
+			node.failed = copy(old.failed);
+		}
+		case NodeKind.RETURN { node.value = copy(old.value); }
+		case NodeKind.STORED {
+			node.stored_kind = old.stored_kind;
+			node.value = copy(old.value);
+		}
+		case NodeKind.CAST {
+			node.type = copy(old.type);
+			node.left = copy(old.left);
+		}
+		case NodeKind.WHILE {
+			node.condition = copy(old.condition);
+			node.body = copy_loop(old.body);
+		}
+		case NodeKind.FOR { copy_for(node, old); }
+		case NodeKind.BLOCK_CALL {
+			node.left = copy(old.left);
+			node.names = old.names;
+			node.body = copy_loop(old.body);
+		}
+		case NodeKind.DEFER { node.body = copy(old.body); }
+		case NodeKind.JUMP {
+			if many.is_in_for {
+				name := "continue";
+				if old.is_break { name = "break"; }
+				fail(old.token, "'%' can't be used directly in 'for' over '%', it isn't a loop but copies of the body", name, many.name);
+			}
+			node.is_break = old.is_break;
+		}
+		case NodeKind.ASM {
+			node.asm = old.asm;
+			node.addresses = old.addresses;
+			copy_items(node, old);
+		}
+		case NodeKind.RANGE {
+			node.left = copy(old.left);
+			node.right = copy(old.right);
+		}
+		case NodeKind.SIZEOF { node.left = copy(old.left); }
+		else { fail(old.token, "This expression can't be used in generic procedure"); }
+	}
+	return node;
+}
+
+copy_items :: (node: *Node, old: *Node) {
+	for i: 0..old.items.count - 1 {
+		item := old.items[i];
+		if item.kind == NodeKind.UNARY && item.operation == MANY && is_many(item.left) {	//args... in arguments
+			for q: 0..many.count - 1 { Nodes.add(&node.items, many_ident(item.token, q)); }
+		}
+		else if item.kind == NodeKind.DECLARATION && has(item, IS_MANY) && many.name.count > 0 {	//args: $T... in parameters
+			for q: 0..many.count - 1 {
+				many.type = q;
+				parameter := copy_node(item);
+				parameter.flags = parameter.flags - IS_MANY;
+				parameter.name = many_name(item.token, many.name, q);
+				parameter.type = copy(item.type);
+				many.type = -1;
+				Nodes.add(&node.items, parameter);
+			}
+		}
+		else { Nodes.add(&node.items, copy(item)); }
+	}
+}
+
+is_many :: (node: *Node) -> bool { return many.name.count > 0 && node.kind == NodeKind.IDENT && node.name.value == many.name; }
+
+//Nobody else can use name args[0], because it isn't one word
+many_name :: (token: *Token, name: string, index: s64) -> *Token {
+	result: *Token = malloc(sizeof(Token));
+	*result = *token;
+	result.value = name + "[" + to_string(index) + "]";
+	return result;
+}
+many_ident :: (token: *Token, index: s64) -> *Node {
+	node := create(NodeKind.IDENT, token, copy_scope);
+	node.name = many_name(token, many.name, index);
+	return node;
+}
+many_number :: (old: *Node, number: s64) -> *Node {
+	node := copy_node(old);
+	node.kind = NodeKind.LITERAL;
+	node.flags = 0;
+	node.literal = Literal.NUMBER;
+	node.integer = number;
+	return node;
+}
+
+copy_many :: (old: *Node) -> *Node {
+	index := old.count_value;
+	number := -1;
+	if index.kind == NodeKind.LITERAL && index.literal == Literal.NUMBER { number = index.integer; }
+	else if index.kind == NodeKind.IDENT {
+		for i: 0..many.keys.count - 1 { if many.keys[i].name == index.name.value { number = many.keys[i].index; } }
+	}
+	if number == -1 { fail(index.token, "Index of '" + many.name + "' must be number or key from 'for it, key: " + many.name + "'"); return copy_node(old); }
+	if number < 0 || number >= many.count {
+		fail(index.token, "Index " + to_string(number) + " is out of '" + many.name + "' with " + to_string(many.count) + " values");
+		return copy_node(old);
+	}
+	return many_ident(old.type.token, number);
+}
+
+//for it, key: args { }  is { { it := args[0]; key :: 0; { } } { it := args[1]; key :: 1; { } } }
+copy_many_for :: (old: *Node) -> *Node {
+	if has(old, IS_ADDRESS) { fail(old.token, "'for *' can be used only for array"); }
+	all := copy_node(old);
+	all.kind = NodeKind.BLOCK;
+	all.flags = 0;
+	saved := copy_scope;
+	saved_for := many.is_in_for;
+	for position: 0..many.count - 1 {
+		i := if has(old, IS_REVERSED) then many.count - 1 - position else position;
+		copy_scope = all;
+		block := copy_node(old);
+		block.kind = NodeKind.BLOCK;
+		block.flags = 0;
+		copy_scope = block;
+		if old.item != 0 {
+			item := copy(old.item);
+			item.value = many_ident(old.item.token, i);
+			Nodes.add(&block.items, item);
+		}
+		if old.key != 0 {
+			key := copy(old.key);
+			key.index = 0;
+			key.value = many_number(old.key, i);
+			key.flags = key.flags | IS_CONSTANT;
+			Nodes.add(&block.items, key);
+			known: Key;
+			known.name = old.key.name.value;
+			known.index = i;
+			Keys.add(&many.keys, known);
+		}
+		many.is_in_for = true;
+		Nodes.add(&block.items, copy_block(old.body));
+		many.is_in_for = saved_for;
+		if old.key != 0 { Keys.pop(&many.keys); }
+		Nodes.add(&all.items, block);
+	}
+	copy_scope = saved;
+	return all;
+}
+
+//Parser knows only changes of normal names
+mark_many :: (old: *Node, made: *Node, is_reference: bool) {
+	if old.kind != NodeKind.TYPE || old.type_kind != TypeKind.ARRAY || !is_many(old.type) || made.name == 0 { return; }
+	if is_reference { Names.set(&address_taken, made.name.code.name + "|" + made.name.value, true); }
+	else { Names.set(&changed_names, made.name.value, true); }
+}
+
+copy_loop :: (old: *Node) -> *Node {
+	saved := many.is_in_for;
+	many.is_in_for = false;
+	node := copy(old);
+	many.is_in_for = saved;
+	return node;
+}
+
+//Every call has its own
+copy_default :: (old: *Node, place: CallPlace) -> *Node {
+	saved := copy_scope;
+	saved_place := call_place;
+	copy_scope = 0;
+	call_place = place;
+	node := copy(old);
+	copy_scope = saved;
+	call_place = saved_place;
+	return node;
+}
+
+//args: $T... is changed to count of normal parameters
+copy_with_count :: (old: *Node, count: s64) -> *Node {
+	saved := many;
+	saved_scope := copy_scope;
+	copy_scope = 0;
+	many = no_many();
+	for i: 0..old.header.items.count - 1 { if has(old.header.items[i], IS_MANY) { many.name = old.header.items[i].name.value; } }
+	many.count = count;
+	node := copy_procedure(old);
+	many = saved;
+	copy_scope = saved_scope;
+	node.flags = node.flags - (node.flags & (HAS_MANY | IS_GENERIC_PROCEDURE));
+	for i: 0..node.header.items.count - 1 { if has(node.header.items[i], IS_GENERIC) { node.flags = node.flags | IS_GENERIC_PROCEDURE; } }
+	return node;
+}
+
+copy_block :: (old: *Node) -> *Node {
+	node := copy_node(old);
+	saved := copy_scope;
+	node.names = old.names;
+	if !has(old, HAS_NO_SCOPE) { copy_scope = node; }
+	copy_items(node, old);
+	copy_scope = saved;
+	return node;
+}
+
+copy_type :: (old: *Node) -> *Node {
+	if old.type_kind == TypeKind.BASIC || old.type_kind == TypeKind.ENUM { return old; }	//these are same everywhere
+	if old.type_kind == TypeKind.ARRAY && has(old, IS_INDEX) && is_many(old.type) { return copy_many(old); }
+	node := copy_node(old);
+	node.type_kind = old.type_kind;
+	if old.type_kind == TypeKind.PROCEDURE { node.shape = copy_procedure(old.shape); return node; }
+	if old.type_kind == TypeKind.STRUCT || old.type_kind == TypeKind.UNION {
+		node.name = old.name;
+		node.members = copy_block(old.members);
+		return node;
+	}
+	if old.count_value == 0 { node.count = old.count; }	//s64[] or s64[..]
+	node.count_value = copy(old.count_value);
+	node.type = copy(old.type);
+	return node;
+}
+
+copy_procedure :: (old: *Node) -> *Node {
+	if copy_scope != 0 && many.name.count > 0 {	//procedure inside doesn't see parameters
+		saved := many;
+		many = no_many();
+		inside := copy_procedure(old);
+		many = saved;
+		return inside;
+	}
+	saved_place := call_place;
+	if copy_scope != 0 { call_place.token = 0; }	//procedure inside is called from other places
+	node := copy_node(old);
+	node.name = old.name;
+	node.musts = old.musts;
+	saved_outer := outer_scope;
+	outer_scope = copy_scope;
+	node.header = copy_block(old.header);
+	outer_scope = saved_outer;
+
+	if old.type != 0 {
+		saved := copy_scope;
+		copy_scope = node.header;
+		node.type = copy(old.type);
+		copy_scope = saved;
+	}
+	if old.body != 0 {
+		node.body = copy_block(old.body);
+		node.body.of_procedure = node;
+	}
+	node.library = copy(old.library);
+	call_place = saved_place;
+	return node;
+}
+
+copy_for :: (node: *Node, old: *Node) {
+	node.each = copy(old.each);
+	node.header = copy_block(old.header);
+	for i: 0..node.header.items.count - 1 {
+		declaration := node.header.items[i];
+		declaration.of_for = node;
+		if declaration.index == 0 { node.item = declaration; } else { node.key = declaration; }
+	}
+	node.body = copy_loop(old.body);
+	node.body.of_for = node;
+}

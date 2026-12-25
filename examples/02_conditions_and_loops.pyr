@@ -1,0 +1,60 @@
+//if, for, while, break and continue
+
+main :: () {
+	age := 20;
+	if age < 13 { println("child"); }
+	else if age < 18 { println("teenager"); }
+	else { println("adult"); }
+
+	price := if age < 18 then 50 else 100;		//the same as value
+	println(price);
+
+	for i: 1..5 { print(i); print(" "); }		//the end is included
+	println();
+
+	names: string[3] = { "Adam", "Eva", "Petr" };
+	for name: names { print(name); print(" "); }
+	println();
+
+	for name, index: names {					//the second one is index
+		print(index); print("="); print(name); print(" ");
+	}
+	println();
+
+	count := 3;
+	while count > 0 { print(count); print("... "); count--; }
+	println("start!");
+
+	for i: 1..100 {
+		if i % 2 == 0 { continue; }				//skip even numbers
+		if i > 9 { break; }						//end of the loop
+		print(i); print(" ");
+	}
+	println();
+
+	//<< goes from the end
+	for << i: 1..5 { print(i); print(" "); }
+	println();
+
+	//only one case runs, others are skipped. break and continue belong to the loop around
+	for i: 0..10 {
+		switch i {
+			case 0 { print("zero "); }
+			case 1, 2 { print("few "); }
+			case 3..5 { print("some "); }
+			case 8 { break; }
+			else { print("many "); }
+		}
+	}
+	println();
+
+	//FizzBuzz
+	for i: 1..15 {
+		if i % 15 == 0 { print("FizzBuzz"); }
+		else if i % 3 == 0 { print("Fizz"); }
+		else if i % 5 == 0 { print("Buzz"); }
+		else { print(i); }
+		print(" ");
+	}
+	println();
+}

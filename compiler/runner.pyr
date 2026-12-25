@@ -1,0 +1,811 @@
+//Runs bytecode directly in the compiler, only for #run. The same is BytecodeRunner.cpp.
+//Memory of the program is normal memory of the compiler, so results are read directly from their addresses
+
+#import "stored";
+Output :: #import "output";
+Frames :: #import "array" (T = Frame);
+Memories :: #import "map" (K = s64, V = s64);
+
+Frame :: struct {
+	procedure: *ProcedureCode;
+	address: s64;			//next instruction
+	registers: *s64;
+	memory: *u8;
+	result: s64;			//where the caller wants the results
+}
+
+//Runtime of the program needs these from the system, here they are from the compiler
+Service :: enum { NONE; START; WRITE; GET_MEMORY; RETURN_MEMORY; EXIT; FAIL; FAIL_HERE; FAIL_NUMBER; }
+
+MAX_REGISTERS :: 4194304;
+MAX_MEMORY :: 33554432;
+MAX_ARGUMENTS :: 32;		//of foreign procedure
+RUNTIME_HEADER :: 16;		//HEADER_SIZE in runtime.pyr
+
+frames: Frames.Array;
+all_registers: *s64 = 0;
+all_memory: *u8 = 0;
+globals_memory: *u8 = 0;
+memories: Memories.Map;				//size for every block given to runtime
+running: *Instruction = 0;
+run_token: *Token = 0;				//evaluated #run
+called_token: *Token = 0;			//where was runtime or foreign procedure called
+remember_procedure := -1;
+flush_procedure := -1;
+empty_place: string;						//runtime reads it, but errors are reported here
+is_ending := false;
+in_foreign := false;
+callback_index := 0;				//written by the code from native_callback
+
+//Initialization and then value for every #run
+evaluate_all :: (count: s64) {
+	all_registers = allocate_block(MAX_REGISTERS * 8);
+	all_memory = allocate_block(MAX_MEMORY);
+	globals_memory = allocate_block(globals_size + 8);
+	if all_registers == 0 || all_memory == 0 || globals_memory == 0 { fail(0, "Not enough memory for #run"); }
+	find_services();
+	empty_place = "";
+	catch_exceptions(true);
+	call_procedure(0);
+	for i: 0..count - 1 { evaluate_run(runs[i]); }
+	flush_output();
+	catch_exceptions(false);
+	free_block(all_registers);
+	free_block(all_memory);
+	free_block(globals_memory);
+	for i: 0..memories.count - 1 { free_block(cast(ptr) memories.keys[i]); }
+	Memories.clear(&memories);
+}
+
+find_services :: () {
+	for i: 0..procedures.count - 1 {
+		it := procedures[i];
+		if !it.is_runtime { continue; }
+		switch it.name {
+			case "start" { it.service = Service.START; }
+			case "write_output" { it.service = Service.WRITE; }
+			case "get_memory" { it.service = Service.GET_MEMORY; }
+			case "return_memory" { it.service = Service.RETURN_MEMORY; }
+			case "exit_program" { it.service = Service.EXIT; }
+			case "fail" { it.service = Service.FAIL; }
+			case "fail_here" { it.service = Service.FAIL_HERE; }
+			case "fail_with_number" { it.service = Service.FAIL_NUMBER; }
+			case "remember" { remember_procedure = i; }
+			case "flush" { flush_procedure = i; }
+		}
+	}
+}
+
+//Result is behind the used registers, struct and array stay in the memory of the finished procedure until the next call
+call_procedure :: (index: s64) -> s64 {
+	saved_running := running;
+	saved_called := called_token;
+	until := frames.count;
+	if !push_frame(index, 0) { run_error("Stack overflow"); }
+	window := frames.data[until].registers;
+	execute(until);
+	running = saved_running;
+	called_token = saved_called;
+	return window[0];
+}
+
+//Every procedure has its own window in registers and memory right behind the caller
+push_frame :: (index: s64, result: s64) -> bool {
+	frame: Frame;
+	frame.procedure = procedures.data[index];
+	frame.address = frame.procedure.address;
+	frame.registers = all_registers;
+	frame.memory = all_memory;
+	frame.result = result;
+	if frames.count > 0 {
+		last := frames.data + frames.count - 1;
+		frame.registers = last.registers + last.procedure.register_count;
+		frame.memory = last.memory + last.procedure.memory_size;
+	}
+	//callbacks have results behind their registers
+	if cast(s64) (frame.registers + frame.procedure.register_count + 16) > cast(s64) (all_registers + MAX_REGISTERS) { return false; }
+	if cast(s64) (frame.memory + frame.procedure.memory_size) > cast(s64) (all_memory + MAX_MEMORY) { return false; }
+	Frames.add(&frames, frame);
+	return true;
+}
+
+execute :: (until: s64) {
+	instructions := code.data;
+	frame := frames.data + frames.count - 1;
+	v := frame.registers;
+	next := frame.address;
+	while true {
+		it := instructions[next];
+		next++;
+		running = it;
+		op := it.op;
+		if op >= Op.ADD && op <= Op.LE {		//the most used ones are first
+			a := v[it.a];
+			b := v[it.b];
+			if it.kind == Kind.S64 && op == Op.ADD { v[it.r] = a + b; }
+			else if it.kind == Kind.S64 && op == Op.LE { v[it.r] = to_bit(a <= b); }
+			else if it.kind == Kind.F32 { v[it.r] = compute_float(op, to_float(a), to_float(b)); }
+			else if it.kind == Kind.F64 { v[it.r] = compute_f64(op, to_f64(a), to_f64(b)); }
+			else { v[it.r] = compute_integer(op, it.kind, a, b); }
+			continue;
+		}
+		switch op {
+			case Op.MOVE { v[it.r] = v[it.a]; }
+			case Op.JUMP { next = it.imm; }
+			case Op.JUMP_IF_NOT { if v[it.a] == 0 { next = it.imm; } }
+			case Op.CONST {
+				if it.b == CONSTANT_RUN {
+					evaluate_run(runs.data[it.imm]);		//it changes the instruction
+					frame = frames.data + frames.count - 1;
+				}
+				v[it.r] = if it.b < CONSTANT_STRING || it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE then it.imm else constant_address(it);
+			}
+			case Op.LOAD { v[it.r] = load_number(cast(ptr) (v[it.a] + it.imm), it.kind); }
+			case Op.STORE { store_number(cast(ptr) (v[it.r] + it.imm), v[it.a], it.kind); }
+			case Op.LOCAL_ADDRESS { v[it.r] = cast(s64) (frame.memory + it.imm); }
+			case Op.GLOBAL_ADDRESS { v[it.r] = cast(s64) (globals_memory + it.imm); }
+			case Op.OFFSET { v[it.r] = v[it.a] + v[it.b] * it.imm; }
+			case Op.JUMP_IF { if v[it.a] != 0 { next = it.imm; } }
+			case Op.NOT { v[it.r] = if v[it.a] == 0 then 1 else 0; }
+			case Op.CALL, Op.CALL_VALUE {
+				frame.address = next;
+				arguments := v + it.a;
+				index := it.imm;
+				count := it.b;
+				if it.op == Op.CALL_VALUE {
+					count--;
+					index = arguments[count] - 1;		//zero is not set
+					if index < 0 || index >= procedures.count { run_error("Called procedure is not set"); }
+				}
+				else if procedures.data[index].is_runtime {
+					if !frame.procedure.is_runtime { called_token = it.token; }
+					service := procedures.data[index].service;
+					if service == Service.START { index = remember_procedure; }
+					else if service != Service.NONE {
+						call_service(service, arguments, v + it.r);
+						continue;
+					}
+				}
+				if !push_frame(index, it.r) { run_error("Stack overflow"); }
+				frame = frames.data + frames.count - 1;
+				v = frame.registers;
+				for i: 0..count - 1 { v[i] = arguments[i]; }
+				next = frame.address;
+			}
+			case Op.RETURN {
+				results := v + it.a;
+				frames.count--;
+				if frames.count == until {
+					for i: 0..it.b - 1 { v[i] = results[i]; }
+					return;
+				}
+				result := frame.result;
+				frame = frames.data + frames.count - 1;
+				v = frame.registers;
+				for i: 0..it.b - 1 { v[result + i] = results[i]; }
+				next = frame.address;
+			}
+			case Op.CHECK_INDEX {
+				count := if it.b >= 0 then v[it.b] else it.imm;
+				if cast(u64) v[it.a] >= cast(u64) count {
+					message := if it.b >= 0 && it.imm == 0 then "Index % is out of string with % characters" else "Index % is out of array with % elements";
+					run_error(format(message, to_string(v[it.a]), to_string(count), ""));
+				}
+			}
+			case Op.ZERO { fill_with_zeros(cast(ptr) v[it.r], it.imm); }
+			case Op.COPY { move_memory(cast(ptr) v[it.r], cast(ptr) v[it.a], it.imm); }
+			case Op.CALL_FOREIGN {
+				frame.address = next;
+				if !frame.procedure.is_runtime { called_token = it.token; }
+				value := call_foreign(foreigns.data[it.imm], v + it.a);
+				frame = frames.data + frames.count - 1;		//callback can move them
+				running = it;
+				v[it.r] = value;
+			}
+			case Op.ASM { execute_asm(asms.data[it.imm], v + it.a, v + it.r); }
+			case Op.CALLBACK { v[it.r] = if it.b == CALLBACK_VALUE then it.imm + 1 else native_callback(it.imm); }
+			case Op.NATIVE { v[it.r] = if it.imm == cast(s64) NativeValue.PLACE then cast(s64) cast(ptr) &empty_place else 0; }
+			case Op.NO_RETURN { run_error(format("Procedure '%' ended without return", procedures.data[it.imm].name, "", "")); }
+			case Op.U64_TO_F32 { v[it.r] = from_float(cast(float) cast(u64) v[it.a]); }
+			case Op.U64_TO_F64 { v[it.r] = from_f64(cast(f64) cast(u64) v[it.a]); }
+			case Op.FROM_INT {
+				if it.kind == Kind.F32 { v[it.r] = from_float(cast(float) v[it.a]); }
+				else if it.kind == Kind.F64 { v[it.r] = from_f64(cast(f64) v[it.a]); }
+				else { v[it.r] = extend_number(v[it.a], it.kind); }
+			}
+			case Op.FROM_F32 {
+				value := to_float(v[it.a]);
+				if it.kind == Kind.F32 { v[it.r] = v[it.a]; }
+				else if it.kind == Kind.F64 { v[it.r] = from_f64(cast(f64) value); }
+				else if it.kind == Kind.U64 { v[it.r] = cast(s64) cast(u64) value; }
+				else { v[it.r] = extend_number(cast(s64) value, it.kind); }
+			}
+			case Op.FROM_F64 {
+				value := to_f64(v[it.a]);
+				if it.kind == Kind.F64 { v[it.r] = v[it.a]; }
+				else if it.kind == Kind.F32 { v[it.r] = from_float(cast(float) value); }
+				else if it.kind == Kind.U64 { v[it.r] = cast(s64) cast(u64) value; }
+				else { v[it.r] = extend_number(cast(s64) value, it.kind); }
+			}
+		}
+	}
+}
+
+// ---------------------------------------- numbers
+//Registers have floats as their bits
+to_float :: (bits: s64) -> float #inline { copy := bits; place: *float = cast(ptr) &copy; return *place; }
+to_f64 :: (bits: s64) -> f64 #inline { copy := bits; place: *f64 = cast(ptr) &copy; return *place; }
+from_float :: (value: float) -> s64 #inline { copy := value; place: *u32 = cast(ptr) &copy; return *place; }
+from_f64 :: (value: f64) -> s64 #inline { copy := value; place: *s64 = cast(ptr) &copy; return *place; }
+
+extend_number :: (value: s64, kind: Kind) -> s64 {
+	switch kind {
+		case Kind.S8 { return value << 56 >> 56; }
+		case Kind.S16 { return value << 48 >> 48; }
+		case Kind.S32 { return value << 32 >> 32; }
+		case Kind.U8 { return value & 0xFF; }
+		case Kind.U16 { return value & 0xFFFF; }
+		case Kind.U32, Kind.F32 { return value & 0xFFFFFFFF; }
+	}
+	return value;
+}
+
+load_number :: (address: ptr, kind: Kind) -> s64 {
+	switch kind {
+		case Kind.S8 { place: *s8 = address; return *place; }
+		case Kind.S16 { place: *s16 = address; return *place; }
+		case Kind.S32 { place: *s32 = address; return *place; }
+		case Kind.U8 { place: *u8 = address; return *place; }
+		case Kind.U16 { place: *u16 = address; return *place; }
+		case Kind.U32, Kind.F32 { place: *u32 = address; return *place; }
+	}
+	place: *s64 = address;
+	return *place;
+}
+
+store_number :: (address: ptr, value: s64, kind: Kind) {
+	switch kind_size(kind) {
+		case 1 { place: *u8 = address; *place = cast(u8) value; }
+		case 2 { place: *u16 = address; *place = cast(u16) value; }
+		case 4 { place: *u32 = address; *place = cast(u32) value; }
+		else { place: *s64 = address; *place = value; }
+	}
+}
+
+to_bit :: (value: bool) -> s64 #inline { if value { return 1; } return 0; }
+
+compute_integer :: (op: Op, kind: Kind, a: s64, b: s64) -> s64 {
+	with_sign := is_signed_kind(kind);
+	switch op {
+		case Op.ADD { return extend_number(a + b, kind); }
+		case Op.SUB { return extend_number(a - b, kind); }
+		case Op.MUL { return extend_number(a * b, kind); }
+		case Op.DIV, Op.MOD {
+			if b == 0 { run_error("Division by zero"); }
+			if !with_sign {
+				if op == Op.DIV { return cast(s64) (cast(u64) a / cast(u64) b); }
+				return cast(s64) (cast(u64) a % cast(u64) b);
+			}
+			if b == -1 { return if op == Op.DIV then extend_number(0 - a, kind) else 0; }
+			return if op == Op.DIV then a / b else a % b;
+		}
+		case Op.BIT_AND { return a & b; }
+		case Op.BIT_OR { return a | b; }
+		case Op.BIT_XOR { return a ^ b; }
+		case Op.SHIFT_LEFT { return extend_number(a << b, kind); }
+		case Op.SHIFT_RIGHT { return if with_sign then a >> b else cast(s64) (cast(u64) a >> cast(u64) b); }
+		case Op.EQ { return to_bit(a == b); }
+		case Op.NE { return to_bit(a != b); }
+		case Op.LT { return to_bit(if with_sign then a < b else cast(u64) a < cast(u64) b); }
+		case Op.LE { return to_bit(if with_sign then a <= b else cast(u64) a <= cast(u64) b); }
+	}
+	return 0;
+}
+
+compute_float :: (op: Op, a: float, b: float) -> s64 {
+	switch op {
+		case Op.ADD { return from_float(a + b); }
+		case Op.SUB { return from_float(a - b); }
+		case Op.MUL { return from_float(a * b); }
+		case Op.DIV { return from_float(a / b); }
+		case Op.EQ { return to_bit(a == b); }
+		case Op.NE { return to_bit(a != b); }
+		case Op.LT { return to_bit(a < b); }
+		case Op.LE { return to_bit(a <= b); }
+	}
+	return 0;
+}
+
+compute_f64 :: (op: Op, a: f64, b: f64) -> s64 {
+	switch op {
+		case Op.ADD { return from_f64(a + b); }
+		case Op.SUB { return from_f64(a - b); }
+		case Op.MUL { return from_f64(a * b); }
+		case Op.DIV { return from_f64(a / b); }
+		case Op.EQ { return to_bit(a == b); }
+		case Op.NE { return to_bit(a != b); }
+		case Op.LT { return to_bit(a < b); }
+		case Op.LE { return to_bit(a <= b); }
+	}
+	return 0;
+}
+
+fill_with_zeros :: (address: *u8, size: s64) {
+	i := 0;
+	while i + 8 <= size { place: *s64 = cast(ptr) (address + i); *place = 0; i += 8; }
+	while i < size { address[i] = 0; i++; }
+}
+
+//They can overlap
+move_memory :: (to: *u8, from: *u8, size: s64) {
+	if cast(s64) to <= cast(s64) from || cast(s64) to >= cast(s64) (from + size) { copy_memory(to, from, size); return; }
+	for << i: 0..size - 1 { to[i] = from[i]; }
+}
+
+// ---------------------------------------- constants
+//Text, name of type or block of data
+constant_address :: (it: *Instruction) -> s64 {
+	if it.loaded == 0 { it.loaded = if it.b == CONSTANT_DATA then cast(s64) load_block(data_blocks[it.imm]) else text_address(with_zero(it.text)); }
+	return it.loaded;
+}
+
+text_address :: (text: string) -> s64 {
+	copy := text;
+	place: *s64 = cast(ptr) &copy;
+	return *place;
+}
+
+//Memory for the program with real addresses instead of places. Blocks can have addresses of each other
+load_block :: (block: *DataBlock) -> *u8 {
+	if block.base != 0 { return load_block(block.base) + block.inside; }
+	added: DataBlocks.Array;
+	result := place_loaded(block, &added);
+	i := 0;
+	while i < added.count {
+		it := added[i];
+		i++;
+		for q: 0..it.places.count - 1 {
+			place := it.places[q];
+			target: *s64 = cast(ptr) (it.loaded + place.offset);
+			*target = if place.block == 0 then text_address(with_zero(place.text)) else cast(s64) (place_loaded(place.block, &added) + place.inside);
+		}
+	}
+	DataBlocks.free(&added);
+	return result;
+}
+
+place_loaded :: (block: *DataBlock, added: *DataBlocks.Array) -> *u8 {
+	if block.loaded == 0 {
+		block.loaded = malloc(block.bytes.count + 8);
+		copy_memory(block.loaded, block.bytes.data, block.bytes.count);
+		DataBlocks.add(added, block);
+	}
+	return block.loaded;
+}
+
+// ---------------------------------------- runtime and system
+call_service :: (service: Service, arguments: *s64, result: *s64) {
+	switch service {
+		case Service.WRITE { print(to_string(cast(ptr) arguments[0], arguments[1])); }
+		case Service.GET_MEMORY {
+			size := arguments[0];
+			result[0] = if size < 0 then 0 else cast(s64) allocate_block(size);
+			if result[0] != 0 { Memories.set(&memories, result[0], size); }
+		}
+		case Service.RETURN_MEMORY { if Memories.remove(&memories, arguments[0]) { free_block(cast(ptr) arguments[0]); } }
+		case Service.EXIT { exit_run(arguments[0]); }
+		case Service.FAIL { run_error(text_from(arguments[1])); }
+		case Service.FAIL_HERE { run_error(text_from(arguments[0])); }
+		case Service.FAIL_NUMBER { run_error(text_from(arguments[0]) + to_string(arguments[1]) + text_from(arguments[2])); }
+	}
+}
+
+//Not assigned string is zero
+text_from :: (address: s64) -> string {
+	if address == 0 { return ""; }
+	copy := address;
+	place: *string = cast(ptr) &copy;
+	return *place;
+}
+
+//Address of block from malloc with this address in it and its size
+find_memory :: (address: s64) -> s64, s64 {
+	size, is_known := Memories.get(&memories, address - RUNTIME_HEADER);
+	if is_known { return address, size - RUNTIME_HEADER; }
+	for i: 0..memories.count - 1 {
+		start := memories.keys[i] + RUNTIME_HEADER;
+		if address >= start && address < memories.keys[i] + memories.values[i] { return start, memories.values[i] - RUNTIME_HEADER; }
+	}
+	return 0, 0;
+}
+
+call_foreign :: (foreign: *Foreign, arguments: *s64) -> s64 {
+	if foreign.name == "ExitProcess" || foreign.name == "exit" || foreign.name == "_exit" { exit_run(arguments[0]); }
+	if foreign.address == 0 { find_foreign(foreign); }
+	if foreign.parameters.count > MAX_ARGUMENTS { run_error(format("Procedure '%' has too many arguments", foreign.name, "", "")); }
+	values: s64[MAX_ARGUMENTS];
+	for i: 0..foreign.parameters.count - 1 { values[i] = arguments[i]; }
+	Output.flush();
+	in_foreign = true;
+	number := 0;
+	real := 0;
+	#if OS == Linux {
+		if is_system_call(foreign) { number = call_system(to_number(option_value(foreign.library, "syscall ")), values.data); }
+		else { number, real = call_library(foreign, values.data); }
+	}
+	else { number, real = call_native(foreign.address, values.data); }
+	in_foreign = false;
+	if foreign.result == Kind.F32 { return extend_number(real, Kind.F32); }
+	return if foreign.result == Kind.F64 then real else number;
+}
+
+//Floats are in both kinds of registers, so it's right for every procedure of Windows
+call_native :: (address: ptr, arguments: *s64) -> s64, s64 {
+	number: s64;
+	real: s64;
+	#asm {
+		mov rax, address
+		mov r11, arguments
+		sub rsp, 256
+		mov rcx, 31
+	next:
+		mov rdx, [r11 + rcx * 8]
+		mov [rsp + rcx * 8], rdx
+		dec rcx
+		jns next
+		mov rcx, [r11]
+		mov rdx, [r11 + 8]
+		mov r8, [r11 + 16]
+		mov r9, [r11 + 24]
+		movq xmm0, rcx
+		movq xmm1, rdx
+		movq xmm2, r8
+		movq xmm3, r9
+		call rax
+		add rsp, 256
+		mov number, rax
+		movq rax, xmm0
+		mov real, rax
+	}
+	return number, real;
+}
+
+//Memory with these instructions which can be run
+make_executable :: (instructions: Bytes.Array) -> ptr {
+	place := allocate_code(instructions.count);
+	if place == 0 { run_error("Not enough memory for #asm"); }
+	copy_memory(place, instructions.data, instructions.count);
+	protect_code(place, instructions.count);
+	return place;
+}
+
+//The code expects variables on the stack, so there is small procedure around it. It gets address of the variables in rcx
+execute_asm :: (source: *AsmCode, arguments: *s64, results: *s64) {
+	VARIABLES :: 32;				//place for arguments of procedures called from the code is before them
+	count := source.kinds.count;
+	if source.loaded == 0 {
+		instructions: Bytes.Array;
+		address_offset := VARIABLES + 8 * count;
+		size := (address_offset + 8 + 15) / 16 * 16 + 8;	//8 pushes and return address before it
+		add_number(&instructions, 0x5541544157565553, 8);			//push rbx, rbp, rsi, rdi, r12, r13
+		add_number(&instructions, 0x57415641, 4);					//push r14, r15
+		add_code(&instructions, 0xEC8148, 3, size);					//sub rsp, size
+		add_code(&instructions, 0x248C8948, 4, address_offset);		//mov [rsp + address_offset], rcx
+		for i: 0..count - 1 {
+			add_code(&instructions, 0x818B48, 3, 8 * i);				//mov rax, [rcx + 8 * i]
+			add_code(&instructions, 0x24848948, 4, VARIABLES + 8 * i);	//mov [rsp + ...], rax
+		}
+		source.loaded_start = instructions.count;
+		add_bytes(&instructions, source.code);
+		for i: 0..source.places.count - 1 {
+			place := source.places[i];
+			set_number(&instructions, source.loaded_start + place.offset, VARIABLES + 8 * place.slot + place.depth, 4);
+		}
+		add_code(&instructions, 0x248C8B48, 4, address_offset);
+		for i: 0..count - 1 {
+			add_code(&instructions, 0x24848B48, 4, VARIABLES + 8 * i);
+			add_code(&instructions, 0x818948, 3, 8 * i);
+		}
+		add_code(&instructions, 0xC48148, 3, size);
+		add_number(&instructions, 0x5C415D415E415F41, 8);
+		add_number(&instructions, 0xC35B5D5E5F, 5);
+		source.loaded = make_executable(instructions);
+		Bytes.free(&instructions);
+	}
+
+	values: *s64 = malloc((count + 4) * 8);
+	for i: 0..count - 1 { values[i] = arguments[i]; }
+	call_with_rcx(source.loaded, values);
+	for i: 0..source.result_count - 1 { results[i] = extend_number(values[i], cast(Kind) source.kinds[i]); }
+	free(values);
+}
+
+add_code :: (instructions: *Bytes.Array, opcode: s64, size: s64, number: s64) {
+	add_number(instructions, opcode, size);
+	add_number(instructions, number, 4);
+}
+
+call_with_rcx :: (address: ptr, argument: ptr) {
+	#asm {
+		mov rax, address
+		mov rcx, argument
+		sub rsp, 32
+		call rax
+		add rsp, 32
+	}
+}
+
+//System needs real address of function. Every procedure has small code which writes its index and continues to on_callback
+native_callback :: (index: s64) -> s64 {
+	it := procedures[index];
+	if it.callback_address == 0 {
+		procedure: ptr = on_callback;
+		place: ptr = &callback_index;
+		instructions: Bytes.Array;
+		add_number(&instructions, 0xB848, 2);			//mov rax, place
+		add_number(&instructions, cast(s64) place, 8);
+		add_code(&instructions, 0x00C7, 2, index);		//mov dword [rax], index
+		add_number(&instructions, 0xB848, 2);			//mov rax, on_callback
+		add_number(&instructions, cast(s64) procedure, 8);
+		add_number(&instructions, 0xE0FF, 2);			//jmp rax
+		it.callback_address = cast(s64) make_executable(instructions);
+		Bytes.free(&instructions);
+	}
+	return it.callback_address;
+}
+
+on_callback :: (a: s64, b: s64, c: s64, d: s64) -> s64 #c_call {
+	index := callback_index;
+	arguments: s64[4] = { a, b, c, d };
+	it := procedures[index];
+	saved_running := running;
+	in_foreign = false;
+	until := frames.count;
+	if !push_frame(index, 0) { run_error("Stack overflow"); }
+	window := frames.data[until].registers;
+	for i: 0..it.callback_kinds.count - 1 { window[i] = extend_number(arguments[i], cast(Kind) it.callback_kinds[i]); }
+	execute(until);
+	running = saved_running;
+	in_foreign = true;
+	return if it.callback_returns then window[0] else 0;
+}
+
+// ---------------------------------------- errors
+//Text which the program printed is still in its buffer
+flush_output :: () {
+	if is_ending || flush_procedure < 0 { return; }
+	is_ending = true;		//when it fails again
+	Frames.clear(&frames);
+	call_procedure(flush_procedure);
+	is_ending = false;
+}
+
+//Instructions of runtime have no place for the user, there it's the call of it
+place_of_run :: () -> *Token {
+	if running == 0 { return run_token; }
+	if running.token != 0 && !is_in_runtime(running.token) { return running.token; }
+	return called_token;
+}
+
+run_error :: (message: string) { run_error(place_of_run(), message); }
+run_error :: (token: *Token, message: string) {
+	flush_output();
+	report("runtime error", token, message);
+	stop_run();
+}
+
+stop_run :: () {
+	println();
+	println("Can't run because #run failed");
+	exit(1);
+}
+
+exit_run :: (exit_code: s64) {
+	if exit_code == 0 { end_run("Value of #run is missing, the program ended sooner"); }
+	flush_output();
+	stop_run();
+}
+
+//Error of compilation
+end_run :: (message: string) {
+	flush_output();
+	report_error(run_token, message);
+	stop();
+}
+
+//Processor reported an error in the compiler or in #asm
+on_wrong_code :: (position: s64, message: string) {
+	token := place_of_run();
+	if running != 0 && running.op == Op.ASM {
+		source := asms[running.imm];
+		offset := position - cast(s64) source.loaded - source.loaded_start;
+		if offset >= 0 && offset < source.code.count {
+			for i: 0..source.lines.count - 1 { if source.lines[i].offset <= offset { token = source.lines[i].token; } }
+		}
+	}
+	run_error(token, message);
+}
+
+#if OS == Windows {
+	GetProcessHeap :: () -> ptr #foreign "kernel32.dll";
+	HeapAlloc :: (heap: ptr, flags: u32, size: s64) -> ptr #foreign "kernel32.dll";
+	HeapFree :: (heap: ptr, flags: u32, block: ptr) -> s32 #foreign "kernel32.dll";
+	AddVectoredExceptionHandler :: (first: u32, handler: ptr) -> ptr #foreign "kernel32.dll";
+	RemoveVectoredExceptionHandler :: (handler: ptr) -> u32 #foreign "kernel32.dll";
+
+	allocate_block :: (size: s64) -> ptr { return HeapAlloc(GetProcessHeap(), 8, size); }	//filled with zeros
+	free_block :: (block: ptr) { HeapFree(GetProcessHeap(), 0, block); }
+	allocate_code :: (size: s64) -> ptr { return VirtualAlloc(0, size, 0x3000, 4); }
+	protect_code :: (place: ptr, size: s64) {
+		old: u32 = 0;
+		VirtualProtect(place, size, 0x20, &old);
+	}
+
+	find_foreign :: (foreign: *Foreign) {
+		library := LoadLibraryA(with_zero(foreign.library));	//system counts it, so repeated loading is cheap
+		if library == 0 { run_error(format("Library '%' can't be loaded", foreign.library, "", "")); }
+		foreign.address = GetProcAddress(library, with_zero(foreign.name));
+		if foreign.address == 0 { run_error(format("Procedure '%' is not in library '%'", foreign.name, foreign.library, "")); }
+	}
+
+	exception_handler: ptr = 0;
+	last_filter: ptr = 0;
+	catch_exceptions :: (is_catching: bool) {
+		if is_catching {
+			exception_handler = AddVectoredExceptionHandler(1, on_run_exception);
+			last_filter = SetUnhandledExceptionFilter(on_run_unhandled);
+			return;
+		}
+		RemoveVectoredExceptionHandler(exception_handler);
+		SetUnhandledExceptionFilter(last_filter);
+	}
+
+	//Errors inside of system are for system, if it can't solve them the second one is called
+	on_run_exception :: (info: *ptr, b: ptr, c: ptr, d: ptr) -> s32 #c_call {
+		if !in_foreign { report_exception(info); }
+		return 0;
+	}
+	on_run_unhandled :: (info: *ptr, b: ptr, c: ptr, d: ptr) -> s32 #c_call { report_exception(info); return 0; }
+
+	report_exception :: (info: *ptr) {
+		kind: *u32 = info[0];
+		registers: *s64 = info[1];
+		in_foreign = true;		//report can't fail in the same way
+		if kind[0] == 0xC00000FD { on_wrong_code(registers[31], "Stack overflow"); }
+		if kind[0] == 0xC0000005 { on_wrong_code(registers[31], "Access to invalid memory"); }
+		if running != 0 && running.op == Op.ASM { flush_output(); stop_run(); }
+	}
+}
+else {
+	sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
+	sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
+	sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 13";
+
+	//Size is before the block, it's needed for munmap
+	allocate_block :: (size: s64) -> ptr {
+		if size > 4611686018427387904 { return 0; }
+		address := sys_mmap(0, size + 16, 3, 0x22, -1, 0);
+		if address < 0 && address > -4096 { return 0; }
+		words: *s64 = cast(ptr) address;
+		words[0] = size + 16;
+		return words + 2;
+	}
+	free_block :: (block: ptr) {
+		words: *s64 = block;
+		sys_munmap(words - 2, words[-2]);
+	}
+	allocate_code :: (size: s64) -> ptr {
+		address := sys_mmap(0, size, 7, 0x22, -1, 0);
+		if address < 0 && address > -4096 { return 0; }
+		return cast(ptr) address;
+	}
+	protect_code :: (place: ptr, size: s64) { }
+
+	dlopen :: (name: string, flags: s32) -> ptr #foreign "libc.so.6";
+	dlsym :: (library: ptr, name: string) -> ptr #foreign "libc.so.6";
+	fflush :: (file: ptr) -> s32 #foreign "libc.so.6";
+
+	find_foreign :: (foreign: *Foreign) {
+		if is_system_call(foreign) { foreign.address = foreign; return; }
+		library := dlopen(with_zero(foreign.library), 0x102);	//RTLD_NOW, RTLD_GLOBAL. System counts it, so repeated loading is cheap
+		if library == 0 { run_error(format("Library '%' can't be loaded", foreign.library, "", "")); }
+		foreign.address = dlsym(library, with_zero(foreign.name));
+		if foreign.address == 0 { run_error(format("Procedure '%' is not in library '%'", foreign.name, foreign.library, "")); }
+	}
+
+	//The first 6 numbers and 8 floats are in registers, others are on the stack
+	call_library :: (foreign: *Foreign, arguments: *s64) -> s64, s64 {
+		places: s64[14 + MAX_ARGUMENTS];
+		numbers := 0;
+		floats := 0;
+		others := 0;
+		for i: 0..foreign.parameters.count - 1 {
+			with_float := is_float_kind(cast(Kind) foreign.parameters[i]);
+			if with_float && floats < 8 { places[6 + floats] = arguments[i]; floats++; }
+			else if !with_float && numbers < 6 { places[numbers] = arguments[i]; numbers++; }
+			else { places[14 + others] = arguments[i]; others++; }
+		}
+		number, real := call_with_places(foreign.address, places.data, floats);
+		fflush(0);		//the compiler ends without libc, so its text would be lost
+		return number, real;
+	}
+
+	last_floats: ptr = 0;
+	call_with_places :: (address: ptr, places: *s64, floats: s64) -> s64, s64 {
+		if last_floats == 0 {		// #asm can use only xmm0 to xmm5
+			instructions: Bytes.Array;
+			add_number(&instructions, 0x6073100F41F2, 6);		//movsd xmm6, [r11 + 96]
+			add_number(&instructions, 0x687B100F41F2, 6);		//movsd xmm7, [r11 + 104]
+			add_number(&instructions, 0xE2FF41, 3);				//jmp r10
+			last_floats = make_executable(instructions);
+			Bytes.free(&instructions);
+		}
+		next_code := last_floats;
+		number: s64;
+		real: s64;
+		#asm {
+			mov r10, address
+			mov r11, places
+			mov rax, floats
+			sub rsp, 256
+			mov rcx, 31
+		next:
+			mov rdx, [r11 + rcx * 8 + 112]
+			mov [rsp + rcx * 8], rdx
+			dec rcx
+			jns next
+			movsd xmm0, [r11 + 48]
+			movsd xmm1, [r11 + 56]
+			movsd xmm2, [r11 + 64]
+			movsd xmm3, [r11 + 72]
+			movsd xmm4, [r11 + 80]
+			movsd xmm5, [r11 + 88]
+			mov rdi, [r11]
+			mov rsi, [r11 + 8]
+			mov rdx, [r11 + 16]
+			mov rcx, [r11 + 24]
+			mov r8, [r11 + 32]
+			mov r9, [r11 + 40]
+			call next_code
+			add rsp, 256
+			mov number, rax
+			movq rax, xmm0
+			mov real, rax
+		}
+		return number, real;
+	}
+
+	call_system :: (number: s64, arguments: *s64) -> s64 {
+		result: s64;
+		#asm {
+			mov rax, number
+			mov r11, arguments
+			mov rdi, [r11]
+			mov rsi, [r11 + 8]
+			mov rdx, [r11 + 16]
+			mov r10, [r11 + 24]
+			mov r8, [r11 + 32]
+			mov r9, [r11 + 40]
+			syscall
+			mov result, rax
+		}
+		return result;
+	}
+
+	SignalAction :: struct { handler: ptr; flags: s64; restorer: ptr; mask: u64; }
+	last_segment: SignalAction;
+	last_bus: SignalAction;
+	catch_exceptions :: (is_catching: bool) {
+		if !is_catching {
+			sys_sigaction(11, &last_segment, 0, 8);
+			sys_sigaction(7, &last_bus, 0, 8);
+			return;
+		}
+		action: SignalAction;
+		action.handler = on_run_signal;
+		action.flags = 0x4C000004;		//as in linux.pyr
+		sys_sigaction(11, &action, &last_segment, 8);
+		sys_sigaction(7, &action, &last_bus, 8);
+	}
+	on_run_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call { on_wrong_code(context[21], "Access to invalid memory"); }
+}

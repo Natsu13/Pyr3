@@ -1,0 +1,15 @@
+f :: (a: s64, b: s64 = 1) { }
+many :: (args: s64..., scale: s64) { }
+wrong :: (x: s64 = "text") { }
+unknown :: (x: s64, y: s64 = x) { }
+main :: () {
+	f(1, c = 2);
+	f(1, a = 2);
+	f(b = 2);
+	f(1, 2, 3);
+	many(1, 2);
+	many(1, args = 2, scale = 1);
+	wrong();
+	unknown(1);
+	f(1, b = "x");
+}

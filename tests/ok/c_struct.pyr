@@ -1,0 +1,17 @@
+Big :: struct #c_struct {
+    a: u8;
+    b: s64;
+    c: u8;
+    d: union { x: u16; y: f64; z: struct { q: u8; r: u32; } }
+    e: u8[3];
+}
+Packed :: struct { a: u8; b: s64; }
+Mixed :: struct #c_struct { a: u8; p: Packed; f: float; }
+Outer :: struct #c_struct { a: u8; b: Big[2]; }
+main :: () {
+    print(sizeof(Big)); print(" "); print(sizeof(Packed)); print(" "); print(sizeof(Mixed)); print(" "); println(sizeof(Outer));
+    v: Big; bytes: *u8 = cast(ptr) &v;
+    v.b = 5; v.d.z.r = 9; v.e[2] = 4;
+    print(bytes[8]); print(bytes[28]); println(bytes[34]);
+    o: Outer; o.b[1].c = 3; bytes = cast(ptr) &o; println(bytes[8 + 40 + 16]);
+}

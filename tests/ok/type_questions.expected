@@ -1,0 +1,4 @@
+enum unsigned signed type
+struct<Point> string *struct<Point> float bool s64[2]
+true true false is_enum
+struct<Point>135other201

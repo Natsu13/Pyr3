@@ -1,0 +1,6 @@
+cast_constant.pyr:2,14
+Value can't be converted to 'string'
+cast_constant.pyr:3,6
+You must pass only constant values to constant declaration
+cast_constant.pyr:4,10
+You must pass only constant values to constant declaration

@@ -1,0 +1,17 @@
+main :: () {
+    a := 5;
+    p := &a;
+    *p = 6;
+    print(a); print(" "); print(*p + 1); print("\n");
+    increment(&a);
+    print(a); print("\n");
+    data: *s16 = malloc(8);
+    data[0] = 1; data[1] = 2; data[2] = 3;
+    q := data + 1;
+    print(*q); print(q[1]); print("\n");
+    q -= 1;
+    print(*q); print(" "); print(q == data); print("\n");
+    none: *s16 = 0;
+    print(none == 0); print("\n");
+}
+increment :: (x: *s64) { *x = *x + 1; }

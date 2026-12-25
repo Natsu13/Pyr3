@@ -1,0 +1,7 @@
+positive :: (x: s64) -> s64 #inline {
+    if x > 0 { return x; }
+}
+main :: () {
+    println(positive(5));
+    println(positive(-5));
+}

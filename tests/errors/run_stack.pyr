@@ -1,0 +1,2 @@
+make :: (x: s64) -> s64 { return make(x + 1) + 1; }
+main :: () { x := #run make(1); }

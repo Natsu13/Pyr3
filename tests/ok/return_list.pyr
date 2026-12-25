@@ -1,0 +1,16 @@
+main :: (){
+    a, b := swap(1,2);
+    print(a);
+    print(" -- ");
+    print(b);
+    print("\n");
+    a, b = swap(a, b);
+    print(a); print(b); print("\n");
+    name, size := info();
+    print(name); print(size);
+}
+
+swap :: (a: s64, b: s64) -> s64, s64 {
+    return b, a;
+}
+info :: () -> string, u8 { return "pyr", 3; }

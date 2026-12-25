@@ -1,0 +1,46 @@
+operator cast :: (number: s64) -> string #implicit { return to_string(number); }
+log :: (text: string) -> string { print("<" + text + ">"); return text; }
+nested :: (depth: s64) -> string {
+    if depth == 0 { return "."; }
+    return "(" + nested(depth - 1) + depth + nested(depth - 1) + ")";
+}
+Item :: struct { name: string; }
+global := "g" + 1 + "h" + 2;
+
+main :: () {
+    a := "first"; b := ""; c := "a bit longer text";
+    println(a + b + c + a);
+    println("one " + "two " + "three");
+    println(a + ("-" + "=") + "+" + (c + b) + ("x" + a));
+    println(("" + "") + "" + b == "");
+
+    //order of evaluation is the same as they are written
+    println(log("1") + log("2") + (log("3") + log("4")) + log("5"));
+    println(nested(3));
+    println(global);
+
+    item: Item;
+    item.name = a + "." + c;
+    item.name = item.name + "." + item.name + "!";
+    println(item.name);
+    println(item.name.count);
+
+    //texts are independent
+    list: string[3];
+    for i: 0..2 { list[i] = "item " + i + " of " + 3; }
+    for i: 0..2 { println(list[i]); }
+
+    zeros := "a\0b" + a + "\0" + "c";
+    println(zeros.count);
+
+    println("" + 0 + " " + 7 + " " + -7 + " " + 10 + " " + -10 + " " + 1234567890123);
+    println(to_string(9223372036854775807) + " " + to_string(-9223372036854775807 - 1));
+
+    //one block of memory for the whole result
+    free(item.name.data);
+    text := "a" + a + "b"; free(text.data);
+    text = to_string(-15); free(text.data);
+    text = concat(a, c); free(text.data);
+    text = substring(c, 2, 3); print(text); free(text.data);
+    println(" done");
+}

@@ -1,0 +1,43 @@
+Point :: struct { x: s64; y: s64; }
+swap :: (a: *$T, b: *T) { old := *a; *a = *b; *b = old; }
+last :: (list: $T[]) -> T { return list[list.count - 1]; }
+sum :: (list: $T[3]) -> T { result: T; for i: list { result += i; } return result; }
+deep :: (value: **$T) -> T { return **value; }
+make :: (type: $T, count: s64) -> *T { return malloc(count * sizeof(T)); }
+index_of :: (list: *$T, count: s64, wanted: T) -> s64 {
+    for i: 0..count - 1 { if list[i] == wanted { return i; } }
+    return -1;
+}
+sort :: (list: *$T, count: s64) {
+    for i: 1..count - 1 {
+        q := i;
+        while q > 0 && list[q] < list[q - 1] { swap(&list[q], &list[q - 1]); q--; }
+    }
+}
+each :: (list: *$T, count: s64, block: #block (value: *T)) {
+    for i: 0..count - 1 { block(list + i); }
+}
+kind :: (value: $T) -> string { return "value"; }
+kind :: (value: *$T) -> string { return "pointer"; }
+kind :: (value: **$T) -> string { return "pointer to pointer"; }
+kind :: (value: *s64) -> string { return "pointer to s64"; }
+
+main :: () {
+    a := 1; b := 2; swap(&a, &b); print(a); println(b);
+    x := "x"; y := "y"; swap(&x, &y); print(x); println(y);
+    p: Point; q: Point; p.x = 5; swap(&p, &q); print(p.x); println(q.x);
+
+    numbers: s64[5] = { 5, 3, 9, 1, 4 };
+    sort(numbers, numbers.count);
+    for i: numbers { print(i); print(" "); } println(last(numbers));
+    floats: f64[3] = { 2.5, 0.5, 1.5 };
+    sort(floats.data, 3); for i: floats { print(i); print(" "); } println(sum(floats));
+    println(index_of(numbers, 5, 9));
+
+    each(numbers, 5) { *value = *value * 2; } each(numbers, 5) { print(*value); print(" "); } println();
+    points: Point[3]; each(points, 3) i: { i.y = 4; } println(points[2].y);
+
+    pa := &a; println(deep(&pa));
+    memory := make(0.0, 4); memory[3] = 1.5; print(typeof(memory)); println(memory[3]); free(memory);
+    print(kind(1)); print(", "); print(kind(&x)); print(", "); print(kind(&pa)); print(", "); println(kind(&a));
+}

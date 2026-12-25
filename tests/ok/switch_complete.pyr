@@ -1,0 +1,22 @@
+Color :: enum { RED; GREEN; BLUE :: 10; WHITE; }
+Small :: enum s8 { LOW :: -5; ZERO :: 0; HIGH :: 5; SAME :: 5; }
+Big :: enum u64 { A; B :: 0xFFFFFFFFFFFFFFFF; }
+name :: (color: Color) -> string {
+    switch #complete color {
+        case Color.RED, Color.GREEN { return "first"; }
+        case Color.BLUE { return "blue"; }
+        case Color.WHITE { return "white"; }
+    }
+}
+kind :: (value: $T) { switch #complete value { case T.LOW..T.ZERO { print("low "); } case T.HIGH { print("high "); } } }
+main :: () {
+    for color: Color { print(name(color)); print(" "); } println();
+    for small: Small { kind(small); } println();                    //SAME is the same value as HIGH
+    big := Big.B; switch #complete big { case Big.A..Big.B { println("big"); } }
+    unknown := cast(Color) 7;
+    switch #complete unknown { case Color.RED..Color.WHITE { println("range"); } else { println("else"); } }
+    unknown = cast(Color) 50;
+    switch #complete unknown { case Color.RED..Color.WHITE { println("range"); } else { println("else"); } }
+    for color: Color { switch #complete color { case Color.RED { continue; } case Color.GREEN { print("g"); } case Color.BLUE { break; } case Color.WHITE { print("w"); } } } println();
+    switch #complete OS { case Windows, Linux { println("system"); } }
+}

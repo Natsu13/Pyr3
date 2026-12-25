@@ -1,0 +1,19 @@
+main :: () {
+    print(1.5 + 2.25); print("\n");
+    a := 1.5;
+    b: float = 2;
+    print(a * b); print("\n");
+    print(a - b); print("\n");
+    print(a / b); print("\n");
+    print(a + 1); print("\n");
+    print(a < b); print("\n");
+    print(-a); print("\n");
+    print(cast(s64) 3.99); print("\n");
+    a += 0.5;
+    a++;
+    print(a); print("\n");
+    n := 3;
+    print(n * 0.5); print("\n");
+    print(half(9)); print("\n");
+}
+half :: (x: float) -> float { return x / 2; }

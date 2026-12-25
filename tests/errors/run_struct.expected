@@ -1,0 +1,2 @@
+run_struct.pyr:3
+Value of type 'struct<Node>' can't be result of #run

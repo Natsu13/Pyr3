@@ -1,0 +1,3 @@
+inner :: #import "math" (SIZE = 2);
+back :: #import "../module.pyr"; //circle doesn't matter
+change :: () { inner.counter = inner.counter * 2; back.counter = 7; }

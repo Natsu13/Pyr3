@@ -1,0 +1,16 @@
+//Error is on the line where was the procedure called
+check :: (value: s64, limit: s64) #caller {
+	if value > limit {
+		print("too big: "); print(value);
+		assert(false);
+	}
+}
+list: s64[3];
+get :: (index: s64) -> s64 #caller { return list[index]; }
+
+main :: () {
+	check(5, 10);
+	print(get(2));
+	check(20,
+		10);
+}

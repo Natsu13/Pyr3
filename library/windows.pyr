@@ -1,0 +1,88 @@
+//Runtime of built exe for Windows, everything goes only through kernel32.dll
+#import "runtime.pyr";
+
+GetStdHandle :: (kind: s32) -> ptr #foreign "kernel32.dll";
+GetConsoleMode :: (file: ptr, mode: *u32) -> s32 #foreign "kernel32.dll";
+WriteFile :: (file: ptr, data: ptr, size: u32, written: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
+SetConsoleOutputCP :: (page: u32) -> s32 #foreign "kernel32.dll";
+GetProcessHeap :: () -> ptr #foreign "kernel32.dll";
+HeapAlloc :: (heap: ptr, flags: u32, size: s64) -> ptr #foreign "kernel32.dll";
+HeapFree :: (heap: ptr, flags: u32, block: ptr) -> s32 #foreign "kernel32.dll";
+ExitProcess :: (code: u32) #foreign "kernel32.dll";
+SetThreadStackGuarantee :: (size: *u32) -> s32 #foreign "kernel32.dll";
+AddVectoredExceptionHandler :: (first: u32, handler: ptr) -> ptr #foreign "kernel32.dll";
+SetUnhandledExceptionFilter :: (handler: ptr) -> ptr #foreign "kernel32.dll";
+
+output: ptr = 0;
+heap: ptr = 0;
+
+start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string) {
+	remember(code, size, all_lines, count, place);
+
+	output = GetStdHandle(-11);
+	mode: u32 = 0;
+	is_console = GetConsoleMode(output, &mode) != 0;
+	if is_console { SetConsoleOutputCP(65001); }	//UTF-8
+	heap = GetProcessHeap();
+
+	reserve: u32 = 65536;	//report of stack overflow needs also some stack
+	SetThreadStackGuarantee(&reserve);
+	AddVectoredExceptionHandler(1, on_exception);
+	#if !IS_DIRECT_RUN { SetUnhandledExceptionFilter(on_unhandled); }	//Windows calls it only when it is in exe, compiler has its own
+}
+
+write_output :: (data: ptr, size: s64) {
+	count: u32 = size;
+	written: u32 = 0;
+	WriteFile(output, data, count, &written, 0);
+}
+get_memory :: (size: s64) -> ptr { return HeapAlloc(heap, 8, size); }
+return_memory :: (block: ptr, size: s64) { HeapFree(heap, 0, block); }
+exit_program :: (code: s32) { ExitProcess(cast(u32) code); }
+
+// ---------------------------------------- errors
+on_exception :: (info: *ptr, b: ptr, c: ptr, d: ptr) -> s32 #c_call { return report(info, false); }
+on_unhandled :: (info: *ptr, b: ptr, c: ptr, d: ptr) -> s32 #c_call { return report(info, true); }
+
+report :: (info: *ptr, is_unhandled: bool) -> s32 {
+	kind: *u32 = info[0];
+	registers: *s64 = info[1];
+	message := "Access to invalid memory";
+	if kind[0] == 0xC00000FD { message = "Stack overflow"; }
+	else if kind[0] != 0xC0000005 { return 0; }
+
+	//Errors inside of system are for system, if it can't solve them we are called again
+	position := registers[31];	//rip
+	if !is_our_code(position) && !is_unhandled { return 0; }
+	fail_in_code(position, message);
+	return 0;
+}
+
+// ---------------------------------------- windows
+//Compiler calls it only when the program uses user32.dll. It waits until user closes all windows
+Message :: struct { data: s64[6]; }
+GetMessageW :: (message: *Message, window: ptr, first: u32, last: u32) -> s32 #foreign "user32.dll";
+TranslateMessage :: (message: *Message) -> s32 #foreign "user32.dll";
+DispatchMessageW :: (message: *Message) -> ptr #foreign "user32.dll";
+IsWindowVisible :: (window: ptr) -> s32 #foreign "user32.dll";
+EnumThreadWindows :: (thread: u32, procedure: ptr, parameter: ptr) -> s32 #foreign "user32.dll";
+GetCurrentThreadId :: () -> u32 #foreign "kernel32.dll";
+
+has_window := false;
+on_window :: (window: ptr, parameter: ptr, c: ptr, d: ptr) -> s32 #c_call {
+	if IsWindowVisible(window) != 0 { has_window = true; }
+	return 1;
+}
+
+message_loop :: () {
+	flush();
+	message: Message;
+	while true {
+		has_window = false;
+		EnumThreadWindows(GetCurrentThreadId(), on_window, 0);
+		if !has_window { return; }
+		if GetMessageW(&message, 0, 0, 0) <= 0 { return; }
+		TranslateMessage(&message);
+		DispatchMessageW(&message);
+	}
+}

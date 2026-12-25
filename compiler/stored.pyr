@@ -1,0 +1,294 @@
+//Values known after compilation: #run expression, #embed "file" and #embed_text "file"
+//Runner runs all #run after compilation, then their values are copied from its memory to the code
+
+#import "files";
+#import "runner";
+Runs :: #import "array" (T = *Run);
+RunCounts :: #import "map" (K = string, V = s64);
+CopiedBlocks :: #import "array" (T = *Copied);
+CopiedPlaces :: #import "map" (K = s64, V = *Copied);
+
+//Value is made by the procedure when the runner needs it for the first time, uses are waiting for it
+Run :: struct {
+	node: *Node;
+	index: s64;
+	key: string;
+	uses: Numbers.Array;	//instructions
+	procedure: s64;
+	is_running: bool;
+	is_ready: bool;
+	kind: s64;				//the value, as in CONST
+	number: s64;
+	text: string;
+}
+runs: Runs.Array;
+run_counts: RunCounts.Map;
+
+//Elements copied from memory of the program to data of the exe
+Copied :: struct {
+	from: *u8;
+	type: *Node;
+	count: s64;
+	block: *DataBlock;
+	next: *Copied;			//from the same address
+}
+copied: CopiedBlocks.Array;		//they can be still waiting for it
+copied_places: CopiedPlaces.Map;
+
+new_block :: (size: s64) -> *DataBlock {
+	block: *DataBlock = malloc(sizeof(DataBlock));
+	block.address = -1;
+	Bytes.reserve(&block.bytes, size);		//memory is filled with zeros
+	block.bytes.count = size;
+	return block;
+}
+
+add_new_block :: (size: s64) -> *DataBlock {
+	block := new_block(size);
+	block.index = data_blocks.count;
+	DataBlocks.add(&data_blocks, block);
+	return block;
+}
+
+add_place :: (block: *DataBlock, offset: s64, text: string, target: *DataBlock, inside: s64) {
+	place: DataPlace = { offset, text, target, inside };
+	DataPlaces.add(&block.places, place);
+}
+
+build_stored :: (node: *Node) -> s64 {
+	if node.stored_kind == StoredKind.RUN {
+		if node.stored_index == 0 {
+			run: *Run = malloc(sizeof(Run));
+			run.node = node;
+			run.index = runs.count;
+			run.text = "";
+			key := format("%:%:%", to_string(node.token.row), to_string(node.token.column), node.token.code.name) + "|" + type_to_string(type_of(node));
+			count := RunCounts.get(&run_counts, key);	//every copy of the procedure has its own value
+			RunCounts.set(&run_counts, key, count + 1);
+			run.key = key + "|" + to_string(count);
+			Runs.add(&runs, run);
+			node.stored_index = runs.count;
+		}
+		return build_run(runs[node.stored_index - 1]);
+	}
+
+	if node.stored_index == 0 {
+		content, ok := File.read(join(folder_of(node.token.code.name), node.value.text));
+		if !ok { fail(node.value.token, "File '%' can't be opened", node.value.text); return 0; }
+		if node.stored_kind == StoredKind.TEXT { node.text = content; node.stored_index = 1; }
+		else {
+			view := add_new_block(VIEW_SIZE);
+			node.stored_index = view.index + 1;
+			set_number(&view.bytes, VIEW_COUNT, content.count, 8);
+			if content.count > 0 {
+				elements := add_new_block(0);
+				elements.bytes.data = cast(ptr) content.data;
+				elements.bytes.count = content.count;
+				elements.bytes.capacity = content.count;
+				add_place(view, 0, "", elements, 0);
+			}
+		}
+	}
+	if node.stored_kind == StoredKind.TEXT { return constant_string(node.text); }
+	reg := new_register();
+	emit(Op.CONST, reg, -1, CONSTANT_DATA, node.stored_index - 1);
+	return reg;
+}
+
+build_run :: (run: *Run) -> s64 {
+	reg := new_register();
+	Numbers.add(&run.uses, emit(Op.CONST, reg, -1, CONSTANT_RUN, run.index));
+	return reg;
+}
+
+// ---------------------------------------- running
+//Procedures with the expressions are built behind the program, they are run and then they are removed again.
+//Globals are initialized before it, but main isn't called
+evaluate_runs :: () {
+	code_count := code.count;
+	procedure_count := procedures.count;
+	foreign_count := foreigns.count;
+	asm_count := asms.count;
+	run_count := runs.count;
+	last_size := globals_size;
+
+	i := 0;
+	while i < runs.count {			//next #run can be in the procedures
+		node := runs[i].node;
+		token := node.token;
+		procedure := create(NodeKind.PROCEDURE, token, node.scope);
+		procedure.name = malloc(sizeof(Token));
+		*procedure.name = *token;
+		procedure.name.value = "#run";
+		procedure.type = type_of(node);
+		procedure.header = create(NodeKind.BLOCK, token, node.scope);
+		procedure.body = create(NodeKind.BLOCK, token, node.scope);
+		result := create(NodeKind.RETURN, token, procedure.body);
+		result.value = node.value;
+		Nodes.add(&procedure.body.items, result);
+		runs[i].procedure = procedure_index(procedure);
+		build_procedures();
+		i++;
+	}
+	if error_count > 0 { stop(); }
+
+	run_token = runs[0].node.token;
+	evaluate_all(run_count);
+
+	code.count = code_count;
+	procedures.count = procedure_count;
+	foreigns.count = foreign_count;
+	asms.count = asm_count;
+	runs.count = run_count;
+	globals_size = last_size;
+}
+
+//Called for every #run and also when the code comes to its value sooner
+evaluate_run :: (run: *Run) {
+	if run.is_ready { return; }
+	if run.is_running { run_error("Value of #run needs itself"); }
+	run.is_running = true;
+	last_token := run_token;
+	run_token = run.node.token;
+
+	type := type_of(run.node);
+	result := call_procedure(run.procedure);
+	size := size_of(type);
+	is_block := is_aggregate(type);
+	block := if is_block then add_new_block(max(size, 8)) else new_block(8);
+	copy_value(if is_block then cast(ptr) result else cast(ptr) &result, type, block, 0);
+	i := 0;
+	while i < copied.count {
+		it := copied[i];
+		i++;
+		element := size_of(it.type);
+		if is_flat(it.type) && !is_aggregate(it.type) { copy_memory(it.block.bytes.data, it.from, it.count * element); }
+		else { for q: 0..it.count - 1 { copy_value(it.from + q * element, it.type, it.block, q * element); } }
+	}
+	CopiedBlocks.clear(&copied);
+	CopiedPlaces.clear(&copied_places);
+
+	copy_memory(&run.number, block.bytes.data, 8);
+	run.kind = CONSTANT_NUMBER;
+	if is_block { run.kind = CONSTANT_DATA; run.number = block.index; }
+	else if is_basic(type, Basic.STRING) { run.kind = CONSTANT_STRING; run.number = 0; run.text = block.places[0].text; }
+	else if type.type_kind == TypeKind.POINTER {
+		if block.places.count > 0 { run.kind = CONSTANT_DATA; run.number = address_in_block(block.places[0].block, block.places[0].inside); }
+	}
+	else if is_float(type) { run.kind = if is_basic(type, Basic.F64) then CONSTANT_DOUBLE else CONSTANT_FLOAT; }
+	else if is_signed(type) {
+		unused := 64 - size * 8;
+		run.number = run.number << unused >> unused;
+	}
+	set_uses(run);
+	run.is_ready = true;
+	run_token = last_token;
+}
+
+set_uses :: (run: *Run) {
+	for it: Numbers.list(run.uses) {
+		code[it].b = run.kind;
+		code[it].imm = run.number;
+		code[it].text = run.text;
+	}
+}
+
+//Index of block which is only this address
+address_in_block :: (block: *DataBlock, inside: s64) -> s64 {
+	if inside == 0 { return block.index; }
+	for it: DataBlocks.list(data_blocks) { if it.base == block && it.inside == inside { return it.index; } }
+	address := add_new_block(0);
+	address.base = block;
+	address.inside = inside;
+	return address.index;
+}
+
+//Unused bytes between members stay zero, so the exe is always the same
+copy_flat :: (from: *u8, type: *Node, to: *u8) {
+	if type.type_kind == TypeKind.STRUCT {
+		for it: Nodes.list(type.members.items) { copy_flat(from + it.offset, type_of_declaration(it), to + it.offset); }
+	}
+	else if is_fixed_array(type) && is_aggregate(type.element) {
+		size := size_of(type.element);
+		for i: 0..type.count - 1 { copy_flat(from + i * size, type.element, to + i * size); }
+	}
+	else { copy_memory(to, from, size_of(type)); }
+}
+
+//The same elements are copied only once, so pointers to them stay the same as they were
+copy_block :: (from: *u8, type: *Node, count: s64) -> *DataBlock {
+	first, _ := CopiedPlaces.get(&copied_places, cast(s64) from);
+	it := first;
+	while it != 0 {
+		if it.type == type && it.count == count { return it.block; }
+		it = it.next;
+	}
+	new_copy: *Copied = malloc(sizeof(Copied));
+	new_copy.from = from;
+	new_copy.type = type;
+	new_copy.count = count;
+	new_copy.block = add_new_block(count * size_of(type));
+	new_copy.next = first;
+	CopiedPlaces.set(&copied_places, cast(s64) from, new_copy);
+	CopiedBlocks.add(&copied, new_copy);
+	return new_copy.block;
+}
+
+copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
+	if is_flat(type) { copy_flat(from, type, block.bytes.data + offset); return; }
+	if type.type_kind == TypeKind.STRUCT {
+		for it: Nodes.list(type.members.items) { copy_value(from + it.offset, type_of_declaration(it), block, offset + it.offset); }
+		return;
+	}
+	if is_fixed_array(type) {
+		size := size_of(type.element);
+		for i: 0..type.count - 1 { copy_value(from + i * size, type.element, block, offset + i * size); }
+		return;
+	}
+
+	numbers: *s64 = cast(ptr) from;
+	address := numbers[0];
+	if is_basic(type, Basic.STRING) {
+		text := text_from(address);
+		add_place(block, offset, if text.count <= 0 then "" else substring(text, 0, text.count), 0, 0);
+		return;
+	}
+	if type.type_kind == TypeKind.ARRAY {
+		count := numbers[1];
+		if count <= 0 { return; }
+		set_number(&block.bytes, offset + VIEW_COUNT, count, 8);
+		add_place(block, offset, "", copy_block(cast(ptr) address, type.element, count), 0);
+		return;
+	}
+
+	//Pointer, size of the memory is known only when it's from malloc
+	if address == 0 { return; }
+	start, size := find_memory(address);
+	if start != 0 {
+		add_place(block, offset, "", copy_block(cast(ptr) start, type.element, size / max(size_of(type.element), 1)), address - start);
+		return;
+	}
+	for it: DataBlocks.list(data_blocks) {		//value of other #run
+		start = cast(s64) it.loaded;
+		if start != 0 && address >= start && address < start + max(it.bytes.count, 1) { add_place(block, offset, "", it, address - start); return; }
+	}
+	end_run("Pointer in value of #run must have address from malloc");
+}
+
+//Values made by the same source code compiled for this system, #run in both of them have the same keys
+take_values :: (others: Runs.Array) {
+	for run: Runs.list(runs) {
+		found := false;
+		for it: Runs.list(others) {
+			if it.key != run.key { continue; }
+			run.kind = it.kind;
+			run.number = it.number;
+			run.text = it.text;
+			set_uses(run);
+			found = true;
+			break;
+		}
+		if !found { report_error(run.node.token, "Value of #run is missing, this code isn't for this system"); }
+	}
+	if error_count > 0 { stop(); }
+}

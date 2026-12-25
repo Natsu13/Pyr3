@@ -1,0 +1,28 @@
+//#file, #line, #column and #procedure, in default value it is place of the call
+log :: (text: string, file := #file, line := #line, column := #column, procedure := #procedure) {
+	print("%s:%d,%d %s: %s\n", file, line, column, procedure, text);
+}
+note :: (text: string) #caller { log(text); print("   %s:%d %s\n", #file, #line, #procedure); }
+deep :: (text: string) #caller { note(text); }
+wrapped :: (text: string, line := #line) { log(text, line = line); }
+many :: (args: $T..., line := #line) { print("%d values from line %d\n", args.count, line); }
+generic :: (value: $T, name := #procedure) -> s64 #inline { return 1; }
+V :: struct { x: s64; }
+operator + :: (a: V, b: V) -> V { log("plus"); return a; }
+twice :: (body: #block) { body(); body(); }
+global := here();
+here :: (line := #line, name := #procedure) -> s64 { print("[%s]\n", name); return line; }
+LINE :: #line;
+main :: () {
+	log("first");
+		log("second"); note("caller");
+	deep("deep");
+	wrapped("wrapped");
+	many(1, 2, 3); many();
+	inside :: () { log("inside"); note("inside caller"); }
+	inside();
+	v: V; w := v + v;
+	twice() { log("block"); }
+	println(global); println(LINE); println(here() + 1); println(#procedure);
+	log(line = 5, text = "own"); log("a", #file, #line + 100);
+}

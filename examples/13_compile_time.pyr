@@ -1,0 +1,36 @@
+//#if is decided in compilation, only the right branch is in the program
+
+DEBUG :: true;
+
+#if DEBUG { log :: (text: string) { print("[debug] "); println(text); } }
+else { log :: (text: string) { } }
+
+//different code for every system
+#if OS == Windows { NEW_LINE :: "\r\n"; }
+else { NEW_LINE :: "\n"; }
+
+#if sizeof(ptr) == 8 { BITS :: 64; } else { BITS :: 32; }
+
+//#run runs procedure in compilation, the exe has only finished table
+PRIMES :: #run find_primes();
+find_primes :: () -> s64[10] {
+	result: s64[10];
+	count := 0;
+	number := 2;
+	while count < 10 {
+		is_prime := true;
+		for i: 2..number - 1 { if number % i == 0 { is_prime = false; } }
+		if is_prime { result[count] = number; count++; }
+		number++;
+	}
+	return result;
+}
+
+main :: () {
+	log("start");
+	print("system "); println(OS);
+	print("bits "); println(BITS);
+	print("end of line has bytes: "); println(NEW_LINE.count);
+	print("primes "); println(PRIMES);
+	log("end");
+}

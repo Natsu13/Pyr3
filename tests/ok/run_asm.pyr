@@ -1,0 +1,11 @@
+add :: (a: s64, b: s64) -> s64 { result: s64; #asm { push rbx
+ mov rbx, a
+ add rbx, b
+ pop rbx
+ mov rax, a
+ add rax, b
+ mov result, rax } return result; }
+twice :: (x: f64) -> f64 { r := x; #asm { movsd xmm3, r
+ addsd xmm3, xmm3
+ movsd r, xmm3 } return r; }
+main :: () { println(#run add(3, 4)); println(#run twice(1.25)); }

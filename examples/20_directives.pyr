@@ -1,0 +1,226 @@
+//All directives in one place. Directive starts with # and it's an instruction for the compiler
+//
+//  Files         #import  #param  #program  #runtime
+//  Compilation   #if  #run  #embed  #embed_text
+//  Place         #file  #line  #column  #procedure
+//  Procedures    #inline  #caller  #block  #must  #implicit
+//  Switch        #complete
+//  Struct        #compare
+//  System        #foreign  #c_call  #c_struct  #asm
+
+
+//---------------------------------------- Files
+
+//#import adds everything from other file. It's searched next to this file and then in library/modules
+#import "lib/geometry";
+
+//With name it has own namespace, everything is used as Counter.something
+Counter :: #import "lib/counter";
+
+//#param is constant in the imported file which can be changed here, in lib/counter.pyr is: #param STEP := 1;
+Tens :: #import "lib/counter" (STEP = 10);
+
+//#program and #runtime can be only in library/prelude.pyr, which starts every program:
+//  program :: #program;	is the file from the command line, prelude calls its main
+//  runtime :: #runtime;	is library/windows.pyr or library/linux.pyr, the lowest layer for the system
+
+files :: () {
+	title("#import, #param");
+	r: Rectangle = { 4, 5 };
+	print("area %d\n", area(r));
+
+	Counter.add(); Counter.add();
+	Tens.add(); Tens.add();
+	print("counter %d, tens %d with step %d\n", Counter.value, Tens.value, Tens.STEP);
+}
+
+
+//---------------------------------------- Compilation
+
+//#if is decided in compilation and only the right branch is in the program. Outside of procedures it chooses definitions
+#if OS == Windows { SYSTEM :: "Windows"; }
+else #if OS == Linux { SYSTEM :: "Linux"; }
+else { SYSTEM :: "other"; }
+
+//In generic procedure every type can have different code, the other branches don't have to work for it
+describe :: (value: $T) {
+	#if T == string { print("text with %d letters\n", value.count); }
+	else #if T.is_enum { print("enum %s\n", value.name); }
+	else { print("%s ", typeof(value)); println(value); }
+}
+
+//#run runs everything behind it in compilation and only the result is in the program
+make_squares :: () -> s64[8] {
+	result: s64[8];
+	for i: 0..7 { result[i] = i * i; }
+	return result;
+}
+SQUARES :: #run make_squares();
+
+//#embed is content of the file as u8[] and #embed_text as string, the exe doesn't need the file. It's searched next to this file
+DATA :: #embed "lib/hello.txt";
+HELLO :: #embed_text "lib/hello.txt";
+
+compilation :: () {
+	title("#if, #run, #embed, #embed_text");
+	println(SQUARES);
+	print("%d bytes: %s\n", DATA.count, HELLO);
+	print("system is known: %s\n", SYSTEM != "other");
+	describe("hello");
+	describe(Color.GREEN);
+	describe(42);
+}
+
+
+//---------------------------------------- Place
+
+//#file, #line, #column and #procedure are the place where they are written.
+//As default value of parameter they are the place of the call
+log :: (text: string, file := #file, line := #line, column := #column, procedure := #procedure) {
+	print("%s:%d,%d %s: %s\n", file, line, column, procedure, text);
+}
+
+place :: () {
+	title("#file, #line, #column, #procedure");
+	print("written on line %d in %s\n", #line, #procedure);
+	log("place of this call");
+	log("own line", line = 1000);
+}
+
+
+//---------------------------------------- Procedures
+
+//#inline places the body directly where the procedure is called, it's good for small and often used ones
+square :: (x: s64) -> s64 #inline { return x * x; }
+
+//#caller is #inline which acts as if it was written in place of the call: errors in the body are reported there,
+//and also #line and the others are from there
+check :: (value: bool, text: string) #caller {
+	if !value { log(text); }
+}
+
+//#block is parameter with code, it's written behind the call. It can have own parameters and it must be the last one
+repeat :: (count: s64, block: #block (index: s64)) {
+	for i: 1..count { block(i); }
+}
+
+//#must marks returned value which can't be omitted, `value := parse_digit("5");` is error
+parse_digit :: (text: string) -> s64, bool #must {
+	if text.count != 1 || text[0] < '0' || text[0] > '9' { return 0, false; }
+	return text[0] - '0', true;
+}
+
+//#implicit is for operator cast, it's used also without writing cast
+Meters :: struct { value: s64; }
+operator cast :: (number: s64) -> Meters #implicit {
+	result: Meters;
+	result.value = number;
+	return result;
+}
+show_length :: (length: Meters) { print("%d m\n", length.value); }
+
+procedures :: () {
+	title("#inline, #caller, #block, #must, #implicit");
+	print("square %d\n", square(5));
+	check(1 > 2, "one isn't bigger");
+
+	repeat(3) { print("%d ", index); }		//name of the parameter is from the procedure
+	repeat(3) i: { print("%d ", i * 10); }		//or own one
+	println();
+
+	number, ok := parse_digit("7");
+	print("%d %s\n", number, ok);
+
+	show_length(25);
+}
+
+
+//---------------------------------------- Switch
+
+Color :: enum { RED; GREEN; BLUE; }
+
+//#complete is error when some value of the enum has no case, so new value can't be forgotten
+code_of :: (color: Color) -> string {
+	switch #complete color {
+		case Color.RED { return "#f00"; }
+		case Color.GREEN { return "#0f0"; }
+		case Color.BLUE { return "#00f"; }
+	}
+	return "";
+}
+
+switches :: () {
+	title("#complete");
+	for color: Color { print("%s %s\n", color.name, code_of(color)); }
+}
+
+
+//---------------------------------------- Struct
+
+//#compare allows == and != for the struct, all members must be the same
+Point :: struct #compare { x: s64; y: s64; }
+
+structs :: () {
+	title("#compare");
+	a: Point = { 1, 2 };
+	b: Point = { 1, 2 };
+	print("the same: %s\n", a == b);
+	b.x = 5;
+	print("the same: %s\n", a == b);
+}
+
+
+//---------------------------------------- System
+
+//#c_struct has members in memory aligned as in C, without it there are no spaces between them
+Packed :: struct { small: u8; big: s64; }
+Aligned :: struct #c_struct { small: u8; big: s64; }
+
+//#foreign is procedure from library of the system, on Linux it can be also direct call of the kernel
+#if OS == Windows {
+	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
+	process_id :: () -> s64 { return GetCurrentProcessId(); }
+
+	//#c_call is procedure which is called by the system, it must have four parameters
+	CallWindowProcA :: (procedure: ptr, window: ptr, message: u32, w: ptr, l: ptr) -> ptr #foreign "user32.dll";
+	on_event :: (window: ptr, message: u32, w: ptr, l: ptr) -> ptr #c_call {
+		print("system sent message %d\n", message);
+		return 0;
+	}
+	callback :: () { CallWindowProcA(on_event, 0, 15, 0, 0); }
+}
+else {
+	process_id :: () -> s64 #foreign "syscall 39";
+	callback :: () { }
+}
+
+//#asm has instructions of the processor, every one on its own line. Variables are used by name
+count_ones :: (number: u64) -> s64 {
+	count := 0;
+	#asm {
+		popcnt rax, number
+		mov count, rax
+	}
+	return count;
+}
+
+system :: () {
+	title("#c_struct, #foreign, #c_call, #asm");
+	print("packed %d bytes, aligned %d bytes\n", sizeof(Packed), sizeof(Aligned));
+	print("process has number: %s\n", process_id() > 0);
+	callback();
+	print("ones in 255: %d\n", count_ones(255));
+}
+
+
+title :: (text: string) { print("\n--- %s\n", text); }
+
+main :: () {
+	files();
+	compilation();
+	place();
+	procedures();
+	switches();
+	structs();
+	system();
+}

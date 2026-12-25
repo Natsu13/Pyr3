@@ -1,0 +1,603 @@
+//Changes instructions from #asm to machine code. Variables are during it on the stack, their place is known later
+
+#import "assembler";
+AsmRules :: #import "map" (K = string, V = *AsmRule);
+AsmLabels :: #import "map" (K = string, V = s64);
+AsmVariables :: #import "array" (T = AsmVariable);
+
+//How is the name from the source code used
+AsmVariable :: struct {
+	is_number: bool;	//constant, value is directly in the instruction
+	number: s64;
+	slot: s64;
+	size: s64;
+}
+
+AsmRule :: struct {
+	form: string;
+	opcode: s64;
+	prefix: s64;
+	size: s64;
+	store: s64;			//opcode for the other direction
+}
+
+//name, form, opcode, prefix, size in memory, opcode for writing to memory. The same text is in Pyr3/AsmEncoder.cpp
+ASM_RULES :: "
+add alu 0|or alu 1|adc alu 2|sbb alu 3|and alu 4|sub alu 5|xor alu 6|cmp alu 7|
+mov mov|lea lea|test test|xchg xchg|imul imul|bswap bswap|
+not one 2|neg one 3|mul one 4|div one 6|idiv one 7|inc step 0|dec step 1|
+rol shift 0|ror shift 1|rcl shift 2|rcr shift 3|shl shift 4|sal shift 4|shr shift 5|sar shift 7|
+push push|pop pop|jmp jmp|call call|movzx extend B6|movsx extend BE|movsxd extend BE|
+bsf get BC|bsr get BD|tzcnt get BC F3|lzcnt get BD F3|popcnt get B8 F3|xadd put C1|cmpxchg put B1|
+syscall plain F05|cpuid plain FA2|rdtsc plain F31|rdtscp plain F01F9|cqo plain 4899|cdq plain 99|cdqe plain 4898|
+nop plain 90|pause plain F390|mfence plain FAEF0|lfence plain FAEE8|sfence plain FAEF8|int3 plain CC|ud2 plain F0B|
+cld plain FC|std plain FD|clc plain F8|stc plain F9|
+movsb plain A4|movsw plain 66A5|movsq plain 48A5|stosb plain AA|stosw plain 66AB|stosd plain AB|stosq plain 48AB|
+lodsb plain AC|lodsw plain 66AD|lodsd plain AD|lodsq plain 48AD|scasb plain AE|scasw plain 66AF|scasd plain AF|scasq plain 48AF|
+cmpsb plain A6|cmpsw plain 66A7|cmpsq plain 48A7|
+rep prefix F3|repe prefix F3|repz prefix F3|repne prefix F2|repnz prefix F2|lock prefix F0|
+movss move 10 F3 4 11|movsd move 10 F2 8 11|movups move 10 0 10 11|movupd move 10 66 10 11|movaps move 28 0 10 29|movapd move 28 66 10 29|
+movdqa move 6F 66 10 7F|movdqu move 6F F3 10 7F|movd bits 6E 66 4 7E|movq bits 6E 66 8 7E|
+addss sse 58 F3 4|addsd sse 58 F2 8|addps sse 58 0 10|addpd sse 58 66 10|mulss sse 59 F3 4|mulsd sse 59 F2 8|mulps sse 59 0 10|mulpd sse 59 66 10|
+subss sse 5C F3 4|subsd sse 5C F2 8|subps sse 5C 0 10|subpd sse 5C 66 10|divss sse 5E F3 4|divsd sse 5E F2 8|divps sse 5E 0 10|divpd sse 5E 66 10|
+minss sse 5D F3 4|minsd sse 5D F2 8|minps sse 5D 0 10|minpd sse 5D 66 10|maxss sse 5F F3 4|maxsd sse 5F F2 8|maxps sse 5F 0 10|maxpd sse 5F 66 10|
+sqrtss sse 51 F3 4|sqrtsd sse 51 F2 8|sqrtps sse 51 0 10|sqrtpd sse 51 66 10|rcpps sse 53 0 10|rsqrtps sse 52 0 10|
+andps sse 54 0 10|andpd sse 54 66 10|andnps sse 55 0 10|andnpd sse 55 66 10|orps sse 56 0 10|orpd sse 56 66 10|xorps sse 57 0 10|xorpd sse 57 66 10|
+ucomiss sse 2E 0 4|ucomisd sse 2E 66 8|comiss sse 2F 0 4|comisd sse 2F 66 8|cvtss2sd sse 5A F3 4|cvtsd2ss sse 5A F2 8|
+cvtdq2ps sse 5B 0 10|cvttps2dq sse 5B F3 10|cvtdq2pd sse E6 F3 8|cvttpd2dq sse E6 66 10|
+unpcklps sse 14 0 10|unpckhps sse 15 0 10|unpcklpd sse 14 66 10|unpckhpd sse 15 66 10|
+paddb sse FC 66 10|paddw sse FD 66 10|paddd sse FE 66 10|paddq sse D4 66 10|psubb sse F8 66 10|psubw sse F9 66 10|psubd sse FA 66 10|psubq sse FB 66 10|
+pand sse DB 66 10|pandn sse DF 66 10|por sse EB 66 10|pxor sse EF 66 10|pmullw sse D5 66 10|pmuludq sse F4 66 10|
+pcmpeqb sse 74 66 10|pcmpeqw sse 75 66 10|pcmpeqd sse 76 66 10|pcmpgtb sse 64 66 10|pcmpgtw sse 65 66 10|pcmpgtd sse 66 66 10|
+punpcklbw sse 60 66 10|punpcklwd sse 61 66 10|punpckldq sse 62 66 10|punpcklqdq sse 6C 66 10|punpckhbw sse 68 66 10|punpckhwd sse 69 66 10|punpckhdq sse 6A 66 10|punpckhqdq sse 6D 66 10|
+shufps shuffle C6 0 10|shufpd shuffle C6 66 10|pshufd shuffle 70 66 10|pshuflw shuffle 70 F2 10|pshufhw shuffle 70 F3 10|
+cvtsi2ss from_int 2A F3|cvtsi2sd from_int 2A F2|cvttss2si to_int 2C F3 4|cvttsd2si to_int 2C F2 8|cvtss2si to_int 2D F3 4|cvtsd2si to_int 2D F2 8|
+pmovmskb mask D7 66|movmskps mask 50 0|movmskpd mask 50 66";
+conditions: string[] = { "o", "no", "b c nae", "ae nb nc", "e z", "ne nz", "be na", "a nbe", "s", "ns", "p pe", "np po", "l nge", "ge nl", "le ng", "g nle" };
+register_words: string[] = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
+
+asm_rules: AsmRules.Map;
+asm_labels: AsmLabels.Map;
+asm_variables: AsmVariables.Array;
+asm_result: *AsmCode = 0;
+asm_it: *AsmInstruction = 0;
+asm_operands: AsmOperands.Array;	//of this instruction, prepared
+asm_depth := 0;						//how many bytes are on the stack
+
+// ---------------------------------------- list of instructions
+create_asm_rules :: () {
+	start := 0;
+	for i: 0..ASM_RULES.count {
+		if i < ASM_RULES.count && ASM_RULES[i] != 124 { continue; }
+		words := Texts.split(Texts.trim(substring(ASM_RULES, start, i - start)), " ");
+		rule: *AsmRule = malloc(sizeof(AsmRule));
+		rule.form = words[1];
+		if words.count > 2 { rule.opcode = from_hex(words[2]); }
+		if words.count > 3 { rule.prefix = from_hex(words[3]); }
+		if words.count > 4 { rule.size = from_hex(words[4]); }
+		if words.count > 5 { rule.store = from_hex(words[5]); }
+		AsmRules.set(&asm_rules, words[0], rule);
+		start = i + 1;
+	}
+}
+
+from_hex :: (text: string) -> s64 {
+	number := 0;
+	for i: 0..text.count - 1 {
+		digit := cast(s64) text[i] - 48;
+		if digit > 9 { digit -= 7; }
+		number = number * 16 + digit;
+	}
+	return number;
+}
+
+find_asm_register :: (name: string) -> s64, s64, AsmKind { //number, size and kind, ASM_NUMBER when it isn't register
+	for i: 0..7 {
+		word := register_words[i];
+		if name == "r" + word { return i, 8, AsmKind.REGISTER; }
+		if name == "e" + word { return i, 4, AsmKind.REGISTER; }
+		if name == word { return i, 2, AsmKind.REGISTER; }
+		if i < 4 { word = substring(word, 0, 1); }
+		if name == word + "l" { return i, 1, AsmKind.REGISTER; }
+	}
+	for i: 0..15 {
+		number := to_string(i);
+		if name == "xmm" + number { return i, 16, AsmKind.FLOAT_REGISTER; }
+		if i < 8 { continue; }
+		if name == "r" + number { return i, 8, AsmKind.REGISTER; }
+		if name == "r" + number + "d" { return i, 4, AsmKind.REGISTER; }
+		if name == "r" + number + "w" { return i, 2, AsmKind.REGISTER; }
+		if name == "r" + number + "b" { return i, 1, AsmKind.REGISTER; }
+	}
+	return -1, 0, AsmKind.NUMBER;
+}
+
+// ---------------------------------------- the whole block
+encode_asm :: (node: *Node, variables: AsmVariables.Array) -> *AsmCode {
+	if asm_rules.count == 0 { create_asm_rules(); }
+	saved_code := image_code;	//instructions are always written to the image
+	empty: Bytes.Array;
+	image_code = empty;
+	first_label := labels.count;
+	first_use := label_uses.count;
+
+	result: *AsmCode = malloc(sizeof(AsmCode));
+	asm_result = result;
+	asm_variables = variables;
+	asm_depth = 0;
+	AsmLabels.clear(&asm_labels);
+	for 1..variables.count { Numbers.add(&result.written, 0); }
+	encode_instructions(node);
+	if !is_failed { finish_labels(); }
+
+	result.code = image_code;
+	image_code = saved_code;
+	labels.count = first_label;
+	label_uses.count = first_use;
+	return result;
+}
+
+encode_instructions :: (node: *Node) {
+	for i: 0..node.asm.count - 1 {
+		it := node.asm[i];
+		if it.label.count == 0 { continue; }
+		if AsmLabels.contains(&asm_labels, it.label) { fail(it.token, "Label '%' is already defined", it.label); return; }
+		AsmLabels.set(&asm_labels, it.label, new_label());
+	}
+	for i: 0..node.asm.count - 1 {
+		asm_it = node.asm[i];
+		if asm_it.label.count > 0 {
+			label, _ := AsmLabels.get(&asm_labels, asm_it.label);
+			set_label(label);
+			continue;
+		}
+		line: AsmLine = { image_code.count, asm_it.token };
+		AsmLines.add(&asm_result.lines, line);
+		encode_instruction();
+		if is_failed { return; }
+	}
+	if asm_depth != 0 { fail(node.token, "Stack must be the same at the end of #asm as at the start"); }
+}
+
+encode_instruction :: () {
+	for i: 0..asm_it.prefixes.count - 1 {
+		prefix, _ := AsmRules.get(&asm_rules, asm_it.prefixes[i].value);
+		add_byte(prefix.opcode);
+	}
+	AsmOperands.clear(&asm_operands);
+	for i: 0..asm_it.operands.count - 1 {
+		AsmOperands.add(&asm_operands, asm_it.operands[i]);
+		prepare_operand(asm_operands.data + i);
+		if is_failed { return; }
+	}
+
+	rule, is_known := AsmRules.get(&asm_rules, asm_it.name);
+	if !is_known {
+		if !encode_condition() { fail(asm_it.token, "Unknown instruction '%'", asm_it.name); }
+	}
+	else if asm_it.name == "movsd" && asm_operands.count == 0 { //the same name has also instruction for texts
+		add_byte(0xA5);
+		use_register(RSI);
+		use_register(RDI);
+	}
+	else { encode_rule(rule); }
+}
+
+// ---------------------------------------- operands
+wrong_operands :: () { fail(asm_it.token, "Instruction '%' can't have these operands", asm_it.name); }
+wrong_stack :: () { fail(asm_it.token, "Stack can be changed only by push, pop, add rsp and sub rsp with number"); }
+check_depth :: () { if asm_depth < 0 { fail(asm_it.token, "Stack must be the same at the end of #asm as at the start"); } }
+use_register :: (reg: s64) { asm_result.used_registers = asm_result.used_registers | 1 << reg; }
+
+is_reg :: (it: *AsmOperand) -> bool { return it.kind == AsmKind.REGISTER; }
+is_number :: (it: *AsmOperand) -> bool { return it.kind == AsmKind.NUMBER; }
+is_float_reg :: (it: *AsmOperand) -> bool { return it.kind == AsmKind.FLOAT_REGISTER; }
+is_memory :: (it: *AsmOperand) -> bool { return it.kind == AsmKind.MEMORY || it.kind == AsmKind.VARIABLE; }
+is_reg_or_memory :: (it: *AsmOperand) -> bool { return is_reg(it) || is_memory(it); }
+
+//Names of constants are changed to numbers
+prepare_operand :: (it: *AsmOperand) {
+	if it.kind == AsmKind.VARIABLE {
+		variable := asm_variables[it.variable];
+		if variable.is_number {
+			it.kind = AsmKind.NUMBER;
+			it.number = variable.number;
+		}
+		else { it.size = variable.size; }
+	}
+	if it.kind == AsmKind.MEMORY {
+		for i: 0..it.names.count - 1 {
+			variable := asm_variables[it.names[i]];
+			it.number += it.signs[i] * variable.number;
+		}
+		if !fits_in_32(it.number) { fail(it.token, "Offset % is too big", to_string(it.number)); return; }
+		use_register(it.base);
+		if it.index >= 0 { use_register(it.index); }
+	}
+	if is_reg(it) { use_register(it.reg); }
+	if is_float_reg(it) && it.reg > 5 { fail(it.token, "Only xmm0 to xmm5 can be used, the others belong to the system"); }
+}
+
+//The instruction changes this operand
+write_operand :: (it: *AsmOperand) {
+	if is_reg(it) && it.reg == RSP { wrong_stack(); return; }
+	if it.kind == AsmKind.VARIABLE {
+		variable := asm_variables[it.variable];
+		asm_result.written.data[variable.slot] = 1;
+	}
+}
+
+UNKNOWN_OFFSET :: 1 << 20;	//big, so there is place for 4 bytes
+
+encode :: (opcode: s64, reg: s64, it: *AsmOperand, flags: s64, immediate_size: s64, immediate: s64) {
+	if is_failed { return; }
+	if is_reg(it) || is_float_reg(it) { instruction(opcode, reg, at_register(it.reg), flags, immediate_size, immediate); }
+	else if it.kind == AsmKind.MEMORY {
+		place := at(it.base, it.index, it.scale);
+		place.offset = it.number;
+		instruction(opcode, reg, place, flags, immediate_size, immediate);
+	}
+	else {
+		instruction(opcode, reg, at(RSP, UNKNOWN_OFFSET), flags, immediate_size, immediate);
+		variable := asm_variables[it.variable];
+		place: AsmPlace = { image_code.count - immediate_size - 4, variable.slot, asm_depth };
+		AsmPlaces.add(&asm_result.places, place);
+	}
+}
+encode :: (opcode: s64, reg: s64, it: *AsmOperand, flags: s64) { encode(opcode, reg, it, flags, 0, 0); }
+
+size_flags :: (size: s64) -> s64 {
+	if size == 8 { return WIDE; }
+	if size == 2 { return PREFIX_66; }
+	if size == 1 { return BYTE_REGISTERS; }
+	return 0;
+}
+//Opcode is for bigger operands, the one for bytes is one less
+encode_sized :: (opcode: s64, reg: s64, it: *AsmOperand, size: s64, flags: s64, immediate_size: s64, immediate: s64) {
+	used := opcode;
+	if size == 1 { used--; }
+	encode(used, reg, it, flags | size_flags(size), immediate_size, immediate);
+}
+encode_sized :: (opcode: s64, reg: s64, it: *AsmOperand, size: s64) { encode_sized(opcode, reg, it, size, 0, 0, 0); }
+
+known_size :: (it: *AsmOperand) -> s64 {
+	if it.size == 0 { fail(it.token, "Size of the operand is not known, write byte, word, dword or qword before it"); }
+	return it.size;
+}
+
+fail_sizes :: (a: s64, b: s64) { fail(asm_it.token, "Operands have different sizes, % and % bytes", to_string(a), to_string(b)); }
+
+common_size :: (a: *AsmOperand, b: *AsmOperand) -> s64 {
+	if is_memory(a) && is_memory(b) { fail(asm_it.token, "Variables are in memory too, so only one operand can be variable or address"); return 0; }
+	if is_number(b) || b.size == 0 { return known_size(a); }
+	if a.size == 0 { return known_size(b); }
+	if a.size != b.size { fail_sizes(a.size, b.size); }
+	return a.size;
+}
+
+check_number :: (it: *AsmOperand, size: s64) {
+	number := it.number;
+	fits := false;
+	switch size {
+		case 1 { fits = number >= -128 && number <= 255; }
+		case 2 { fits = number >= -32768 && number <= 65535; }
+		case 4 { fits = number >= -2147483648 && number <= 4294967295; }
+		else { fits = fits_in_32(number); }
+	}
+	if !fits { fail(it.token, "Number % is too big for this instruction", to_string(number)); }
+}
+
+//Returns false when there is no such label
+label_of :: (it: *AsmOperand) -> s64, bool {
+	label, is_known := AsmLabels.get(&asm_labels, it.name);
+	if !is_known { fail(it.token, "Label '%' not found", it.name); }
+	return label, is_known;
+}
+
+// ---------------------------------------- instructions
+//jne, setne, cmovne
+encode_condition :: () -> bool {
+	name := asm_it.name;
+	start := "";
+	if name[0] == 106 { start = "j"; }
+	else if starts_with(name, "set") { start = "set"; }
+	else if starts_with(name, "cmov") { start = "cmov"; }
+	if start.count == 0 || name.count == start.count { return false; }
+	condition := -1;
+	wanted := " " + substring(name, start.count, name.count - start.count) + " ";
+	for i: 0..15 { if contains(" " + conditions[i] + " ", wanted) { condition = i; } }
+	if condition < 0 { return false; }
+
+	count := asm_operands.count;
+	a := asm_operands.data;
+	b := asm_operands.data + 1;
+	if start == "j" {
+		if count != 1 || a.kind != AsmKind.LABEL { wrong_operands(); return true; }
+		label, is_known := label_of(a);
+		if is_known { jump_if(condition, label); }
+	}
+	else if start == "set" {
+		if count != 1 || !is_reg_or_memory(a) || (a.size != 1 && a.size != 0) { wrong_operands(); return true; }
+		write_operand(a);
+		encode(0x90 + condition, 0, a, TWO_BYTES | BYTE_REGISTERS);
+	}
+	else {
+		if count != 2 || !is_reg(a) || is_number(b) || is_float_reg(b) { wrong_operands(); return true; }
+		size := common_size(a, b);
+		if size == 1 { wrong_operands(); }
+		write_operand(a);
+		encode_sized(0x40 + condition, a.reg, b, size, TWO_BYTES, 0, 0);
+	}
+	return true;
+}
+
+prefix_flag :: (prefix: s64) -> s64 {
+	if prefix == 0x66 { return PREFIX_66; }
+	if prefix == 0xF3 { return PREFIX_F3; }
+	if prefix == 0xF2 { return PREFIX_F2; }
+	return 0;
+}
+
+encode_plain :: (rule: *AsmRule) {
+	i := 3;
+	while i >= 0 {
+		part := rule.opcode >> i * 8;
+		if part != 0 { add_byte(part & 255); }
+		i--;
+	}
+	start := substring(asm_it.name, 0, 4);
+	if start == "movs" || start == "stos" || start == "lods" || start == "scas" || start == "cmps" { use_register(RSI); use_register(RDI); }
+	if asm_it.name == "cpuid" { use_register(RBX); }
+}
+
+encode_jump :: (is_call: bool) {
+	a := asm_operands.data;
+	if asm_operands.count != 1 { wrong_operands(); return; }
+	if is_call { use_register(RSI); use_register(RDI); }	//called procedure can change them on Linux
+	if a.kind == AsmKind.LABEL {
+		label, is_known := label_of(a);
+		if is_known { jump(label); }
+		return;
+	}
+	if !is_reg_or_memory(a) || (a.size != 8 && a.size != 0) { wrong_operands(); return; }
+	operation := 4;
+	if is_call { operation = 2; }
+	encode(0xFF, operation, a, 0);
+}
+
+encode_push :: (is_push: bool) {
+	a := asm_operands.data;
+	if asm_operands.count != 1 { wrong_operands(); return; }
+	if is_push && is_number(a) {
+		check_number(a, 8);
+		add_byte(0x68);
+		add_number(&image_code, a.number, 4);
+		asm_depth += 8;
+		return;
+	}
+	if !is_reg_or_memory(a) || (a.size != 8 && a.size != 0) { wrong_operands(); return; }
+	if is_push {
+		if is_reg(a) { push(a.reg); } else { encode(0xFF, 6, a, 0); }
+		asm_depth += 8;
+		return;
+	}
+	write_operand(a);
+	asm_depth -= 8;		//address is computed after the change of the stack
+	check_depth();
+	if is_reg(a) { pop(a.reg); } else { encode(0x8F, 0, a, 0); }
+}
+
+encode_alu :: (operation: s64, a: *AsmOperand, b: *AsmOperand) {
+	size := common_size(a, b);
+	if is_failed { return; }
+	name := asm_it.name;
+	if is_reg(a) && a.reg == RSP && name != "cmp" {
+		if !is_number(b) || size != 8 || (name != "add" && name != "sub") || b.number % 8 != 0 { wrong_stack(); return; }
+		check_number(b, 8);
+		if name == "sub" { asm_depth += b.number; } else { asm_depth -= b.number; }
+		check_depth();
+	}
+	else if name != "cmp" { write_operand(a); }
+	if is_number(b) {
+		check_number(b, size);
+		if size == 1 { encode_sized(0x81, operation, a, 1, 0, 1, b.number); }
+		else if fits_in_8(b.number) { encode_sized(0x83, operation, a, size, 0, 1, b.number); }
+		else { encode_sized(0x81, operation, a, size, 0, min(size, 4), b.number); }
+	}
+	else if is_reg(b) { encode_sized(operation * 8 + 1, b.reg, a, size); }
+	else { encode_sized(operation * 8 + 3, a.reg, b, size); }
+}
+
+encode_mov :: (a: *AsmOperand, b: *AsmOperand) {
+	size := common_size(a, b);
+	write_operand(a);
+	if is_failed { return; }
+	if is_number(b) {
+		if is_reg(a) && size == 8 {
+			if b.number == 0 { instruction(0xC7, 0, at_register(a.reg), WIDE, 4, 0); }	//it doesn't change flags
+			else { move_constant(a.reg, b.number); }
+			return;
+		}
+		check_number(b, size);
+		encode_sized(0xC7, 0, a, size, 0, min(size, 4), b.number);
+	}
+	else if is_reg(b) { encode_sized(0x89, b.reg, a, size); }
+	else { encode_sized(0x8B, a.reg, b, size); }
+}
+
+encode_imul :: () {
+	count := asm_operands.count;
+	a := asm_operands.data;
+	if count < 1 || count > 3 || !is_reg(a) || a.size == 1 { wrong_operands(); return; }
+	last := asm_operands.data + count - 1;
+	from := asm_operands.data + 1;
+	if count == 2 && is_number(from) { from = a; }
+	if !is_reg_or_memory(from) { wrong_operands(); return; }
+	size := common_size(a, from);
+	write_operand(a);
+	if is_number(last) {
+		check_number(last, size);
+		if fits_in_8(last.number) { encode_sized(0x6B, a.reg, from, size, 0, 1, last.number); }
+		else { encode_sized(0x69, a.reg, from, size, 0, min(size, 4), last.number); }
+		return;
+	}
+	if count == 3 { wrong_operands(); return; }
+	encode_sized(0xAF, a.reg, from, size, TWO_BYTES, 0, 0);
+}
+
+//Instructions with one operand
+encode_one :: (operation: s64, is_changed: bool) {
+	a := asm_operands.data;
+	if asm_operands.count != 1 || !is_reg_or_memory(a) { wrong_operands(); return; }
+	size := known_size(a);
+	if is_changed { write_operand(a); }
+	encode_sized(0xF7, operation, a, size);
+}
+
+encode_rule :: (rule: *AsmRule) {
+	count := asm_operands.count;
+	a := asm_operands.data;
+	b := asm_operands.data + 1;
+	is_pair := count == 2 && is_reg_or_memory(a) && is_reg_or_memory(b);
+	with_number := count == 2 && is_reg_or_memory(a) && is_number(b);
+	to_register := is_pair && is_reg(a);
+
+	switch rule.form {
+		case "prefix" { wrong_operands(); }
+		case "plain" { if count != 0 { wrong_operands(); } else { encode_plain(rule); } }
+		case "jmp" { encode_jump(false); }
+		case "call" { encode_jump(true); }
+		case "push" { encode_push(true); }
+		case "pop" { encode_push(false); }
+		case "alu" { if is_pair || with_number { encode_alu(rule.opcode, a, b); } else { wrong_operands(); } }
+		case "mov" { if is_pair || with_number { encode_mov(a, b); } else { wrong_operands(); } }
+		case "lea" {
+			if !to_register || a.size != 8 || !is_memory(b) { wrong_operands(); return; }
+			write_operand(a);
+			opcode := 0x8D;
+			if b.kind == AsmKind.VARIABLE { opcode = 0x8B; }	//address of the variable is already prepared
+			encode(opcode, a.reg, b, WIDE);
+		}
+		case "test", "xchg" {
+			is_test := rule.form == "test";
+			if !is_pair && !(with_number && is_test) { wrong_operands(); return; }
+			size := common_size(a, b);
+			if is_failed { return; }
+			if with_number {
+				check_number(b, size);
+				encode_sized(0xF7, 0, a, size, 0, min(size, 4), b.number);
+				return;
+			}
+			opcode := 0x85;
+			if !is_test { opcode = 0x87; write_operand(a); write_operand(b); }
+			if is_reg(b) { encode_sized(opcode, b.reg, a, size); } else { encode_sized(opcode, a.reg, b, size); }
+		}
+		case "imul" { if count == 1 { encode_one(5, false); } else { encode_imul(); } }
+		case "one" { encode_one(rule.opcode, asm_it.name == "neg" || asm_it.name == "not"); }
+		case "step" {
+			if count != 1 || !is_reg_or_memory(a) { wrong_operands(); return; }
+			write_operand(a);
+			size := known_size(a);
+			encode_sized(0xFF, rule.opcode, a, size);
+		}
+		case "shift" {
+			if count != 2 || !is_reg_or_memory(a) { wrong_operands(); return; }
+			size := known_size(a);
+			write_operand(a);
+			if is_number(b) {
+				check_number(b, 1);
+				encode_sized(0xC1, rule.opcode, a, size, 0, 1, b.number);
+			}
+			else if is_reg(b) && b.reg == RCX && b.size == 1 { encode_sized(0xD3, rule.opcode, a, size); }
+			else { fail(asm_it.token, "Shift can be only number or register cl"); }
+		}
+		case "bswap" {
+			if count != 1 || !is_reg(a) || a.size < 4 { wrong_operands(); return; }
+			write_operand(a);
+			rex := 0x40;
+			if a.size == 8 { rex += 8; }
+			if a.reg >= 8 { rex++; }
+			if rex != 0x40 { add_byte(rex); }
+			add_byte(0x0F);
+			add_byte(0xC8 + (a.reg & 7));
+		}
+		case "extend" {
+			if !to_register { wrong_operands(); return; }
+			from := known_size(b);
+			if from >= a.size || (from == 4 && rule.opcode == 0xB6) { wrong_operands(); return; }
+			write_operand(a);
+			flags := 0;
+			if a.size == 8 { flags = WIDE; } else if a.size == 2 { flags = PREFIX_66; }
+			if from == 4 { encode(0x63, a.reg, b, flags); }
+			else if from == 1 { encode(rule.opcode, a.reg, b, flags | TWO_BYTES | BYTE_REGISTERS); }
+			else { encode(rule.opcode + 1, a.reg, b, flags | TWO_BYTES); }
+		}
+		case "get" {
+			if !to_register || a.size == 1 { wrong_operands(); return; }
+			size := common_size(a, b);
+			write_operand(a);
+			encode_sized(rule.opcode, a.reg, b, size, TWO_BYTES | prefix_flag(rule.prefix), 0, 0);
+		}
+		case "put" {
+			if !is_pair || !is_reg(b) { wrong_operands(); return; }
+			size := common_size(a, b);
+			write_operand(a);
+			if asm_it.name == "xadd" { write_operand(b); }
+			encode_sized(rule.opcode, b.reg, a, size, TWO_BYTES, 0, 0);
+		}
+		else {
+			wanted := 2;
+			if rule.form == "shuffle" { wanted = 3; }
+			if count != wanted { wrong_operands(); } else { encode_float(rule, a, b); }
+		}
+	}
+}
+
+check_memory_size :: (it: *AsmOperand, size: s64) { if is_memory(it) && it.size != 0 && it.size != size { fail_sizes(size, it.size); } }
+
+encode_float :: (rule: *AsmRule, to: *AsmOperand, from: *AsmOperand) {
+	flags := TWO_BYTES | prefix_flag(rule.prefix);
+	switch rule.form {
+		case "sse", "shuffle", "move" {
+			if rule.form == "move" && is_memory(to) && is_float_reg(from) {
+				check_memory_size(to, rule.size);
+				write_operand(to);
+				encode(rule.store, from.reg, to, flags);
+				return;
+			}
+			if !is_float_reg(to) || !(is_float_reg(from) || is_memory(from)) { wrong_operands(); return; }
+			check_memory_size(from, rule.size);
+			if rule.form != "shuffle" { encode(rule.opcode, to.reg, from, flags); return; }
+			last := asm_operands.data + 2;
+			if !is_number(last) { wrong_operands(); return; }
+			check_number(last, 1);
+			encode(rule.opcode, to.reg, from, flags, 1, last.number);
+		}
+		case "bits" { //movd and movq
+			if is_float_reg(to) && is_float_reg(from) && rule.size == 8 { encode(0x7E, to.reg, from, TWO_BYTES | PREFIX_F3); return; }
+			if is_float_reg(to) == is_float_reg(from) { wrong_operands(); return; }
+			other := to;
+			if is_float_reg(to) { other = from; }
+			if !is_memory(other) && !(is_reg(other) && other.size == rule.size) { wrong_operands(); return; }
+			check_memory_size(other, rule.size);
+			if rule.size == 8 { flags = flags | WIDE; }
+			if is_float_reg(to) { encode(rule.opcode, to.reg, other, flags); return; }
+			write_operand(to);
+			encode(rule.store, from.reg, other, flags);
+		}
+		case "from_int" {
+			if !is_float_reg(to) || !is_reg_or_memory(from) { wrong_operands(); return; }
+			size := known_size(from);
+			if size < 4 { wrong_operands(); return; }
+			if size == 8 { flags = flags | WIDE; }
+			encode(rule.opcode, to.reg, from, flags);
+		}
+		else { //to_int and mask
+			if !is_reg(to) || to.size < 4 || !(is_float_reg(from) || (is_memory(from) && rule.form == "to_int")) { wrong_operands(); return; }
+			check_memory_size(from, rule.size);
+			write_operand(to);
+			if to.size == 8 { flags = flags | WIDE; }
+			encode(rule.opcode, to.reg, from, flags);
+		}
+	}
+}

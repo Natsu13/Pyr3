@@ -1,0 +1,64 @@
+//Procedures can be written in any order
+
+main :: () {
+	hello("Pyr3");
+	println(add(2, 3));
+	println(factorial(10));
+
+	//same name with other parameters
+	show(5);
+	show("text");
+
+	//more returned values
+	result, rest := divide(17, 5);
+	print(result); print(" rest "); println(rest);
+	only_result := divide(17, 5);			//the last ones can be omitted
+	println(only_result);
+
+	//#must can't be omitted, number := parse("12"); is error
+	number, ok := parse("12");
+	if ok { println(number * 2); }
+	wrong, wrong_ok := parse("abc");
+	if !wrong_ok { println("abc is not a number"); }
+
+	//procedure inside of procedure
+	double :: (x: s64) -> s64 { return x * 2; }
+	println(double(21));
+
+	//other name for the same procedure
+	plus :: add;
+	println(plus(1, 1));
+
+	//procedure in variable, the type has the same parameters and result
+	action: (s64, s64) -> s64 = add;
+	println(action(3, 4));
+	action = multiply;
+	println(action(3, 4));
+
+	//and as parameter, small one can be written directly there
+	println(apply(double, 5));
+	println(apply((x: s64) -> s64 { return x + 100; }, 5));
+}
+
+multiply :: (a: s64, b: s64) -> s64 { return a * b; }
+apply :: (change: (s64) -> s64, value: s64) -> s64 { return change(value); }
+
+hello :: (name: string) { print("Hello "); println(name); }
+
+//#inline places the body directly where it's called, so short procedures are faster
+add :: (a: s64, b: s64) -> s64 #inline { return a + b; }
+
+factorial :: (n: s64) -> s64 {
+	if n <= 1 { return 1; }
+	return n * factorial(n - 1);
+}
+
+show :: (value: s64) { print("number "); println(value); }
+show :: (value: string) { print("string "); println(value); }
+
+divide :: (a: s64, b: s64) -> s64, s64 { return a / b, a % b; }
+
+parse :: (text: string) -> s64, bool #must {
+	if text.count == 0 || !is_digit(text[0]) { return 0, false; }
+	return to_number(text), true;
+}

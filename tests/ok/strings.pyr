@@ -1,0 +1,13 @@
+main :: () {
+    text := "v10 0123";
+    print(text); print("\n");
+    print("text\n");
+    print(text.count); print(" "); print(text.size); print("\n");
+    print(text[1]); print(text[2]); print("\n");
+    print(text == "v10 0123"); print(" "); print(text == "v1"); print(" "); print(text != "v1"); print("\n");
+    empty: string;
+    print(empty); print(empty.count); print("\n");
+    print("tab\tquote\" backslash\\ příliš žluťoučký\n");
+    for i: 0..text.count - 1 { print(text[text.count - 1 - i]); }
+    print("\n");
+}

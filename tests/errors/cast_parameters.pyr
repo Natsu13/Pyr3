@@ -1,0 +1,2 @@
+operator cast :: (a: s64, b: s64) -> string { return "a"; }
+main :: () { }

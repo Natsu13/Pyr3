@@ -1,0 +1,9 @@
+//run: --prelude=tests/ok/prelude/texts.pyr --bytecode
+main :: () {
+    name := "N";
+    text := "a" + name;
+    text = text + to_string(1);
+    text = name + text + "c";
+    text = text + "d";
+    print(text.count);
+}

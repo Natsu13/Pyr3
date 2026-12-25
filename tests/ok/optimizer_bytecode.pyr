@@ -1,0 +1,13 @@
+//run: --no-prelude --bytecode
+Point :: struct { x: s64; y: s64; }
+main :: () {
+    a := 2 * 10 * 3;
+    if a == 60 { print("yes"); } else { print("never"); }
+    p: Point; read(&p);
+    p.y = p.x * p.x + p.x * p.x;
+    print(p.y);
+    q: Point; q.x = p.y; q.y = q.x + 1; print(q.y);
+    list: s64[4];
+    for i: 0..3 { list[i] = list[i] + a; if i > 1 && list[i] > 5 { print(i); } }
+}
+read :: (p: *Point) { p.x = 3; }

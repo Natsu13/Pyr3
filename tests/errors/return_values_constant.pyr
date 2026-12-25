@@ -1,0 +1,4 @@
+two :: () -> s64, s64 { return 1, 2; }
+main :: () {
+    a, b :: two();
+}

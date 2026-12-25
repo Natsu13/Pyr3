@@ -1,0 +1,2 @@
+value_foreign.pyr:5
+Procedure 'puts' can't be used as value, it must be normal procedure with body

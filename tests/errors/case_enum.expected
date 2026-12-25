@@ -1,0 +1,4 @@
+case_enum.pyr:7,8
+'10' is not value of the enum
+'-1' is not value of the enum
+'3..5' is not value of the enum

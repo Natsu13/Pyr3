@@ -1,0 +1,9 @@
+print("own prelude\n");
+level := 1;
+program :: #program;
+start :: () {
+    print("before\n");
+    level = 5;
+    program.main();
+    print("after "); print(program.result); print("\n");
+}

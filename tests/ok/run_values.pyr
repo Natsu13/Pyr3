@@ -1,0 +1,101 @@
+File :: #import "file";
+String :: #import "string";
+Numbers :: #import "array" (T = s64);
+
+Color :: enum { Red; Green; Blue; }
+Point :: struct { x: s8; y: s64; z: float; }
+Item :: struct #compare { name: string; price: f64; color: Color; sizes: s32[3]; }
+Shop :: struct { title: string; items: Item[]; points: Point[2]; names: string[2]; is_open: bool; }
+Number :: union { a: s64; b: float; }
+
+calls := 0;
+make_squares :: () -> s64[10] {
+	result: s64[10];
+	for i: 0..9 { result[i] = i * i; }
+	calls++;
+	return result;
+}
+is_prime :: (n: s64) -> bool {
+	for i: 2..n - 1 { if n % i == 0 { return false; } if i * i > n { break; } }
+	return n > 1;
+}
+primes :: (max: s64) -> s64[] {
+	found: Numbers.Array;
+	for i: 0..max { if is_prime(i) { Numbers.add(&found, i); } }
+	return found;
+}
+make_shop :: () -> Shop {
+	shop: Shop;
+	shop.title = "Shop " + to_string(SQUARES[5]);
+	items: *Item = malloc(3 * sizeof(Item));
+	for i: 0..2 { items[i] = { "item " + to_string(i), i + 0.5, cast(Color) i, { cast(s32) i, -1, 7 } }; }
+	shop.items.data = items;
+	shop.items.count = 3;
+	shop.points[1] = { -5, 1234567890123, 1.5 };
+	shop.names[0] = "first";
+	shop.is_open = true;
+	return shop;
+}
+make_number :: () -> Number { n: Number; n.a = 77; return n; }
+words :: () -> string[] { return String.split("one,two,,four", ","); }
+nothing :: () -> s64[] { empty: s64[]; return empty; }
+size_name :: (value: $T) -> string { return #run "size " + to_string(sizeof(T)); }
+later :: () -> s64 { return LAST * 2; }
+
+SQUARES :: #run make_squares();
+PRIMES :: #run primes(50);
+SHOP :: #run make_shop();
+WORDS :: #run words();
+NUMBER :: #run make_number();
+EMPTY :: #run nothing();
+SMALL :: #run cast(s8) (-5);
+BIG :: #run cast(u8) 250;
+HALF :: #run 1.0 / 3;
+DOUBLE :: #run cast(f64) 1 / 3;
+TEXT :: #run "a" + "b" + to_string(3 * 5);
+LETTER :: #run "xyz"[1];
+YES :: #run is_prime(97);
+COLOR :: #run Color.Blue;
+FIRST :: #run later();
+LAST :: #run TEXT.count;
+global := #run primes(10);
+
+DATA :: #embed "run_values.txt";
+LINES :: #embed_text "run_values.txt";
+
+main :: () {
+	println(SQUARES);
+	println(SQUARES[3]);
+	i := 4;
+	println(SQUARES[i + 1]);
+	println(PRIMES);
+	total := 0;
+	for it: PRIMES { total += it; }
+	println(total);
+	println(SHOP);
+	println(SHOP.items[2].name);
+	println(WORDS);
+	println(NUMBER.a);
+	println(EMPTY.count);
+	println("%d %d %f %s %s %s %s", SMALL, BIG, HALF, TEXT, LETTER, YES, COLOR);
+	println(DOUBLE);
+	println("%d %d", FIRST, LAST);
+	println(global);
+	println(size_name(cast(s8) 1));
+	println(size_name("text"));
+	println(size_name(SHOP));
+	println(calls);
+	copy := SQUARES;
+	copy[0] = 100;
+	println("%d %d", copy[0], SQUARES[0]);
+	part := PRIMES[2..4];
+	println(part);
+	println(#run make_squares()[9] + 1);
+	println(DATA);
+	println(DATA.count);
+	print(LINES);
+	println(String.split(LINES, "\n").count);
+	x: float = #run 5;
+	println(x);
+	if #run is_prime(7) { println("prime"); }
+}

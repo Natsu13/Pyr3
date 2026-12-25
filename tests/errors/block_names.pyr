@@ -1,0 +1,2 @@
+r :: (body: #block (i: s64)) { body(i = 1); }
+main :: () { r() { } }

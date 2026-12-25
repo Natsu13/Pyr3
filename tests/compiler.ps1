@@ -1,0 +1,96 @@
+# Compares compiler in Pyr (compiler\pyr3.pyr) with the one in C++: .\tests\compiler.ps1 [-Exe path\to\Pyr3.exe]
+# Both build every program from tests, examples and compiler for Windows and Linux. Files must have the same bytes
+# and for wrong programs must be all errors the same. The tested compiler is built by itself, not by the one in C++
+param([string]$Exe)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+if (-not $Exe) {
+    $newest = 'Release\Pyr3.exe', 'Debug\Pyr3.exe', 'x64\Release\Pyr3.exe', 'x64\Debug\Pyr3.exe' |
+        ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path $_ } |
+        Get-Item | Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not $newest) { Write-Host 'Pyr3.exe not found, build the project first.'; exit 2 }
+    $Exe = $newest.FullName
+}
+$Exe = (Resolve-Path $Exe).Path
+Write-Host "Testing $Exe"
+
+function Start-Build($file, $arguments) {
+    $info = New-Object Diagnostics.ProcessStartInfo $file, $arguments
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $process = [Diagnostics.Process]::Start($info)
+    return @{ Process = $process; Text = $process.StandardOutput.ReadToEndAsync() }
+}
+
+# Exit code, and for wrong program also all errors
+function Get-Result($build) {
+    $text = $build.Text.Result.Replace("`r", '')
+    $build.Process.WaitForExit()
+    $code = $build.Process.ExitCode
+    if ($code -eq 0) { return 'exit code 0' }
+    return "exit code $code`n" + $text.Trim()
+}
+
+# Prelude, runtime and modules are searched next to the exe
+$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-compiler-$PID"
+New-Item -ItemType Directory $folder | Out-Null
+$first = Join-Path (Split-Path $Exe) "pyr-$PID-1.exe"
+$compiler = Join-Path (Split-Path $Exe) "pyr-$PID-2.exe"
+$failed = 0
+$jobs = @()
+try {
+    $built = Start-Build $Exe "`"--build=$first`" `"$root\compiler\pyr3.pyr`""
+    $built.Process.WaitForExit()
+    if (-not (Test-Path $first)) { Write-Host $built.Text.Result; exit 1 }
+    $built = Start-Build $first "`"--build=$compiler`" `"$root\compiler\pyr3.pyr`""
+    $built.Process.WaitForExit()
+    if (-not (Test-Path $compiler)) { Write-Host $built.Text.Result; exit 1 }
+    if ((Get-FileHash $first).Hash -ne (Get-FileHash $compiler).Hash) { Write-Host 'Compiler built by itself is different'; exit 1 }
+    Write-Host 'Compiler built by itself is the same'
+
+    # The compiler in Pyr has bigger stack, so it can build also this one
+    $files = Get-ChildItem "$root\compiler", "$root\examples", "$root\tests" -Recurse -Filter *.pyr |
+        Where-Object { $_.Name -ne 'too_nested.pyr' }
+    $index = 0
+    foreach ($file in $files) {
+        foreach ($target in 'windows-x64', 'linux-x64') {
+            $index++
+            $jobs += @{ File = $file.FullName; Target = $target; First = "$folder\a$index.exe"; Second = "$folder\b$index.exe" }
+        }
+    }
+
+    for ($start = 0; $start -lt $jobs.Count; $start += 4) {
+        $group = $jobs[$start..([Math]::Min($start + 3, $jobs.Count - 1))]
+        foreach ($job in $group) {
+            $options = "--target=$($job.Target) `"$($job.File)`""
+            $job.Expected = Start-Build $Exe "`"--build=$($job.First)`" $options"
+            $job.Actual = Start-Build $compiler "`"--build=$($job.Second)`" $options"
+        }
+        foreach ($job in $group) {
+            $expected = Get-Result $job.Expected
+            $actual = Get-Result $job.Actual
+            if ($expected -ceq $actual) {
+                if ($expected -ne 'exit code 0') { continue }
+                $a = [Convert]::ToBase64String([IO.File]::ReadAllBytes($job.First))
+                $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($job.Second))
+                Remove-Item $job.First, $job.Second
+                if ($a -ceq $b) { continue }
+                $expected = "$($a.Length * 3 / 4) bytes"
+                $actual = "$($b.Length * 3 / 4) bytes, content is different"
+            }
+            $failed++
+            Write-Host "FAIL $($job.File) $($job.Target)"
+            Write-Host "  C++: $expected"
+            Write-Host "  Pyr: $actual"
+        }
+    }
+}
+finally {
+    foreach ($file in $first, $compiler) { if (Test-Path $file) { Remove-Item $file } }
+    Remove-Item -Recurse $folder
+}
+Write-Host "$($jobs.Count - $failed) of $($jobs.Count) builds are the same"
+if ($failed) { exit 1 }

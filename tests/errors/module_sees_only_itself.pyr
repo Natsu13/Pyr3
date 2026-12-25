@@ -1,0 +1,3 @@
+x := 5;
+m :: #import "import/sees";
+main :: () { }

@@ -1,0 +1,76 @@
+Numbers :: #import "array" (T = s64);
+Ages :: #import "map" (K = string, V = s64);
+Node :: struct { value: s64; next: *Node; previous: *Node; children: Node[]; name: string; }
+Pair :: struct { first: *s64; second: *s64; third: *s64; empty: *s64; }
+
+make_list :: (count: s64) -> *Node {
+	first: *Node = 0;
+	last: *Node = 0;
+	for i: 1..count {
+		node: *Node = malloc(sizeof(Node));
+		node.value = i;
+		node.name = "node " + to_string(i);
+		node.previous = last;
+		if last == 0 { first = node; } else { last.next = node; }
+		last = node;
+	}
+	last.next = first;
+	first.previous = last;
+	return first;
+}
+make_ages :: () -> Ages.Map {
+	map: Ages.Map;
+	Ages.set(&map, "Eva", 30);
+	Ages.set(&map, "Petr", 41);
+	return map;
+}
+make_numbers :: () -> Numbers.Array {
+	list: Numbers.Array;
+	for i: 1..5 { Numbers.add(&list, i * i); }
+	return list;
+}
+make_pair :: () -> Pair {
+	data: *s64 = malloc(24);
+	data[0] = 1; data[1] = 2; data[2] = 3;
+	pair: Pair;
+	pair.first = data;
+	pair.second = data + 2;
+	pair.third = data + 2;
+	return pair;
+}
+middle :: () -> *s64 {
+	data: *s64 = malloc(40);
+	for i: 0..4 { data[i] = i * 10; }
+	return data + 2;
+}
+sum :: () -> s64 { total := 0; node := LIST; for 1..3 { total += node.value; node = node.next; } return total; }
+again :: () -> *Node { return LIST.next; }
+nothing :: () -> *Node { return 0; }
+
+LIST :: #run make_list(3);
+AGES :: #run make_ages();
+NUMBERS :: #run make_numbers();
+PAIR :: #run make_pair();
+MIDDLE :: #run middle();
+SECOND :: #run again();
+LONG :: #run make_list(5000);
+
+main :: () {
+	println("%d %d %d %d %s", LIST.value, LIST.next.value, LIST.next.next.value, LIST.previous.value, LIST.next.name);
+	println(LIST.next.next.next == LIST);
+	ages := AGES;
+	age, ok := Ages.get(&ages, "Petr");
+	println("%d %s", age, ok);
+	println("%d %d", NUMBERS.count, NUMBERS[4]);
+	for it: Numbers.list(NUMBERS) { println(it); }
+	PAIR.second[0] = 7;
+	println("%d %d %d %s", PAIR.first[2], *PAIR.third, PAIR.first[0], PAIR.empty == 0);
+	println("%d %d", MIDDLE[0], MIDDLE[-2]);
+	println("%s %d", SECOND == LIST.next, SECOND.value);
+	println(#run sum());
+	println(#run nothing() == 0);
+	count := 1;
+	node := LONG.next;
+	while node != LONG { count++; node = node.next; }
+	println(count);
+}

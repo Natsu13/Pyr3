@@ -1,0 +1,2 @@
+make :: () -> ptr { return malloc(8); }
+main :: () { x := #run make(); }

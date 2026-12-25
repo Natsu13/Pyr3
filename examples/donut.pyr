@@ -1,0 +1,151 @@
+//Spinning 3D donut in the console, Ctrl+C ends it sooner
+//  Pyr3 examples\donut.pyr
+//  Pyr3 --build examples\donut.pyr
+
+WIDTH :: 80;
+HEIGHT :: 24;
+FRAMES :: 600;
+AROUND :: 90;		//points on the circle of the tube
+ALONG :: 314;		//circles along the donut
+
+Color :: struct { r: s64; g: s64; b: s64; }
+Table :: struct { sin: f64[ALONG]; cos: f64[ALONG]; }
+
+screen: u8[100000];	//the whole picture is printed at once, so it doesn't blink
+used := 0;
+
+main :: () {
+	prepare_console();
+	tube: Table; fill(&tube, AROUND);
+	ring: Table; fill(&ring, ALONG);
+	shades := ".,-~:;=!*#$@";
+
+	escape("[2J"); escape("[?25l");	//clear the screen, hide the cursor
+	for frame: 1..FRAMES {
+		a := cast(f64) frame * 0.04;
+		b := cast(f64) frame * 0.02;
+		sin_a := sin(a); cos_a := cos(a);
+		sin_b := sin(b); cos_b := cos(b);
+
+		depth: f64[WIDTH * HEIGHT];
+		light: s64[WIDTH * HEIGHT];	//0 is empty place
+		place: s64[WIDTH * HEIGHT];	//position along the donut, it chooses the color
+
+		for t: 0..AROUND - 1 {
+			circle_x := 2 + tube.cos[t];
+			circle_y := tube.sin[t];
+			for p: 0..ALONG - 1 {
+				sin_p := ring.sin[p]; cos_p := ring.cos[p];
+				x := circle_x * (cos_b * cos_p + sin_a * sin_b * sin_p) - circle_y * cos_a * sin_b;
+				y := circle_x * (sin_b * cos_p - sin_a * cos_b * sin_p) + circle_y * cos_a * cos_b;
+				near := 1.0 / (5 + cos_a * circle_x * sin_p + circle_y * sin_a);
+
+				column := cast(s64) (40 + 30 * near * x);
+				row := cast(s64) (12 - 15 * near * y);
+				if column < 0 || column >= WIDTH || row < 0 || row >= HEIGHT { continue; }
+				index := row * WIDTH + column;
+				if near <= depth[index] { continue; }	//something is in front of it
+
+				shine := cos_p * tube.cos[t] * sin_b - cos_a * tube.cos[t] * sin_p - sin_a * circle_y
+					+ cos_b * (cos_a * circle_y - tube.cos[t] * sin_a * sin_p);
+				depth[index] = near;
+				light[index] = 1 + max(cast(s64) (shine * 8), 0);
+				place[index] = p;
+			}
+		}
+
+		escape("[H");	//to the start of the screen
+		for row: 0..HEIGHT - 1 {
+			for column: 0..WIDTH - 1 {
+				index := row * WIDTH + column;
+				if light[index] == 0 { put(32); continue; }
+				set_color(rainbow(place[index] * 768 / ALONG + frame * 6), 90 + light[index] * 14);
+				put(shades[light[index] - 1]);
+			}
+			put(10);
+		}
+		escape("[0m");
+		write("   Pyr3 on "); write(OS.name); write(", frame "); write_number(frame); write("/"); write_number(FRAMES); write("   ");
+		show();
+		wait(16);
+	}
+	escape("[?25h");
+	show();
+	println();
+}
+
+// ---------------------------------------- colors
+rainbow :: (position: s64) -> Color {
+	color: Color;
+	step := position % 256;
+	part := position / 256 % 3;
+	if part == 0 { color.r = 255 - step; color.g = step; }
+	else if part == 1 { color.g = 255 - step; color.b = step; }
+	else { color.b = 255 - step; color.r = step; }
+	return color;
+}
+
+set_color :: (color: Color, brightness: s64) {
+	escape("[38;2;");
+	write_number(min(color.r * brightness / 160 + 40, 255)); write(";");
+	write_number(min(color.g * brightness / 160 + 40, 255)); write(";");
+	write_number(min(color.b * brightness / 160 + 40, 255)); write("m");
+}
+
+// ---------------------------------------- picture
+put :: (letter: u8) { screen[used] = letter; used++; }
+write :: (text: string) { for i: 0..text.count - 1 { put(text[i]); } }
+escape :: (command: string) { put(27); write(command); }
+write_number :: (number: s64) {
+	if number >= 10 { write_number(number / 10); }
+	put(cast(u8) (48 + number % 10));
+}
+
+show :: () {
+	print(to_string(cast(ptr) screen.data, used));
+	used = 0;
+}
+
+// ---------------------------------------- math
+fill :: (table: *Table, count: s64) {
+	circle: f64 = 2 * PI;
+	for i: 0..count - 1 {
+		angle := circle * i / count;
+		table.sin[i] = sin(angle);
+		table.cos[i] = cos(angle);
+	}
+}
+
+sin :: (angle: f64) -> f64 {
+	x := angle;
+	while x > PI { x -= 2 * PI; }
+	while x < -PI { x += 2 * PI; }
+	part := x;
+	sum := x;
+	for i: 1..12 {
+		part = -part * x * x / (2 * i * (2 * i + 1));
+		sum += part;
+	}
+	return sum;
+}
+cos :: (angle: f64) -> f64 { return sin(angle + PI / 2); }
+
+// ---------------------------------------- system
+#if OS == Linux {
+	Time :: struct #c_struct { seconds: s64; nanoseconds: s64; }
+	nanosleep :: (time: *Time, rest: ptr) -> s64 #foreign "syscall 35";
+	wait :: (miliseconds: s64) { time: Time; time.nanoseconds = miliseconds * 1000000; nanosleep(&time, 0); }
+	prepare_console :: () { }
+}
+else {
+	Sleep :: (miliseconds: u32) #foreign "kernel32.dll";
+	GetStdHandle :: (kind: s32) -> ptr #foreign "kernel32.dll";
+	GetConsoleMode :: (file: ptr, mode: *u32) -> s32 #foreign "kernel32.dll";
+	SetConsoleMode :: (file: ptr, mode: u32) -> s32 #foreign "kernel32.dll";
+	wait :: (miliseconds: s64) { Sleep(cast(u32) miliseconds); }
+	prepare_console :: () {	//colors must be turned on
+		mode: u32 = 0;
+		output := GetStdHandle(-11);
+		if GetConsoleMode(output, &mode) != 0 { SetConsoleMode(output, mode | 4); }
+	}
+}

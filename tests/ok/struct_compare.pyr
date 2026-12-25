@@ -1,0 +1,81 @@
+Fruit :: enum { Apple; Pear; }
+Point :: struct #compare { x: s64; y: s64; }
+Name :: struct { text: string; }
+operator == :: (a: Name, b: Name) -> bool { return a.text.count == b.text.count; }
+
+Item :: struct #compare {
+	name: string;
+	place: Point;
+	points: Point[3];
+	price: float;
+	letter: char;
+	fruit: Fruit;
+	next: *Item;
+	is_new: bool;
+	owner: Name;
+}
+Empty :: struct #compare { }
+Packed :: struct #c_struct #compare { a: u8; b: u32; }
+Other :: struct #compare #c_struct { a: u8; b: u32; }
+
+//own operator is stronger
+Loose :: struct #compare { a: s64; b: s64; }
+operator == :: (a: Loose, b: Loose) -> bool { return a.a == b.a; }
+
+make :: (x: s64) -> Point { p: Point = { x, x * 2 }; return p; }
+
+find :: (list: $T[], value: T) -> s64 {
+	for it, i: list { if it == value { return i; } }
+	return -1;
+}
+
+main :: () {
+	a: Point = { 1, 2 };
+	b: Point = { 1, 2 };
+	println(a == b);
+	println(a != b);
+	b.y = 3;
+	println(a == b);
+	println(a != b);
+	println(make(4) == make(4));
+	println(make(4) == make(5));
+	if a == b || make(1) == a { println("yes"); }
+
+	i: Item;
+	i.name = "x" + "y";
+	i.price = 1.5;
+	i.points[2].y = 7;
+	i.owner.text = "abc";
+	j := i;
+	j.name = "xy";
+	j.owner.text = "xyz";
+	println(i == j);
+	j.points[2].y = 8;
+	println(i == j);
+	j.points[2].y = 7;
+	j.fruit = Fruit.Pear;
+	println(i == j);
+	j.fruit = Fruit.Apple;
+	j.next = &i;
+	println(i != j);
+	j.next = i.next;
+	j.owner.text = "";
+	println(i == j);
+
+	e: Empty; f: Empty;
+	println(e == f);
+	c: Packed = { 1, 2 }; d: Packed = { 1, 2 };
+	print("%s %d %d\n", c == d, sizeof(Packed), sizeof(Other));
+	k: Loose = { 1, 2 }; l: Loose = { 1, 5 };
+	println(k == l);
+
+	list: Point[4];
+	for *it, n: list { it.x = n; it.y = n * 2; }
+	print("%d %d\n", find(list, make(2)), find(list, make(9)));
+
+	switch make(3) {
+		case make(2) { println("two"); }
+		case make(3) { println("three"); }
+	}
+	println(if a == make(1) then "same" else "other");
+}

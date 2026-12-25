@@ -1,0 +1,21 @@
+//Reading and writing of files
+
+File :: #import "file";
+
+main :: () {
+	name := "example.txt";
+	if !File.write(name, "first line\nsecond line\n") { println("can't write"); return; }
+	defer File.delete(name);
+	File.append(name, "third line\n");
+
+	text, ok := File.read(name);
+	if !ok { println("can't read"); return; }
+	print(text);
+
+	lines := 0;
+	for i: 0..text.count - 1 { if text[i] == 10 { lines++; } }		//10 is end of line
+	print("lines: "); println(lines);
+
+	println(File.exists(name));
+	println(File.exists("nothing.txt"));
+}

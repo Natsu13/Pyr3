@@ -1,0 +1,46 @@
+repeat :: (count: s64, block: #block (index: s64)) {
+    for i: 0..count - 1 { block(i); }
+}
+Point :: struct { x: s64; y: s64; }
+opened := 0;
+with_file :: (name: string, block: #block (text: string)) {
+    opened++; defer { opened--; print("close "); }
+    defer print(name);
+    block(name);
+    print("end ");
+}
+
+order :: () { defer print("1"); defer print("2"); { defer print("in "); print("x"); } print("3"); }
+result :: () -> s64 { x := 5; defer { x = 100; print("d"); } return x; }
+point :: () -> Point { p: Point; p.x = 7; defer p.x = 0; return p; }
+two :: (stop: bool) -> s64, string {
+    defer print("a");
+    if stop { defer print("b"); return 1, "stop"; }
+    defer print("c");
+    return 2, "end";
+}
+search :: (wanted: s64) -> s64 {
+    defer print("s");
+    with_file("f") { for i: 0..9 { defer print(i); if i == wanted { return i; } } }
+    return -1;
+}
+
+main :: () {
+    order(); println();
+    print(result()); println(point().x);
+    a, b := two(true); print(a); println(b); a, b = two(false); print(a); println(b);
+    for i: 0..5 { defer print("|"); if i == 1 { continue; } if i == 4 { break; } print(i); } println();
+    i := 0; while i < 3 { defer { i++; } if i == 1 { continue; } print(i); } println();
+
+    with_file("A") { print("text "); } println(opened);
+    with_file("B") { defer print("last "); if opened == 1 { break; } print("no"); } println(opened);
+    with_file("C") { continue; } println(opened);
+    println(search(2)); println(opened);
+    repeat(3) { defer { repeat(2) { print("."); } } print(index); } println();
+
+    if i == 3 defer print("if "); //ends together with if
+    println("after");
+    data: *s64 = malloc(8); defer free(data);
+    data[0] = 4; { defer { for q: 0..5 { if q == 2 { break; } data[0] += 1; } } } println(data[0]);
+    defer println("end of main");
+}

@@ -1,0 +1,276 @@
+// Completion in small programs, | is the cursor. Then every .pyr file in the repository is analyzed, nothing may fail.
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { fork } = require('child_process');
+const { Completer } = require('../src/completer');
+
+// Files are divided between more processes, the result is printed by the main one
+const PARTS = Math.min(8, os.cpus().length);
+const part = process.argv.includes('--part') ? Number(process.argv[process.argv.indexOf('--part') + 1]) : -1;
+if (part === -1) {
+	const run = (k) => new Promise((resolve) => {
+		const child = fork(__filename, ['--part', k, ...process.argv.slice(2)]);
+		let result = null;
+		child.on('message', (it) => { result = it; });
+		child.on('exit', () => resolve(result));
+	});
+	Promise.all(Array.from({ length: PARTS }, (_, k) => run(k))).then((results) => {
+		if (results.includes(null)) { console.log('FAIL part of the tests crashed'); process.exitCode = 1; return; }
+		const sum = (name) => results.reduce((all, it) => all + it[name], 0);
+		let failed = sum('failed');
+		for (const [name, all] of [['unknown', 'dots'], ['without', 'names']]) {
+			if (sum(name) <= sum(all) * 0.001) continue;
+			failed++;
+			console.log(`FAIL ${name}: ${sum(name)} of ${sum(all)}, use -v`);
+		}
+		console.log(`${sum('count') - sum('failed')}/${sum('count')} ok, ${sum('files')} files, members ${sum('dots') - sum('unknown')}/${sum('dots')}, hover ${sum('names') - sum('without')}/${sum('names')}`);
+		console.log(`slowest completion ${Math.max(...results.map((it) => it.slowest)).toFixed(0)} ms`);
+		process.exitCode = failed ? 1 : 0;
+	});
+	return;
+}
+
+const root = path.join(__dirname, '..', '..');
+const main = path.join(root, 'examples', '_test.pyr');	// only name, the file doesn't exist
+let text = '', version = 0;
+const contents = new Map();	// files don't change during the test
+const host = {
+	read(file) {
+		if (file === main) return { text, version: ++version };
+		if (!contents.has(file)) {
+			let content = null;
+			try { content = { text: fs.readFileSync(file, 'utf8'), version: 1 }; } catch { }
+			contents.set(file, content);
+		}
+		return contents.get(file);
+	},
+};
+const completer = new Completer(host);
+let failed = 0, count = 0;
+
+function check(name, is_ok, message) {
+	count++;
+	if (is_ok) return;
+	failed++;
+	console.log(`FAIL ${name}: ${message}`);
+}
+
+function open(code) {
+	const position = code.indexOf('|');
+	text = code.slice(0, position) + code.slice(position + 1);
+	return position;
+}
+
+// wanted: 'name' or 'name: detail', '!name' can't be there
+function complete(code, ...wanted) {
+	const items = completer.complete(main, open(code));
+	for (const it of wanted) {
+		const [name, detail] = it.replace('!', '').split(/: (.*)/);
+		const found = items.find((item) => item.name === name);
+		if (it[0] === '!') check(code, !found, `unexpected ${name}`);
+		else check(code, found && (detail === undefined || found.detail === detail), `expected ${it}, found ${found ? found.detail : items.slice(0, 8).map((x) => x.name)}`);
+	}
+	return items;
+}
+
+function signature(code, label, argument) {
+	const found = completer.signature(main, open(code));
+	const active = found && found.signatures[found.active].label;
+	check(code, active === label && (label === null || found.argument === argument), `found ${active} ${found && found.argument}`);
+}
+
+if (part === 0) {
+// ---------------------------------------- names
+complete('main :: () { a := 10; b: s32 = 5; | later := 1; }', 'a: s64', 'b: s32', '!later', 'main: ()', 'print', 'if', 's64', 'PI: float', 'OS');
+complete('main :: () { if true { inner := 1; } | }', '!inner');
+complete('main :: () { x, y := 1, "a"; r, ok := parse(); | }\nparse :: () -> f64, bool #must { }', 'x: s64', 'y: string', 'r: f64', 'ok: bool');
+complete('f :: (first: s64, second: *$T) { | }', 'first: s64', 'second: *T', 'T');
+complete('main :: () { for i: 0..5 { | } }', 'i: s64');
+complete('main :: () { for i: 0..5 { } | }', '!i');
+complete('#if OS == Windows { A :: 1; } else #if true { B :: 2; } else { C :: 3; }\nmain :: () { | }', 'A', 'B', 'C');
+complete('main :: () { x := a == 5 && true; y := 1.5 * 2; z := 2 * 1.5; | }', 'x: bool', 'y: float', 'z: float');
+complete('main :: () { // comm|\n }', '!main');
+complete('main :: () { print("ma|"); }', '!main');
+check('no completion in number', complete('main :: () { a := 12| }').length === 0, 'something');
+// ---------------------------------------- members
+const TYPES = 'Point :: struct { x: s64; y, z: float; }\nNode :: struct { value: Point; next: *Node; size: union { radius: float; side: s64; } }\nColor :: enum { RED; GREEN :: 5; }\n';
+complete(TYPES + 'main :: () { p: Point; p.| }', 'x: s64', 'y: float', 'z: float', '!main');
+complete(TYPES + 'main :: () { n: *Node = 0; n.next.value.| }', 'x: s64');
+complete(TYPES + 'main :: () { n: Node; n.size.| }', 'radius: float', 'side: s64');
+complete(TYPES + 'main :: () { n: Node; q := &n; q.next?.| }', 'value: Point');
+complete(TYPES + 'main :: () { list: Point[5]; list[1].| }', 'x: s64');
+complete(TYPES + 'main :: () { list: Point[5]; list.| }', 'count: s64', 'data: *Point');
+complete(TYPES + 'main :: () { p := cast(*Node) 5; p.| }', 'value');
+complete(TYPES + 'main :: () { p := make(1).value; p.| }\nmake :: (a: s64) -> Node { }', 'x');
+complete(TYPES + 'main :: () { Color.| }', 'RED: Color', 'GREEN: Color', 'count: s64');
+complete(TYPES + 'main :: () { c := Color.RED; c.| }', 'name: string', '!RED');
+complete(TYPES + 'main :: () { for c: Color { c.| } }', 'name: string');
+const FRUIT = 'Fruit :: enum { Apple, Pear }\npeel :: (fruit: Fruit) -> string { return ""; }\neat :: (fruit: *Fruit) { }\nall :: (list: Fruit[]) { }\nlong :: (text: string) { }\n';
+complete(FRUIT + 'main :: () { apple := Fruit.Apple; apple.| }', 'peel', 'name: string', '!eat', '!all', '!long');
+complete(FRUIT + 'main :: () { apple := Fruit.Apple; apple.pe| }', 'peel');
+complete(FRUIT + 'main :: () { Fruit.Apple.| }', 'peel', '!eat');
+complete(FRUIT + 'APPLE :: Fruit.Apple;\nmain :: () { APPLE.| }', 'peel');
+complete(FRUIT + 'main :: () { apple := Fruit.Apple; p := &apple; p.| }', 'peel', 'eat');
+complete(FRUIT + 'main :: () { for it: Fruit { it.| } }', 'peel', '!eat');
+complete(FRUIT + 'main :: () { list: Fruit[2]; list.| }', 'all', '!peel');
+complete(TYPES + 'main :: () { "text".| }', 'count: s64', 'data: *char');
+complete(TYPES + 'main :: () { p: Point; b := max(p, p); b.| }', 'x: s64');
+complete(TYPES + 'P :: Point;\nmain :: () { p: P; p.| }', 'x: s64');
+complete(TYPES + 'main :: () { p: Point; p.|\n\tother := 1;\n}\nnext :: () { }', 'x: s64');
+complete('a :: b; b :: a;\nmain :: () { a.| }');
+complete(TYPES + 'main :: () { list: Point[5]; for *it, i: list { it.| } }', 'x: s64');
+complete(TYPES + 'main :: () { list: Point[5]; for *it, i: list { | } }', 'it: *Point', 'i: s64');
+complete(TYPES + 'main :: () { list: Point[5]; for it: list { it.| } }', 'x: s64');
+complete(TYPES + 'main :: () { list: Point[5]; for it: list[1..2] { it.| } }', 'x: s64');
+complete(TYPES + 'main :: () { list: Point[5]; a := list[1..]; b := "text"[1..2]; c := \'}\'; d := if c == \'"\' then 1.5 else 2; e := 0b101; f := ~e; | }', 'a: Point[]', 'b: string', 'c: char', 'd: float', 'e: s64', 'f: s64');
+complete(TYPES + 'main :: () { a := 1; a <<= 2; a ^= 1; p: Point = { | } }', 'x =: s64', 'y =: float');
+complete(TYPES + 'show :: (count: s64, p: Point) { }\nmain :: () { show(1, { x = 1, | }) }', 'y =: float');
+complete(TYPES + 'main :: () { list: Point[] = { { 1 }, { | } } }', 'x =: s64');
+complete(TYPES + 'main :: () { | }', '!x =');
+// ---------------------------------------- modules
+const MODULES = TYPES + 'Points :: #import "array" (T = Point);\nAges :: #import "map" (K = string, V = s64);\n';
+complete(MODULES + 'main :: () { Points.| }', 'Array: struct', 'add', 'pop', '!main', '!print');
+complete(MODULES + 'main :: () { a: Points.Array; a.| }', 'data: *Point', 'count: s64');
+complete(MODULES + 'main :: () { a: Points.Array; a[0].| }', 'x: s64');
+complete(MODULES + 'main :: () { a: Points.Array; p := Points.pop(&a); p.| }', 'x: s64');
+complete(MODULES + 'main :: () { a: Ages.Map; age, ok := Ages.get(&a, "Eva"); | }', 'age: s64', 'ok: bool');
+complete(MODULES + 'main :: () { a: Ages.Map; Ages.each(&a) { | } }', 'key: string', 'value: s64');
+complete('#import "lib/geometry";\nmain :: () { r: Rectangle; r.| }', 'width: s64');
+complete('#import "lib/|";', 'geometry', 'counter');
+complete('#import "|";', 'array', 'map', 'lib');
+// ---------------------------------------- blocks
+const REPEAT = 'repeat :: (count: s64, block: #block (index: s64)) { }\neach :: (list: *$T, count: s64, block: #block (value: *T)) { }\n';
+complete(REPEAT + 'main :: () { repeat(5) { | } }', 'index: s64');
+complete(REPEAT + 'main :: () { repeat(5) row: { | } }', 'row: s64', '!index');
+complete(REPEAT + TYPES + 'main :: () { list: Point[3]; each(list, 3) { value.| } }', 'x: s64');
+// ---------------------------------------- others
+complete('f :: () #|', 'inline', 'foreign', '!main');
+check('types are first', completer.complete(main, open('f :: (a: |')).find((it) => it.name === 's64').order === 0, 'order');
+signature('main :: () { clamp(1, | }', 'clamp(x: $T, low: T, high: T) -> T', 1);
+signature('main :: () { print(max(1, 2), concat("a", |)); }', 'concat(a: string, b: string) -> string', 1);
+signature('main :: () { print((1 + |)); }', 'print(value: $T)', 0);
+signature('Numbers :: #import "array";\nmain :: () { Numbers.add(|) }', 'add(array: *Array, value: T)', 0);
+signature('main :: () { a := 1; | }', null);
+signature('main :: () { f: (s64, bool) -> string; f(1, | }', 'f(s64, bool) -> string', 1);
+complete('Action :: (s64) -> string;\nadd :: (x: s64) -> f64 { }\nmain :: () { f: Action = 0; a := f(1); b := add; c := b(1); | }', 'f: Action', 'a: string', 'b: (s64) -> f64', 'c: f64', 'Action: (s64) -> string');
+complete('B :: struct #compare { click: (s64) -> (s64, bool) = 0; size: s64; }\nmain :: () { b: B; x, y := b.click(1); | }', 'x: s64', 'y: bool');
+complete('main :: () { apply((x: s64, y: string) -> s64 { | }, 5); }', 'x: s64', 'y: string');
+complete('main :: () { list: float[3]; for << it, i: list { | } }', 'it: float', 'i: s64');
+complete('main :: () { list: float[3]; for << *it: list { | } }', 'it: *float');
+complete('T :: #run make();\nD :: #embed "a.png";\nS :: #embed_text "a.txt";\nmake :: () -> s64[4] { }\nmain :: () { | }', 'T: s64[4]', 'D: u8[..]', 'S: string');
+complete('f :: (list: s64[..], other: $T[..]) { a := list[0]; b := list[1..2]; c: s64[]; d := c[1..]; for it: other { | } }', 'list: s64[..]', 'other: T[..]', 'a: s64', 'b: s64[..]', 'd: s64[]', 'it: T');
+complete('f :: (list: s64[..]) { list.| }', 'count: s64', '!data');
+complete('V :: #run make();\nmake :: () -> s64[] { }\nmain :: () { | }', 'V: s64[..]');
+const METHODS = 'P :: struct { x: s64; }\nsize :: (p: P) -> float { }\nmove :: (p: *P, x: s64) -> *P { }\nother :: (n: s64) { }\nfirst :: (list: $T[]) -> T { }\nN :: #import "array" (T = s64);\n';
+complete(METHODS + 'main :: () { p: P; p.| }', 'x: s64', 'size', 'move', '!other', '!first', '!main');
+complete(METHODS + 'main :: () { p: *P; a := p.size(); b := p.move(1).size(); l: P[]; c := l.first(); n: N.Array; d := n.pop(); | }', 'a: float', 'b: float', 'c: P', 'd: s64');
+complete(METHODS + 'main :: () { n: N.Array; n.| }', 'count: s64', 'add', 'pop', '!size');
+complete(METHODS + 'main :: () { n := 5; n.| }', 'other', '!size', '!x');
+signature(METHODS + 'main :: () { p: P; p.move(| }', 'move(p: *P, x: s64) -> *P', 1);
+complete('main :: () { #| }', 'run', 'embed', 'embed_text', 'compare');
+const NAMED = '//Joins\nshow :: (args: $T..., between := ", ", count: s64 = 1) { }\n';
+signature(NAMED + 'main :: () { show(1, 2, 3, |) }', 'show(args: $T..., between := ", ", count: s64 = 1)', 0);
+signature(NAMED + 'main :: () { show(1, 2, count = |) }', 'show(args: $T..., between := ", ", count: s64 = 1)', 2);
+complete(NAMED + 'main :: () { show(1, |) }', 'between =: string', 'count =: s64', '!args =');
+signature('main :: () { print("%d %d", 1, |) }', 'print(format: string, args: $T...)', 1);
+
+// ---------------------------------------- hover and definition
+function hover(code, wanted, doc) {
+	const found = completer.hover(main, open(code));
+	const part = found && found.parts[0];
+	check(code, wanted === null ? !found : part && part.code === wanted && (doc === undefined || part.doc === doc), `found ${JSON.stringify(found)}`);
+}
+// wanted: 'file:line:column' with numbers from 1, _test.pyr is the opened file
+function definition(code, ...wanted) {
+	const found = completer.definition(main, open(code)).map((it) => `${path.basename(it.path)}:${it.line + 1}:${it.column + 1}`);
+	check(code, found.join() === wanted.join(), `expected ${wanted}, found ${found}`);
+}
+hover('//Adds numbers\nadd :: (a: s64) -> s64 { }\nmain :: () { ad|d(1); }', 'add :: (a: s64) -> s64', 'Adds numbers');
+hover('main :: () { add|(1); }\nadd :: (a: s64) { }', 'add :: (a: s64)');
+hover('//Adds\na|dd :: (a: s64) { }', 'add :: (a: s64)', 'Adds');
+hover('show :: (a: s64) { }\nshow :: (a: s64, b: s64) { }\nmain :: () { sho|w(1, 2); }', 'show :: (a: s64, b: s64)');
+hover('main :: () { count := 5; print(cou|nt); }', 'count: s64');
+hover('SIZE :: 5 * 2;\nmain :: () { print(SI|ZE); }', 'SIZE :: 5 * 2');
+hover(TYPES + 'main :: () { p: Poi|nt; }', 'Point :: struct { x: s64; y, z: float; }');
+hover(TYPES + 'main :: () { Color.RE|D; }', 'Color.RED');
+hover(TYPES + 'main :: () { n: Node; n.value.|x = 1; }', 'x: s64');
+hover('f :: () #inl|ine { }', '#inline');
+hover(TYPES + 'main :: () { p: Point = { |y = 1 }; }', 'y: float');
+hover('f :: () #call|er { }', '#caller');
+hover('main :: () { print(#li|ne); }', '#line');
+complete('main :: () { a := #line; b := #file; | }', 'a: s64', 'b: string');
+complete('log :: (line := #line) { | }', 'line: s64');
+hover('add :: (a: s64) { }\nadd :: (a: s64, b: s64 = 2, c := 1) { }\nmain :: () { a|dd(1, 2); }', 'add :: (a: s64, b: s64 = 2, c := 1)');
+hover('show :: (args: $T..., count: s64 = 1) { }\nmain :: () { count := "a"; show(1, cou|nt = 5); }', 'count: s64');
+definition('show :: (args: $T..., count: s64 = 1) { }\nmain :: () { show(1, cou|nt = 5); }', '_test.pyr:1:23');
+hover('f :: (args: $T...) { for it, i: args { print(|i); } }', 'i: s64');
+hover('main :: () { x := 1; #asm { x: jmp x; mov rax, x } y := 2; print(|y); }', 'y: s64');
+hover('main :: () { x := 1; #asm { next: jmp next } print(|x); }', 'x: s64');
+hover('main :: () { // ma|in\n }', null);
+hover('main :: () { re|turn; }', null);
+definition('main :: () { a := 1; print(|a); }', '_test.pyr:1:14');
+definition('show :: (a: s64) { }\nshow :: (a: string) { }\nmain :: () { sh|ow(1); }', '_test.pyr:1:1', '_test.pyr:2:1');
+definition(TYPES + 'main :: () { n: Node; n.size.rad|ius; }', '_test.pyr:2:59');
+definition(MODULES + 'main :: () { Points.po|p(0); }', 'array.pyr:59:1');
+definition(MODULES + 'main :: () { a: Points.Arr|ay; }', 'array.pyr:9:1');
+definition('Points :: #import "array" (|T = s64);', 'array.pyr:7:8');
+definition('#import "lib/geo|metry";', 'geometry.pyr:1:1');
+definition('main :: () { print|ln(1); }', 'prelude.pyr:22:1');
+definition(REPEAT + 'main :: () { repeat(5) { ind|ex; } }', '_test.pyr:1:39');
+definition(REPEAT + 'main :: () { repeat(5) row: { r|ow; } }', '_test.pyr:3:24');
+definition(REPEAT + 'main :: () { repeat(5) r|ow: { } }', '_test.pyr:3:24');
+
+}
+
+// ---------------------------------------- all files
+let files = [];
+const search = (folder) => {
+	for (const it of fs.readdirSync(folder, { withFileTypes: true })) {
+		if (it.isDirectory()) { if (!it.name.startsWith('.')) search(path.join(folder, it.name)); }
+		else if (it.name.endsWith('.pyr')) files.push(path.join(folder, it.name));
+	}
+};
+search(root);
+const sources = files.filter((it) => /[\\/](compiler|examples)[\\/]/.test(it));	// these are divided by tokens, some files are much bigger
+files = files.filter((_, k) => k % PARTS === part);
+let slowest = 0;
+for (const file of files) {
+	const doc = completer.load(file);
+	for (let i = 0; i < doc.tokens.length; i += 1 + (doc.tokens.length >> 5)) {
+		const start = performance.now();
+		try { completer.complete(file, doc.tokens[i].e); completer.signature(file, doc.tokens[i].e); }
+		catch (error) { check(file, false, error.stack); break; }
+		slowest = Math.max(slowest, performance.now() - start);
+	}
+	count++;
+}
+// every name behind a dot in the compiler must be known
+let unknown = 0, dots = 0;
+for (const file of sources) {
+	const doc = completer.load(file);
+	doc.tokens.forEach((token, i) => {
+		if (i % PARTS !== part || token.v !== '.' || !doc.is_name(i + 1)) return;
+		dots++;
+		if (completer.complete(file, token.e).some((it) => it.name === doc.tokens[i + 1].v)) return;
+		unknown++;
+		if (process.argv.includes('-v')) console.log(`${path.relative(root, file)}:${doc.text.slice(0, token.s).split('\n').length} ${doc.text.slice(token.s - 25, token.e + 15).replace(/\s+/g, ' ')}`);
+	});
+}
+// and every name must have hover, only instructions and registers in #asm not
+let without = 0, names = 0;
+for (const file of sources) {
+	const doc = completer.load(file);
+	let asm_end = -1;
+	doc.tokens.forEach((token, i) => {
+		if (token.v === 'asm' && doc.v(i - 1) === '#') asm_end = doc.close.get(i + 1);
+		if (i % PARTS !== part || i < asm_end || !doc.is_name(i) || doc.v(i - 1) === '#') return;
+		names++;
+		if (completer.hover(file, token.s)) return;
+		without++;
+		if (process.argv.includes('-v')) console.log(`hover ${path.relative(root, file)}:${doc.text.slice(0, token.s).split('\n').length} ${token.v}`);
+	});
+}
+process.send({ failed, count, files: files.length, slowest, unknown, dots, without, names });

@@ -1,0 +1,10 @@
+main :: () {
+	x: s64 = 0;
+	#asm {
+		mov rax, x
+		mov rbx, 5
+		mov [rax + 8], rbx
+		mov x, rbx
+	}
+	print(x);
+}

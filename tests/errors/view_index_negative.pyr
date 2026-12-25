@@ -1,0 +1,1 @@
+main :: () { list: s64[]; print(list[-1]); }

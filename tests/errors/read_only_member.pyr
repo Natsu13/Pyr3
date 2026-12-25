@@ -1,0 +1,6 @@
+Point :: struct { x: s64; sizes: s64[2]; }
+main :: () {
+	points: Point[2];
+	list: Point[..] = points;
+	list[0].x++;
+}

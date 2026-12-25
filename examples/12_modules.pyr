@@ -1,0 +1,16 @@
+//Code in more files
+
+#import "lib/geometry";							//everything is directly here
+One :: #import "lib/counter";					//own namespace
+Ten :: #import "lib/counter" (STEP = 10);		//with argument it's other module
+
+main :: () {
+	r: Rectangle = { 4, 5 };
+	println(area(r));
+
+	One.add(); One.add();
+	Ten.add(); Ten.add();
+	println(One.value);
+	println(Ten.value);
+	println(Ten.STEP);
+}

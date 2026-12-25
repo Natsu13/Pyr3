@@ -1,0 +1,18 @@
+named_arguments.pyr:6,2
+No procedure 'f' matches arguments (s64, c = s64)
+named_arguments.pyr:7,2
+No procedure 'f' matches arguments (s64, a = s64)
+named_arguments.pyr:8,2
+No procedure 'f' matches arguments (b = s64)
+named_arguments.pyr:9,2
+No procedure 'f' matches arguments (s64, s64, s64)
+named_arguments.pyr:10,2
+No procedure 'many' matches arguments (s64, s64)
+named_arguments.pyr:11,2
+No procedure 'many' matches arguments (s64, args = s64, scale = s64)
+named_arguments.pyr:3,20
+Default value of 'x' is 'string' but the parameter is 's64'
+named_arguments.pyr:4,30
+Unknown identifier 'x'
+named_arguments.pyr:14,2
+No procedure 'f' matches arguments (s64, b = string)

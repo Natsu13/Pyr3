@@ -1,0 +1,4 @@
+//run: --prelude=tests/ok/prelude/own.pyr
+print("global code\n");
+result := 0;
+main :: () { print("main "); print(level); print("\n"); result = 42; }

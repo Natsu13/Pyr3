@@ -1,0 +1,213 @@
+#include "PeWriter.h"
+
+static const size_t PAGE = 0x1000;
+static const size_t FILE_BLOCK = 0x200;
+static const uint64_t BASE = 0x140000000;
+
+static size_t align(size_t value, size_t size) { return (value + size - 1) / size * size; }
+static void add_number(string& text, uint64_t value, size_t size) { text.append((const char*)&value, size); }
+template<class T> static void add_struct(string& text, const T& value) { text.append((const char*)&value, sizeof(value)); }
+
+size_t PeWriter::next_address() {
+	return parts.empty() ? PAGE : align(parts.back().address + parts.back().size, PAGE);
+}
+
+PeWriter::Part& PeWriter::add_part(const char* name, unsigned long flags, const string& content, size_t size) {
+	size_t address = next_address();
+	parts.push_back({ name, flags, content, max<size_t>(size, 1), address });
+	return parts.back();
+}
+
+//Windows fills addresses of functions, here are places where they will be
+string PeWriter::imports(const NativeImage& image, size_t address, vector<size_t>& functions) {
+	map<string, vector<string>> libraries;
+	auto library_name = [](const ForeignProcedure& it) {
+		string name = it.library;
+		for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+		return name.find('.') == string::npos ? name + ".dll" : name;
+	};
+	for (auto& it : image.imports) {
+		auto& names = libraries[library_name(it)];
+		if (find(names.begin(), names.end(), it.name) == names.end()) names.push_back(it.name);
+	}
+
+	size_t names_size = 0, table_size = 0;
+	for (auto& library : libraries) {
+		table_size += (library.second.size() + 1) * 8;
+		for (auto& name : library.second) names_size += align(name.size() + 3, 2);
+	}
+
+	size_t directory_size = (libraries.size() + 1) * sizeof(IMAGE_IMPORT_DESCRIPTOR);
+	size_t first_table = address + align(directory_size, 8);
+	size_t name_address = first_table + table_size * 2;
+	size_t library_address = name_address + names_size;
+
+	string directory, table, names, library_names;
+	map<pair<string, string>, size_t> places;
+	for (auto& library : libraries) {
+		IMAGE_IMPORT_DESCRIPTOR descriptor = {};
+		descriptor.OriginalFirstThunk = (DWORD)(first_table + table.size());
+		descriptor.FirstThunk = (DWORD)(first_table + table_size + table.size());
+		descriptor.Name = (DWORD)(library_address + library_names.size());
+		add_struct(directory, descriptor);
+		library_names += library.first + '\0';
+
+		for (auto& name : library.second) {
+			places[{ library.first, name }] = first_table + table_size + table.size();
+			add_number(table, name_address + names.size(), 8);
+			add_number(names, 0, 2);
+			names += name;
+			names.append(align(name.size() + 3, 2) - name.size() - 2, 0);
+		}
+		add_number(table, 0, 8);
+	}
+	for (auto& it : image.imports) functions.push_back(places[{ library_name(it), it.name }]);
+
+	directory.resize(align(directory_size, 8));
+	return directory + table + table + names + library_names;
+}
+
+//How to return from the function, Windows needs it for errors
+string PeWriter::unwind_info(const NativeFunction& function) {
+	vector<uint16_t> codes;
+	auto add = [&](int offset, int operation, int info) { codes.push_back((uint16_t)(offset | operation << 8 | info << 12)); };
+	if (function.stack_size > 0) {
+		int size = function.stack_size;
+		if (size <= 128) add(function.prologue_size, 2, size / 8 - 1);
+		else if (size < 512 * 1024) {
+			add(function.prologue_size, 1, 0);
+			codes.push_back((uint16_t)(size / 8));
+		}
+		else {
+			add(function.prologue_size, 1, 1);
+			codes.push_back((uint16_t)size);
+			codes.push_back((uint16_t)(size >> 16));
+		}
+	}
+	for (size_t i = function.pushes.size(); i > 0; i--) add(function.pushes[i - 1].first, 0, function.pushes[i - 1].second);
+
+	string info;
+	add_number(info, 1, 1);
+	add_number(info, function.prologue_size, 1);
+	add_number(info, codes.size(), 1);
+	add_number(info, 0, 1);
+	if (codes.size() % 2 != 0) codes.push_back(0);
+	for (auto it : codes) add_number(info, it, 2);
+	return info;
+}
+
+string PeWriter::function_table(const NativeImage& image, size_t code_address, size_t table_address) {
+	string table, info;
+	for (auto& function : image.functions) {
+		add_number(table, code_address + function.start, 4);
+		add_number(table, code_address + function.end, 4);
+		add_number(table, table_address + image.functions.size() * 12 + info.size(), 4);
+		info += unwind_info(function);
+	}
+	return table + info;
+}
+
+bool PeWriter::write(const NativeImage& image, const fs::path& file, bool without_console) {
+	const unsigned long READ = IMAGE_SCN_MEM_READ | IMAGE_SCN_CNT_INITIALIZED_DATA;
+	size_t sections[4] = {};
+	parts.reserve(8);
+	sections[SECTION_CODE] = add_part(".text", IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE, image.code, image.code.size()).address;
+	sections[SECTION_DATA] = add_part(".data", READ | IMAGE_SCN_MEM_WRITE, image.data, image.data.size()).address;
+	sections[SECTION_ZERO] = add_part(".bss", IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_CNT_UNINITIALIZED_DATA, "", image.zero_size).address;
+
+	vector<size_t> functions;
+	string imported = imports(image, next_address(), functions);
+	size_t import_address = add_part(".idata", READ | IMAGE_SCN_MEM_WRITE, imported, imported.size()).address;
+
+	size_t table_address = next_address();
+	string table = function_table(image, sections[SECTION_CODE], table_address);
+	add_part(".pdata", READ, table, table.size());
+
+	//Addresses in code and data. The absolute ones are changed by Windows when it loads the program somewhere else
+	map<size_t, vector<size_t>> pages;
+	for (auto& it : image.relocations) {
+		auto& content = parts[it.section].content; //code and data are the first two
+		size_t place = sections[it.section] + it.offset;
+		size_t target = it.target.section == SECTION_IMPORT ? functions[it.target.offset] : sections[it.target.section] + it.target.offset;
+		if (it.absolute) {
+			uint64_t address = BASE + target;
+			memcpy(&content[it.offset], &address, 8);
+			pages[place / PAGE * PAGE].push_back(place % PAGE);
+		}
+		else {
+			int distance = (int)((long long)target - (long long)(place + 4 + it.rest));
+			memcpy(&content[it.offset], &distance, 4);
+		}
+	}
+	string relocations;
+	for (auto& page : pages) {
+		if (page.second.size() % 2 != 0) page.second.push_back((size_t)-1);
+		add_number(relocations, page.first, 4);
+		add_number(relocations, 8 + page.second.size() * 2, 4);
+		for (size_t it : page.second) add_number(relocations, it == (size_t)-1 ? 0 : IMAGE_REL_BASED_DIR64 << 12 | it, 2);
+	}
+	size_t relocation_address = add_part(".reloc", READ | IMAGE_SCN_MEM_DISCARDABLE, relocations, relocations.size()).address;
+
+	IMAGE_DOS_HEADER dos = {};
+	dos.e_magic = IMAGE_DOS_SIGNATURE;
+	dos.e_lfanew = sizeof(dos);
+
+	IMAGE_NT_HEADERS64 header = {};
+	header.Signature = IMAGE_NT_SIGNATURE;
+	header.FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
+	header.FileHeader.NumberOfSections = (WORD)parts.size();
+	header.FileHeader.SizeOfOptionalHeader = sizeof(header.OptionalHeader);
+	header.FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_LARGE_ADDRESS_AWARE;
+
+	size_t headers_size = align(sizeof(dos) + sizeof(header) + parts.size() * sizeof(IMAGE_SECTION_HEADER), FILE_BLOCK);
+	auto& optional = header.OptionalHeader;
+	optional.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+	optional.AddressOfEntryPoint = (DWORD)(sections[SECTION_CODE] + image.entry);
+	optional.BaseOfCode = (DWORD)sections[SECTION_CODE];
+	optional.ImageBase = BASE;
+	optional.SectionAlignment = (DWORD)PAGE;
+	optional.FileAlignment = (DWORD)FILE_BLOCK;
+	optional.MajorOperatingSystemVersion = 6;
+	optional.MajorSubsystemVersion = 6;
+	optional.SizeOfImage = (DWORD)next_address();
+	optional.SizeOfHeaders = (DWORD)headers_size;
+	optional.Subsystem = without_console ? IMAGE_SUBSYSTEM_WINDOWS_GUI : IMAGE_SUBSYSTEM_WINDOWS_CUI;
+	optional.DllCharacteristics = IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
+		| IMAGE_DLLCHARACTERISTICS_NX_COMPAT | IMAGE_DLLCHARACTERISTICS_TERMINAL_SERVER_AWARE;
+	optional.SizeOfStackReserve = 64 << 20; //for deep recursion
+	optional.SizeOfStackCommit = PAGE;
+	optional.SizeOfHeapReserve = 1 << 20;
+	optional.SizeOfHeapCommit = PAGE;
+	optional.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT] = { (DWORD)import_address, (DWORD)imported.size() };
+	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION] = { (DWORD)table_address, (DWORD)(image.functions.size() * 12) };
+	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC] = { (DWORD)relocation_address, (DWORD)relocations.size() };
+
+	string headers, content;
+	for (auto& part : parts) {
+		IMAGE_SECTION_HEADER section = {};
+		strncpy_s((char*)section.Name, sizeof(section.Name), part.name, _TRUNCATE);
+		section.Misc.VirtualSize = (DWORD)part.size;
+		section.VirtualAddress = (DWORD)part.address;
+		section.Characteristics = part.flags;
+		if (!part.content.empty()) {
+			section.PointerToRawData = (DWORD)(headers_size + content.size());
+			section.SizeOfRawData = (DWORD)align(part.content.size(), FILE_BLOCK);
+			content += part.content;
+			content.resize(align(content.size(), FILE_BLOCK));
+		}
+		add_struct(headers, section);
+	}
+
+	string exe;
+	add_struct(exe, dos);
+	add_struct(exe, header);
+	exe += headers;
+	exe.resize(headers_size);
+	exe += content;
+
+	ofstream output(file, ios::binary | ios::trunc);
+	output.write(exe.data(), (streamsize)exe.size());
+	output.close();
+	return !output.fail();
+}

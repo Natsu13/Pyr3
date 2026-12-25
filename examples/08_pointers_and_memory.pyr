@@ -1,0 +1,39 @@
+//Pointers, malloc and free. Try also: Pyr3 --memory 08_pointers_and_memory.pyr
+
+main :: () {
+	number := 5;
+	pointer := &number;			//address, type is *s64
+	*pointer = 10;				//write to the address
+	println(number);
+	println(*pointer + 1);
+
+	set_to(&number, 77);
+	println(number);
+
+	//own memory, it's filled with zeros
+	data: *s64 = malloc(4 * sizeof(s64));
+	defer free(data);			//runs at the end of main
+	for i: 0..3 { data[i] = i * 10; }
+	println(data[3]);
+	println(*(data + 2));		//moves by whole elements
+
+	//ptr is address without type, it can't be indexed until it gets some
+	any: ptr = data;
+	numbers: *s64 = any;
+	println(numbers[1]);
+
+	//the same memory as bytes
+	bytes: *u8 = any;
+	println(bytes[8]);
+
+	copy: *s64 = malloc(4 * sizeof(s64));
+	defer free(copy);
+	copy_memory(copy, data, 4 * sizeof(s64));
+	copy[0] = 1;
+	print(data[0]); print(" "); println(copy[0]);
+
+	nothing: *s64 = 0;
+	if nothing == 0 { println("points to nothing"); }
+}
+
+set_to :: (target: *s64, value: s64) { *target = value; }

@@ -1,0 +1,129 @@
+//Numbers from text
+
+//The second value is false when it doesn't fit to 64 bits
+parse_integer :: (text: string) -> u64, bool {
+	result: u64 = 0;
+	limit: u64 = 0xFFFFFFFFFFFFFFFF;
+	for i: 0..text.count - 1 {
+		digit := cast(u64) text[i] - 48;
+		if result > (limit - digit) / 10 { return limit, false; }
+		result = result * 10 + digit;
+	}
+	return result, true;
+}
+
+//Digits with one dot. The result is the nearest possible f64
+parse_real :: (text: string) -> f64 {
+	number: Decimal;
+	number.digits = malloc(text.count + 1200);		//every division by two adds one digit
+	defer free(number.digits);
+
+	has_dot := false;
+	for i: 0..text.count - 1 {
+		if text[i] == 46 { has_dot = true; continue; }
+		digit := cast(u8) text[i] - 48;
+		if number.count == 0 && digit == 0 { if has_dot { number.point--; } continue; }		//zeros at the start
+		number.digits[number.count] = digit;
+		number.count++;
+		if !has_dot { number.point++; }
+	}
+	trim(&number);
+	if number.count == 0 || number.point < -330 { return 0; }
+
+	//Small numbers can be counted directly, both parts are exact and one division has the right rounding
+	decimals := number.count - number.point;
+	if number.count <= 15 && decimals >= 0 && decimals <= 22 {
+		all_digits := 0;
+		for i: 0..number.count - 1 { all_digits = all_digits * 10 + number.digits[i]; }
+		power: f64 = 1;
+		for 1..decimals { power *= 10; }
+		return cast(f64) all_digits / power;
+	}
+	return to_real(&number);
+}
+
+// ----------------------------------------
+//0.digits * 10^point
+Decimal :: struct {
+	digits: *u8;
+	count: s64;
+	point: s64;
+}
+
+SMALLEST :: 1 << 52;	//f64 is number from SMALLEST to 2 * SMALLEST - 1 multiplied by 2^exponent
+
+to_real :: (number: *Decimal) -> f64 {
+	INFINITY: u64 = 0x7FF0000000000000;
+	if number.point > 310 { return bits_to_real(INFINITY); }
+
+	exponent := 0;
+	while number.point > 17 || whole_part(number) >= SMALLEST * 2 { halve(number); exponent++; }
+	while exponent > -1074 && whole_part(number) < SMALLEST { double(number); exponent--; }
+
+	whole := whole_part(number);
+	if is_rounded_up(number, whole) { whole++; }
+	if whole == SMALLEST * 2 { whole = SMALLEST; exponent++; }
+	if whole < SMALLEST { return bits_to_real(cast(u64) whole); }	//very small numbers have less digits
+	if exponent > 971 { return bits_to_real(INFINITY); }
+	return bits_to_real(cast(u64) (exponent + 1075) << 52 | cast(u64) (whole & (SMALLEST - 1)));
+}
+
+bits_to_real :: (bits: u64) -> f64 {
+	copy := bits;
+	place: *f64 = cast(ptr) &copy;
+	return *place;
+}
+
+whole_part :: (number: *Decimal) -> s64 {
+	result := 0;
+	for i: 0..number.point - 1 {
+		result *= 10;
+		if i < number.count { result += number.digits[i]; }
+	}
+	return result;
+}
+
+//Exactly half goes to the even number
+is_rounded_up :: (number: *Decimal, whole: s64) -> bool {
+	if number.point < 0 || number.point >= number.count { return false; }
+	next := number.digits[number.point];
+	if next != 5 { return next > 5; }
+	return number.point + 1 < number.count || whole % 2 == 1;
+}
+
+trim :: (number: *Decimal) {
+	while number.count > 0 && number.digits[number.count - 1] == 0 { number.count--; }
+}
+
+halve :: (number: *Decimal) {
+	rest := 0;
+	skipped := 0;
+	for i: 0..number.count - 1 {
+		value := rest * 10 + number.digits[i];
+		rest = value % 2;
+		if i == 0 && value < 2 { skipped = 1; }		//the first digit disappeared
+		else { number.digits[i - skipped] = cast(u8) (value / 2); }
+	}
+	number.count -= skipped;
+	number.point -= skipped;
+	if rest == 1 { number.digits[number.count] = 5; number.count++; }
+}
+
+double :: (number: *Decimal) {
+	carry := 0;
+	i := number.count - 1;
+	while i >= 0 {
+		value := number.digits[i] * 2 + carry;
+		number.digits[i] = cast(u8) (value % 10);
+		carry = value / 10;
+		i--;
+	}
+	if carry > 0 {
+		i = number.count;
+		while i > 0 { number.digits[i] = number.digits[i - 1]; i--; }
+		number.digits[0] = 1;
+		number.count++;
+		number.point++;
+	}
+	trim(number);
+}

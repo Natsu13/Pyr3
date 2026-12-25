@@ -1,0 +1,11 @@
+21
+yx
+05
+1 3 4 5 9 9
+0.5 1.5 2.5 4.5
+4
+2 6 8 10 18 
+4
+2
+*float1.5
+value, pointer, pointer to pointer, pointer to s64

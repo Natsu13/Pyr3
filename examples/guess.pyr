@@ -1,0 +1,25 @@
+//Guess the number
+
+Input :: #import "input";
+Random :: #import "lib/random";
+
+main :: () {
+	secret := Random.between(1, 100);
+	tries := 0;
+	println("I'm thinking of a number from 1 to 100.");
+
+	while true {
+		print("Your guess: ");
+		line, ok := Input.read_line();
+		if !ok { println("Bye!"); return; }
+		if line.count == 0 || !is_digit(line[0]) { println("This is not a number."); continue; }
+
+		guess := to_number(line);
+		tries++;
+		if guess < secret { println("More!"); }
+		else if guess > secret { println("Less!"); }
+		else { break; }
+	}
+
+	print("Yes! Tries: "); println(tries);
+}

@@ -1,0 +1,362 @@
+//Divides source code to tokens
+//  tokens := lex(&source);
+//  for i: 0..tokens.count - 1 { token := tokens[i]; }
+//The last one is always END_OF_FILE
+
+#import "token";
+#import "report";
+#import "number";
+Tokens :: #import "array" (T = *Token);
+Keywords :: #import "map" (K = string, V = TokenType);
+
+Lexer :: struct {
+	source: *Source;
+	code: string;
+	position: s64;
+	row: s64;
+	column: s64;
+}
+
+//Characters which the lexer looks for
+LETTER_TAB :: 9;
+LETTER_NEW_LINE :: 10;
+LETTER_RETURN :: 13;
+LETTER_SPACE :: 32;
+LETTER_QUOTE :: 34;
+LETTER_APOSTROPHE :: 39;
+LETTER_STAR :: 42;
+LETTER_DOT :: 46;
+LETTER_SLASH :: 47;
+LETTER_0 :: 48;
+LETTER_9 :: 57;
+LETTER_BACKSLASH :: 92;
+LETTER_UNDERSCORE :: 95;
+
+keywords := create_keywords();
+
+lex :: (source: *Source) -> Tokens.Array {
+	lexer: Lexer;
+	lexer.source = source;
+	lexer.code = source.text;
+	lexer.row = 1;
+	lexer.column = 1;
+	if has_bom(lexer.code) { lexer.position = 3; }
+
+	tokens: Tokens.Array;
+	while true {
+		skip_white_and_comments(&lexer);
+		token := new_token(&lexer);
+		Tokens.add(&tokens, token);
+		if lexer.position >= lexer.code.count {
+			token.type = TokenType.END_OF_FILE;
+			return tokens;
+		}
+
+		letter := peek(&lexer, 0);
+		if letter == LETTER_QUOTE { lex_string(&lexer, token); }
+		else if letter == LETTER_APOSTROPHE { lex_char(&lexer, token); }
+		else if is_number(letter) { lex_number(&lexer, token); }
+		else if is_identity(letter) { lex_word(&lexer, token); }
+		else { token.type = lex_symbol(&lexer, token); }
+		token.length = lexer.position - token.position;
+	}
+}
+
+// ---------------------------------------- characters
+is_number :: (letter: s64) -> bool #inline { return letter >= LETTER_0 && letter <= LETTER_9; }
+is_identity :: (letter: s64) -> bool #inline {
+	return letter == LETTER_UNDERSCORE || (letter >= 97 && letter <= 122) || (letter >= 65 && letter <= 90) || is_number(letter);
+}
+
+//0 at the end of the code
+peek :: (lexer: *Lexer, distance: s64) -> s64 #inline {
+	place := lexer.position + distance;
+	if place >= lexer.code.count { return 0; }
+	return cast(s64) cast(u8) lexer.code[place];
+}
+
+eat :: (lexer: *Lexer) #inline {
+	if lexer.position >= lexer.code.count { return; }
+	if lexer.code[lexer.position] == LETTER_NEW_LINE {
+		lexer.row++;
+		lexer.column = 0;
+	}
+	lexer.position++;
+	lexer.column++;
+}
+
+eat_if :: (lexer: *Lexer, letter: s64) -> bool {
+	if peek(lexer, 0) != letter { return false; }
+	eat(lexer);
+	return true;
+}
+
+//Text from the code without copying
+part_of_code :: (lexer: *Lexer, start: s64) -> string { return to_string(lexer.code.data + start, lexer.position - start); }
+
+// ---------------------------------------- tokens
+new_token :: (lexer: *Lexer) -> *Token {
+	token: *Token = malloc(sizeof(Token));
+	token.value = "";
+	token.code = lexer.source;
+	token.position = lexer.position;
+	token.row = lexer.row;
+	token.column = lexer.column;
+	return token;
+}
+
+skip_white_and_comments :: (lexer: *Lexer) {
+	while lexer.position < lexer.code.count {
+		letter := peek(lexer, 0);
+		if letter == LETTER_SPACE || letter == LETTER_TAB || letter == LETTER_RETURN || letter == LETTER_NEW_LINE { eat(lexer); }
+		else if letter == LETTER_SLASH && peek(lexer, 1) == LETTER_SLASH {
+			while lexer.position < lexer.code.count && peek(lexer, 0) != LETTER_NEW_LINE { eat(lexer); }
+		}
+		else if letter == LETTER_SLASH && peek(lexer, 1) == LETTER_STAR {
+			start := new_token(lexer);
+			while lexer.position < lexer.code.count && !(peek(lexer, 0) == LETTER_STAR && peek(lexer, 1) == LETTER_SLASH) { eat(lexer); }
+			if lexer.position >= lexer.code.count { fail(start, "Comment is not closed, expected '*/'"); }
+			eat(lexer);
+			eat(lexer);
+		}
+		else { break; }
+	}
+}
+
+lex_number :: (lexer: *Lexer, token: *Token) {
+	token.type = TokenType.NUMBER;
+
+	if peek(lexer, 0) == LETTER_0 && (peek(lexer, 1) == 120 || peek(lexer, 1) == 88) {		//0x or 0X
+		eat(lexer);
+		eat(lexer);
+		start := lexer.position;
+		while hex_digit(peek(lexer, 0)) != -1 {
+			token.integer = token.integer << 4 | hex_digit(peek(lexer, 0));
+			eat(lexer);
+		}
+		token.value = part_of_code(lexer, start);
+		if token.value.count == 0 || token.value.count > 16 { fail(token, "Invalid hexadecimal number"); }
+		token.number_flags = NUMBER_INTEGER | NUMBER_HEX;
+	}
+	else if peek(lexer, 0) == LETTER_0 && (peek(lexer, 1) == 98 || peek(lexer, 1) == 66) {	//0b or 0B
+		eat(lexer);
+		eat(lexer);
+		start := lexer.position;
+		while peek(lexer, 0) == LETTER_0 || peek(lexer, 0) == LETTER_0 + 1 {
+			token.integer = token.integer << 1 | peek(lexer, 0) - LETTER_0;
+			eat(lexer);
+		}
+		token.value = part_of_code(lexer, start);
+		if token.value.count == 0 || token.value.count > 64 { fail(token, "Invalid binary number"); }
+		token.number_flags = NUMBER_INTEGER;
+	}
+	else {
+		start := lexer.position;
+		has_dot := false;
+		//two dots are the range operator, not a decimal point
+		while is_number(peek(lexer, 0)) || (peek(lexer, 0) == LETTER_DOT && peek(lexer, 1) != LETTER_DOT && !has_dot) {
+			if peek(lexer, 0) == LETTER_DOT { has_dot = true; }
+			eat(lexer);
+		}
+		token.value = part_of_code(lexer, start);
+
+		if has_dot {
+			token.number_flags = NUMBER_REAL;
+			token.real = parse_real(token.value);
+		}
+		else {
+			token.number_flags = NUMBER_INTEGER;
+			number, ok := parse_integer(token.value);
+			token.integer = cast(s64) number;
+			if !ok { fail(token, "Number '%' is too big", token.value); }
+		}
+	}
+
+	if peek(lexer, 0) == 108 { eat(lexer); }	//10l
+	if is_identity(peek(lexer, 0)) { fail(token, "Unknown number modifier '%'", letter_to_string(peek(lexer, 0))); }
+}
+
+//Value or -1
+hex_digit :: (letter: s64) -> s64 {
+	switch letter {
+		case LETTER_0..LETTER_9 { return letter - LETTER_0; }
+		case 97..102 { return letter - 87; }	//a..f
+		case 65..70 { return letter - 55; }		//A..F
+	}
+	return -1;
+}
+
+lex_string :: (lexer: *Lexer, token: *Token) {
+	token.type = TokenType.STRING;
+	eat(lexer);
+
+	//escape sequences make the string only shorter, so the rest of the code is enough
+	start := lexer.position;
+	end := start;
+	while end < lexer.code.count && lexer.code[end] != LETTER_QUOTE {
+		if lexer.code[end] == LETTER_BACKSLASH { end++; }
+		end++;
+	}
+	data: *char = malloc(end - start + 1);
+	count := 0;
+
+	while peek(lexer, 0) != LETTER_QUOTE {
+		if lexer.position >= lexer.code.count { fail(token, "String is not closed, expected '\"'"); }
+
+		letter := peek(lexer, 0);
+		eat(lexer);
+		if letter == LETTER_BACKSLASH { letter = lex_escape(lexer, token); }
+		data[count] = cast(char) letter;
+		count++;
+	}
+	eat(lexer);
+	token.value = to_string(data, count);
+}
+
+//Letter behind backslash
+lex_escape :: (lexer: *Lexer, token: *Token) -> s64 {
+	letter := peek(lexer, 0);
+	eat(lexer);
+	switch letter {
+		case 110 { return LETTER_NEW_LINE; }	//n
+		case 116 { return LETTER_TAB; }			//t
+		case 114 { return LETTER_RETURN; }		//r
+		case LETTER_0 { return 0; }
+		case LETTER_QUOTE, LETTER_APOSTROPHE, LETTER_BACKSLASH { return letter; }
+	}
+	fail(token, "Unknown escape sequence '\\%'", letter_to_string(letter));
+	return 0;
+}
+
+//'a', it's only one byte
+lex_char :: (lexer: *Lexer, token: *Token) {
+	token.type = TokenType.CHAR;
+	eat(lexer);
+	letter := peek(lexer, 0);
+	if letter == LETTER_APOSTROPHE || letter == LETTER_NEW_LINE || letter == LETTER_RETURN || lexer.position >= lexer.code.count { fail(token, "Expected character between ' and '"); }
+	eat(lexer);
+	if letter == LETTER_BACKSLASH { letter = lex_escape(lexer, token); }
+	token.integer = letter;
+	if !eat_if(lexer, LETTER_APOSTROPHE) { fail(token, "Only one character can be between ' and ', use \"text\" for more"); }
+}
+
+lex_word :: (lexer: *Lexer, token: *Token) {
+	start := lexer.position;
+	while is_identity(peek(lexer, 0)) { eat(lexer); }
+	token.value = part_of_code(lexer, start);
+
+	keyword, found := Keywords.get(&keywords, token.value);
+	if found { token.type = keyword; } else { token.type = TokenType.IDENT; }
+}
+
+lex_symbol :: (lexer: *Lexer, token: *Token) -> TokenType {
+	letter := peek(lexer, 0);
+	symbol := cast(TokenType) letter;
+	eat(lexer);
+
+	switch symbol {
+		case TokenType.PLUS {
+			if eat_if(lexer, cast(s64) TokenType.PLUS) { return TokenType.INCREMENT; }
+			return with_assign(lexer, symbol, TokenType.PLUS_ASSIGN);
+		}
+		case TokenType.MINUS {
+			if eat_if(lexer, cast(s64) TokenType.MORE) { return TokenType.RETURN_TYPE; }
+			if eat_if(lexer, cast(s64) TokenType.MINUS) { return TokenType.DECREMENT; }
+			return with_assign(lexer, symbol, TokenType.MINUS_ASSIGN);
+		}
+		case TokenType.MUL { return with_assign(lexer, symbol, TokenType.MUL_ASSIGN); }
+		case TokenType.DIV { return with_assign(lexer, symbol, TokenType.DIV_ASSIGN); }
+		case TokenType.EXCLAMATION { return with_assign(lexer, symbol, TokenType.NOT_EQUAL); }
+		case TokenType.ASSIGN { return with_assign(lexer, symbol, TokenType.EQUAL); }
+		case TokenType.DOT {
+			if !eat_if(lexer, cast(s64) TokenType.DOT) { return symbol; }
+			return doubled(lexer, TokenType.DOT, TokenType.MANY, TokenType.RANGE);
+		}
+		case TokenType.MOD { return with_assign(lexer, symbol, TokenType.MOD_ASSIGN); }
+		case TokenType.BIT_XOR { return with_assign(lexer, symbol, TokenType.XOR_ASSIGN); }
+		case TokenType.BIT_AND {
+			if eat_if(lexer, letter) { return TokenType.AND; }
+			return with_assign(lexer, symbol, TokenType.AND_ASSIGN);
+		}
+		case TokenType.BIT_OR {
+			if eat_if(lexer, letter) { return TokenType.OR; }
+			return with_assign(lexer, symbol, TokenType.OR_ASSIGN);
+		}
+		case TokenType.MORE {
+			if eat_if(lexer, cast(s64) TokenType.MORE) { return with_assign(lexer, TokenType.SHIFT_RIGHT, TokenType.SHIFT_RIGHT_ASSIGN); }
+			return with_assign(lexer, symbol, TokenType.MORE_EQUAL);
+		}
+		case TokenType.LESS {
+			if eat_if(lexer, cast(s64) TokenType.LESS) { return with_assign(lexer, TokenType.SHIFT_LEFT, TokenType.SHIFT_LEFT_ASSIGN); }
+			return with_assign(lexer, symbol, TokenType.LESS_EQUAL);
+		}
+		case TokenType.DIRECTIVE, TokenType.BIT_NOT, TokenType.COMMA, TokenType.LEFT_PARENTHESE, TokenType.RIGHT_PARENTHESE,
+			TokenType.LEFT_BRACKET, TokenType.RIGHT_BRACKET, TokenType.LEFT_BLOCK, TokenType.RIGHT_BLOCK,
+			TokenType.SEMICOLON, TokenType.COLON, TokenType.QUESTION_MARK, TokenType.DOLAR { return symbol; }
+	}
+
+	//in UTF-8 it can have more bytes
+	while (peek(lexer, 0) & 0xC0) == 0x80 { eat(lexer); }
+	token.length = lexer.position - token.position;
+	text := part_of_code(lexer, token.position);
+	if letter == 0 { text = ""; }
+	fail(token, "Unexpected character '%'", text);
+	return symbol;
+}
+
+with_assign :: (lexer: *Lexer, normal: TokenType, assign: TokenType) -> TokenType {
+	if eat_if(lexer, cast(s64) TokenType.ASSIGN) { return assign; }
+	return normal;
+}
+
+doubled :: (lexer: *Lexer, next: TokenType, double: TokenType, normal: TokenType) -> TokenType {
+	if eat_if(lexer, cast(s64) next) { return double; }
+	return normal;
+}
+
+create_keywords :: () -> Keywords.Map {
+	map: Keywords.Map;
+	add :: (map: *Keywords.Map, name: string, type: TokenType) { Keywords.set(map, name, type); }
+	add(&map, "if", TokenType.KEYWORD_IF);
+	add(&map, "else", TokenType.KEYWORD_ELSE);
+	add(&map, "for", TokenType.KEYWORD_FOR);
+	add(&map, "while", TokenType.KEYWORD_WHILE);
+	add(&map, "switch", TokenType.KEYWORD_SWITCH);
+	add(&map, "case", TokenType.KEYWORD_CASE);
+	add(&map, "return", TokenType.KEYWORD_RETURN);
+	add(&map, "defer", TokenType.KEYWORD_DEFER);
+	add(&map, "break", TokenType.KEYWORD_BREAK);
+	add(&map, "continue", TokenType.KEYWORD_CONTINUE);
+	add(&map, "true", TokenType.KEYWORD_TRUE);
+	add(&map, "false", TokenType.KEYWORD_FALSE);
+	add(&map, "s8", TokenType.KEYWORD_S8);
+	add(&map, "u8", TokenType.KEYWORD_U8);
+	add(&map, "s16", TokenType.KEYWORD_S16);
+	add(&map, "u16", TokenType.KEYWORD_U16);
+	add(&map, "s32", TokenType.KEYWORD_S32);
+	add(&map, "u32", TokenType.KEYWORD_U32);
+	add(&map, "s64", TokenType.KEYWORD_S64);
+	add(&map, "u64", TokenType.KEYWORD_U64);
+	add(&map, "int", TokenType.KEYWORD_INT);
+	add(&map, "long", TokenType.KEYWORD_LONG);
+	add(&map, "float", TokenType.KEYWORD_FLOAT);
+	add(&map, "char", TokenType.KEYWORD_CHAR);
+	add(&map, "f64", TokenType.KEYWORD_F64);
+	add(&map, "bool", TokenType.KEYWORD_BOOL);
+	add(&map, "void", TokenType.KEYWORD_VOID);
+	add(&map, "string", TokenType.KEYWORD_STRING);
+	add(&map, "ptr", TokenType.KEYWORD_POINTER);
+	add(&map, "enum", TokenType.KEYWORD_ENUM);
+	add(&map, "struct", TokenType.KEYWORD_STRUCT);
+	add(&map, "union", TokenType.KEYWORD_UNION);
+	add(&map, "new", TokenType.KEYWORD_NEW);
+	add(&map, "cast", TokenType.KEYWORD_CAST);
+	add(&map, "static", TokenType.KEYWORD_STATIC);
+	add(&map, "no_check", TokenType.KEYWORD_NO_CHECK);
+	add(&map, "operator", TokenType.KEYWORD_OPERATOR);
+	add(&map, "typeof", TokenType.KEYWORD_TYPEOF);
+	add(&map, "sizeof", TokenType.KEYWORD_SIZEOF);
+	add(&map, "constructor", TokenType.KEYWORD_CONSTRUCTOR);
+	add(&map, "destructor", TokenType.KEYWORD_DESTRUCTOR);
+	return map;
+}

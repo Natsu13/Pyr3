@@ -1,0 +1,11 @@
+runtime error: Division by zero
+  v0     x              s64              = 5
+  +0     p              struct<Point>    = { x = 1, y = -2, name = "bod" }
+ &p -> { x = 1, y = -2, name = "bod" }
+  v3     c              enum             = BLUE (1)
+ malloc #1 -> 50
+{ n = 36, t = invalid string 
+  +24    small          u8[3]            = { 1, 2, 250 }
+  +8     text           string           = "Hello \"world\"\n"
+Malloc: 1 blocks, 24 bytes
+32 00 00 00 00 00 00 00 44 43 42 41 00 00 00 00  2.......DCBA....

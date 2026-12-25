@@ -1,18 +1,29 @@
 #pragma once
-#include "Interpret.h"
 #include "Bytecode.h"
-#include "String.h"
 #include "TypeResolver.h"
 
-class BytecodeDebuger
-{
+//Prints the program, run Pyr3 with --bytecode
+class BytecodeDebuger {
 private:
-	Interpret* interpret;
-	TypeResolver* typeResolver;
-	vector<ByteCode*> instructions;
-	vector<AST_Type*> types;
+	const Program& program;
+	TypeResolver* types;
+	map<string, vector<string>> sources; //lines of source files
+
+	int position = 0;
+	vector<int> numbers;	//printed before every instruction
+	const ProcedureCode* procedure = NULL;
+
+	string reg(int index);
+	string regs(int first, int count);
+	string memory(int address, long long offset);
+	string source_line(Token* token);
+	string global_name(long long offset);
+	string place_of(const ProcedureCode& called);
+	string local_name(long long offset);
+	string constant(const ByteCode& bc);
+	void print_typed(const ByteCode& bc);
+	void print_instruction(const ByteCode& bc);
 public:
-	BytecodeDebuger(Interpret* inter, TypeResolver* typeres, vector<ByteCode*> inst, vector<AST_Type*> ts) : typeResolver(typeres), instructions(inst), types(ts), interpret(inter) {};
+	BytecodeDebuger(const Program& program, TypeResolver* types) : program(program), types(types) {}
 	void debug();
 };
-

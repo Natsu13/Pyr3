@@ -1,0 +1,34 @@
+String :: #import "string";
+show :: (parts: string[]) { print(parts.count); print(":"); for it: parts { print("[" + it + "]"); } println(); }
+main :: () {
+    b: String.Builder;
+    println("[" + String.to_string(&b) + "]");
+    String.add(&b, "numbers "); String.add(&b, 0); String.add(&b, " "); String.add(&b, -105); String.add(&b, " ");
+    String.add(&b, 9223372036854775807); String.add(&b, " "); String.add(&b, -9223372036854775807 - 1);
+    println(String.to_string(&b));
+    small: u8 = 200; text := "xyz";
+    String.clear(&b); String.add(&b, true); String.add(&b, text[1]); String.add(&b, small); String.add_line(&b, "!"); String.add(&b, "next, ");
+    String.remove_last(&b, 2);
+    println(String.to_string(&b));
+    String.clear(&b);
+    for i: 0..9999 { String.add(&b, i); String.add(&b, ","); }
+    all := String.to_string(&b);
+    println(all.count); println(substring(all, 48880, 9)); println(String.count_of(all, ","));
+    String.free(&b); println(b.count); String.add(&b, "again"); println(String.to_string(&b));
+
+    println(String.find_from("abcabc", "bc", 2)); println(String.find_from("abc", "bc", 2)); println(String.find_from("abc", "a", -5));
+    println(String.find_last("abcabc", "bc")); println(String.find_last("abc", "abcd")); println(String.count_of("aaaaa", "aa"));
+    print(String.compare("a", "b") < 0); print(String.compare("b", "a") > 0); print(String.compare("ab", "a") > 0); println(String.compare("ab", "ab"));
+
+    println(String.replace("one two one", "one", "three")); println(String.replace("a--b--", "--", "")); println(String.replace("abc", "x", "y"));
+    show(String.split("a,,b", ",")); show(String.split("", ",")); show(String.split("x--y--", "--"));
+    parts := String.split("1 2 3", " ");
+    parts[0] = "4";
+    println(String.join(parts, ", "));
+    free(parts.data);
+    empty: string[]; println("[" + String.join(empty, ",") + "]");
+    println(String.repeat("ab", 3) + "|" + String.repeat("ab", 0) + "|" + String.repeat("ab", -1) + "|");
+    println("[" + String.trim(" \t a b \n") + "][" + String.trim_start("  a ") + "][" + String.trim_end(" a  ") + "][" + String.trim("   ") + "]");
+    println(String.to_upper("Hello, z{`a@[") + String.to_lower("Hello, Z[@A"));
+    println("[" + String.pad_left("42", 5) + "][" + String.pad_right("42", 5) + "][" + String.pad_left("long", 2) + "]");
+}

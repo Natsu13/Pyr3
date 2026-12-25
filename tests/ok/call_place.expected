@@ -1,0 +1,23 @@
+[]
+call_place.pyr:17,2 main: first
+call_place.pyr:18,3 main: second
+call_place.pyr:18,18 main: caller
+   call_place.pyr:18 main
+call_place.pyr:19,2 main: deep
+   call_place.pyr:19 main
+call_place.pyr:20,44 wrapped: wrapped
+3 values from line 21
+0 values from line 21
+call_place.pyr:22,17 inside: inside
+call_place.pyr:22,32 inside: inside caller
+   call_place.pyr:22 inside
+call_place.pyr:11,35 operator: plus
+call_place.pyr:25,12 main: block
+call_place.pyr:25,12 main: block
+13
+15
+[main]
+27
+main
+call_place.pyr:5,2 main: own
+call_place.pyr:127,31 main: a

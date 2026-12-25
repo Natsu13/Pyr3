@@ -1,0 +1,17 @@
+Point :: struct { x: s64; list: s64[2]; }
+one :: () -> s64 { return 1; }
+main :: () {
+    a := 7; b := 2; p: Point; p.x = 300; p.list[1] = 301;
+    println(cast(f64) a / b);
+    println(cast(f64) (a / b));
+    println(cast(u8) p.x + 1); //member and index belong to the value
+    println(cast(u8) p.list[1] * 10);
+    println(cast(float) -a / b);
+    println(cast(float) one() / 4);
+    println(cast(s64) 2.9 + 0.5);
+    println(typeof(cast(u8) a + b));
+    println(b * cast(s64) 3.7 - 1);
+    println(cast(s64) cast(u8) 257 + a);
+    if cast(s32) a == 7 && cast(bool) b { println("ok"); }
+    address: *s64 = cast(ptr) &a; println(*address);
+}

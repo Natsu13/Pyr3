@@ -1,0 +1,2 @@
+compare_union.pyr:3
+Member of type 'union<U>' can't be compared, so 'struct<D>' can't be #compare

@@ -1,0 +1,2 @@
+A :: struct #packed { a: u8; }
+main :: () { }

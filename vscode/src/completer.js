@@ -1,0 +1,877 @@
+// Knows types of expressions and what can be written at some place. It doesn't depend on VS Code, so it can be tested alone.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { Analyzer, BASIC_TYPES, KEYWORDS } = require('./analyzer');
+
+const DIRECTIVES = {
+	import: 'Adds declarations from other file, `Name :: #import "file" (PARAM = value);` puts them to own namespace',
+	param: 'Constant which can be changed by import',
+	if: 'Condition decided in compilation',
+	inline: 'Body of the procedure is placed where it is called',
+	file: 'Name of this file, as default value of parameter it is file with the call',
+	line: 'Number of this line, as default value of parameter it is line of the call',
+	column: 'Position on this line, as default value of parameter it is position of the call',
+	procedure: 'Name of this procedure, as default value of parameter it is name of procedure with the call',
+	caller: 'Same as #inline, but errors in the body are reported on the line of the call',
+	asm: 'Instructions of the processor, every one on its own line. Variables are used by name',
+	compiler: 'Body is made by the compiler, it can be used only in runtime.pyr',
+	implicit: 'Operator cast is used also without writing cast',
+	must: 'Returned values can\'t be omitted',
+	foreign: 'Procedure from system library',
+	c_call: 'Procedure can be called from C',
+	c_struct: 'Members are in memory as in C',
+	complete: 'Switch must have case for every value of the enum',
+	block: 'Parameter is a block of code',
+	compare: 'Struct can be compared by == and !=, all members must be the same',
+	run: 'Everything behind it runs in compilation, only the result is in the program',
+	embed: 'Content of the file is in the program as `u8[..]`, `DATA :: #embed "file";`',
+	embed_text: 'Content of the file is in the program as string',
+};
+
+const SNIPPETS = {
+	if: 'if ${1:condition} {\n\t$0\n}',
+	for: 'for ${1:i}: ${2:0}..${3:count - 1} {\n\t$0\n}',
+	while: 'while ${1:condition} {\n\t$0\n}',
+	switch: 'switch ${1:value} {\n\tcase ${2:1} { $0 }\n}',
+	cast: 'cast(${1:s64}) $0',
+	sizeof: 'sizeof(${1:s64})$0',
+	typeof: 'typeof(${1:value})$0',
+};
+
+const MAX_LINES = 20;	// of struct in hover
+const MAX_FILES = 100;
+const MAX_DEPTH = 40;	// a :: b; b :: a;
+const COMPARISON = ['==', '!=', '<', '>', '<=', '>=', '&&', '||'];
+const BINARY = ['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'];
+const EMPTY = new Map();
+
+// show(args: $T..., end := "") can have any count of arguments, add(a: s64, b: s64 = 1) one or two
+const takes = (it, count) => {
+	const params = it.symbol.procedure.params, required = params.filter((param) => !param.many && !param.has_default).length;
+	return required < params.length && count >= required && (count <= params.length || params.some((param) => param.many));
+};
+const basic = (name) => ({ is: 'value', type: { k: 'name', name }, ctx: null });
+
+// Context (ctx) says where a name is searched: file, position in it and types known from import or generic parameters
+class Completer {
+	// host.read(path) returns { text, version } or null, host.folder is path from settings, host.bundled is copy in the extension
+	constructor(host) {
+		this.host = host;
+		this.cache = new Map();
+		this.depth = 0;
+		this.known = new Map();
+		this.declared = new WeakMap();	// symbol for the type, Fruit.Apple knows only the type
+	}
+
+	// The disk is asked only once for the same thing during one completion
+	once(key, action) {
+		if (!this.known.has(key)) this.known.set(key, action());
+		return this.known.get(key);
+	}
+
+	load(file) {
+		return this.once('file ' + file, () => this.load_file(path.normalize(file)));
+	}
+
+	load_file(key) {
+		const content = this.host.read(key);
+		if (!content) return null;
+		let cached = this.cache.get(key);
+		if (!cached || cached.version !== content.version) {
+			cached = { version: content.version, doc: new Analyzer(content.text, key) };
+			this.cache.set(key, cached);
+		}
+		return cached.doc;
+	}
+
+	// Folder with prelude.pyr
+	library(doc) {
+		return this.host.folder || this.once('library ' + path.dirname(doc.path), () => this.find_library(doc));
+	}
+
+	find_library(doc) {
+		for (let folder = path.dirname(doc.path); ; folder = path.dirname(folder)) {
+			for (const it of [folder, path.join(folder, 'library')])
+				if (fs.existsSync(path.join(it, 'prelude.pyr')) && fs.existsSync(path.join(it, 'modules'))) return it;
+			if (path.dirname(folder) === folder) return this.host.bundled;
+		}
+	}
+
+	prelude(doc) {
+		const library = this.library(doc);
+		const prelude = library && this.load(path.join(library, 'prelude.pyr'));
+		return prelude && prelude.path !== doc.path ? prelude : null;
+	}
+
+	find_import(doc, name) {
+		return name ? this.once(`import ${path.dirname(doc.path)} ${name}`, () => this.search_import(doc, name)) : null;
+	}
+
+	search_import(doc, name) {
+		const library = this.library(doc);
+		for (const folder of [path.dirname(doc.path), library && path.join(library, 'modules')]) {
+			if (!folder) continue;
+			for (const file of [name, name + '.pyr']) {
+				const full = path.join(folder, file);
+				try { if (fs.statSync(full).isFile()) return this.load(full); } catch { }
+			}
+		}
+		return null;
+	}
+
+	// Files from the same folder which place content of this one to themselves, their names can be used here too
+	includers(doc) {
+		return this.once('includers ' + doc.path, () => {
+			const folder = path.dirname(doc.path);
+			const files = this.once('folder ' + folder, () => {
+				let names = [];
+				try { names = fs.readdirSync(folder).filter((it) => it.endsWith('.pyr')).slice(0, MAX_FILES); } catch { }
+				return names.map((it) => this.load(path.join(folder, it))).filter((it) => it && it.root.includes.length > 0);
+			});
+			const result = [doc];
+			for (const included of result) {	// it grows during the loop
+				for (const file of files)
+					if (!result.includes(file) && file.root.includes.some((it) => this.find_import(file, it.path) === included)) result.push(file);
+			}
+			return result.slice(1);
+		});
+	}
+
+	// ---------------------------------------- names
+	import_subst(args, ctx, base) {
+		if (args.length === 0) return base;
+		const subst = new Map(base);
+		for (const arg of args) if (arg.type) subst.set(arg.name, { type: arg.type, ctx });
+		return subst;
+	}
+
+	// All symbols from the end of the file, with files imported there
+	*root_symbols(doc, subst, visited = new Set()) {
+		if (visited.has(doc.path)) return;
+		visited.add(doc.path);
+		yield* this.scope_symbols(doc.root, { doc, pos: 0, subst }, visited);
+	}
+
+	*scope_symbols(scope, ctx, visited) {
+		for (const symbol of scope.symbols) yield { symbol, ctx: scope.parent ? ctx : Object.assign({}, ctx, { pos: symbol.s }) };
+		for (const include of scope.includes) {
+			const doc = this.find_import(ctx.doc, include.path);
+			if (doc) yield* this.root_symbols(doc, this.import_subst(include.args, ctx, EMPTY), visited);
+		}
+		if (scope.call) yield* this.block_symbols(scope, ctx);
+	}
+
+	// Values which the called procedure gives to the block
+	*block_symbols(scope, ctx) {
+		const doc = ctx.doc, open = scope.call.open;
+		const start = doc.chain_start(open - 1);
+		const outside = Object.assign({}, ctx, { pos: doc.start(open) });
+		const callee = start === -1 ? null : this.evaluate(start, open, outside);
+		for (const { symbol, ctx: called } of this.procedures(callee)) {
+			const block = symbol.procedure.params.find((it) => it.type && it.type.k === 'block');
+			if (!block) continue;
+			const subst = this.bind(symbol, called, doc.split(open + 1, doc.close.get(open)), outside);
+			for (let k = 0; k < block.type.params.length; k++) {
+				const param = block.type.params[k], renamed = scope.call.names[k];
+				const place = { doc: called.doc, pos: symbol.procedure.scope.s, subst };
+				const origin = renamed ? { doc, s: renamed.s } : { doc: called.doc, s: param.s };
+				yield { symbol: { kind: 'variable', name: renamed ? renamed.v : param.name, s: scope.s, visible: 0, doc, origin, known: { is: 'value', type: param.type, ctx: place } }, ctx };
+			}
+			return;
+		}
+	}
+
+	// Symbols by levels, the inner ones are first
+	*levels(ctx) {
+		for (const scope of ctx.doc.scopes_at(ctx.pos)) {
+			const level = [];
+			for (const it of this.scope_symbols(scope, ctx, new Set([ctx.doc.path]))) {
+				const is_later = it.symbol.kind === 'variable' && scope.parent && it.symbol.doc === ctx.doc && it.symbol.visible > ctx.pos;
+				if (!is_later) level.push(it);
+			}
+			yield level;
+		}
+		yield* this.once('around ' + ctx.doc.path, () => {
+			const visited = new Set([ctx.doc.path]);
+			return this.includers(ctx.doc).map((file) => [...this.root_symbols(file, EMPTY, visited)]);
+		});
+
+		const prelude = this.prelude(ctx.doc);
+		if (!prelude) return;
+		const os = { kind: 'constant', name: 'OS', type: { k: 'name', name: 'System' }, help: 'System for which is the program built' };
+		yield [...this.once('prelude ' + prelude.path, () => [...this.root_symbols(prelude, EMPTY)]), { symbol: os, ctx: { doc: prelude, pos: 0, subst: EMPTY } }];
+	}
+
+	lookup(name, ctx) {
+		for (const level of this.levels(ctx)) {
+			const found = level.filter((it) => it.symbol.name === name);
+			if (found.length > 0) return found;
+		}
+		return [];
+	}
+
+	// ---------------------------------------- types
+	guard(action) {
+		if (this.depth > MAX_DEPTH) return null;
+		this.depth++;
+		try { return action(); }
+		finally { this.depth--; }
+	}
+
+	// Follows names, result is basic type, struct, enum, pointer or array
+	resolve(type, ctx) {
+		return this.guard(() => {
+			if (!type) return null;
+			if (type.k === 'dot') return this.type_of_symbol(this.resolve_dot(type, ctx));
+			if (type.k !== 'name') return { type, ctx, symbol: this.declared.get(type) };
+			if (!ctx || BASIC_TYPES.includes(type.name)) return { type, ctx };
+			const known = ctx.subst.get(type.name);
+			if (known) return this.resolve(known.type, known.ctx);
+			return this.type_of_symbol(this.lookup(type.name, ctx)[0]);
+		});
+	}
+
+	resolve_dot(type, ctx) {
+		const left = type.left.k === 'dot' ? this.resolve_dot(type.left, ctx) : this.lookup(type.left.name, ctx)[0];
+		const module = left && this.module_of(left);
+		return module ? module.find((it) => it.symbol.name === type.name) : null;
+	}
+
+	type_of_symbol(found) {
+		if (!found) return null;
+		const { symbol, ctx } = found;
+		if (symbol.kind === 'type') {
+			if (symbol.type) this.declared.set(symbol.type, symbol);
+			return { type: symbol.type, ctx, symbol };
+		}
+		if ((symbol.kind === 'constant' || symbol.kind === 'param') && symbol.value)
+			return this.resolve(symbol.doc.parse_type(symbol.value.range[0]).type, ctx);
+		return null;
+	}
+
+	module_of({ symbol, ctx }) {
+		if (symbol.kind !== 'module') return null;
+		const doc = this.find_import(symbol.doc, symbol.module.path);
+		return doc ? [...this.root_symbols(doc, this.import_subst(symbol.module.args, ctx, EMPTY))] : [];
+	}
+
+	format(type, ctx) {
+		if (!type) return '';
+		switch (type.k) {
+		case 'pointer': return '*' + this.format(type.to, ctx);
+		case 'array': return `${this.format(type.of, ctx)}[${type.size}]`;
+		case 'dot': return `${this.format(type.left, null)}.${type.name}`;
+		case 'name': {
+			const known = ctx && ctx.subst.get(type.name);
+			return known ? this.guard(() => this.format(known.type, known.ctx)) || type.name : type.name;
+		}
+		case 'struct': return type.is_union ? 'union' : 'struct';
+		case 'procedure': {
+			const results = type.results.map((it) => this.format(it, ctx));
+			const text = `(${type.params.map((it) => this.format(it.type, ctx)).join(', ')})`;
+			return results.length === 0 ? text : `${text} -> ${results.length > 1 ? `(${results.join(', ')})` : results[0]}`;
+		}
+		}
+		return type.k === 'block' ? '#block' : type.k;
+	}
+
+	// ---------------------------------------- expressions
+	// Result is null, { is: 'value', type, ctx } or { is: 'symbols', found }
+	evaluate(start, end, ctx, result = 0) {
+		return this.guard(() => {
+			const doc = ctx.doc;
+			if (start >= end) return null;
+			if (doc.v(start) === 'if') {	// if a then b else c
+				const then = doc.find(start, end, ['then']);
+				return this.evaluate(then + 1, doc.find(then, end, ['else']), ctx);
+			}
+			for (let i = start; i < end; i++) {
+				if (doc.close.has(i)) i = doc.close.get(i);
+				else if (COMPARISON.includes(doc.v(i))) return basic('bool');
+			}
+			const first = this.primary(start, end, ctx, result);
+			const is_number = doc.tokens[start].kind === 'num';
+			if (is_number && BINARY.includes(doc.v(start + 1))) {
+				const rest = this.evaluate(start + 2, end, ctx);
+				const is_whole = rest && rest.is === 'value' && rest.type.k === 'name' && rest.type.name === 's64';
+				return rest && !is_whole ? rest : first && first.value;
+			}
+			return first && first.value;
+		});
+	}
+
+	primary(i, end, ctx, result = 0) {
+		const doc = ctx.doc, token = doc.tokens[i], v = doc.v(i);
+		if (!token || i >= end) return null;
+		if (token.kind === 'num') return { value: basic(token.v.includes('.') ? 'float' : 's64'), next: i + 1 };
+		if (token.kind === 'char') return { value: basic('char'), next: i + 1 };
+		if (token.kind === 'str') return this.postfix(basic('string'), i + 1, end, ctx, result);
+		if (v === '#' && doc.v(i + 1) === 'run') {
+			const found = this.value_of({ value: this.evaluate(i + 2, end, ctx, result) });	// s64[] is only for reading then
+			return { value: found && found.type.k === 'array' && found.type.size === '' ? { ...found, type: { ...found.type, size: '..' } } : found, next: end };
+		}
+		if (v === '#' && doc.v(i + 1) === 'embed') return this.postfix({ is: 'value', type: { k: 'array', of: { k: 'name', name: 'u8' }, size: '..' }, ctx: null }, i + 3, end, ctx, result);
+		if (v === '#') return { value: basic(['line', 'column'].includes(doc.v(i + 1)) ? 's64' : 'string'), next: i + 2 };
+		if (v === 'true' || v === 'false' || v === '!') return { value: basic('bool'), next: i + 1 };
+		if (v === '-' || v === '~') return this.primary(i + 1, end, ctx);
+		if (v === 'sizeof') return { value: basic('s64'), next: i + 1 };
+		if (v === 'typeof') return { value: basic('string'), next: i + 1 };
+		if (v === '&') {
+			const inner = this.value_of(this.primary(i + 1, end, ctx));
+			return { value: inner && { is: 'value', type: { k: 'pointer', to: inner.type }, ctx: inner.ctx }, next: end };
+		}
+		if (v === '*') {
+			const inner = this.value_of(this.primary(i + 1, end, ctx));
+			return { value: inner && this.dereference(inner), next: end };
+		}
+		if (v === 'cast') {
+			const open = doc.find(i, end, ['(']);
+			if (open >= end) return null;
+			return { value: { is: 'value', type: doc.parse_type(open + 1).type, ctx }, next: end };
+		}
+		if (v === '(') {
+			const close = doc.close.get(i);
+			return this.postfix(this.evaluate(i + 1, close, ctx), close + 1, end, ctx, result);
+		}
+		if (!doc.is_name(i)) return null;
+		return this.postfix({ is: 'symbols', found: this.lookup(v, ctx) }, i + 1, end, ctx, result);
+	}
+
+	postfix(value, i, end, ctx, result) {
+		const doc = ctx.doc;
+		while (i < end && value) {
+			const v = doc.v(i);
+			if (v === '?' && doc.v(i + 1) === '.') { i++; continue; }
+			if (v === '.') {
+				const name = doc.v(i + 1);
+				const found = this.members(value).filter((it) => it.symbol.name === name);
+				const methods = found.length > 0 ? [] : this.methods(value, ctx, name);
+				value = found.length > 0 ? { is: 'symbols', found } : methods.length > 0 ? { is: 'symbols', found: methods, receiver: value } : null;
+				i += 2;
+			}
+			else if (v === '(') {
+				const close = doc.close.get(i);
+				value = this.call(value, doc.split(i + 1, close), ctx, close + 1 >= end ? result : 0);
+				i = close + 1;
+			}
+			else if (v === '[') {
+				const inner = this.value_of({ value });
+				const is_part = doc.find(i + 1, doc.close.get(i), ['..']) < doc.close.get(i);	// a[1..2]
+				const whole = inner && this.resolve(inner.type, inner.ctx);
+				value = inner && this.element(inner);
+				if (value && is_part) value = value.type.name === 'char' && !value.ctx ? basic('string') : { is: 'value', type: { k: 'array', of: value.type, size: whole && whole.type.size === '..' ? '..' : '' }, ctx: value.ctx };
+				i = doc.close.get(i) + 1;
+			}
+			else break;
+		}
+		return { value, next: i };
+	}
+
+	// Type of the variable or constant
+	value_of(result) {
+		const value = result && result.value;
+		if (!value || value.is === 'value') return value && value.type ? value : null;
+		return value.found.length > 0 ? this.guard(() => this.symbol_value(value.found[0])) : null;
+	}
+
+	symbol_value({ symbol, ctx }) {
+		if (symbol.known) return symbol.known;
+		if (symbol.kind === 'enum_member') return symbol.owner ? { is: 'value', type: symbol.owner.type, ctx: symbol.owner.ctx, symbol: symbol.owner.symbol } : null;
+		if (symbol.kind === 'procedure') return { is: 'value', type: { k: 'procedure', params: symbol.procedure.params, results: symbol.procedure.results }, ctx };
+		if (!['variable', 'constant', 'param', 'member'].includes(symbol.kind)) return null;
+		if (symbol.type) return { is: 'value', type: symbol.type, ctx };
+		// the variable isn't visible in own value
+		const place = Object.assign({}, ctx, { doc: symbol.doc, pos: symbol.s });
+		if (symbol.loop) {
+			const [start, end] = symbol.loop;
+			if (symbol.doc.find(start, end, ['..']) < end) return basic('s64');
+			const type = symbol.doc.parse_type(start).type;
+			if (type && type.k !== 'array' && this.resolve(type, place)) return { is: 'value', type, ctx: place };
+			const array = this.value_of({ value: this.evaluate(start, end, place) });
+			const element = array && this.element(array);
+			return element && symbol.is_address ? { is: 'value', type: { k: 'pointer', to: element.type }, ctx: element.ctx } : element;
+		}
+		if (!symbol.value || !symbol.value.range) return null;
+		return this.value_of({ value: this.evaluate(symbol.value.range[0], symbol.value.range[1], place, symbol.value.result) });
+	}
+
+	dereference(value) {
+		const resolved = this.resolve(value.type, value.ctx);
+		return resolved && resolved.type.k === 'pointer' ? { is: 'value', type: resolved.type.to, ctx: resolved.ctx } : null;
+	}
+
+	element(value) {
+		const resolved = this.resolve(value.type, value.ctx);
+		if (!resolved) return null;
+		if (resolved.type.k === 'name' && resolved.type.name === 'string') return basic('char');
+		if (resolved.type.k === 'array') return { is: 'value', type: resolved.type.of, ctx: resolved.ctx };
+		if (resolved.type.k === 'pointer') return { is: 'value', type: resolved.type.to, ctx: resolved.ctx };
+		// operator [] from the module array
+		const data = resolved.type.k === 'struct' && resolved.type.members.find((it) => it.name === 'data' && it.type && it.type.k === 'pointer');
+		return data ? { is: 'value', type: data.type.to, ctx: resolved.ctx } : null;
+	}
+
+	// Follows also other names: plus :: add;
+	procedures(value) {
+		if (!value || value.is !== 'symbols') return [];
+		const result = value.found.filter((it) => it.symbol.kind === 'procedure');
+		if (result.length > 0 || value.found.length === 0) return result;
+		const { symbol, ctx } = value.found[0];
+		if (symbol.kind !== 'constant') return [];
+		return this.guard(() => this.procedures(this.evaluate(symbol.value.range[0], symbol.value.range[1], ctx))) || [];
+	}
+
+	call(value, args, ctx, result) {
+		if (value.receiver) args = [{ value: value.receiver }, ...args];	// p.length() is length(p)
+		const procedures = this.procedures(value);
+		const best = procedures.find((it) => it.symbol.procedure.params.length === args.length) || procedures.find((it) => takes(it, args.length)) || procedures[0];
+		if (!best) {	// procedure in variable
+			const variable = this.value_of({ value });
+			const called = variable && this.resolve(variable.type, variable.ctx);
+			const type = called && called.type.k === 'procedure' && called.type.results[result];
+			return type ? { is: 'value', type, ctx: called.ctx } : null;
+		}
+		const type = best.symbol.procedure.results[result];
+		if (!type) return null;
+		return { is: 'value', type, ctx: { doc: best.symbol.doc, pos: best.symbol.procedure.scope.s, subst: this.bind(best.symbol, best.ctx, args, ctx) } };
+	}
+
+	// Finds $T from arguments
+	bind(symbol, ctx, args, args_ctx) {
+		let subst = ctx.subst;
+		symbol.procedure.params.forEach((param, k) => {
+			if (!args[k] || !param.type || (!args[k].value && args_ctx.doc.v(args[k][0] + 1) === '=')) return;
+			let pattern = param.type, depth = 0;
+			const is_address = pattern && pattern.k === 'pointer';
+			while (pattern && (pattern.k === 'pointer' || pattern.k === 'array') && !param.many) { pattern = pattern.to || pattern.of; depth++; }
+			if (!pattern || pattern.generic === undefined) return;
+			let value = this.value_of({ value: args[k].value || this.evaluate(args[k][0], args[k][1], args_ctx) });
+			if (args[k].value && value) {	// receiver can be also without &
+				const resolved = this.resolve(value.type, value.ctx);
+				if (is_address && resolved && resolved.type.k !== 'pointer') depth--;
+			}
+			for (; value && depth > 0; depth--) value = this.dereference(value) || this.element(value);
+			if (!value) return;
+			if (subst === ctx.subst) subst = new Map(subst);
+			subst.set(pattern.name, { type: value.type, ctx: value.ctx });
+		});
+		return subst;
+	}
+
+	// Procedures which can be called as p.length(), the first parameter is p. The ones next to the type are first
+	methods(value, ctx, name) {
+		if (value.is === 'symbols' && value.found[0] && ['module', 'type'].includes(value.found[0].symbol.kind)) return [];
+		value = this.value_of({ value });
+		let base = value && this.resolve(value.type, value.ctx), have = '';	// have is '*' and '[' around the base type
+		while (base && ['pointer', 'array'].includes(base.type.k)) {
+			have += base.type.k === 'pointer' ? '*' : '[';
+			base = this.resolve(base.type.to || base.type.of, base.ctx);
+		}
+		if (!base) return [];
+		const is_own = base.ctx && ['struct', 'enum'].includes(base.type.k);
+		const base_name = is_own ? base.symbol && base.symbol.name : base.type.name;
+
+		const same_types = new Map();	// resolving is slow, so it's only once for every name in the file
+		const is_base = (type, it) => {
+			if ((type.k !== 'name' && type.k !== 'dot') || type.name !== base_name) return false;
+			if (!is_own) return true;
+			const key = `${type.k} ${it.symbol.doc.path}`;
+			if (!same_types.has(key)) {
+				const found = this.resolve(type, { doc: it.symbol.doc, pos: it.symbol.s, subst: it.ctx.subst });
+				same_types.set(key, found !== null && found !== undefined && found.type === base.type);
+			}
+			return same_types.get(key);
+		};
+		const fits = (it) => {
+			let type = it.symbol.procedure.params[0].type, need = '';
+			while (type && (type.k === 'pointer' || type.k === 'array')) {
+				need += type.k === 'pointer' ? '*' : '[';
+				type = type.to || type.of;
+			}
+			if (!type) return true;
+			const forms = [have];	// &p and *p are given alone, but & only for struct and array
+			if (have === '' ? !['name', 'enum', 'procedure'].includes(base.type.k) : have[0] === '[') forms.push('*' + have);
+			if (have[0] === '*') forms.push(have.slice(1));
+			if (type.generic !== undefined) return forms.some((form) => form.startsWith(need));
+			return forms.includes(need) && is_base(type, it);
+		};
+
+		const result = [], known = new Set();
+		const add = (level) => {
+			for (const it of level) {
+				if (it.symbol.kind !== 'procedure' || known.has(it.symbol) || (name !== undefined && it.symbol.name !== name)) continue;
+				if (it.symbol.procedure.params.length === 0 || !fits(it)) continue;
+				known.add(it.symbol);
+				result.push(it);
+			}
+			return name !== undefined && result.length > 0;
+		};
+		if (is_own && add(this.root_symbols(base.ctx.doc, base.ctx.subst))) return result;
+		for (const level of this.levels(ctx)) if (add(level)) break;
+		return result;
+	}
+
+	// What can be behind the dot
+	members(value) {
+		const field = (name, type) => ({ symbol: { kind: 'member', name, type }, ctx: null });
+		const name_type = (name) => ({ k: 'name', name });
+
+		if (value.is === 'symbols') {
+			if (value.found.length === 0) return [];
+			const first = value.found[0];
+			if (first.symbol.kind === 'module') return this.module_of(first);
+			const type = this.guard(() => this.type_of_symbol(first));
+			if (type && type.type.k === 'enum') {
+				const owner = { type: type.type, ctx: type.ctx, symbol: type.symbol };
+				const result = type.type.members.map((it) => ({ symbol: Object.assign({ owner }, it), ctx: type.ctx }));
+				if (!type.type.members.some((it) => it.name === 'count')) result.push(field('count', name_type('s64')));
+				return result;
+			}
+			value = this.value_of({ value });
+			if (!value) return [];
+		}
+
+		let resolved = this.resolve(value.type, value.ctx);
+		if (resolved && resolved.type.k === 'pointer') resolved = this.resolve(resolved.type.to, resolved.ctx);
+		if (!resolved) return [];
+		const { type, ctx } = resolved;
+		if (type.k === 'struct') return type.members.map((symbol) => ({ symbol, ctx }));
+		if (type.k === 'enum') return [field('name', name_type('string'))];
+		if (type.k === 'array' && type.size === '..') return [field('count', name_type('s64'))];
+		if (type.k === 'array') return [field('count', name_type('s64')), { symbol: { kind: 'member', name: 'data', type: { k: 'pointer', to: type.of } }, ctx }];
+		if (type.k === 'name' && type.name === 'string') return [field('count', name_type('s64')), field('data', { k: 'pointer', to: name_type('char') })];
+		return [];
+	}
+
+	// ---------------------------------------- results
+	describe({ symbol, ctx }) {
+		if (symbol.kind === 'procedure') return symbol.procedure.signature;
+		if (symbol.kind === 'module') return `#import "${symbol.module.path}"`;
+		if (symbol.kind === 'type') return this.format(symbol.type, ctx);
+		if (symbol.kind === 'enum_member') return symbol.owner && symbol.owner.symbol ? symbol.owner.symbol.name : '';
+		const value = this.guard(() => this.symbol_value({ symbol, ctx }));
+		if (!value) return '';
+		return value.symbol ? value.symbol.name : this.format(value.type, value.ctx);
+	}
+
+	item(found, order) {
+		const { symbol } = found;
+		return {
+			name: symbol.name, kind: symbol.kind, detail: this.describe(found), order, overloads: 0,
+			doc: symbol.doc && symbol.s !== undefined && !symbol.known ? symbol.doc.comment_of(symbol) : symbol.help || '',
+			has_params: symbol.kind === 'procedure' && symbol.procedure.params.length > 0,
+		};
+	}
+
+	items(list, order, result = new Map()) {
+		const added = new Set();
+		for (const found of list) {
+			const name = found.symbol.name;
+			const existing = result.get(name);
+			if (!existing) { result.set(name, this.item(found, order)); added.add(name); }
+			else if (added.has(name) && existing.kind === 'procedure' && found.symbol.kind === 'procedure') {
+				existing.overloads++;
+				if (found.symbol.procedure.params.length > 0) existing.has_params = true;
+			}
+		}
+		return result;
+	}
+
+	complete(file, position) {
+		this.known.clear();
+		const doc = this.load(file);
+		if (!doc || doc.in_comment(position)) return [];
+		let i = doc.token_before(position);
+		const current = doc.tokens[i];
+		if (current && position <= current.e) {
+			if (current.kind === 'num') return [];
+			if (current.kind === 'str' && (position < current.e || !/^"[^]*"$/.test(current.v)))
+				return doc.v(i - 1) === 'import' ? this.complete_import(doc, doc.text.slice(current.s + 1, position)) : [];
+			if (current.kind === 'id') i--;	// name which is being written
+		}
+
+		const before = doc.v(i), ctx = { doc, pos: position, subst: EMPTY };
+		if (before === '#') return Object.entries(DIRECTIVES).map(([name, text]) => ({ name, kind: 'directive', detail: '#' + name, doc: text, order: 0 }));
+		if (before === '$' || before === '::' && doc.v(i - 2) === 'operator') return [];
+		if (before === '.') {
+			const start = doc.chain_start(i - (doc.v(i - 1) === '?' ? 2 : 1));
+			const value = start === -1 ? null : this.evaluate(start, i, ctx);
+			if (!value) return [];
+			const items = this.items(this.members(value), 0);
+			return [...this.items(this.methods(value, ctx), 1, items).values()];
+		}
+
+		const result = new Map();
+		let order = 1;
+		if (before === '(' || before === ',') {
+			for (const it of this.items(this.named_params(doc, i + 1, position), 0).values()) result.set(it.name + ' =', Object.assign(it, { name: it.name + ' =', snippet: it.name + ' = $0' }));
+		}
+		if (before === '{' || before === ',') {
+			for (const it of this.items(this.list_members(doc, i + 1, position), 0).values()) result.set(it.name + ' =', Object.assign(it, { name: it.name + ' =', snippet: it.name + ' = $0' }));
+		}
+		for (const level of this.levels(ctx)) this.items(level, order++, result);
+
+		const is_type = before === ':' || before === '->' || before === '*' && [':', '->', '*', '('].includes(doc.v(i - 1)) || before === '(' && ['cast', 'sizeof'].includes(doc.v(i - 1));
+		for (const name of BASIC_TYPES) result.set(name, { name, kind: 'basic_type', detail: 'type', doc: '', order: is_type ? 0 : 8 });
+		for (const name of KEYWORDS) result.set(name, { name, kind: 'keyword', detail: '', doc: '', snippet: SNIPPETS[name], order: 8 });
+		if (is_type) for (const it of result.values()) if (['type', 'module', 'generic'].includes(it.kind)) it.order = 0;
+		return [...result.values()];
+	}
+
+	complete_import(doc, written) {
+		const inside = written.slice(0, written.lastIndexOf('/') + 1);
+		const library = this.library(doc);
+		const result = new Map();
+		for (const root of [path.dirname(doc.path), library && path.join(library, 'modules')]) {
+			if (!root) continue;
+			let entries = [];
+			try { entries = fs.readdirSync(path.join(root, inside), { withFileTypes: true }); } catch { }
+			for (const entry of entries) {
+				if (entry.name.startsWith('.')) continue;
+				const is_folder = entry.isDirectory();
+				if (!is_folder && !entry.name.endsWith('.pyr')) continue;
+				if (path.join(root, inside, entry.name) === doc.path) continue;
+				const name = is_folder ? entry.name : entry.name.slice(0, -4);
+				if (!result.has(name)) result.set(name, { name, kind: is_folder ? 'folder' : 'file', detail: '', doc: '', order: is_folder ? 1 : 0 });
+			}
+		}
+		return [...result.values()];
+	}
+
+	// Symbols whose name is at the position: { start, end, found } or null
+	symbols_at(doc, position) {
+		if (doc.in_comment(position)) return null;
+		let i = doc.token_before(position + 1);
+		if (doc.tokens[i] && doc.tokens[i].s === position && doc.tokens[i].kind !== 'id') i--;	// cursor right behind the name
+		const token = doc.tokens[i];
+		if (!token || position > token.e || !doc.is_name(i)) return null;
+		const result = (found) => ({ start: token.s, end: token.e, found });
+
+		const declared = doc.declared_at(token.s);
+		if (declared) {
+			const ctx = { doc, pos: declared.scope.parent ? token.s : 0, subst: EMPTY };
+			const { symbol, owner } = declared;
+			return result([{ symbol: owner ? Object.assign({ owner: { type: owner.type, ctx, symbol: owner } }, symbol) : symbol, ctx }]);
+		}
+
+		// name of param in import: #import "array" (T = s64)
+		if (doc.v(i + 1) === '=') {
+			let open = i - 1;
+			while (open >= 0 && !(doc.v(open) === '(' && doc.close.get(open) > i) && doc.v(open) !== ';') open--;
+			if (doc.v(open) === '(' && doc.v(open - 2) === 'import') {
+				const imported = this.find_import(doc, doc.tokens[open - 1].v.replace(/^"|"$/g, ''));
+				const params = imported ? [...this.root_symbols(imported, EMPTY)] : [];
+				return result(params.filter((it) => it.symbol.kind === 'param' && it.symbol.name === token.v));
+			}
+		}
+
+		// new name of value in the block: repeat(5) row: { }
+		const block = doc.tokens.findIndex((it, k) => k > i && it.v === '{');
+		const scope = block === -1 ? null : doc.scopes_at(doc.tokens[block].e)[0];
+		if (scope && scope.call && scope.call.names.includes(token)) {
+			const ctx = { doc, pos: scope.s, subst: EMPTY };
+			return result([...this.block_symbols(scope, ctx)].filter((it) => it.symbol.name === token.v));
+		}
+
+		// name of argument: show(1, end = "")
+		if (doc.v(i + 1) === '=' && ['(', ','].includes(doc.v(i - 1))) {
+			const params = this.named_params(doc, i, token.s).filter((it) => it.symbol.name === token.v);
+			if (params.length > 0) return result(params.slice(0, 1));
+		}
+
+		// name of member: p: Point = { x = 1 }
+		if (doc.v(i + 1) === '=' && ['{', ','].includes(doc.v(i - 1))) {
+			const members = this.list_members(doc, i, token.s).filter((it) => it.symbol.name === token.v);
+			if (members.length > 0) return result(members);
+		}
+
+		const start = doc.chain_start(i);
+		const value = start === -1 ? null : this.evaluate(start, i + 1, { doc, pos: token.s, subst: EMPTY });
+		if (!value || value.is !== 'symbols') return null;
+		let found = value.found;
+		if (doc.v(i + 1) === '(' && found.every((it) => it.symbol.kind === 'procedure')) {
+			const count = doc.split(i + 2, doc.close.get(i + 1)).length + (value.receiver ? 1 : 0);
+			const same = found.filter((it) => it.symbol.procedure.params.length === count && !takes(it, count));
+			const many = found.filter((it) => takes(it, count));
+			if (same.length > 0) found = same;
+			else if (many.length > 0) found = many;
+		}
+		else if (found[0] && found[0].symbol.kind !== 'procedure') found = found.slice(0, 1);
+		return result(found);
+	}
+
+	// Members of struct whose list of values { x = 1 } is around the token
+	list_members(doc, i, position) {
+		for (i--; i > 0 && doc.v(i) !== ';'; i--) {
+			if (doc.v(i) === '}' && !this.is_list(doc, doc.open.get(i))) return [];
+			if (doc.open.has(i)) { i = doc.open.get(i); continue; }
+			if (doc.v(i) !== '{') continue;
+			const type = this.guard(() => this.list_type(doc, i, position));
+			return type && type.type.k === 'struct' ? type.type.members.map((symbol) => ({ symbol, ctx: type.ctx })) : [];
+		}
+		return [];
+	}
+
+	// { 1, 2 } and not block of code
+	is_list(doc, open) { return open !== undefined && ['=', '(', ',', '{'].includes(doc.v(open - 1)); }
+
+	// Type for { 1, 2 } from the place where it's written
+	list_type(doc, open, position) {
+		const ctx = { doc, pos: position, subst: EMPTY };
+		const before = doc.v(open - 1);
+		if (before === '=') {
+			const start = doc.chain_start(open - 2);
+			const value = start === -1 ? null : this.value_of({ value: this.evaluate(start, open - 1, ctx) });
+			if (value) return this.resolve(value.type, value.ctx);
+			for (let i = open - 2; i > 0 && ![';', '{', '}', '('].includes(doc.v(i)); i--) {	// p: Point = { }
+				if (doc.open.has(i)) i = doc.open.get(i);
+				else if (doc.v(i) === ':') return this.resolve(doc.parse_type(i + 1).type, ctx);
+			}
+			return null;
+		}
+		if (!['(', ',', '{'].includes(before)) return null;
+		for (let i = open - 1, index = 0; i > 0 && doc.v(i) !== ';'; i--) {
+			const v = doc.v(i);
+			if (v === '}' && !this.is_list(doc, doc.open.get(i))) return null;
+			if (doc.open.has(i)) i = doc.open.get(i);
+			else if (v === ',') index++;
+			else if (v === '(') {
+				const start = doc.chain_start(i - 1);
+				if (start === -1 || !doc.is_name(i - 1)) return null;
+				for (const { symbol, ctx: called } of this.procedures(this.evaluate(start, i, ctx))) {
+					const param = symbol.procedure.params[index];
+					const type = param && param.type && this.resolve(param.type, { doc: symbol.doc, pos: symbol.procedure.scope.s, subst: called.subst });
+					if (type && (type.type.k === 'struct' || type.type.k === 'array')) return type;
+				}
+				return null;
+			}
+			else if (v === '{') {
+				const outside = this.guard(() => this.list_type(doc, i, position));
+				if (!outside) return null;
+				if (outside.type.k === 'array') return this.resolve(outside.type.of, outside.ctx);
+				const member = outside.type.k === 'struct' && outside.type.members[index];
+				return member && member.type ? this.resolve(member.type, outside.ctx) : null;
+			}
+		}
+		return null;
+	}
+
+	// Parameters of procedures which are called around the token
+	named_params(doc, i, position) {
+		for (i--; i > 0 && ![';', '{', '}'].includes(doc.v(i)); i--) {
+			if (doc.open.has(i)) { i = doc.open.get(i); continue; }
+			if (doc.v(i) !== '(') continue;
+			const start = doc.chain_start(i - 1);
+			if (start === -1 || !doc.is_name(i - 1)) return [];
+			return this.procedures(this.evaluate(start, i, { doc, pos: position, subst: EMPTY })).flatMap(({ symbol, ctx }) => {
+				const inside = { doc: symbol.doc, pos: symbol.procedure.scope.s, subst: ctx.subst };
+				return symbol.procedure.scope.symbols.filter((it) => it.is_parameter && !symbol.procedure.params.some((param) => param.many && param.name === it.name))
+					.map((it) => ({ symbol: it, ctx: inside }));
+			});
+		}
+		return [];
+	}
+
+	// Places of declarations: [{ path, line, column }]
+	definition(file, position) {
+		this.known.clear();
+		const doc = this.load(file);
+		if (!doc) return [];
+		const i = doc.token_before(position), token = doc.tokens[i];
+		if (token && token.kind === 'str' && position <= token.e && doc.v(i - 1) === 'import') {
+			const imported = this.find_import(doc, token.v.replace(/^"|"$/g, ''));
+			return imported ? [{ path: imported.path, line: 0, column: 0 }] : [];
+		}
+		const at = this.symbols_at(doc, position);
+		if (!at) return [];
+		return at.found.map((it) => it.symbol.origin || it.symbol).filter((it) => it.doc && it.s !== undefined).map((it) => {
+			const before = it.doc.text.slice(0, it.s);
+			return { path: it.doc.path, line: before.split('\n').length - 1, column: it.s - before.lastIndexOf('\n') - 1 };
+		});
+	}
+
+	// { start, end, parts: [{ code, doc }] } or null
+	hover(file, position) {
+		this.known.clear();
+		const doc = this.load(file);
+		if (!doc) return null;
+		const i = doc.token_before(position + 1), token = doc.tokens[i];
+		if (token && doc.v(i - 1) === '#' && position <= token.e && DIRECTIVES[token.v] && !doc.in_comment(position))
+			return { start: token.s, end: token.e, parts: [{ code: '#' + token.v, doc: DIRECTIVES[token.v] }] };
+		const at = this.symbols_at(doc, position);
+		if (!at || at.found.length === 0) return null;
+		return { start: at.start, end: at.end, parts: at.found.map((it) => ({ code: this.declaration(it), doc: this.item(it, 0).doc })) };
+	}
+
+	// Code for hover
+	declaration(found) {
+		const { symbol } = found, detail = this.describe(found);
+		if (symbol.kind === 'program') return `${symbol.name} :: #program`;
+		if (symbol.kind === 'generic') return '$' + symbol.name;
+		if (symbol.kind === 'enum_member') return detail ? `${detail}.${symbol.name}` : symbol.name;
+		if (symbol.kind === 'procedure') return `${symbol.name} :: ${detail}`;
+		if (symbol.kind === 'type' || symbol.kind === 'module' || (symbol.kind === 'constant' && symbol.value)) {
+			const doc = symbol.doc, first = doc.token_before(symbol.s + 1);
+			let last = doc.find(first, doc.tokens.length, symbol.kind === 'type' ? ['{', ';'] : [';']);
+			if (doc.v(last) === '{') last = doc.close.get(last) + 1;
+			const lines = doc.text.slice(symbol.s, doc.tokens[Math.min(last, doc.tokens.length) - 1].e).split(/\r?\n/);
+			const indent = /^\s*/.exec(lines[lines.length - 1])[0];
+			const code = lines.map((it) => it.startsWith(indent) ? it.slice(indent.length) : it);
+			return (code.length > MAX_LINES ? [...code.slice(0, MAX_LINES), '\t...', '}'] : code).join('\n');
+		}
+		return detail ? `${symbol.name}: ${detail}` : symbol.name;
+	}
+
+	// Procedures whose arguments are being written, or null
+	signature(file, position) {
+		this.known.clear();
+		const doc = this.load(file);
+		if (!doc || doc.in_comment(position)) return null;
+		let argument = 0;
+		for (let i = doc.token_before(position); i >= 0; i--) {
+			const v = doc.v(i), is_done = doc.tokens[i].e <= position;
+			if (v === ';' || v === '{' || v === '}') return null;
+			if (v === ',') argument++;
+			else if ((v === ')' || v === ']') && is_done && doc.open.has(i)) i = doc.open.get(i);
+			else if (v === '(') {
+				const start = doc.chain_start(i - 1);
+				if (start === -1 || !doc.is_name(i - 1)) { argument = 0; continue; }
+				const value = this.evaluate(start, i, { doc, pos: position, subst: EMPTY });
+				const procedures = this.procedures(value);
+				const name = doc.v(i - 1);
+				if (value && value.receiver) argument++;
+				if (procedures.length === 0) {	// procedure in variable
+					const variable = this.value_of({ value });
+					const called = variable && this.resolve(variable.type, variable.ctx);
+					if (!called || called.type.k !== 'procedure') return null;
+					const params = called.type.params.map((it) => (it.name ? it.name + ': ' : '') + this.format(it.type, called.ctx));
+					return { signatures: [{ label: name + this.format(called.type, called.ctx), params, doc: '' }], active: 0, argument };
+				}
+				const signatures = procedures.map(({ symbol }) => ({
+					label: name + symbol.procedure.signature,
+					params: symbol.procedure.params.map((it) => symbol.doc.text.slice(it.s, it.e).replace(/\s+/g, ' ')),
+					doc: symbol.doc.comment_of(symbol),
+				}));
+				let active = signatures.findIndex((it) => it.params.length > argument);
+				if (active === -1) active = procedures.findIndex((it) => takes(it, argument + 1));
+				active = Math.max(active, 0);
+				const last = doc.token_before(position);	// show(1, end = |
+				for (let k = last; k > i; k--) {
+					if (doc.open.has(k)) { k = doc.open.get(k); continue; }
+					if (doc.v(k) === ',' && k <= last) break;
+					if (doc.v(k) !== '=' || !['(', ','].includes(doc.v(k - 2))) continue;
+					const find = (it) => it.symbol.procedure.params.findIndex((param) => param.name === doc.v(k - 1));
+					const named = procedures.findIndex((it) => find(it) !== -1);
+					if (named !== -1) return { signatures, active: named, argument: find(procedures[named]) };
+				}
+				const many = procedures[active].symbol.procedure.params.findIndex((it) => it.many);
+				return { signatures, active, argument: many !== -1 ? Math.min(argument, many) : argument };
+			}
+		}
+		return null;
+	}
+}
+
+module.exports = { Completer };

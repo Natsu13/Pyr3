@@ -1,0 +1,8 @@
+P :: struct { x: s64; }
+move :: (p: *P) { p.x++; }
+change :: (n: *s64) { }
+make :: () -> P { p: P; return p; }
+main :: () {
+	p: P;
+	make().move();
+}
