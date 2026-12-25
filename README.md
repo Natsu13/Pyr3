@@ -5,6 +5,14 @@ It has two compilers and both make exactly the same exe:
 - `Pyr3` in `Pyr3/` is written in C++, it runs only on Windows
 - `pyr` in `compiler/` is written in Pyr3 itself, it runs on Windows and also on Linux
 
+## Download
+Finished compiler `pyr` for Windows and Linux is in [releases](https://github.com/Natsu13/Pyr3/releases/latest), with everything what it needs and with examples:
+```
+tar xzf pyr-linux-x64.tar.gz
+cd pyr-linux-x64
+./pyr examples/01_variables.pyr
+```
+
 ## Build
 ### Windows
 Open `Pyr3.sln` in Visual Studio 2022 (C++17) and build it for x64. The result is `Release\Pyr3.exe` (or `Debug\Pyr3.exe`) and everything what it needs is copied next to it:
@@ -21,7 +29,8 @@ library\pyr.exe examples\01_variables.pyr
 It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr` and `modules`, that's why it is in `library`.
 
 ### Linux
-Thanks to the compiler in Pyr the language works on Linux too. The first `pyr` for Linux must be made on Windows, by any of the two compilers:
+Thanks to the compiler in Pyr the language works on Linux too. The first `pyr` for Linux can be downloaded from [releases](https://github.com/Natsu13/Pyr3/releases/latest)
+or made on Windows, by any of the two compilers:
 ```
 Release\Pyr3.exe --build=library\pyr --target=linux-x64 compiler\pyr3.pyr
 ```
