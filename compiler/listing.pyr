@@ -4,7 +4,7 @@
 
 listed: *ProcedureCode = 0;
 position := 0;
-numbers: Numbers.Array;		//printed before every instruction
+numbers: Array(s64);		//printed before every instruction
 
 print_bytecode :: () {
 	last_file := "";
@@ -13,7 +13,7 @@ print_bytecode :: () {
 	//Runtime is the same in every program, so it's skipped
 	count := 1;
 	for i: 0..code.count - 1 {
-		Numbers.add(&numbers, count);
+		numbers.add(count);
 		if !is_in_runtime(code[i].token) { count++; }
 	}
 
@@ -92,7 +92,7 @@ memory :: (address: s64, offset: s64) -> string {
 	return format("[% + %]", reg(address), to_string(offset), "");
 }
 
-variable_name :: (list: Variables.Array, offset: s64, everywhere: bool) -> string {
+variable_name :: (list: Array(*VariableInfo), offset: s64, everywhere: bool) -> string {
 	for i: 0..list.count - 1 {
 		it := list[i];
 		if !it.in_register && it.index == offset && (everywhere || (position >= it.from && position < it.to)) { return format(" (%)", it.name, "", ""); }

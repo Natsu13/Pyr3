@@ -1,21 +1,17 @@
 //Program as tree of nodes. Parser creates it and next parts fill the rest
 
 #import "token";
-Nodes :: #import "array" (T = *Node);
-TokenList :: #import "array" (T = *Token);
-Names :: #import "map" (K = string, V = bool);
-AsmInstructions :: #import "array" (T = *AsmInstruction);
-AsmOperands :: #import "array" (T = AsmOperand);
+#import "arrays";
+#import "maps";
 
 //Declarations of bigger block by name, so they aren't searched one by one
-SameNames :: #import "map" (K = string, V = *SameName);
 SameName :: struct {
 	declaration: *Node;
 	next: *SameName;		//with the same name in the same order as in the block
 	last: *SameName;		//only in the first one
 }
 BlockIndex :: struct {
-	names: SameNames.Map;
+	names: Map(string, *SameName);
 	count: s64;				//items in the block when it was made, other count means that it's old
 }
 
@@ -29,7 +25,7 @@ Node :: struct {
 	is_broken: bool;		//declaration with error, it's already reported
 
 	name: *Token;			//IDENT, DECLARATION, PROCEDURE and TYPE of struct, union and enum
-	items: Nodes.Array;		//BLOCK, LIST, arguments of DIRECTIVE
+	items: Array(*Node);	//BLOCK, LIST, arguments of DIRECTIVE
 	by_name: *BlockIndex;		//BLOCK, call forget_index when items are changed and their count stays
 	operation: s64;			//UNARY, BINARY, OPERATOR
 	left: *Node;			//BINARY, UNARY, CAST, SIZEOF, call of BLOCK_CALL, start of RANGE
@@ -47,7 +43,7 @@ Node :: struct {
 
 	//UNARY
 	arguments: *Node;
-	values: Nodes.Array;	//arguments in order of parameters and with default values, filled by types.pyr
+	values: Array(*Node);	//arguments in order of parameters and with default values, filled by types.pyr
 	called_from: CallPlace;	//set only inside of procedure with #caller, it's where was the procedure called
 	procedure: *Node;		//called procedure, also for OPERATOR
 	used_values: s64;		//how many of returned values is taken, x(); is 0 and a, b := x(); is 2
@@ -74,7 +70,7 @@ Node :: struct {
 	body: *Node;			//also WHILE, FOR, DEFER, BLOCK_CALL
 	library: *Node;
 	musts: s64;				//bit for every returned value with #must
-	names: TokenList.Array;	//BLOCK_CALL, for UNARY names of the last arguments: f(1, count = 5), for BLOCK of the last values: { 1, y = 2 }
+	names: Array(*Token);	//BLOCK_CALL, for UNARY names of the last arguments: f(1, count = 5), for BLOCK of the last values: { 1, y = 2 }
 
 	condition: *Node;		//CONDITION and WHILE
 	pass: *Node;
@@ -84,8 +80,8 @@ Node :: struct {
 	item: *Node;
 	is_break: bool;			//JUMP, name is variable of the loop for break i
 	module: *Node;			//content of file for name :: #import
-	asm: AsmInstructions.Array;	//ASM, used names are in items as IDENT
-	addresses: Numbers.Array;	//1 for every name which is used with lea
+	asm: Array(*AsmInstruction);	//ASM, used names are in items as IDENT
+	addresses: Array(s64);		//1 for every name which is used with lea
 
 	//TYPE
 	type_kind: TypeKind;
@@ -148,8 +144,8 @@ AsmOperand :: struct {
 	scale: s64;
 	number: s64;
 	is_wrong: bool;			//this address can't be used, maybe it's for other processor in #if
-	names: Numbers.Array;	//constants in address, it's index in items of the node
-	signs: Numbers.Array;	//1 or -1 for them
+	names: Array(s64);		//constants in address, it's index in items of the node
+	signs: Array(s64);		//1 or -1 for them
 	variable: s64;			//the same index
 	name: string;			//of label
 }
@@ -157,9 +153,9 @@ AsmOperand :: struct {
 AsmInstruction :: struct {
 	token: *Token;
 	label: string;			//or it's only label
-	prefixes: TokenList.Array;	//lock, rep
+	prefixes: Array(*Token);	//lock, rep
 	name: string;
-	operands: AsmOperands.Array;
+	operands: Array(AsmOperand);
 }
 
 //Flags, numbers can be the same for different kinds of nodes

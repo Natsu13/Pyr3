@@ -2,9 +2,8 @@
 
 #import "parser";
 #import "types";
-#import "system";
-Modules :: #import "array" (T = *Module);
-ImportedFiles :: #import "array" (T = *ImportedFile);
+#import "paths";
+#import "arrays";
 
 Module :: struct {
 	path: string;
@@ -16,12 +15,12 @@ ImportedFile :: struct {	//which files are already placed in the block
 	path: string;
 }
 
-loaded: Modules.Array;
-imported: ImportedFiles.Array;
+loaded: Array(*Module);
+imported: Array(*ImportedFile);
 program: *Node = 0;			//main block
 prelude: *Node = 0;
 runtime: *Node = 0;
-runtime_uses: Nodes.Array;	//runtime :: #runtime;
+runtime_uses: Array(*Node);	//runtime :: #runtime;
 program_used := false;
 report_unknown := true;
 are_modules_resolved := false;	//then only #if in procedures are left
@@ -50,7 +49,7 @@ load_modules :: (main_block: *Node, main_file: string, prelude_file: string) {
 	add_module("", "runtime", runtime);
 	for i: 0..runtime_uses.count - 1 { runtime_uses[i].module = runtime; }
 
-	for i: 0..loaded.count - 1 { Nodes.add(&modules, loaded[i].block); }
+	for i: 0..loaded.count - 1 { modules.add(loaded[i].block); }
 	expand_modules();
 	if is_testing { add_tests(); } else { add_empty_main(); }
 	for i: 0..modules.count - 1 { resolve_items(modules[i]); }
@@ -62,7 +61,7 @@ add_module :: (path: string, arguments: string, block: *Node) {
 	module.path = path;
 	module.arguments = arguments;
 	module.block = block;
-	Modules.add(&loaded, module);
+	loaded.add(module);
 }
 
 //False when it's already there
@@ -71,7 +70,7 @@ mark_imported :: (block: *Node, path: string) -> bool {
 	file: *ImportedFile = malloc(sizeof(ImportedFile));
 	file.block = block;
 	file.path = path;
-	ImportedFiles.add(&imported, file);
+	imported.add(file);
 	return true;
 }
 
@@ -141,22 +140,22 @@ tests_file :: () -> string { return join(join(folder_of(exe_file()), "modules"),
 
 //Main which runs all tests. Code outside of procedures doesn't run there, only values of variables are made
 add_tests :: () {
-	list: Nodes.Array;
-	tests: Nodes.Array;
-	names: Names.Map;
+	list: Array(*Node);
+	tests: Array(*Node);
+	names: Map(string, bool);
 	code := "main :: () { __testing.start();";
 	for i: 0..program.items.count - 1 {
 		node := program.items[i];
 		is_declaration := node.kind == NodeKind.DECLARATION;
 		if !is_declaration && node.kind != NodeKind.OPERATOR && node.kind != NodeKind.STORED { continue; }
 		if is_declaration && node.list == 0 && node.name.value == "main" { continue; }
-		Nodes.add(&list, node);
+		list.add(node);
 		if !is_declaration || !has(node, IS_TEST_CASE) { continue; }
 
-		Nodes.add(&tests, node);
+		tests.add(node);
 		name := node.token.value;
-		if Names.contains(&names, name) { report_error(node.token, "Test '" + name + "' is already defined"); }
-		Names.set(&names, name, true);
+		if names.contains(name) { report_error(node.token, "Test '" + name + "' is already defined"); }
+		names.set(name, true);
 		code = code + " __testing.run(\"" + escaped(name) + "\") { " + node.name.value + "(); }";
 	}
 	program.items = list;
@@ -164,13 +163,13 @@ add_tests :: () {
 
 	//Arguments from #test "name" (check_memory = true) { } are given to run, wrong ones are reported on the name of the test
 	body := program.items[program.items.count - 1].value.body;
-	for test, i: Nodes.list(tests) {
+	for test, i: tests.list() {
 		call := body.items[i + 1].left;
 		call.token = test.token;
 		*call.left.right.name = *test.token;
 		call.left.right.name.value = "run";
 		if test.left == 0 { continue; }
-		for it: Nodes.list(test.left.arguments.items) { Nodes.add(&call.arguments.items, it); }
+		for it: test.left.arguments.items.list() { call.arguments.items.add(it); }
 		call.names = test.left.names;
 		test.left = 0;
 	}
@@ -207,29 +206,29 @@ add_empty_main :: () {
 	block := parse_code(program.token.code.name, "main :: () { }", 0);
 	block.token.code.text = program.token.code.text;	//the first line of the file is printed with bytecode
 	block.items[0].scope = program;
-	Nodes.add(&program.items, block.items[0]);
+	program.items.add(block.items[0]);
 }
 
 // ---------------------------------------- directives
 resolve_directives :: (block: *Node) {
-	result: Nodes.Array;
+	result: Array(*Node);
 	nodes := block.items;
-	nothing: Nodes.Array;
+	nothing: Array(*Node);
 	block.items = nothing;
 
 	for i: 0..nodes.count - 1 {
 		node := nodes[i];
 		if node.kind == NodeKind.DIRECTIVE { //content of the imported file is placed where the #import was
 			import_content(node, block);
-			for q: 0..block.items.count - 1 { Nodes.add(&result, block.items[q]); }
-			Nodes.clear(&block.items);
+			for q: 0..block.items.count - 1 { result.add(block.items[q]); }
+			block.items.clear();
 			continue;
 		}
 		if node.kind == NodeKind.DECLARATION && node.value != 0 && node.value.kind == NodeKind.DIRECTIVE {
 			if node.value.operation == IS_IMPORT { import_module(node.value); }
 			else if node.value.operation == IS_RUNTIME {
 				if block != prelude { fail(node.value.token, "#runtime can be used only in prelude"); }
-				Nodes.add(&runtime_uses, node.value);
+				runtime_uses.add(node.value);
 			}
 			else {
 				if block != prelude { fail(node.value.token, "#program can be used only in prelude"); }
@@ -237,10 +236,10 @@ resolve_directives :: (block: *Node) {
 				program_used = true;
 			}
 		}
-		Nodes.add(&result, node);
+		result.add(node);
 	}
-	Nodes.free(&block.items);
-	Nodes.free(&nodes);
+	block.items.free();
+	nodes.free();
 	block.items = result;
 	forget_index(block);
 }
@@ -302,7 +301,7 @@ find_import :: (directive: *Node) -> string, string {
 //Changes params in just parsed file to constants. Returns text which is same for same arguments
 set_params :: (block: *Node, directive: *Node) -> string {
 	key := "";
-	used: Nodes.Array;
+	used: Array(*Node);
 
 	for i: 0..block.items.count - 1 {
 		param := block.items[i];
@@ -318,7 +317,7 @@ set_params :: (block: *Node, directive: *Node) -> string {
 				param.value = argument.value;
 				if param.value.kind == NodeKind.PROCEDURE { param.value.name = param.name; }
 				is_default = false;
-				Nodes.add(&used, argument);
+				used.add(argument);
 			}
 		}
 		if param.value == 0 {

@@ -2,25 +2,17 @@
 //On Windows it's placed to memory of the compiler and runs in own thread, on Linux the file is only in memory and replaces the compiler
 
 #import "files";
+#import "system";
 
 //System wants zero at the end, names from the source code don't have it
 with_zero :: (text: string) -> string { return concat(text, ""); }
 
 #if OS == Windows {
-	VirtualAlloc :: (address: ptr, size: s64, kind: u32, protection: u32) -> ptr #foreign "kernel32.dll";
-	VirtualProtect :: (address: ptr, size: s64, protection: u32, old: *u32) -> s32 #foreign "kernel32.dll";
-	RtlAddFunctionTable :: (table: ptr, count: u32, base: ptr) -> s32 #foreign "kernel32.dll";
-	LoadLibraryA :: (name: string) -> ptr #foreign "kernel32.dll";
-	GetProcAddress :: (library: ptr, name: string) -> ptr #foreign "kernel32.dll";
-	CreateThread :: (security: ptr, stack: s64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr #foreign "kernel32.dll";
-	SetUnhandledExceptionFilter :: (handler: ptr) -> ptr #foreign "kernel32.dll";
-	WaitForSingleObject :: (object: ptr, time: u32) -> u32 #foreign "kernel32.dll";
-
 	MISSING_SIZE :: 32;		//code for one missing procedure
 	loaded_place: *string = 0;	//where was the last foreign procedure called
 
 	run_program :: () {
-		nothing: Bytes.Array;
+		nothing: Array(u8);
 		section_addresses[IN_CODE] = add_part("code", EXECUTABLE, image_code, image_code.count);
 		section_addresses[IN_DATA] = add_part("data", 0, image_data, image_data.count);
 		section_addresses[IN_ZERO] = add_part("zero", 0, nothing, zero_size);
@@ -33,8 +25,8 @@ with_zero :: (text: string) -> string { return concat(text, ""); }
 		base: *u8 = VirtualAlloc(0, size, 0x3000, 4);
 		if base == 0 { fail(0, "Not enough memory for the program"); }
 
-		import_places: Numbers.Array;
-		for i: 0..imports.count - 1 { Numbers.add(&import_places, import_address + i * 8); }
+		import_places: Array(s64);
+		for i: 0..imports.count - 1 { import_places.add(import_address + i * 8); }
 		finish_relocations(cast(s64) cast(ptr) base, import_places);
 		for i: 0..parts.count - 1 { copy_memory(base + parts[i].address, parts[i].content.data, parts[i].content.count); }
 
@@ -64,7 +56,7 @@ with_zero :: (text: string) -> string { return concat(text, ""); }
 
 	//Error is reported only when the program really calls it:   mov rcx, index;   mov rax, on_missing;   jmp rax
 	write_missing :: (place: *u8, index: s64) {
-		instructions: Bytes.Array;
+		instructions: Array(u8);
 		procedure: ptr = on_missing;
 		add_number(&instructions, 0xC1C748, 3);
 		add_number(&instructions, index, 4);
@@ -72,7 +64,7 @@ with_zero :: (text: string) -> string { return concat(text, ""); }
 		add_number(&instructions, cast(s64) procedure, 8);
 		add_number(&instructions, 0xE0FF, 2);
 		copy_memory(place, instructions.data, instructions.count);
-		Bytes.free(&instructions);
+		instructions.free();
 	}
 
 	on_missing :: (index: s64, b: ptr, c: ptr, d: ptr) -> s32 #c_call {
@@ -109,16 +101,7 @@ with_zero :: (text: string) -> string { return concat(text, ""); }
 	}
 }
 else {
-	#if ARCH == ARM64 {
-		memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 279";
-		execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 281";
-	}
-	else {
-		memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 319";
-		execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 322";
-	}
-
-	to_pointers :: (texts: Letters.Array) -> ptr {
+	to_pointers :: (texts: Array(string)) -> ptr {
 		pointers: **char = malloc((texts.count + 1) * 8);
 		for i: 0..texts.count - 1 { pointers[i] = with_zero(texts[i]).data; }
 		return pointers;
@@ -126,17 +109,17 @@ else {
 
 	environment :: () -> ptr {
 		variables := File.read("/proc/self/environ");
-		texts: Letters.Array;
+		texts: Array(string);
 		start := 0;
 		for i: 0..variables.count - 1 {
-			if variables[i] == 0 { Letters.add(&texts, substring(variables, start, i - start)); start = i + 1; }
+			if variables[i] == 0 { texts.add(substring(variables, start, i - start)); start = i + 1; }
 		}
 		return to_pointers(texts);
 	}
 
 	run_program :: () {
 		content := create_elf();
-		file := memfd_create("pyr", 1);
+		file := sys_memfd_create("pyr", 1);
 		position := 0;
 		while file >= 0 && position < content.count {
 			written := File.write_part(file, content.data + position, content.count - position);
@@ -145,10 +128,10 @@ else {
 		}
 
 		//The program gets the whole command line as on Windows, FIRST_ARGUMENT says where its part starts
-		arguments: Letters.Array;
-		Letters.add(&arguments, exe_file());
-		for i: 0..System.count - 1 { Letters.add(&arguments, System.get(i)); }
-		execveat(file, "", to_pointers(arguments), environment(), 0x1000);
+		arguments: Array(string);
+		arguments.add(exe_file());
+		for i: 0..Arguments.count - 1 { arguments.add(Arguments.get(i)); }
+		sys_execveat(file, "", to_pointers(arguments), environment(), 0x1000);
 		fail(0, "The program can't be started");
 	}
 }

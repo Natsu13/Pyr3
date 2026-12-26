@@ -2,10 +2,7 @@
 //so order of declarations in the file doesn't matter
 
 #import "copier";
-Bindings :: #import "array" (T = *Binding);
-Candidates :: #import "array" (T = *Candidate);
-Instances :: #import "array" (T = *Instance);
-Counted :: #import "array" (T = CountedCopy);
+#import "arrays";
 
 Binding :: struct {			//what is T
 	name: string;
@@ -18,15 +15,15 @@ Candidate :: struct {		//procedure which could be called
 CountedCopy :: struct { original: *Node; count: s64; procedure: *Node; }
 Instance :: struct {		//copy of generic procedure for some types
 	generic: *Node;
-	bindings: Bindings.Array;
+	bindings: Array(*Binding);
 	procedure: *Node;
 }
 
-modules: Nodes.Array;		//main block is first
-operators: Nodes.Array;		//from all modules, filled by find_operators
+modules: Array(*Node);		//main block is first
+operators: Array(*Node);	//from all modules, filled by find_operators
 operators_modules := 0;		//how many modules are in operators, 0 when they must be searched again
-instances: Instances.Array;
-counted: Counted.Array;		//copies of procedures with args: $T... for count of arguments
+instances: Array(*Instance);
+counted: Array(CountedCopy);	//copies of procedures with args: $T... for count of arguments
 
 //How can be value converted, bigger is better
 NO_CONVERSION :: 0;
@@ -158,13 +155,13 @@ layout_struct :: (type: *Node) {
 
 	size := 0;
 	biggest := 0;
-	names: Names.Map;
+	names: Map(string, bool);
 	if type.type_kind == TypeKind.VARIANT { size = size_of(type.tag); }
 	for i: 0..type.members.items.count - 1 {
 		member := type.members.items[i];
 		if type.type_kind == TypeKind.VARIANT {
-			if Names.contains(&names, member.name.value) { fail(member.token, "Member '%' is already defined", member.name.value); }
-			Names.set(&names, member.name.value, true);
+			if names.contains(member.name.value) { fail(member.token, "Member '%' is already defined", member.name.value); }
+			names.set(member.name.value, true);
 			member.offset = size;
 			if member.type != 0 { biggest = max(biggest, size_of(type_of_declaration(member))); }
 			if is_failed { break; }
@@ -176,8 +173,8 @@ layout_struct :: (type: *Node) {
 			break;
 		}
 		if member.value != 0 && type.type_kind == TypeKind.UNION { fail(member.token, "Member of union can't have default value"); break; }
-		if Names.contains(&names, member.name.value) { fail(member.token, "Member '%' is already defined", member.name.value); }
-		Names.set(&names, member.name.value, true);
+		if names.contains(member.name.value) { fail(member.token, "Member '%' is already defined", member.name.value); }
+		names.set(member.name.value, true);
 
 		member_size := size_of(type_of_declaration(member));
 		if has(type, IS_C_STRUCT) {
@@ -190,7 +187,7 @@ layout_struct :: (type: *Node) {
 		size += member_size;
 		biggest = max(biggest, member_size);
 	}
-	Names.free(&names);
+	names.free();
 	if is_failed { type.layout = Layout.FAILED; return; }
 
 	if type.type_kind == TypeKind.UNION { size = biggest; }
@@ -242,7 +239,7 @@ type_to_string :: (type: *Node) -> string {
 		case TypeKind.PROCEDURE {
 			text := "(";
 			params := parameters(type.shape);
-			for it, i: Nodes.list(params) { text = text + (if i > 0 then ", " else "") + type_to_string(type_of_declaration(it)); }
+			for it, i: params.list() { text = text + (if i > 0 then ", " else "") + type_to_string(type_of_declaration(it)); }
 			returned := return_types(type.shape);
 			return text + ")" + returned_to_string(returned, false);
 		}
@@ -268,10 +265,10 @@ type_to_string :: (type: *Node) -> string {
 }
 
 // -> (s64, bool)
-returned_to_string :: (types: Nodes.Array, are_patterns: bool) -> string {
+returned_to_string :: (types: Array(*Node), are_patterns: bool) -> string {
 	if types.count == 0 { return ""; }
 	text := "";
-	for it, i: Nodes.list(types) { text = text + (if i > 0 then ", " else "") + (if are_patterns then pattern_to_string(it) else type_to_string(it)); }
+	for it, i: types.list() { text = text + (if i > 0 then ", " else "") + (if are_patterns then pattern_to_string(it) else type_to_string(it)); }
 	return if types.count > 1 then " -> (" + text + ")" else " -> " + text;
 }
 
@@ -284,7 +281,7 @@ forget_index :: (block: *Node) {
 		same := block.by_name.names.values[i];
 		while same != 0 { next := same.next; free(same); same = next; }
 	}
-	SameNames.free(&block.by_name.names);
+	block.by_name.names.free();
 	free(block.by_name);
 	block.by_name = 0;
 }
@@ -294,8 +291,8 @@ add_to_index :: (index: *BlockIndex, declaration: *Node) {
 	same.declaration = declaration;
 	same.next = 0;
 	same.last = same;
-	first, is_known := SameNames.get(&index.names, declaration.name.value);
-	if !is_known { SameNames.set(&index.names, declaration.name.value, same); return; }
+	first, is_known := index.names.get(declaration.name.value);
+	if !is_known { index.names.set(declaration.name.value, same); return; }
 	first.last.next = same;
 	first.last = same;
 }
@@ -323,7 +320,7 @@ has_index :: (block: *Node) -> bool {
 
 find_in_block :: (name: string, block: *Node) -> *Node {
 	if has_index(block) {
-		same, is_known := SameNames.get(&block.by_name.names, name);
+		same, is_known := block.by_name.names.get(name);
 		return if is_known then same.declaration else 0;
 	}
 	for i: 0..block.items.count - 1 {
@@ -353,10 +350,10 @@ find_declaration :: (name: string, scope: *Node) -> *Node {
 	return 0;
 }
 
-find_all_in_block :: (name: string, block: *Node, found: *Nodes.Array) {
+find_all_in_block :: (name: string, block: *Node, found: *Array(*Node)) {
 	if has_index(block) {
-		same, _ := SameNames.get(&block.by_name.names, name);
-		while same != 0 { Nodes.add(found, same.declaration); same = same.next; }
+		same, _ := block.by_name.names.get(name);
+		while same != 0 { found.add(same.declaration); same = same.next; }
 		return;
 	}
 	for i: 0..block.items.count - 1 {
@@ -364,16 +361,16 @@ find_all_in_block :: (name: string, block: *Node, found: *Nodes.Array) {
 		if declaration.kind != NodeKind.DECLARATION { continue; }
 		if declaration.list != 0 {
 			for q: 0..declaration.list.items.count - 1 {
-				if declaration.list.items.data[q].name.value == name { Nodes.add(found, declaration.list.items.data[q]); }
+				if declaration.list.items.data[q].name.value == name { found.add(declaration.list.items.data[q]); }
 			}
 		}
-		else if declaration.name.value == name { Nodes.add(found, declaration); }
+		else if declaration.name.value == name { found.add(declaration); }
 	}
 }
 
 //The nearest declaration is first
-find_declarations :: (name: string, scope: *Node) -> Nodes.Array {
-	found: Nodes.Array;
+find_declarations :: (name: string, scope: *Node) -> Array(*Node) {
+	found: Array(*Node);
 	block := scope;
 	while block != 0 {
 		find_all_in_block(name, block, &found);
@@ -602,8 +599,8 @@ static_type :: (node: *Node) -> *Node {
 		generic := generic_struct(node.left);
 		if generic == 0 { return 0; }
 		if node.names.count > 0 || has(node, WITH_BLOCK) { fail(node.token, "% '%' needs only types", kind_name(generic), generic_to_string(generic)); return 0; }
-		types: Nodes.Array;
-		for it: Nodes.list(node.arguments.items) { Nodes.add(&types, resolve_type(it)); }
+		types: Array(*Node);
+		for it: node.arguments.items.list() { types.add(resolve_type(it)); }
 		type := struct_with_types(generic, types, node.token);
 		return if is_failed then 0 else type;
 	}
@@ -640,7 +637,7 @@ generic_struct :: (node: *Node) -> *Node {
 kind_name :: (generic: *Node) -> string { return if generic.type_kind == TypeKind.VARIANT then "Enum" else "Struct"; }
 generic_to_string :: (generic: *Node) -> string {
 	text := if generic.name != 0 then generic.name.value else "struct ";
-	for it, i: TokenList.list(generic.names) { text = text + (if i > 0 then ", $" else "($") + it.value; }
+	for it, i: generic.names.list() { text = text + (if i > 0 then ", $" else "($") + it.value; }
 	return text + ")";
 }
 
@@ -652,11 +649,11 @@ short_type_name :: (type: *Node) -> string {
 }
 
 //Pair(s64, string), the same types have only one copy
-struct_with_types :: (generic: *Node, types: Nodes.Array, token: *Token) -> *Node {
+struct_with_types :: (generic: *Node, types: Array(*Node), token: *Token) -> *Node {
 	if is_failed { return type_failed; }
 	if types.count != generic.names.count { fail(token, "% '%' needs % types", kind_name(generic), generic_to_string(generic), to_string(generic.names.count)); return type_failed; }
-	for it: Nodes.list(types) { if is_basic(it, Basic.VOID) { fail(token, "% '%' can't be used with void", kind_name(generic), generic_to_string(generic)); return type_failed; } }
-	for made: Nodes.list(generic.items) {
+	for it: types.list() { if is_basic(it, Basic.VOID) { fail(token, "% '%' can't be used with void", kind_name(generic), generic_to_string(generic)); return type_failed; } }
+	for made: generic.items.list() {
 		same := true;
 		for i: 0..types.count - 1 { if !same_type(types[i], made.items[i]) { same = false; } }
 		if same { return made; }
@@ -671,7 +668,7 @@ struct_with_types :: (generic: *Node, types: Nodes.Array, token: *Token) -> *Nod
 		declaration.flags = IS_BOUND_TYPE;
 		declaration.name = generic.names[i];
 		declaration.type = types[i];
-		Nodes.add(&header.items, declaration);
+		header.items.add(declaration);
 		name = name + (if i > 0 then ", " else "(") + short_type_name(types[i]);
 	}
 	made := copy_struct(generic, header);
@@ -680,7 +677,7 @@ struct_with_types :: (generic: *Node, types: Nodes.Array, token: *Token) -> *Nod
 	made.name.value = name + ")";
 	made.left = generic;
 	made.items = types;
-	Nodes.add(&generic.items, made);
+	generic.items.add(made);
 	return made;
 }
 
@@ -721,7 +718,7 @@ resolve_type :: (node: *Node) -> *Node {
 		node.element = element;
 	}
 	else if node.type_kind == TypeKind.PROCEDURE && !node.is_ready {
-		for it: Nodes.list(parameters(node.shape)) {
+		for it: parameters(node.shape).list() {
 			if is_basic(resolve_type(it.type), Basic.VOID) { fail(it.token, "Parameter can't be void"); }
 			if is_failed { return type_failed; }
 		}
@@ -736,20 +733,20 @@ resolve_type :: (node: *Node) -> *Node {
 is_flat :: (type: *Node) -> bool {
 	if is_fixed_array(type) { return is_flat(type.element); }
 	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION {
-		for it: Nodes.list(type.members.items) { if !is_flat(type_of_declaration(it)) { return false; } }
+		for it: type.members.items.list() { if !is_flat(type_of_declaration(it)) { return false; } }
 		return true;
 	}
 	return type.type_kind == TypeKind.ENUM || is_integer(type) || is_float(type) || is_basic(type, Basic.BOOL) || is_basic(type, Basic.CHAR);
 }
 
 //Result of #run
-can_be_stored :: (type: *Node, checked: *Nodes.Array) -> bool {
+can_be_stored :: (type: *Node, checked: *Array(*Node)) -> bool {
 	if type.type_kind == TypeKind.ARRAY || type.type_kind == TypeKind.POINTER { return can_be_stored(type.element, checked); }
 	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.VARIANT {
-		for it: Nodes.list(*checked) { if it == type { return true; } }		//it contains itself
-		Nodes.add(checked, type);
+		for it: checked.list() { if it == type { return true; } }			//it contains itself
+		checked.add(type);
 		size_of(type);
-		for it: Nodes.list(type.members.items) { if has_value(it, type) && !can_be_stored(type_of_declaration(it), checked) { return false; } }
+		for it: type.members.items.list() { if has_value(it, type) && !can_be_stored(type_of_declaration(it), checked) { return false; } }
 		return true;
 	}
 	return is_basic(type, Basic.STRING) || is_flat(type);
@@ -781,18 +778,18 @@ is_procedure_name :: (value: *Node) -> bool {
 //Procedure used as value, 0 when there isn't any for the wanted type. The second is count of possible ones in the same scope
 procedure_value :: (value: *Node, wanted: *Node) -> *Node, s64 {
 	if is_failed { return 0, 0; }
-	candidates: Candidates.Array;
+	candidates: Array(*Candidate);
 	if value.kind == NodeKind.PROCEDURE {
 		candidate: *Candidate = malloc(sizeof(Candidate));
 		candidate.procedure = value;
-		Candidates.add(&candidates, candidate);
+		candidates.add(candidate);
 	}
 	else if is_procedure_name(value) { collect_procedures(value.name.value, value.scope, &candidates, 0, 0); }
 
 	found: *Node = 0;
 	level: *Node = 0;
 	count := 0;
-	for it: Candidates.list(candidates) {
+	for it: candidates.list() {
 		if has(it.procedure, IS_GENERIC_PROCEDURE | HAS_BLOCK | IS_EXPAND | IS_FOREIGN | IS_INTRINSIC | IS_COMPILER | IS_INTERNAL) || it.procedure.body == 0 { continue; }
 		if wanted != 0 && !same_type(procedure_type(it.procedure), wanted) { continue; }
 		if found == 0 { found = it.procedure; level = it.level; }
@@ -819,7 +816,7 @@ make_array :: (element: *Node, count: s64) -> *Node {	//count -1 is s64[]
 
 // ---------------------------------------- list of values
 //To order of members, 0 is missing one
-arrange_list :: (list: *Node, type: *Node, values: *Nodes.Array, with_error: bool) -> bool {
+arrange_list :: (list: *Node, type: *Node, values: *Array(*Node), with_error: bool) -> bool {
 	size_of(type);
 	if is_failed { return false; }
 	members := type.members.items;
@@ -828,7 +825,7 @@ arrange_list :: (list: *Node, type: *Node, values: *Nodes.Array, with_error: boo
 		if with_error { fail(list.token, "Too many values, '%' has only %", type_to_string(type), to_string(members.count)); }
 		return false;
 	}
-	for i: 0..members.count - 1 { if i < count { Nodes.add(values, list.items[i]); } else { Nodes.add(values, 0); } }
+	for i: 0..members.count - 1 { if i < count { values.add(list.items[i]); } else { values.add(0); } }
 	for i: 0..list.names.count - 1 {
 		name := list.names[i];
 		index := 0;
@@ -850,8 +847,8 @@ list_matches :: (list: *Node, type: *Node) -> s64 {
 		return result;
 	}
 	if type.type_kind != TypeKind.STRUCT { return NO_CONVERSION; }
-	values: Nodes.Array;
-	defer Nodes.free(&values);
+	values: Array(*Node);
+	defer values.free();
 	if !arrange_list(list, type, &values, false) { return NO_CONVERSION; }
 	for i: 0..values.count - 1 { if values[i] != 0 { result = min(result, value_matches(values[i], type_of_declaration(type.members.items[i]))); } }
 	return result;
@@ -1040,7 +1037,7 @@ enum_name :: (node: *Node) -> string, bool {
 	number, ok := const_int(node);
 	if !ok { return "", false; }
 	size_of(type);		//values must be ready
-	for it: Nodes.list(type.members.items) { if it.enum_value == number { return it.name.value, true; } }
+	for it: type.members.items.list() { if it.enum_value == number { return it.name.value, true; } }
 	return "", false;
 }
 
@@ -1199,8 +1196,8 @@ static_branch :: (condition: *Node) -> *Node {
 		check := create(NodeKind.STORED, condition.token, condition.scope);
 		check.stored_kind = StoredKind.ASSERT;
 		check.value = stored;
-		Nodes.add(&check.items, condition.failed.items[0]);
-		Nodes.add(&condition.pass.items, check);
+		check.items.add(condition.failed.items[0]);
+		condition.pass.items.add(check);
 		if are_modules_resolved { resolve_items(condition.pass); }
 		return condition.pass;
 	}
@@ -1222,12 +1219,12 @@ expand_conditions :: (block: *Node) {
 		node := block.items[i];
 		if node.kind != NodeKind.CONDITION || !has(node, IS_STATIC) { i++; continue; }
 
-		Nodes.remove(&block.items, i);
+		block.items.remove(i);
 		forget_index(block);
 		start_catching();
 		branch := static_branch(node);
 		if stop_catching() || branch == 0 { continue; }
-		for q: 0..branch.items.count - 1 { Nodes.insert(&block.items, i + q, branch.items[q]); }
+		for q: 0..branch.items.count - 1 { block.items.insert(i + q, branch.items[q]); }
 		forget_index(block);
 		operators_modules = 0;		//there can be new ones
 	}
@@ -1307,9 +1304,9 @@ resolve_type_of :: (node: *Node) -> *Node {
 			if node.stored_kind == StoredKind.FILE { return make_array(type_u8, READ_ONLY_VIEW); }
 			type := type_of(node.value);
 			if is_failed { return type_failed; }
-			checked: Nodes.Array;
+			checked: Array(*Node);
 			is_right := can_be_stored(type, &checked);
-			Nodes.free(&checked);
+			checked.free();
 			if is_failed { return type_failed; }
 			if !is_right { fail(node.token, "Value of type '%' can't be result of #run", type_to_string(type)); return type_failed; }
 			if is_view(type) { return make_array(type.element, READ_ONLY_VIEW); }
@@ -1379,10 +1376,10 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 		if parent.value == 0 { fail(parent.token, "Param list declaration must have value"); return type_failed; }
 		wanted := parent.list.items.count;
 
-		types: Nodes.Array;
+		types: Array(*Node);
 		is_call := is_unary(parent.value, CALL);
 		if parent.value.kind == NodeKind.LIST {
-			for i: 0..parent.value.items.count - 1 { Nodes.add(&types, type_of(parent.value.items[i])); }
+			for i: 0..parent.value.items.count - 1 { types.add(type_of(parent.value.items[i])); }
 		}
 		else if is_call { types = return_types(resolve_call(parent.value)); }
 		else { fail(parent.token, "Expected % values", to_string(wanted)); }
@@ -1496,7 +1493,7 @@ resolve_index :: (index: *Node) -> *Node {
 	return type_failed;
 }
 
-first_of :: (types: Nodes.Array) -> *Node { if is_failed { return type_failed; } return types[0]; }
+first_of :: (types: Array(*Node)) -> *Node { if is_failed { return type_failed; } return types[0]; }
 
 resolve_binary :: (binary: *Node) -> *Node {
 	operation := binary.operation;
@@ -1567,7 +1564,7 @@ check_enum_number :: (value: *Node, number: *Node) {
 	constant, ok := const_int(number);
 	if !ok || constant == 0 { return; }
 	size_of(type);
-	for it: Nodes.list(type.members.items) { if it.enum_value == constant { return; } }
+	for it: type.members.items.list() { if it.enum_value == constant { return; } }
 	fail(number.token, "'%' is not value of the enum", to_string(constant));
 }
 
@@ -1587,8 +1584,8 @@ operator_for :: (node: *Node, first: *Node, second: *Node) -> *Node {
 	procedure := node.procedure;
 	if !has(procedure, IS_GENERIC_PROCEDURE) { return node; }
 	params := parameters(procedure);
-	defer Nodes.free(&params);
-	bindings: Bindings.Array;
+	defer params.free();
+	bindings: Array(*Binding);
 	pattern := params[0].type;
 	type := first;
 	if node.operation >= FOR_LOOP && node.operation <= COPY {	//original variable or its copy
@@ -1844,13 +1841,13 @@ has_owners := false;		//some type has operator free or =
 
 find_operators :: () {
 	if operators_modules == modules.count { return; }
-	Nodes.clear(&operators);
+	operators.clear();
 	has_owners = false;
 	for i: 0..modules.count - 1 {
 		module := modules[i];
 		for q: 0..module.items.count - 1 {
 			if module.items.data[q].kind != NodeKind.OPERATOR { continue; }
-			Nodes.add(&operators, module.items.data[q]);
+			operators.add(module.items.data[q]);
 			if module.items.data[q].operation == FREE || module.items.data[q].operation == COPY { has_owners = true; }
 		}
 	}
@@ -1968,30 +1965,30 @@ can_convert_alone :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) ->
 
 // ---------------------------------------- procedures
 //Without generic types and #block
-parameters :: (procedure: *Node) -> Nodes.Array {
-	found: Nodes.Array;
+parameters :: (procedure: *Node) -> Array(*Node) {
+	found: Array(*Node);
 	for i: 0..procedure.header.items.count - 1 {
-		if !has(procedure.header.items[i], IS_BOUND_TYPE | IS_BLOCK_PARAMETER) { Nodes.add(&found, procedure.header.items[i]); }
+		if !has(procedure.header.items[i], IS_BOUND_TYPE | IS_BLOCK_PARAMETER) { found.add(procedure.header.items[i]); }
 	}
 	return found;
 }
 
-return_types :: (procedure: *Node) -> Nodes.Array {
-	types: Nodes.Array;
+return_types :: (procedure: *Node) -> Array(*Node) {
+	types: Array(*Node);
 	if is_failed { return types; }
 	if procedure.type != 0 && procedure.type.kind == NodeKind.LIST {
-		for i: 0..procedure.type.items.count - 1 { Nodes.add(&types, resolve_type(procedure.type.items[i])); }
+		for i: 0..procedure.type.items.count - 1 { types.add(resolve_type(procedure.type.items[i])); }
 	}
 	else if procedure.type != 0 {
 		type := resolve_type(procedure.type);
-		if !is_basic(type, Basic.VOID) { Nodes.add(&types, type); }
+		if !is_basic(type, Basic.VOID) { types.add(type); }
 	}
-	if is_failed { Nodes.clear(&types); }
+	if is_failed { types.clear(); }
 	return types;
 }
 
 //Follows aliases: test :: other_procedure;
-collect_procedures :: (name: string, scope: *Node, found: *Candidates.Array, level: *Node, depth: s64) {
+collect_procedures :: (name: string, scope: *Node, found: *Array(*Candidate), level: *Node, depth: s64) {
 	if depth > 100 { return; }	// a :: b; b :: a;
 	declarations := find_declarations(name, scope);
 	for i: 0..declarations.count - 1 {
@@ -2007,26 +2004,26 @@ collect_procedures :: (name: string, scope: *Node, found: *Candidates.Array, lev
 			candidate: *Candidate = malloc(sizeof(Candidate));
 			candidate.procedure = declaration.value;
 			candidate.level = where;
-			Candidates.add(found, candidate);
+			found.add(candidate);
 		}
 		else if declaration.value.kind == NodeKind.IDENT && has(declaration, IS_CONSTANT) {
 			collect_procedures(declaration.value.name.value, declaration.value.scope, found, where, depth + 1);
 		}
 	}
-	Nodes.free(&declarations);
+	declarations.free();
 }
 
 //Types behind -> as they are written, void is nothing
-return_patterns :: (shape: *Node) -> Nodes.Array {
-	patterns: Nodes.Array;
+return_patterns :: (shape: *Node) -> Array(*Node) {
+	patterns: Array(*Node);
 	if shape.type == 0 { return patterns; }
 	if shape.type.kind == NodeKind.LIST { return shape.type.items; }
-	if shape.type.kind != NodeKind.TYPE || !is_basic(shape.type, Basic.VOID) { Nodes.add(&patterns, shape.type); }
+	if shape.type.kind != NodeKind.TYPE || !is_basic(shape.type, Basic.VOID) { patterns.add(shape.type); }
 	return patterns;
 }
 is_procedure_pattern :: (pattern: *Node) -> bool { return pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.PROCEDURE; }
 
-infer_shape :: (shape: *Node, other: *Node, bindings: *Bindings.Array) -> bool {
+infer_shape :: (shape: *Node, other: *Node, bindings: *Array(*Binding)) -> bool {
 	params := parameters(shape);
 	other_params := parameters(other);
 	patterns := return_patterns(shape);
@@ -2038,7 +2035,7 @@ infer_shape :: (shape: *Node, other: *Node, bindings: *Bindings.Array) -> bool {
 }
 
 //Finds what is T in *$T
-infer_generic :: (pattern: *Node, type: *Node, bindings: *Bindings.Array) -> bool {
+infer_generic :: (pattern: *Node, type: *Node, bindings: *Array(*Binding)) -> bool {
 	if pattern.kind == NodeKind.IDENT {
 		if !has(pattern, IS_GENERIC_NAME) { return true; }
 		if is_basic(type, Basic.VOID) { return false; }
@@ -2046,7 +2043,7 @@ infer_generic :: (pattern: *Node, type: *Node, bindings: *Bindings.Array) -> boo
 		binding: *Binding = malloc(sizeof(Binding));
 		binding.name = pattern.name.value;
 		binding.type = type;
-		Bindings.add(bindings, binding);
+		bindings.add(binding);
 		return true;
 	}
 	if is_unary(pattern, CALL) {	//Pair($A, $B)
@@ -2064,7 +2061,7 @@ infer_generic :: (pattern: *Node, type: *Node, bindings: *Bindings.Array) -> boo
 }
 
 //Type with known types instead of T
-bound_type :: (pattern: *Node, bindings: *Bindings.Array) -> *Node {
+bound_type :: (pattern: *Node, bindings: *Array(*Binding)) -> *Node {
 	if is_failed { return type_failed; }
 	if pattern.kind == NodeKind.IDENT {
 		for i: 0..bindings.count - 1 { if bindings.data[i].name == pattern.name.value { return bindings.data[i].type; } }
@@ -2084,22 +2081,22 @@ bound_type :: (pattern: *Node, bindings: *Bindings.Array) -> *Node {
 	if is_unary(pattern, CALL) {
 		generic := generic_struct(pattern.left);
 		if generic == 0 { return resolve_type(pattern); }
-		types: Nodes.Array;
-		for it: Nodes.list(pattern.arguments.items) { Nodes.add(&types, bound_type(it, bindings)); }
+		types: Array(*Node);
+		for it: pattern.arguments.items.list() { types.add(bound_type(it, bindings)); }
 		return struct_with_types(generic, types, pattern.token);
 	}
 	if is_procedure_pattern(pattern) {
 		type := create_type(TypeKind.PROCEDURE, pattern.token, 0);
 		type.shape = create(NodeKind.PROCEDURE, pattern.token, pattern.scope);
 		type.shape.header = create(NodeKind.BLOCK, pattern.token, pattern.scope);
-		for it: Nodes.list(parameters(pattern.shape)) {
+		for it: parameters(pattern.shape).list() {
 			parameter := create(NodeKind.DECLARATION, it.token, type.shape.header);
 			parameter.name = it.name;
 			parameter.type = bound_type(it.type, bindings);
-			Nodes.add(&type.shape.header.items, parameter);
+			type.shape.header.items.add(parameter);
 		}
 		type.shape.type = create(NodeKind.LIST, pattern.token, pattern.scope);
-		for it: Nodes.list(return_patterns(pattern.shape)) { Nodes.add(&type.shape.type.items, bound_type(it, bindings)); }
+		for it: return_patterns(pattern.shape).list() { type.shape.type.items.add(bound_type(it, bindings)); }
 		return type;
 	}
 	return resolve_type(pattern);
@@ -2110,7 +2107,7 @@ generic_depth :: (pattern: *Node) -> s64 {
 	if is_type_pattern(pattern) { return 1 + generic_depth(pattern.left); }
 	if pattern != 0 && is_unary(pattern, CALL) {
 		depth := 0;
-		for it: Nodes.list(pattern.arguments.items) { depth += if has_generic(it) then generic_depth(it) else 1; }
+		for it: pattern.arguments.items.list() { depth += if has_generic(it) then generic_depth(it) else 1; }
 		return 1 + depth;
 	}
 	if pattern != 0 && is_procedure_pattern(pattern) { return 1; }
@@ -2119,14 +2116,14 @@ generic_depth :: (pattern: *Node) -> s64 {
 }
 
 //To order of parameters. Limit is count of parameters which can be without name
-arrange_arguments :: (procedure: *Node, call: *Node, limit: s64, values: *Nodes.Array) -> bool, bool {
+arrange_arguments :: (procedure: *Node, call: *Node, limit: s64, values: *Array(*Node)) -> bool, bool {
 	params := parameters(procedure);
-	defer Nodes.free(&params);
+	defer params.free();
 	count := call.arguments.items.count - call.names.count;
 	if count > limit { return false, false; }
 
 	for i: 0..params.count - 1 {
-		if i < count { Nodes.add(values, call.arguments.items[i]); } else { Nodes.add(values, 0); }
+		if i < count { values.add(call.arguments.items[i]); } else { values.add(0); }
 	}
 	for i: 0..call.names.count - 1 {
 		index := 0;
@@ -2146,18 +2143,18 @@ arrange_arguments :: (procedure: *Node, call: *Node, limit: s64, values: *Nodes.
 
 has_generic :: (pattern: *Node) -> bool {
 	if is_type_pattern(pattern) { return has_generic(pattern.left); }
-	if is_unary(pattern, CALL) { for it: Nodes.list(pattern.arguments.items) { if has_generic(it) { return true; } } }
+	if is_unary(pattern, CALL) { for it: pattern.arguments.items.list() { if has_generic(it) { return true; } } }
 	if is_procedure_pattern(pattern) {
-		for it: Nodes.list(pattern.shape.header.items) { if has_generic(it.type) { return true; } }
-		for it: Nodes.list(return_patterns(pattern.shape)) { if has_generic(it) { return true; } }
+		for it: pattern.shape.header.items.list() { if has_generic(it.type) { return true; } }
+		for it: return_patterns(pattern.shape).list() { if has_generic(it) { return true; } }
 	}
 	if pattern.kind == NodeKind.TYPE && (pattern.type_kind == TypeKind.POINTER || pattern.type_kind == TypeKind.ARRAY) && pattern.type != 0 { return has_generic(pattern.type); }
 	return pattern.kind == NodeKind.IDENT && has(pattern, IS_GENERIC_NAME);
 }
 
-match_arguments :: (procedure: *Node, arguments: Nodes.Array, bindings: *Bindings.Array) -> s64 {
+match_arguments :: (procedure: *Node, arguments: Array(*Node), bindings: *Array(*Binding)) -> s64 {
 	params := parameters(procedure);
-	defer Nodes.free(&params);
+	defer params.free();
 
 	result := EXACT;
 	for i: 0..params.count - 1 {
@@ -2222,12 +2219,12 @@ pattern_to_string :: (pattern: *Node) -> string {
 	if is_unary(pattern, CALL) {
 		if pattern.left.kind != NodeKind.IDENT { return "?"; }
 		text := pattern.left.name.value + "(";
-		for it, i: Nodes.list(pattern.arguments.items) { text = text + (if i > 0 then ", " else "") + pattern_to_string(it); }
+		for it, i: pattern.arguments.items.list() { text = text + (if i > 0 then ", " else "") + pattern_to_string(it); }
 		return text + ")";
 	}
 	if is_procedure_pattern(pattern) {
 		text := "(";
-		for it, i: Nodes.list(parameters(pattern.shape)) { text = text + (if i > 0 then ", " else "") + pattern_to_string(it.type); }
+		for it, i: parameters(pattern.shape).list() { text = text + (if i > 0 then ", " else "") + pattern_to_string(it.type); }
 		return text + ")" + returned_to_string(return_patterns(pattern.shape), true);
 	}
 	return type_to_string(resolve_type(pattern));
@@ -2266,7 +2263,7 @@ change_method :: (call: *Node) {
 	}
 	call.left = binary.right;
 	call.flags = call.flags | IS_METHOD;
-	Nodes.insert(&call.arguments.items, 0, binary.left);
+	call.arguments.items.insert(0, binary.left);
 }
 
 //Where is the type declared, 0 for types of the language
@@ -2300,7 +2297,7 @@ other_receiver :: (call: *Node, procedure: *Node) -> *Node {
 		//&p can't change to ptr alone, numbers.free() would release wrong memory
 		params := parameters(procedure);
 		param := params[0];
-		Nodes.free(&params);
+		params.free();
 		if has(procedure, IS_GENERIC_PROCEDURE) {
 			if param.type == 0 || param.type.kind != NodeKind.TYPE || param.type.type_kind != TypeKind.POINTER { return 0; }
 		}
@@ -2351,7 +2348,7 @@ resolve_value_call :: (call: *Node, type: *Node) -> *Node {
 	params := parameters(type.shape);
 	is_right := call.names.count == 0 && !has(call, WITH_BLOCK) && call.arguments.items.count == params.count;
 	if is_right {
-		bindings: Bindings.Array;
+		bindings: Array(*Binding);
 		is_right = match_arguments(type.shape, call.arguments.items, &bindings) != NO_CONVERSION;
 	}
 	if is_failed { return procedure_failed; }
@@ -2379,17 +2376,17 @@ resolve_call :: (call: *Node) -> *Node {
 
 	name := call.left.name;
 	if find_block(call) != 0 { fail(name, "Block '%' can be called only as statement, it has no value", name.value); }
-	candidates: Candidates.Array;
+	candidates: Array(*Candidate);
 	is_method := has(call, IS_METHOD);
 	if is_method {	//procedures next to the type are first
 		type := type_of(call.arguments.items[0]);
 		if is_failed { return procedure_failed; }
 		module := module_of(type);
 		if module != 0 {
-			near: Candidates.Array;
+			near: Array(*Candidate);
 			collect_procedures(name.value, module, &near, 0, 0);
-			for it: Candidates.list(near) { if it.level == module { Candidates.add(&candidates, it); } }
-			Candidates.free(&near);
+			for it: near.list() { if it.level == module { candidates.add(it); } }
+			near.free();
 		}
 	}
 	collect_procedures(name.value, call.left.scope, &candidates, 0, 0);
@@ -2412,8 +2409,8 @@ resolve_call :: (call: *Node) -> *Node {
 	//Order in one scope: exact match, s64[3] to s64[], generic, match with implicit conversion, match with operator cast
 	best: *Candidate = 0;
 	best_procedure: *Node = 0;
-	best_bindings: Bindings.Array;
-	best_values: Nodes.Array;
+	best_bindings: Array(*Binding);
+	best_values: Array(*Node);
 	best_score := 0;
 	is_ambiguous := false;
 	is_converted := false;	//then exact match from next scopes is better: free(pointer) isn't free(list: *List)
@@ -2437,12 +2434,12 @@ resolve_call :: (call: *Node) -> *Node {
 		else {
 			params := parameters(procedure);
 			limit = params.count;
-			Nodes.free(&params);
+			params.free();
 		}
-		values: Nodes.Array;
+		values: Array(*Node);
 		is_right, has_default := arrange_arguments(procedure, call, limit, &values);
 		if !is_right { continue; }
-		bindings: Bindings.Array;
+		bindings: Array(*Binding);
 		match := match_arguments(procedure, values, &bindings);
 		if is_failed { return procedure_failed; }
 		is_changed := false;
@@ -2451,7 +2448,7 @@ resolve_call :: (call: *Node) -> *Node {
 			if is_failed { return procedure_failed; }
 			if receiver == 0 { continue; }
 			values.data[0] = receiver;
-			Bindings.clear(&bindings);
+			bindings.clear();
 			match = match_arguments(procedure, values, &bindings);
 			if is_failed { return procedure_failed; }
 			is_changed = true;
@@ -2500,13 +2497,13 @@ resolve_call :: (call: *Node) -> *Node {
 		if !is_failed { fail_again(); }
 		return procedure_failed;
 	}
-	Candidates.free(&candidates);
+	candidates.free();
 
 	procedure := best_procedure;
 	//every call has its own copy of default values
 	params := parameters(procedure);
 	for i: 0..best_values.count - 1 { if best_values.data[i] == params[i].default_value { best_values.data[i] = copy_default(best_values.data[i], called_at(call)); } }
-	Nodes.free(&params);
+	params.free();
 	call.values = best_values;
 	if is_method { call.arguments.items.data[0] = best_values[0]; }
 	is_generic := has(procedure, IS_GENERIC_PROCEDURE);
@@ -2556,11 +2553,11 @@ with_count :: (procedure: *Node, count: s64, name: *Token) -> *Node {
 	made.count = count;
 	made.procedure = copy_with_count(procedure, count);
 	if is_failed { return procedure_failed; }
-	Counted.add(&counted, made);
+	counted.add(made);
 	return made.procedure;
 }
 
-instantiate :: (generic: *Node, bindings: Bindings.Array) -> *Node {
+instantiate :: (generic: *Node, bindings: Array(*Binding)) -> *Node {
 	copies := 0;
 	for i: 0..instances.count - 1 {
 		instance := instances[i];
@@ -2588,14 +2585,14 @@ instantiate :: (generic: *Node, bindings: Bindings.Array) -> *Node {
 		*declaration.name = *generic.token;
 		declaration.name.value = bindings[i].name;
 		declaration.type = bindings[i].type;
-		Nodes.add(&made.header.items, declaration);
+		made.header.items.add(declaration);
 	}
 
 	instance: *Instance = malloc(sizeof(Instance));
 	instance.generic = generic;
 	instance.bindings = bindings;
 	instance.procedure = made;
-	Instances.add(&instances, instance);
+	instances.add(instance);
 	return made;
 }
 

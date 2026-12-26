@@ -5,8 +5,8 @@
 #import "builder";
 #import "expressions";
 
-owned_by_block: Nodes.Array;	//variables which are freed at the end of the next block: parameters and variables of loop
-returned_owners: Nodes.Array;	//variables which are just now returned, so they aren't freed
+owned_by_block: Array(*Node);	//variables which are freed at the end of the next block: parameters and variables of loop
+returned_owners: Array(*Node);	//variables which are just now returned, so they aren't freed
 stored_value: *Node = 0;		//somebody will own value of this expression
 
 //Variable will be freed at the end of the opened block. Global variables live to the end of the program
@@ -15,12 +15,12 @@ own :: (declaration: *Node) {
 	if !needs_free(type_of_declaration(declaration)) { return; }
 	deferred: *Deferred = malloc(sizeof(Deferred));
 	deferred.owned = declaration;
-	Defers.add(&scopes[scopes.count - 1].defers, deferred);
+	scopes[scopes.count - 1].defers.add(deferred);
 }
-own_all :: (declarations: Nodes.Array) { for it: Nodes.list(declarations) { own(it); } }
+own_all :: (declarations: Array(*Node)) { for it: declarations.list() { own(it); } }
 
-is_in_nodes :: (nodes: *Nodes.Array, node: *Node) -> bool {
-	for it: Nodes.list(*nodes) { if it == node { return true; } }
+is_in_nodes :: (nodes: *Array(*Node), node: *Node) -> bool {
+	for it: nodes.list() { if it == node { return true; } }
 	return false;
 }
 
@@ -29,7 +29,7 @@ owned_variable :: (node: *Node, first_scope: s64) -> *Node {
 	if node.kind != NodeKind.IDENT { return 0; }
 	declaration := find_declaration(node.name.value, node.scope);
 	for i: first_scope..scopes.count - 1 {
-		for it: Defers.list(scopes[i].defers) { if it.owned != 0 && it.owned == declaration { return declaration; } }
+		for it: scopes[i].defers.list() { if it.owned != 0 && it.owned == declaration { return declaration; } }
 	}
 	return 0;
 }
@@ -121,7 +121,7 @@ build_copy :: (to: s64, from: s64, type: *Node) {
 	}
 	emit(Op.COPY, to, from, -1, size_of(type));
 	tag := load_tag(from, type);
-	for member: Nodes.list(type.members.items) {
+	for member: type.members.items.list() {
 		if !has_value(member, type) { continue; }
 		member_type := type_of_declaration(member);
 		if !needs_copy(member_type) { continue; }

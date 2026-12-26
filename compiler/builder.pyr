@@ -5,10 +5,7 @@
 #import "expressions";
 #import "asm";
 #import "owners";
-Loops :: #import "array" (T = *Loop);
-Scopes :: #import "array" (T = *Scope);
-Defers :: #import "array" (T = *Deferred);
-AsmUses :: #import "array" (T = AsmUse);
+#import "arrays";
 
 //Place where can be value stored
 Place :: struct {
@@ -19,8 +16,8 @@ Place :: struct {
 }
 
 Loop :: struct {
-	breaks: Numbers.Array;		//jumps, they will be set at the end of the loop
-	continues: Numbers.Array;
+	breaks: Array(s64);			//jumps, they will be set at the end of the loop
+	continues: Array(s64);
 	body: *Node;
 	break_scope: s64;			//defers from this scope must run before the jump
 	continue_scope: s64;
@@ -33,10 +30,10 @@ Expansion :: struct {
 	caller: *Expansion;			//where is the call written, 0 for normal procedure
 	procedure_index: s64;
 	scope: s64;					//the first one which belongs to it
-	ends: Numbers.Array;		//jumps behind it
-	loops: Loops.Array;			//around the call, break i in the block can end them
+	ends: Array(s64);			//jumps behind it
+	loops: Array(*Loop);		//around the call, break i in the block can end them
 	results: s64;				//registers for returned values of #inline
-	result_memory: Numbers.Array;	//for structs
+	result_memory: Array(s64);		//for structs
 }
 
 Deferred :: struct {
@@ -53,7 +50,7 @@ AsmUse :: struct {
 	position: s64;
 }
 
-Scope :: struct { defers: Defers.Array; }
+Scope :: struct { defers: Array(*Deferred); }
 
 MAX_ERRORS :: 20;				//next procedures are not built after them
 check_indexes := true;			//of arrays and strings
@@ -82,8 +79,8 @@ end_line :: (saved: SavedLine) {
 
 next_register := 0;
 next_memory := 0;
-loops: Loops.Array;
-scopes: Scopes.Array;			//opened blocks
+loops: Array(*Loop);
+scopes: Array(*Scope);			//opened blocks
 in_defer := false;
 defer_expansion: *Expansion = 0;	//where is this defer written
 expansion: *Expansion = 0;		//in which is written the code which is just now building
@@ -99,7 +96,7 @@ emit :: (op: Op, kind: Kind, r: s64, a: s64, b: s64, imm: s64) -> s64 {
 	it.imm = imm;
 	it.token = where;
 	if caller != 0 { it.token = caller; }
-	Instructions.add(&code, it);
+	code.add(it);
 	return code.count - 1;
 }
 emit :: (op: Op, r: s64, a: s64, b: s64, imm: s64) -> s64 { return emit(op, Kind.NONE, r, a, b, imm); }
@@ -108,7 +105,7 @@ emit :: (op: Op, kind: Kind, r: s64, a: s64, b: s64) -> s64 { return emit(op, ki
 
 emit_jump :: () -> s64 { return emit(Op.JUMP, -1, -1); }
 set_jump :: (instruction: s64) { code[instruction].imm = code.count; }
-set_jumps :: (list: Numbers.Array) { for i: 0..list.count - 1 { set_jump(list[i]); } }
+set_jumps :: (list: Array(s64)) { for i: 0..list.count - 1 { set_jump(list[i]); } }
 
 new_registers :: (count: s64) -> s64 {
 	first := next_register;
@@ -181,8 +178,8 @@ add_variable_info :: (declaration: *Node) {
 	info.to = -1;
 	info.ready = code.count;
 	info.declaration = declaration;
-	if declaration.storage == Storage.GLOBAL { Variables.add(&globals, info); }
-	else { Variables.add(&procedures[current].variables, info); }
+	if declaration.storage == Storage.GLOBAL { globals.add(info); }
+	else { procedures[current].variables.add(info); }
 }
 
 set_ready :: (declaration: *Node) {
@@ -211,7 +208,7 @@ runtime_procedure :: (name: string) -> s64 {
 	return 0;
 }
 
-call_runtime :: (name: string, arguments: Numbers.Array) -> s64 {
+call_runtime :: (name: string, arguments: Array(s64)) -> s64 {
 	if is_failed { return 0; }
 	first := new_registers(max(arguments.count, 1));
 	for i: 0..arguments.count - 1 { emit(Op.MOVE, first + i, arguments[i]); }
@@ -220,31 +217,31 @@ call_runtime :: (name: string, arguments: Numbers.Array) -> s64 {
 	return first;
 }
 call_runtime :: (name: string) -> s64 {
-	arguments: Numbers.Array;
+	arguments: Array(s64);
 	return call_runtime(name, arguments);
 }
 call_runtime :: (name: string, a: s64) -> s64 {
-	arguments: Numbers.Array;
-	Numbers.add(&arguments, a);
+	arguments: Array(s64);
+	arguments.add(a);
 	return call_runtime(name, arguments);
 }
 call_runtime :: (name: string, a: s64, b: s64) -> s64 {
-	arguments: Numbers.Array;
-	Numbers.add(&arguments, a);
-	Numbers.add(&arguments, b);
+	arguments: Array(s64);
+	arguments.add(a);
+	arguments.add(b);
 	return call_runtime(name, arguments);
 }
 
 //Runtime must be ready before the first code of the program
 build_startup :: () {
 	for i: 0..runtime.items.count - 1 {
-		if runtime.items[i].token != 0 { Names.set(&runtime_files, runtime.items[i].token.code.name, true); }
+		if runtime.items[i].token != 0 { runtime_files.set(runtime.items[i].token.code.name, true); }
 	}
 	build_module(runtime);
 	start_catching();
-	values: Numbers.Array;
+	values: Array(s64);
 	for i: 0..NativeValue.count - 1 {
-		Numbers.add(&values, new_register());
+		values.add(new_register());
 		emit(Op.NATIVE, values[i], -1, -1, i);
 	}
 	call_runtime("start", values);
@@ -258,7 +255,7 @@ add_procedure :: (procedure: *Node, name: string) -> s64 {
 	new_code: *ProcedureCode = malloc(sizeof(ProcedureCode));
 	new_code.procedure = procedure;
 	new_code.name = name;
-	Procedures.add(&procedures, new_code);
+	procedures.add(new_code);
 	return procedures.count - 1;
 }
 
@@ -270,7 +267,7 @@ find_library_files :: () {
 			token := modules[i].items[q].token;
 			if token == 0 || token.code == last { continue; }
 			last = token.code;
-			if modules[i] == prelude || folder_of(token.code.name) == folder { Names.set(&library_files, token.code.name, true); }
+			if modules[i] == prelude || folder_of(token.code.name) == folder { library_files.set(token.code.name, true); }
 		}
 	}
 }
@@ -309,14 +306,14 @@ build :: () {
 	build_procedures();
 	if error_count < MAX_ERRORS {
 		//everything what the program uses is known
-		Numbers.add(&startup, 0);
-		Numbers.add(&startup, start_procedure);
+		startup.add(0);
+		startup.add(start_procedure);
 		for q: 0..foreigns.count - 1 {
 			if library_without_extension(foreigns[q].library) != library_name { continue; }
-			Numbers.add(&startup, runtime_procedure(library_end));
+			startup.add(runtime_procedure(library_end));
 			break;
 		}
-		Numbers.add(&startup, runtime_procedure("finish"));
+		startup.add(runtime_procedure("finish"));
 		build_procedures();
 	}
 	if error_count > 0 { stop(); }
@@ -395,7 +392,7 @@ always_ends :: (node: *Node, is_complete: bool) -> bool {
 		case NodeKind.RETURN, NodeKind.JUMP { return true; }
 		case NodeKind.STORED { return node.stored_kind == StoredKind.ERROR; }
 		case NodeKind.BLOCK {
-			for it: Nodes.list(node.items) { if always_ends(it, has(node, IS_COMPLETE)) { return true; } }
+			for it: node.items.list() { if always_ends(it, has(node, IS_COMPLETE)) { return true; } }
 		}
 		case NodeKind.CONDITION {
 			if has(node, IS_STATIC) { return true; }
@@ -423,7 +420,7 @@ always_ends :: (node: *Node, is_complete: bool) -> bool {
 has_break :: (node: *Node) -> bool {
 	switch node.kind {
 		case NodeKind.JUMP { return node.is_break && node.name == 0; }
-		case NodeKind.BLOCK { for it: Nodes.list(node.items) { if has_break(it) { return true; } } }
+		case NodeKind.BLOCK { for it: node.items.list() { if has_break(it) { return true; } } }
 		case NodeKind.BLOCK_CALL { return has(node.body, IS_BELOW) && has_break(node.body); }
 		case NodeKind.CONDITION { return has_break(node.pass) || (node.failed != 0 && has_break(node.failed)); }
 	}
@@ -455,13 +452,13 @@ build_procedure :: (index: s64) {
 
 	expand_conditions(procedure.body);
 	check_redefinition(procedure.body);
-	Scopes.clear(&scopes);
+	scopes.clear();
 	open_scope();
 	own_all(parameters(procedure));
 	errors := error_count;
 	build_statements(procedure.body);
 	if !ends_with_jump(procedure.body) { run_defers(0); }
-	Scopes.clear(&scopes);
+	scopes.clear();
 
 	if return_types(procedure).count > 0 { check_return(procedure, errors); emit(Op.NO_RETURN, -1, -1, -1, index); }
 	else { emit(Op.RETURN, -1, -1, 0, 0); }
@@ -481,11 +478,11 @@ build_parameters :: (info: *ProcedureCode, procedure: *Node) {
 	return_types(procedure);
 }
 
-open_scope :: () { Scopes.add(&scopes, malloc(sizeof(Scope))); }
+open_scope :: () { scopes.add(malloc(sizeof(Scope))); }
 
 // ---------------------------------------- statements
 check_redefinition :: (block: *Node) {
-	names: Names.Map;
+	names: Map(string, bool);
 	for i: 0..block.items.count - 1 {
 		node := block.items[i];
 		if node.kind != NodeKind.DECLARATION { continue; }
@@ -494,16 +491,16 @@ check_redefinition :: (block: *Node) {
 		}
 		else if node.value == 0 || node.value.kind != NodeKind.PROCEDURE { check_name(&names, node); }	//procedures can be overloaded
 	}
-	Names.free(&names);
+	names.free();
 }
 
-check_name :: (names: *Names.Map, declaration: *Node) {
+check_name :: (names: *Map(string, bool), declaration: *Node) {
 	name := declaration.name.value;
-	if Names.contains(names, name) {
+	if names.contains(name) {
 		report_error(declaration.token, format("'%' is already defined in this block", name, "", ""));
 		declaration.is_broken = true;
 	}
-	Names.set(names, name, true);
+	names.set(name, true);
 }
 
 //Code outside of procedures runs only once, when the module is imported for the first time
@@ -532,7 +529,7 @@ build_block :: (block: *Node) {
 	build_statements(block);
 	if has(block, IS_SWITCH) && error_count == errors { check_cases(block); }
 	if !ends_with_jump(block) { run_defers(scopes.count - 1); }
-	Scopes.pop(&scopes);
+	scopes.pop();
 	close_variables(saved_variables);
 
 	next_register = saved_register;
@@ -601,7 +598,7 @@ build_assert :: (check: *Node) {
 	error.value = prepare_value(error.value);
 	for i: 0..error.items.count - 1 { error.items.data[i] = prepare_value(error.items[i]); }
 	if is_failed { return; }
-	Nodes.add(&asserts, check);
+	asserts.add(check);
 }
 prepare_value :: (node: *Node) -> *Node {
 	if when_known(node, 0) != 2 { return node; }
@@ -613,11 +610,11 @@ prepare_value :: (node: *Node) -> *Node {
 
 //Values of all #run are ready
 check_asserts :: () {
-	for check: Nodes.list(asserts) {
+	for check: asserts.list() {
 		if runs[check.value.stored_index - 1].number != 0 { continue; }
 		error := check.items[0];
 		set_known(error.value);
-		for it: Nodes.list(error.items) { set_known(it); }
+		for it: error.items.list() { set_known(it); }
 		start_catching();
 		build_error(error);
 		stop_catching();
@@ -663,24 +660,24 @@ build_asm :: (node: *Node) {
 		}
 	}
 
-	used: AsmUses.Array;
-	names: AsmVariables.Array;
-	defer { AsmUses.free(&used); AsmVariables.free(&names); }
+	used: Array(AsmUse);
+	names: Array(AsmVariable);
+	defer { used.free(); names.free(); }
 	for i: 0..node.items.count - 1 {
-		AsmVariables.add(&names, find_asm_variable(node.items[i], node.addresses[i] != 0, &used));
+		names.add(find_asm_variable(node.items[i], node.addresses[i] != 0, &used));
 		if is_failed { return; }
 	}
 
 	result := encode_asm(node, names);
 	if is_failed { return; }
-	order: Numbers.Array;
-	defer Numbers.free(&order);
+	order: Array(s64);
+	defer order.free();
 	for written: 0..1 {
 		for i: 0..used.count - 1 {
 			if result.written[i] == written { continue; }
 			(used.data + i).position = order.count;
-			Numbers.add(&order, i);
-			Numbers.add(&result.kinds, cast(s64) (used.data + i).kind);
+			order.add(i);
+			result.kinds.add(cast(s64) (used.data + i).kind);
 		}
 		if written == 0 { result.result_count = order.count; }
 	}
@@ -690,11 +687,11 @@ build_asm :: (node: *Node) {
 	}
 
 	first := new_registers(max(order.count, 1));
-	places: Places.Array;
-	defer Places.free(&places);
+	places: Array(Place);
+	defer places.free();
 	for i: 0..order.count - 1 {
 		it := used.data + order[i];
-		Places.add(&places, place_of(it.ident));
+		places.add(place_of(it.ident));
 		if is_failed { return; }
 		value := (places.data + i).address;
 		if !it.is_address { value = load(places.data + i); }
@@ -703,10 +700,10 @@ build_asm :: (node: *Node) {
 	where = node.token;
 	emit(Op.ASM, first, first, order.count, asms.count);
 	for i: 0..result.result_count - 1 { store(places.data + i, first + i); }
-	AsmCodes.add(&asms, result);
+	asms.add(result);
 }
 
-find_asm_variable :: (ident: *Node, is_address: bool, used: *AsmUses.Array) -> AsmVariable {
+find_asm_variable :: (ident: *Node, is_address: bool, used: *Array(AsmUse)) -> AsmVariable {
 	variable: AsmVariable;
 	variable.slot = -1;
 	variable.size = 8;
@@ -738,13 +735,13 @@ find_asm_variable :: (ident: *Node, is_address: bool, used: *AsmUses.Array) -> A
 		variable.slot = used.count;
 		use: AsmUse = { declaration, ident, is_address, Kind.U64 };
 		if !is_address { use.kind = kind_of(type); }
-		AsmUses.add(used, use);
+		used.add(use);
 	}
 	variable.size = kind_size((used.data + variable.slot).kind);
 	return variable;
 }
 
-prelude_modules: Nodes.Array;	//imported in prelude, only used procedures from them are built
+prelude_modules: Array(*Node);	//imported in prelude, only used procedures from them are built
 build_declaration :: (declaration: *Node) {
 	if declaration.is_broken { fail_again(); return; }
 	if has(declaration, IS_BOUND_TYPE) { return; }	//for type: membersof(Type)
@@ -753,14 +750,14 @@ build_declaration :: (declaration: *Node) {
 	value := declaration.value;
 	if declaration.list != 0 { build_param_list(declaration); return; }
 	if value != 0 && value.kind == NodeKind.DIRECTIVE {
-		if declaration.scope == prelude && value.operation != IS_PROGRAM { Nodes.add(&prelude_modules, value.module); }
+		if declaration.scope == prelude && value.operation != IS_PROGRAM { prelude_modules.add(value.module); }
 		build_module(value.module);
 		return;
 	}
 
 	if value != 0 && value.kind == NodeKind.PROCEDURE {
 		if declaration.scope == prelude || declaration.scope == runtime { return; }		//only used procedures are built
-		for it: Nodes.list(prelude_modules) { if it == declaration.scope { return; } }
+		for it: prelude_modules.list() { if it == declaration.scope { return; } }
 		if value.body != 0 && !has(value, IS_GENERIC_PROCEDURE | HAS_BLOCK | IS_EXPAND | IS_FOREIGN) { procedure_index(value); }
 		return;
 	}
@@ -842,11 +839,11 @@ build_param_list :: (declaration: *Node) {
 	value := declaration.value;
 	if has(declaration, IS_CONSTANT) { fail(declaration.token, "More values can't be constant, use ':=' instead of '::'"); return; }
 
-	places: Places.Array;
-	storages: Numbers.Array;
+	places: Array(Place);
+	storages: Array(s64);
 	for i: 0..items.count - 1 {
-		Places.add(&places, new_variable(items[i], type_of_declaration(items[i])));
-		Numbers.add(&storages, cast(s64) hide_variable(items[i]));
+		places.add(new_variable(items[i], type_of_declaration(items[i])));
+		storages.add(cast(s64) hide_variable(items[i]));
 	}
 	if is_failed { return; }
 
@@ -869,8 +866,8 @@ build_param_list :: (declaration: *Node) {
 	next_register = saved_register;
 	next_memory = saved_memory;
 	for i: 0..items.count - 1 { items[i].storage = cast(Storage) storages[i]; set_ready(items[i]); own(items[i]); }
-	Places.free(&places);
-	Numbers.free(&storages);
+	places.free();
+	storages.free();
 }
 
 // { 1, 2, 3 } to memory which is already filled with zeros
@@ -890,8 +887,8 @@ build_list :: (list: *Node, type: *Node, address: s64, offset: s64) {
 	}
 	if type.type_kind != TypeKind.STRUCT { fail(list.token, "List of values can be used only for array or struct"); return; }
 
-	values: Nodes.Array;
-	defer Nodes.free(&values);
+	values: Array(*Node);
+	defer values.free();
 	if !arrange_list(list, type, &values, true) { return; }
 	for i: 0..values.count - 1 {
 		member := type.members.items[i];
@@ -947,18 +944,18 @@ build_defaults :: (type: *Node, address: s64, offset: s64, first: s64) {
 }
 
 // ---------------------------------------- switch
-used_cases: Names.Map;
-case_starts: Numbers.Array;		//constants from all cases
-case_ends: Numbers.Array;
+used_cases: Map(string, bool);
+case_starts: Array(s64);		//constants from all cases
+case_ends: Array(s64);
 case_type: *Node = 0;			//of the value in switch
 case_is_variant := false;		//enum with values, case_type is its tag
 
 //The same value can't be in switch twice, the second one would never run
 check_cases :: (block: *Node) {
 	if is_failed { return; }
-	Names.free(&used_cases);
-	Numbers.clear(&case_starts);
-	Numbers.clear(&case_ends);
+	used_cases.free();
+	case_starts.clear();
+	case_ends.clear();
 	case_type = type_of_declaration(block.items[0]);
 	variant := variant_type(case_type);
 	case_is_variant = variant != 0;
@@ -1032,8 +1029,8 @@ check_case :: (binary: *Node) {
 	member := tested_variant(binary);
 	if member != 0 {
 		key = to_string(member.enum_value);
-		Numbers.add(&case_starts, member.enum_value);
-		Numbers.add(&case_ends, member.enum_value);
+		case_starts.add(member.enum_value);
+		case_ends.add(member.enum_value);
 	}
 	else if case_is_variant { fail_case(value); return; }
 	else if is_literal(value, Literal.TEXT) { key = concat("\"", value.text); }
@@ -1044,8 +1041,8 @@ check_case :: (binary: *Node) {
 		key = to_string(number);
 		add_case(value, number, number);
 	}
-	if Names.contains(&used_cases, key) { report_error(binary.token, "This value is already in the switch"); }
-	Names.set(&used_cases, key, true);
+	if used_cases.contains(key) { report_error(binary.token, "This value is already in the switch"); }
+	used_cases.set(key, true);
 }
 
 is_in_case :: (value: s64, from: s64, to: s64) -> bool {
@@ -1054,12 +1051,12 @@ is_in_case :: (value: s64, from: s64, to: s64) -> bool {
 }
 
 add_case :: (value: *Node, from: s64, to: s64) {
-	Numbers.add(&case_starts, from);
-	Numbers.add(&case_ends, to);
+	case_starts.add(from);
+	case_ends.add(to);
 
 	//Number without name would never be there, it must be written as cast(Color) 10
 	if case_type.type_kind != TypeKind.ENUM || type_of(value).type_kind == TypeKind.ENUM { return; }
-	for it: Nodes.list(case_type.members.items) { if is_in_case(it.enum_value, from, to) { return; } }
+	for it: case_type.members.items.list() { if is_in_case(it.enum_value, from, to) { return; } }
 	text := to_string(from);
 	if from != to { text = format("%..%", text, to_string(to), ""); }
 	report_error(value.token, format("'%' is not value of the enum", text, "", ""));
@@ -1088,7 +1085,7 @@ build_branch :: (body: *Node) {
 	open_scope();		//if x defer y;
 	build_statement(body);
 	run_defers(scopes.count - 1);
-	Scopes.pop(&scopes);
+	scopes.pop();
 }
 
 build_defer :: (node: *Node) {
@@ -1104,7 +1101,7 @@ build_defer :: (node: *Node) {
 	build_deferred(deferred);
 	code.count = saved_code;
 	procedures[current].variables.count = saved_variables;
-	if error_count == errors { Defers.add(&scopes[scopes.count - 1].defers, deferred); }
+	if error_count == errors { scopes[scopes.count - 1].defers.add(deferred); }
 }
 
 build_deferred :: (deferred: *Deferred) {
@@ -1132,16 +1129,16 @@ build_deferred :: (deferred: *Deferred) {
 }
 
 //Break can't end loop which is outside. Returns loops which are set back later
-close_loops :: () -> Loops.Array {
+close_loops :: () -> Array(*Loop) {
 	saved := loops;
-	nothing: Loops.Array;
+	nothing: Array(*Loop);
 	loops = nothing;
 	return saved;
 }
 
-copy_loops :: (from: Loops.Array) -> Loops.Array {	//without common memory
-	result: Loops.Array;
-	for it: Loops.list(from) { Loops.add(&result, it); }
+copy_loops :: (from: Array(*Loop)) -> Array(*Loop) {	//without common memory
+	result: Array(*Loop);
+	for it: from.list() { result.add(it); }
 	return result;
 }
 
@@ -1161,7 +1158,7 @@ is_loop_named :: (loop: *Loop, name: string) -> bool {
 	header := loop.body.of_header;
 	if loop.body.of_for != 0 { header = loop.body.of_for.header; }
 	if header == 0 { return false; }
-	for it: Nodes.list(header.items) { if it.name.value == name { return true; } }
+	for it: header.items.list() { if it.name.value == name { return true; } }
 	return false;
 }
 
@@ -1179,11 +1176,11 @@ build_jump :: (jump: *Node) {
 	loop := loops[index];
 	if jump.is_break {
 		run_defers(loop.break_scope);
-		Numbers.add(&loop.breaks, emit_jump());
+		loop.breaks.add(emit_jump());
 	}
 	else {
 		run_defers(loop.continue_scope);
-		Numbers.add(&loop.continues, emit_jump());
+		loop.continues.add(emit_jump());
 	}
 }
 
@@ -1192,9 +1189,9 @@ build_loop_body :: (block: *Node, break_scope: s64) -> *Loop {
 	loop.body = block;
 	loop.break_scope = break_scope;
 	loop.continue_scope = scopes.count;
-	Loops.add(&loops, loop);
+	loops.add(loop);
 	build_block(block);
-	Loops.pop(&loops);
+	loops.pop();
 	return loop;
 }
 
@@ -1231,19 +1228,19 @@ build_own_for :: (node: *Node, type: *Node) {
 		if it.procedure == original { fail(node.token, "Operator for can't use itself"); return; }
 		it = it.caller;
 	}
-	for each: Nodes.list(node.header.items) { type_of_declaration(each); }
+	for each: node.header.items.list() { type_of_declaration(each); }
 	if is_failed { return; }
 
 	procedure := copy_procedure(original);
 	block := procedure.header.items[1];
 	header := create(NodeKind.BLOCK, node.token, node.scope);
 	for i: 0..block.block_parameters.items.count - 1 {
-		if i < node.header.items.count { Nodes.add(&header.items, node.header.items[i]); continue; }
+		if i < node.header.items.count { header.items.add(node.header.items[i]); continue; }
 		declaration := create(NodeKind.DECLARATION, node.token, header);
 		declaration.name = malloc(sizeof(Token));
 		*declaration.name = *node.token;
 		declaration.name.value = " value";
-		Nodes.add(&header.items, declaration);
+		header.items.add(declaration);
 	}
 	node.body.of_header = header;
 
@@ -1269,7 +1266,7 @@ build_own_for :: (node: *Node, type: *Node) {
 build_members_for :: (node: *Node) {
 	type, is_type, is_pointer := type_in_membersof(node.each);
 	if is_failed { return; }
-	types: Nodes.Array;
+	types: Array(*Node);
 	if type.type_kind == TypeKind.ENUM {	//values of the enum, also for variable
 		if has(node, IS_ADDRESS) { fail(node.item.token, "'for *' can't be used for enum"); return; }
 		build_block(copy_members_for(node, type, types, false));
@@ -1277,7 +1274,7 @@ build_members_for :: (node: *Node) {
 	}
 	is_address := !is_type && !is_pointer && has_address(node.each.left);
 	if has(node, IS_ADDRESS) && !is_pointer && !is_address { fail(node.item.token, "'for *' needs variable in 'membersof'"); return; }
-	if is_type { for it: Nodes.list(type.members.items) { Nodes.add(&types, type_of_declaration(it)); } }
+	if is_type { for it: type.members.items.list() { types.add(type_of_declaration(it)); } }
 	if is_failed || (is_type && types.count == 0) { return; }
 	build_block(copy_members_for(node, type, types, is_address));
 }
@@ -1366,7 +1363,7 @@ build_for :: (node: *Node) {
 			store(&value, result);
 		}
 	}
-	if node.item != 0 { Nodes.add(&owned_by_block, node.item); }
+	if node.item != 0 { owned_by_block.add(node.item); }
 	loop := build_loop_body(node.body, scopes.count);
 	set_jumps(loop.continues);
 	step(&key, is_reversed);
@@ -1458,16 +1455,16 @@ build_block_call :: (block_call: *Node) {
 	}
 
 	header := create(NodeKind.BLOCK, block_call.token, block_call.scope);
-	used: Names.Map;
+	used: Map(string, bool);
 	for i: 0..block_parameters.count - 1 {
 		declaration := create(NodeKind.DECLARATION, block_call.token, header);
 		declaration.name = block_parameters[i].name;
 		if i < names.count { declaration.name = names[i]; }
-		if Names.contains(&used, declaration.name.value) { fail(block_call.token, "Block has two parameters '%'", declaration.name.value); return; }
-		Names.set(&used, declaration.name.value, true);
-		Nodes.add(&header.items, declaration);
+		if used.contains(declaration.name.value) { fail(block_call.token, "Block has two parameters '%'", declaration.name.value); return; }
+		used.set(declaration.name.value, true);
+		header.items.add(declaration);
 	}
-	Names.free(&used);
+	used.free();
 	block_call.body.of_header = header;
 
 	params := parameters(procedure);
@@ -1511,20 +1508,20 @@ build_given_block :: (call: *Node, parameter: *Node) {
 	saved_loops := close_loops();
 	loops = copy_loops(inside.loops);
 	expansion = inside.caller;
-	for it: Nodes.list(body.of_header.items) { Nodes.add(&owned_by_block, it); }
+	for it: body.of_header.items.list() { owned_by_block.add(it); }
 	if has(body, IS_BELOW) {
 		build_block(body);
-		Loops.free(&loops);
+		loops.free();
 		expansion = saved_expansion;
 		loops = saved_loops;
 		return;
 	}
 	loop := build_loop_body(body, inside.scope);
-	Loops.free(&loops);
+	loops.free();
 	expansion = saved_expansion;
 	loops = saved_loops;
 	set_jumps(loop.continues);
-	for i: 0..loop.breaks.count - 1 { Numbers.add(&inside.ends, loop.breaks[i]); }
+	for i: 0..loop.breaks.count - 1 { inside.ends.add(loop.breaks[i]); }
 }
 
 //Recursion can't be placed whole, so the inner call is normal
@@ -1539,7 +1536,7 @@ can_be_inlined :: (procedure: *Node) -> bool {
 }
 
 //Return jumps behind the body
-build_inline_call :: (original: *Node, arguments: Nodes.Array, call: *Node) -> s64 {
+build_inline_call :: (original: *Node, arguments: Array(*Node), call: *Node) -> s64 {
 	call_token := where;
 	saved_place := call_place;
 	call_place.token = 0;
@@ -1567,13 +1564,13 @@ build_inline_call :: (original: *Node, arguments: Nodes.Array, call: *Node) -> s
 	for i: 0..returned.count - 1 {
 		memory := 0;
 		if is_aggregate(returned[i]) { memory = new_memory(size_of(returned[i])); }
-		Numbers.add(&inside.result_memory, memory);
+		inside.result_memory.add(memory);
 	}
 
 	//structs are copied after all arguments are known, the same as in normal call
 	saved_caller := caller;
-	values: Numbers.Array;
-	places: Places.Array;
+	values: Array(s64);
+	places: Array(Place);
 	for i: 0..params.count - 1 {
 		caller = saved_caller;
 		param := params[i];
@@ -1583,17 +1580,17 @@ build_inline_call :: (original: *Node, arguments: Nodes.Array, call: *Node) -> s
 		if is_failed { return 0; }
 		if caller == 0 && has(procedure, IS_CALLER) { caller = call_token; }
 
-		if !is_aggregate(type) && !is_address_taken(param.name) && !Names.contains(&changed_names, name) && !has(procedure, IS_EXPAND) { //value doesn't have to be copied
+		if !is_aggregate(type) && !is_address_taken(param.name) && !changed_names.contains(name) && !has(procedure, IS_EXPAND) { //value doesn't have to be copied
 			for q: i + 1..arguments.count - 1 { value = keep_value(value, arguments[q]); }
 			set_register(param, value);
 			param.value_type = type;
-			Places.add(&places, place_of_variable(param, param.token));
+			places.add(place_of_variable(param, param.token));
 		}
 		else {
-			Places.add(&places, new_variable(param, type));
+			places.add(new_variable(param, type));
 			if !is_aggregate(type) { store(places.data + i, value); }
 		}
-		Numbers.add(&values, value);
+		values.add(value);
 	}
 	for i: 0..params.count - 1 {
 		if is_aggregate(places[i].type) { store(places.data + i, values[i]); }
@@ -1625,7 +1622,7 @@ build_return :: (node: *Node) {
 	if expansion != 0 && !is_inlined { //it's written in procedure with #block, only that one ends
 		if node.value != 0 { fail(node.token, "Procedure with #block can't return value"); }
 		run_defers(expansion.scope);
-		Numbers.add(&expansion.ends, emit_jump());
+		expansion.ends.add(emit_jump());
 		return;
 	}
 	procedure := procedures[current].procedure;
@@ -1634,9 +1631,9 @@ build_return :: (node: *Node) {
 	if procedure == 0 { fail(node.token, "Return can be used only in procedure"); return; }
 	wanted := return_types(procedure);
 
-	values: Nodes.Array;
+	values: Array(*Node);
 	if node.value != 0 {
-		if node.value.kind == NodeKind.LIST { values = node.value.items; } else { Nodes.add(&values, node.value); }
+		if node.value.kind == NodeKind.LIST { values = node.value.items; } else { values.add(node.value); }
 	}
 	if values.count != wanted.count {
 		fail(node.token, "Procedure returns % values but return has %", to_string(wanted.count), to_string(values.count));
@@ -1647,13 +1644,13 @@ build_return :: (node: *Node) {
 	if is_inlined { first = expansion.results; } else { first = new_registers(values.count); }
 	has_defers := false;
 	for i: first_scope..scopes.count - 1 { if scopes[i].defers.count > 0 { has_defers = true; } }
-	moved: Nodes.Array;
+	moved: Array(*Node);
 	for i: 0..values.count - 1 {
 		check_view(values[i], wanted[i], true);
 		value := 0;
 		variable := owned_variable(values[i], first_scope);
 		if variable != 0 && same_type(type_of(values[i]), wanted[i]) && !is_in_nodes(&moved, variable) {	//the caller will own it
-			Nodes.add(&moved, variable);
+			moved.add(variable);
 			value = build_expression(values[i]);
 		}
 		else { value = build_value(values[i], wanted[i], false); }
@@ -1669,12 +1666,12 @@ build_return :: (node: *Node) {
 		emit(Op.MOVE, first + i, value);
 	}
 	saved_count := returned_owners.count;
-	for it: Nodes.list(moved) { Nodes.add(&returned_owners, it); }
-	Nodes.free(&moved);
+	for it: moved.list() { returned_owners.add(it); }
+	moved.free();
 	run_defers(first_scope);
 	returned_owners.count = saved_count;
 	if is_inlined {
-		Numbers.add(&expansion.ends, emit_jump());
+		expansion.ends.add(emit_jump());
 		return;
 	}
 	where = node.token;

@@ -1,7 +1,8 @@
 //What is the same in every file for debugger: lines and variables of procedures. The same is in Pyr3/DebugWriter.cpp
 
 #import "generator";
-#import "system";
+#import "paths";
+#import "arrays";
 
 DebugLine :: struct {
 	position: s64;		//from the start of the function
@@ -9,22 +10,20 @@ DebugLine :: struct {
 	row: s64;
 	is_error: bool;		//breakpoint isn't placed here
 }
-DebugLines :: #import "array" (T = DebugLine);
 
 DebugFunction :: struct {
 	native: *NativeFunction;
 	name: string;
 	is_ours: bool;		//not from library
 	body: s64;			//first statement, parameters are ready
-	lines: DebugLines.Array;
-	parameters: NativeVariables.Array;
-	variables: NativeVariables.Array;	//sorted by position, the longest first
+	lines: Array(DebugLine);
+	parameters: Array(NativeVariable);
+	variables: Array(NativeVariable);	//sorted by position, the longest first
 }
-DebugFunctions :: #import "array" (T = *DebugFunction);
 
-debug_file_indexes: Offsets.Map;	//by name in token
-debug_files: Letters.Array;			//full paths
-debug_functions: DebugFunctions.Array;
+debug_file_indexes: Map(string, s64);	//by name in token
+debug_files: Array(string);			//full paths
+debug_functions: Array(*DebugFunction);
 
 //Debugger needs the path which works from any folder
 debug_path :: (name: string) -> string {
@@ -37,12 +36,12 @@ debug_path :: (name: string) -> string {
 
 debug_file_index :: (token: *Token) -> s64 {
 	name := token.code.name;
-	if Offsets.contains(&debug_file_indexes, name) { return Offsets.get(&debug_file_indexes, name); }
+	if debug_file_indexes.contains(name) { return debug_file_indexes.get(name); }
 	path := debug_path(name);
 	index := 0;
 	while index < debug_files.count && debug_files[index] != path { index++; }
-	if index == debug_files.count { Letters.add(&debug_files, path); }
-	Offsets.set(&debug_file_indexes, name, index);
+	if index == debug_files.count { debug_files.add(path); }
+	debug_file_indexes.set(name, index);
 	return index;
 }
 
@@ -61,7 +60,7 @@ add_debug_function :: (native: *NativeFunction, first_place: s64) -> s64 {
 	function.name = if native.start == entry then "entry" else "callback";
 	function.is_ours = true;
 	function.body = max(native.body, native.prologue_size);
-	DebugFunctions.add(&debug_functions, function);
+	debug_functions.add(function);
 	if index < 0 { return place; }
 
 	info := procedures[index];
@@ -77,22 +76,22 @@ add_debug_function :: (native: *NativeFunction, first_place: s64) -> s64 {
 		place++;
 		if token == 0 || (function.is_ours && is_in_library(token)) { continue; }	//inlined library belongs to our line before it
 		line: DebugLine = { it.position - native.start, debug_file_index(token), token.row, it.is_error };
-		if added.count > 0 && added.data[added.count - 1].position == line.position { DebugLines.pop(added); }
+		if added.count > 0 && added.data[added.count - 1].position == line.position { added.pop(); }
 		if added.count > 0 {
 			last := added.data[added.count - 1];
 			if last.file == line.file && last.row == line.row && last.is_error == line.is_error { continue; }
 		}
-		DebugLines.add(added, line);
+		added.add(line);
 	}
 
 	for i: 0..native.variables.count - 1 {
 		it := native.variables[i];		//hidden ones have space in the name
 		if it.from >= it.to || it.info.name[0] == ' ' || (function.is_ours && is_in_library(it.info.declaration.name)) { continue; }
-		if i < info.parameter_count { NativeVariables.add(&function.parameters, it); continue; }
+		if i < info.parameter_count { function.parameters.add(it); continue; }
 		sorted := &function.variables;
 		where := sorted.count;
 		while where > 0 && (sorted.data[where - 1].from > it.from || (sorted.data[where - 1].from == it.from && sorted.data[where - 1].to < it.to)) { where--; }
-		NativeVariables.insert(sorted, where, it);
+		sorted.insert(where, it);
 	}
 	return place;
 }

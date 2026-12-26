@@ -3,11 +3,11 @@
 #import "tree";
 #import "report";
 #import "parser";
-Keys :: #import "array" (T = Key);
+#import "arrays";
 
 call_place: CallPlace;		//#line and others are changed to it when it's set
 call_scope: *Node = 0;		//block with the call of procedure with #expand, @name is searched there
-outer_names: Nodes.Array;	//all of them in the last copy
+outer_names: Array(*Node);	//all of them in the last copy
 outer_scope: *Node = 0;		//around the procedure, default values of its parameters are there
 copy_scope: *Node = 0;		//new block instead of the old one, 0 when the scope doesn't change
 
@@ -17,7 +17,7 @@ Many :: struct {
 	count: s64;
 	type: s64;					//which copy of the parameter is made, $T is there $T[0]
 	is_in_for: bool;			//directly in for it: args, so without loops inside
-	keys: Keys.Array;			//i in for it, i: args
+	keys: Array(Key);			//i in for it, i: args
 }
 Key :: struct { name: string; index: s64; }
 many: Many = no_many();
@@ -45,7 +45,7 @@ copy :: (old: *Node) -> *Node {
 		ident := create(NodeKind.IDENT, old.token, call_scope);
 		ident.name = old.name;
 		ident.flags = IS_FROM_MODULE;
-		Nodes.add(&outer_names, ident);
+		outer_names.add(ident);
 		return ident;
 	}
 
@@ -139,7 +139,7 @@ copy :: (old: *Node) -> *Node {
 		case NodeKind.RETURN { node.value = copy(old.value); }
 		case NodeKind.STORED {
 			node.stored_kind = old.stored_kind;
-			for i: 0..old.items.count - 1 { Nodes.add(&node.items, copy(old.items[i])); }
+			for i: 0..old.items.count - 1 { node.items.add(copy(old.items[i])); }
 			node.value = copy(old.value);
 		}
 		case NodeKind.CAST {
@@ -186,7 +186,7 @@ copy_items :: (node: *Node, old: *Node) {
 	for i: 0..old.items.count - 1 {
 		item := old.items[i];
 		if item.kind == NodeKind.UNARY && item.operation == MANY && is_many(item.left) {	//args... in arguments
-			for q: 0..many.count - 1 { Nodes.add(&node.items, many_ident(item.token, q)); }
+			for q: 0..many.count - 1 { node.items.add(many_ident(item.token, q)); }
 		}
 		else if item.kind == NodeKind.DECLARATION && has(item, IS_MANY) && many.name.count > 0 {	//args: $T... in parameters
 			for q: 0..many.count - 1 {
@@ -196,10 +196,10 @@ copy_items :: (node: *Node, old: *Node) {
 				parameter.name = many_name(item.token, many.name, q);
 				parameter.type = copy(item.type);
 				many.type = -1;
-				Nodes.add(&node.items, parameter);
+				node.items.add(parameter);
 			}
 		}
-		else { Nodes.add(&node.items, copy(item)); }
+		else { node.items.add(copy(item)); }
 	}
 }
 
@@ -259,24 +259,24 @@ copy_many_for :: (old: *Node) -> *Node {
 		if old.item != 0 {
 			item := copy(old.item);
 			item.value = many_ident(old.item.token, i);
-			Nodes.add(&block.items, item);
+			block.items.add(item);
 		}
 		if old.key != 0 {
 			key := copy(old.key);
 			key.index = 0;
 			key.value = many_number(old.key, i);
 			key.flags = key.flags | IS_CONSTANT;
-			Nodes.add(&block.items, key);
+			block.items.add(key);
 			known: Key;
 			known.name = old.key.name.value;
 			known.index = i;
-			Keys.add(&many.keys, known);
+			many.keys.add(known);
 		}
 		many.is_in_for = true;
-		Nodes.add(&block.items, copy_block(old.body));
+		block.items.add(copy_block(old.body));
 		many.is_in_for = saved_for;
-		if old.key != 0 { Keys.pop(&many.keys); }
-		Nodes.add(&all.items, block);
+		if old.key != 0 { many.keys.pop(); }
+		all.items.add(block);
 	}
 	copy_scope = saved;
 	return all;
@@ -300,7 +300,7 @@ address_of :: (node: *Node) -> *Node {
 //for it, name: membersof(Type) { }  has there type instead of the value. Types of the members are only for it
 //for it, name: membersof(Enum) { }  is { [members] :: Enum; { it :: [members].A; name :: "A"; { } } }
 //is_address when members are changed in x and not in its copy
-copy_members_for :: (old: *Node, type: *Node, types: Nodes.Array, is_address: bool) -> *Node {
+copy_members_for :: (old: *Node, type: *Node, types: Array(*Node), is_address: bool) -> *Node {
 	of := old.each.left;
 	is_enum := type.type_kind == TypeKind.ENUM;
 	saved := copy_scope;
@@ -323,7 +323,7 @@ copy_members_for :: (old: *Node, type: *Node, types: Nodes.Array, is_address: bo
 		}
 		else { declaration.value = copy(of); }
 		if is_address { declaration.value = address_of(declaration.value); }
-		Nodes.add(&all.items, declaration);
+		all.items.add(declaration);
 	}
 
 	count := type.members.items.count;
@@ -349,7 +349,7 @@ copy_members_for :: (old: *Node, type: *Node, types: Nodes.Array, is_address: bo
 				item.value = if has(old, IS_ADDRESS) then address_of(value) else value;
 				if is_enum { item.flags = item.flags | IS_CONSTANT; }
 			}
-			Nodes.add(&block.items, item);
+			block.items.add(item);
 		}
 		if old.key != 0 {
 			key := copy(old.key);
@@ -358,12 +358,12 @@ copy_members_for :: (old: *Node, type: *Node, types: Nodes.Array, is_address: bo
 			key.value.literal = Literal.TEXT;
 			key.value.text = member.name.value;
 			key.flags = key.flags | IS_CONSTANT;
-			Nodes.add(&block.items, key);
+			block.items.add(key);
 		}
 		many.is_in_for = true;
-		Nodes.add(&block.items, copy_block(old.body));
+		block.items.add(copy_block(old.body));
 		many.is_in_for = false;
-		Nodes.add(&all.items, block);
+		all.items.add(block);
 	}
 	copy_scope = saved;
 	many = saved_many;
@@ -373,8 +373,8 @@ copy_members_for :: (old: *Node, type: *Node, types: Nodes.Array, is_address: bo
 //Parser knows only changes of normal names
 mark_many :: (old: *Node, made: *Node, is_reference: bool) {
 	if old.kind != NodeKind.TYPE || old.type_kind != TypeKind.ARRAY || !is_many(old.type) || made.name == 0 { return; }
-	if is_reference { Names.set(&address_taken, made.name.code.name + "|" + made.name.value, true); }
-	else { Names.set(&changed_names, made.name.value, true); }
+	if is_reference { address_taken.set(made.name.code.name + "|" + made.name.value, true); }
+	else { changed_names.set(made.name.value, true); }
 }
 
 copy_loop :: (old: *Node) -> *Node {
@@ -443,7 +443,7 @@ copy_type :: (old: *Node) -> *Node {
 		node.tag.type = copy(old.tag.type);
 		node.members = copy_node(old.members);
 		node.tag.members = node.members;
-		for it: Nodes.list(old.members.items) {
+		for it: old.members.items.list() {
 			member := copy_node(it);
 			member.scope = node.members;
 			member.name = it.name;
@@ -452,7 +452,7 @@ copy_type :: (old: *Node) -> *Node {
 			copy_scope = node.members;
 			member.value = copy(it.value);
 			copy_scope = saved;
-			Nodes.add(&node.members.items, member);
+			node.members.items.add(member);
 		}
 		return node;
 	}

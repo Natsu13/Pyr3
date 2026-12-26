@@ -3,10 +3,9 @@
 
 #import "native";
 #import "assembler";
-#import "system";
-Operands :: #import "array" (T = Operand);
-Errors :: #import "array" (T = *NativeError);
-Offsets :: #import "map" (K = string, V = s64);
+#import "paths";
+#import "arrays";
+#import "maps";
 
 NativeError :: struct {		//rare code, it's behind the procedure
 	label: s64;
@@ -43,17 +42,17 @@ use_linux_calls :: () {
 	changes_rsi_and_rdi = true;
 }
 
-procedure_ends: Numbers.Array;
-procedure_labels: Numbers.Array;
-result_counts: Numbers.Array;
+procedure_ends: Array(s64);
+procedure_labels: Array(s64);
+result_counts: Array(s64);
 used_procedures: *bool = 0;			//these can be really called
 import_indexes: *s64 = 0;			//for foreign procedures
-callback_procedures: Numbers.Array;	//functions for system
-callback_labels: Numbers.Array;
-string_places: Offsets.Map;
-line_positions: Numbers.Array;		//position in code and place in source code
-line_places: Numbers.Array;		//name of the procedure for LINE_START
-line_frames: Numbers.Array;			//bytes on the stack before the return address, lowest bits are LINE_LIBRARY and others
+callback_procedures: Array(s64);	//functions for system
+callback_labels: Array(s64);
+string_places: Map(string, s64);
+line_positions: Array(s64);			//position in code and place in source code
+line_places: Array(s64);		//name of the procedure for LINE_START
+line_frames: Array(s64);			//bytes on the stack before the return address, lowest bits are LINE_LIBRARY and others
 LINE_LIBRARY :: 1;					//the same numbers are in runtime.pyr
 LINE_START :: 2;
 LINE_ERRORS :: 4;
@@ -66,30 +65,29 @@ CodePlace :: struct {	//place in source code for option --address, the exe has o
 	procedure: s64;		//-1 when it's called by the system
 	is_error: bool;		//rare code at the end of procedure
 }
-CodePlaces :: #import "array" (T = CodePlace);
-code_places: CodePlaces.Array;		//sorted by position
+code_places: Array(CodePlace);		//sorted by position
 with_places := false;
 add_code_place :: (position: s64, token: *Token, procedure: s64, is_error: bool) {
 	if !with_places { return; }
 	place: CodePlace = { position, token, procedure, is_error };
-	CodePlaces.add(&code_places, place);
+	code_places.add(place);
 }
 procedure_index_now := -1;
-native_places: Numbers.Array;		//these values are known at the end
-native_kinds: Numbers.Array;
+native_places: Array(s64);			//these values are known at the end
+native_kinds: Array(s64);
 globals_place := 0;
 current_place := 0;
 
 //State of procedure which is just now generating
 in_runtime := false;
-homes: Operands.Array;				//where are the bytecode registers
-saved: Numbers.Array;				//registers of processor which must be returned back
+homes: Array(Operand);				//where are the bytecode registers
+saved: Array(s64);					//registers of processor which must be returned back
 stack_size := 0;
 memory_offset := 0;
 asm_offset := 0;					//variables for #asm
-instruction_labels: Numbers.Array;
-instruction_positions: Numbers.Array;	//from the start of the function
-native_errors: Errors.Array;
+instruction_labels: Array(s64);
+instruction_positions: Array(s64);		//from the start of the function
+native_errors: Array(*NativeError);
 condition := IF_EQUAL;				//for the next jump
 
 //Foreign procedure from library "syscall 1" is directly call of Linux
@@ -113,9 +111,9 @@ generate :: () {
 		end := ends[start];
 		returned := 0;
 		for q: start..end - 1 { if code[q].op == Op.RETURN { returned = max(returned, code[q].b); } }
-		Numbers.add(&procedure_ends, end);
-		Numbers.add(&result_counts, returned);
-		Numbers.add(&procedure_labels, new_label());
+		procedure_ends.add(end);
+		result_counts.add(returned);
+		procedure_labels.add(new_label());
 	}
 
 	find_used();
@@ -138,21 +136,21 @@ find_used :: () {
 	import_indexes = malloc(foreigns.count * 8);
 	for i: 0..foreigns.count - 1 { import_indexes[i] = -1; }
 
-	waiting: Numbers.Array;
-	for i: 0..startup.count - 1 { Numbers.add(&waiting, startup[i]); }
-	Numbers.add(&waiting, fail_procedure);
+	waiting: Array(s64);
+	for i: 0..startup.count - 1 { waiting.add(startup[i]); }
+	waiting.add(fail_procedure);
 	while waiting.count > 0 {
-		index := Numbers.pop(&waiting);
+		index := waiting.pop();
 		if used_procedures[index] { continue; }
 		used_procedures[index] = true;
 
 		for i: procedures[index].address..procedure_ends[index] - 1 {
 			it := code[i];
-			if it.op == Op.CALL || it.op == Op.CALLBACK { Numbers.add(&waiting, it.imm); }
-			if it.op == Op.CHECK_INDEX { Numbers.add(&waiting, fail_index_procedure); }
+			if it.op == Op.CALL || it.op == Op.CALLBACK { waiting.add(it.imm); }
+			if it.op == Op.CHECK_INDEX { waiting.add(fail_index_procedure); }
 			if it.op == Op.CALL_FOREIGN && import_indexes[it.imm] < 0 && !is_system_call(foreigns[it.imm]) {
 				import_indexes[it.imm] = imports.count;
-				Foreigns.add(&imports, foreigns[it.imm]);
+				imports.add(foreigns[it.imm]);
 			}
 		}
 	}
@@ -167,7 +165,7 @@ zero_memory :: (size: s64) -> s64 {
 
 add_block :: (block: *DataBlock) -> s64 {
 	if block.base != 0 { return add_block(block.base) + block.inside; }
-	added: DataBlocks.Array;		//they can have addresses of each other
+	added: Array(*DataBlock);		//they can have addresses of each other
 	place_block(block, &added);
 	i := 0;
 	while i < added.count {
@@ -179,16 +177,16 @@ add_block :: (block: *DataBlock) -> s64 {
 			add_relocation(IN_DATA, it.address + place.offset, symbol_in(IN_DATA, target), true, 0);
 		}
 	}
-	DataBlocks.free(&added);
+	added.free();
 	return block.address;
 }
 
-place_block :: (block: *DataBlock, added: *DataBlocks.Array) -> s64 {
+place_block :: (block: *DataBlock, added: *Array(*DataBlock)) -> s64 {
 	if block.address < 0 {
 		block.address = image_data.count;
 		add_bytes(&image_data, block.bytes);
 		add_number(&image_data, 0, (8 - block.bytes.count % 8) % 8);
-		DataBlocks.add(added, block);
+		added.add(block);
 	}
 	return block.address;
 }
@@ -198,7 +196,7 @@ add_string :: (text: string) -> s64 { return add_string(text, text.count); }
 
 //The program sees only the given count of characters
 add_string :: (text: string, count: s64) -> s64 {
-	known_place, ok := Offsets.get(&string_places, text);
+	known_place, ok := string_places.get(text);
 	if ok { return known_place; }
 
 	letters := image_data.count;
@@ -208,7 +206,7 @@ add_string :: (text: string, count: s64) -> s64 {
 	add_number(&image_data, 0, 8);
 	add_number(&image_data, count, 8);
 	add_relocation(IN_DATA, place, symbol_in(IN_DATA, letters), true, 0);
-	Offsets.set(&string_places, text, place);
+	string_places.set(text, place);
 	return place;
 }
 
@@ -265,9 +263,9 @@ add_line :: (position: s64, token: *Token) {
 	add_line(position, place, if is_in_library(token) then line_frame | LINE_LIBRARY else line_frame);
 }
 add_line :: (position: s64, place: s64, frame: s64) {
-	Numbers.add(&line_positions, position);
-	Numbers.add(&line_places, place);
-	Numbers.add(&line_frames, frame);
+	line_positions.add(position);
+	line_places.add(place);
+	line_frames.add(frame);
 }
 
 current_function: *NativeFunction = 0;
@@ -279,14 +277,14 @@ start_function :: () -> *NativeFunction {
 }
 finish_function :: (function: *NativeFunction) {
 	function.end = image_code.count;
-	Functions.add(&functions, function);
+	functions.add(function);
 }
 
 generate_procedure :: (index: s64) {
 	info := procedures[index];
 	prepare_native(info, procedure_ends[index], result_counts);
 	in_runtime = info.is_runtime;
-	Errors.clear(&native_errors);
+	native_errors.clear();
 
 	has_calls := false;
 	has_foreign := false;
@@ -335,18 +333,18 @@ generate_procedure :: (index: s64) {
 	function.body = if with_variables then image_code.count - function.start else function.prologue_size;
 	add_line(function.start + function.body, last);
 
-	Numbers.clear(&instruction_positions);
-	Numbers.clear(&instruction_labels);
+	instruction_positions.clear();
+	instruction_labels.clear();
 	for i: 0..native.count - 1 {
 		label := -1;
 		if native[i].is_target { label = new_label(); }
-		Numbers.add(&instruction_labels, label);
+		instruction_labels.add(label);
 	}
 
 	for i: 0..native.count - 2 {
 		it := native[i];
 		if it.is_target { set_label(instruction_labels[i]); }
-		Numbers.add(&instruction_positions, image_code.count - function.start);
+		instruction_positions.add(image_code.count - function.start);
 		if it.is_removed { continue; }
 		if it.token != last {
 			last = it.token;
@@ -355,13 +353,13 @@ generate_procedure :: (index: s64) {
 		generate_instruction(it);
 		if it.op == Op.ASM { last = 0; }	//it has its own lines
 	}
-	Numbers.add(&instruction_positions, image_code.count - function.start);
+	instruction_positions.add(image_code.count - function.start);
 	if with_variables {
 		for i: 0..info.variables.count - 1 {
 			it := info.variables[i];
 			offset := if it.in_register then homes[it.index].offset else memory_offset + it.index;
 			variable: NativeVariable = { it, offset, instruction_positions[it.ready - info.address], instruction_positions[it.to - info.address] };
-			NativeVariables.add(&function.variables, variable);
+			function.variables.add(variable);
 			if i < info.parameter_count { function.body = max(function.body, variable.from); }
 		}
 	}
@@ -369,8 +367,8 @@ generate_procedure :: (index: s64) {
 	finish_function(function);
 }
 
-home_starts: Numbers.Array[8];		//instructions where are the registers occupied, sorted
-home_ends: Numbers.Array[8];
+home_starts: Array(s64)[8];			//instructions where are the registers occupied, sorted
+home_ends: Array(s64)[8];
 
 //Position in home_starts where can be the range placed or -1
 free_position :: (home: s64, first: s64, last: s64) -> s64 {
@@ -396,16 +394,16 @@ choose_homes :: (has_calls: bool, has_foreign: bool, argument_count: s64, asm_re
 	if has_calls { stack_size = argument_count * 8; }
 	asm_offset = stack_size;
 	stack_size += asm_count * 8;
-	Operands.clear(&homes);
-	for i: 0..range_count - 1 { Operands.add(&homes, at(RSP, 0)); }
-	Numbers.clear(&saved);
-	if has_foreign && changes_rsi_and_rdi { Numbers.add(&saved, RSI); Numbers.add(&saved, RDI); }	//their old values belong to who called us
-	for i: 0..7 { if (asm_registers & 1 << home_registers[i]) != 0 && !is_saved(home_registers[i], saved.count) { Numbers.add(&saved, home_registers[i]); } }
+	homes.clear();
+	for i: 0..range_count - 1 { homes.add(at(RSP, 0)); }
+	saved.clear();
+	if has_foreign && changes_rsi_and_rdi { saved.add(RSI); saved.add(RDI); }						//their old values belong to who called us
+	for i: 0..7 { if (asm_registers & 1 << home_registers[i]) != 0 && !is_saved(home_registers[i], saved.count) { saved.add(home_registers[i]); } }
 	forbidden_count := saved.count;
-	for i: 0..7 { Numbers.clear(&home_starts[i]); Numbers.clear(&home_ends[i]); }
+	for i: 0..7 { home_starts[i].clear(); home_ends[i].clear(); }
 
 	order := sort_ranges();
-	defer Numbers.free(&order);
+	defer order.free();
 	for i: 0..order.count - 1 {
 		reg := order[i];
 		range := ranges + reg;
@@ -417,9 +415,9 @@ choose_homes :: (has_calls: bool, has_foreign: bool, argument_count: s64, asm_re
 			position := free_position(home, range.first, range.last);
 			is_new := home_starts[home].count == 0;
 			if position == -1 || (is_new && range.weight < 2) { continue; }		//saving of the register is not free
-			if is_new { Numbers.add(&saved, place); }
-			Numbers.insert(&home_starts[home], position, range.first);
-			Numbers.insert(&home_ends[home], position, range.last);
+			if is_new { saved.add(place); }
+			home_starts[home].insert(position, range.first);
+			home_ends[home].insert(position, range.last);
 			homes.data[reg] = at_register(place);
 			is_placed = true;
 			break;
@@ -431,11 +429,11 @@ choose_homes :: (has_calls: bool, has_foreign: bool, argument_count: s64, asm_re
 }
 
 //Used registers from the most used one, the same ones stay in their order
-sort_ranges :: () -> Numbers.Array {
-	order: Numbers.Array;
-	for i: 0..range_count - 1 { if ranges[i].is_used { Numbers.add(&order, i); } }
-	other: Numbers.Array;
-	Numbers.reserve(&other, order.count);
+sort_ranges :: () -> Array(s64) {
+	order: Array(s64);
+	for i: 0..range_count - 1 { if ranges[i].is_used { order.add(i); } }
+	other: Array(s64);
+	other.reserve(order.count);
 	other.count = order.count;
 
 	size := 1;
@@ -455,7 +453,7 @@ sort_ranges :: () -> Numbers.Array {
 		order, other = other, order;
 		size *= 2;
 	}
-	Numbers.free(&other);
+	other.free();
 	return order;
 }
 
@@ -464,8 +462,8 @@ generate_prologue :: (function: *NativeFunction) {
 	if !is_arm {
 		for i: 0..saved.count - 1 {
 			push(saved[i]);
-			Numbers.add(&function.push_offsets, image_code.count - start);
-			Numbers.add(&function.push_registers, saved[i]);
+			function.push_offsets.add(image_code.count - start);
+			function.push_registers.add(saved[i]);
 		}
 	}
 	if stack_size >= STACK_PAGE { //Windows adds memory to the stack only page by page
@@ -483,8 +481,8 @@ generate_prologue :: (function: *NativeFunction) {
 		open_arm_frame(function, line_frame);
 		for i: 0..saved.count - 1 {
 			move_to_place(at(RSP, stack_size + 8 * i), saved[i]);
-			Numbers.add(&function.push_offsets, image_code.count - start);
-			Numbers.add(&function.push_registers, saved[i]);
+			function.push_offsets.add(image_code.count - start);
+			function.push_registers.add(saved[i]);
 		}
 	}
 	else if stack_size > 0 { open_frame(stack_size); }
@@ -503,8 +501,8 @@ generate_prologue :: (function: *NativeFunction) {
 }
 
 add_stack_change :: (function: *NativeFunction, size: s64) {
-	Numbers.add(&function.change_offsets, image_code.count - function.start);
-	Numbers.add(&function.change_sizes, size);
+	function.change_offsets.add(image_code.count - function.start);
+	function.change_sizes.add(size);
 }
 
 open_arm_frame :: (function: *NativeFunction, size: s64) {
@@ -517,8 +515,8 @@ open_arm_frame :: (function: *NativeFunction, size: s64) {
 close_arm_frame :: (function: *NativeFunction, size: s64) {
 	close_frame(size);
 	if size > 8 {
-		Numbers.add(&function.change_offsets, image_code.count - function.start - 4);
-		Numbers.add(&function.change_sizes, 16);
+		function.change_offsets.add(image_code.count - function.start - 4);
+		function.change_sizes.add(16);
 	}
 	add_stack_change(function, 0);
 }
@@ -546,7 +544,7 @@ new_error :: (it: *NativeInstruction, message: string) -> s64 {
 	error.token = it.token;
 	error.message = message;
 	if it.op == Op.CHECK_INDEX { error.checked = it; }
-	Errors.add(&native_errors, error);
+	native_errors.add(error);
 	return error.label;
 }
 
@@ -719,8 +717,8 @@ generate_instruction :: (it: *NativeInstruction) {
 			for i: 0..callback_procedures.count - 1 { if callback_procedures[i] == it.imm { label = callback_labels[i]; } }
 			if label == -1 {
 				label = new_label();
-				Numbers.add(&callback_procedures, it.imm);
-				Numbers.add(&callback_labels, label);
+				callback_procedures.add(it.imm);
+				callback_labels.add(label);
 			}
 			reg := result_in(it.r, RAX);
 			move_address_of_label(reg, label);
@@ -733,8 +731,8 @@ generate_instruction :: (it: *NativeInstruction) {
 				return;
 			}
 			move_big_constant(RAX);		//changed at the end
-			Numbers.add(&native_places, image_code.count - 8);
-			Numbers.add(&native_kinds, it.imm);
+			native_places.add(image_code.count - 8);
+			native_kinds.add(it.imm);
 			save_result(it.r, RAX);
 		}
 		else { generate_typed(it); }

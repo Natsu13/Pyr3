@@ -6,8 +6,8 @@
 #import "token";
 #import "report";
 #import "number";
-Tokens :: #import "array" (T = *Token);
-Keywords :: #import "map" (K = string, V = TokenType);
+#import "arrays";
+#import "maps";
 
 Lexer :: struct {
 	source: *Source;
@@ -34,7 +34,7 @@ LETTER_UNDERSCORE :: 95;
 
 keywords := create_keywords();
 
-lex :: (source: *Source) -> Tokens.Array {
+lex :: (source: *Source) -> Array(*Token) {
 	lexer: Lexer;
 	lexer.source = source;
 	lexer.code = source.text;
@@ -42,11 +42,11 @@ lex :: (source: *Source) -> Tokens.Array {
 	lexer.column = 1;
 	if has_bom(lexer.code) { lexer.position = 3; }
 
-	tokens: Tokens.Array;
+	tokens: Array(*Token);
 	while true {
 		skip_white_and_comments(&lexer);
 		token := new_token(&lexer);
-		Tokens.add(&tokens, token);
+		tokens.add(token);
 		if lexer.position >= lexer.code.count {
 			token.type = TokenType.END_OF_FILE;
 			return tokens;
@@ -245,7 +245,7 @@ lex_word :: (lexer: *Lexer, token: *Token) {
 	while is_identity(peek(lexer, 0)) { eat(lexer); }
 	token.value = part_of_code(lexer, start);
 
-	keyword, found := Keywords.get(&keywords, token.value);
+	keyword, found := keywords.get(token.value);
 	if found { token.type = keyword; } else { token.type = TokenType.IDENT; }
 }
 
@@ -314,9 +314,9 @@ doubled :: (lexer: *Lexer, next: TokenType, double: TokenType, normal: TokenType
 	return normal;
 }
 
-create_keywords :: () -> Keywords.Map {
-	map: Keywords.Map;
-	add :: (map: *Keywords.Map, name: string, type: TokenType) { Keywords.set(map, name, type); }
+create_keywords :: () -> Map(string, TokenType) {
+	map: Map(string, TokenType);
+	add :: (map: *Map(string, TokenType), name: string, type: TokenType) { map.set(name, type); }
 	add(&map, "if", TokenType.KEYWORD_IF);
 	add(&map, "else", TokenType.KEYWORD_ELSE);
 	add(&map, "for", TokenType.KEYWORD_FOR);

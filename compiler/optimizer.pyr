@@ -9,13 +9,7 @@
 
 #import "builder";
 #import "native";
-CodeBlocks :: #import "array" (T = *CodeBlock);
-Values :: #import "array" (T = *Value);
-DoneInstructions :: #import "array" (T = *Done);
-Joins :: #import "array" (T = *Join);
-Members :: #import "array" (T = *Member);
-MemoryVariables :: #import "array" (T = *MemoryVariable);
-CodeLoops :: #import "array" (T = *CodeLoop);
+#import "arrays";
 
 MAX_DONE :: 48;			//how many instructions are compared, so long blocks aren't slow
 MAX_DISTANCE :: 16;
@@ -26,7 +20,7 @@ MAX_COPIED :: 4;		//copy of more members at once is faster from memory
 CodeBlock :: struct {
 	start: s64;
 	end: s64;
-	next: Numbers.Array;
+	next: Array(s64);
 	continues: bool;	//it runs only after the previous block, so everything known there is still true
 	live: *u64;			//registers which will be still read, at the end
 	live_before: *u64;	//and at the start
@@ -56,13 +50,13 @@ MemoryVariable :: struct {	//in memory of the procedure
 	start: s64;
 	in_memory: bool;	//something needs its address
 	is_accessed: bool;
-	members: Members.Array;
+	members: Array(*Member);
 }
 
 CodeLoop :: struct {
 	start: s64;
 	end: s64;			//the last instruction jumps to the first one
-	constants: Instructions.Array;
+	constants: Array(*Instruction);
 }
 
 Done :: struct {		//instruction which was already done
@@ -78,23 +72,23 @@ Done :: struct {		//instruction which was already done
 Join :: struct {		//call which joins texts
 	place: s64;
 	result: s64;		//value
-	parts: Numbers.Array;	//values
-	stores: Numbers.Array;	//instructions which save the parts to the list, empty for concat
+	parts: Array(s64);		//values
+	stores: Array(s64);		//instructions which save the parts to the list, empty for concat
 	next: s64;			//its result is part of this join
 	part: s64;			//the part from the previous join
 	is_used: bool;		//the previous join is already chosen
 }
 
 optimized: *ProcedureCode = 0;
-part: Instructions.Array;			//code of this procedure, imm of jumps is index here
+part: Array(*Instruction);			//code of this procedure, imm of jumps is index here
 register_sets: *u64 = 0;		//live, live_before, read and written of all blocks
-code_blocks: CodeBlocks.Array;
-values: Values.Array;				//they are used again, only the first value_count is valid
+code_blocks: Array(*CodeBlock);
+values: Array(*Value);				//they are used again, only the first value_count is valid
 value_count := 0;
 register_values: *s64 = 0;
-done: DoneInstructions.Array;		//used again too
+done: Array(*Done);					//used again too
 done_count := 0;
-returned_counts: Numbers.Array;		//for all procedures
+returned_counts: Array(s64);		//for all procedures
 
 // ---------------------------------------- registers of instructions
 
@@ -159,12 +153,12 @@ optimize :: () {
 	for i: 0..count - 1 {
 		returned := 0;
 		for q: procedures[i].address..end_of_procedure(i) - 1 { if code[q].op == Op.RETURN { returned = max(returned, code[q].b); } }
-		Numbers.add(&returned_counts, returned);
+		returned_counts.add(returned);
 	}
-	result: Instructions.Array;
-	Instructions.reserve(&result, code.count);
+	result: Array(*Instruction);
+	result.reserve(code.count);
 	for i: 0..count - 1 { optimize(i, end_of_procedure(i), &result); }
-	Instructions.free(&code);
+	code.free();
 	code = result;
 }
 
@@ -174,15 +168,15 @@ end_of_procedure :: (index: s64) -> s64 {
 	return code.count;
 }
 
-optimize :: (index: s64, end: s64, result: *Instructions.Array) {
+optimize :: (index: s64, end: s64, result: *Array(*Instruction)) {
 	optimized = procedures[index];
 	start := optimized.address;
-	Instructions.clear(&part);
+	part.clear();
 	for i: start..end - 1 {
 		it := code[i];
 		it.origin = i - start;
 		if is_jump(it.op) { it.imm -= start; }
-		Instructions.add(&part, it);
+		part.add(it);
 	}
 
 	clean_jumps();
@@ -230,7 +224,7 @@ optimize :: (index: s64, end: s64, result: *Instructions.Array) {
 	for w: 0..part.count - 1 {
 		it := part[w];
 		if is_jump(it.op) { it.imm += new_start; }
-		Instructions.add(result, it);
+		result.add(it);
 	}
 }
 
@@ -238,10 +232,10 @@ optimize :: (index: s64, end: s64, result: *Instructions.Array) {
 compact :: () {
 	places: *s64 = malloc((part.count + 1) * 8);
 	places_in_loop: *s64 = malloc((part.count + 1) * 8);
-	old_places: Numbers.Array;
-	defer { free(places); free(places_in_loop); Numbers.free(&old_places); }
-	changed: Instructions.Array;
-	Instructions.reserve(&changed, part.count);
+	old_places: Array(s64);
+	defer { free(places); free(places_in_loop); old_places.free(); }
+	changed: Array(*Instruction);
+	changed.reserve(part.count);
 	for i: 0..part.count - 1 {
 		it := part[i];
 		places[i] = changed.count;
@@ -249,8 +243,8 @@ compact :: () {
 		while fresh != 0 {
 			fresh.token = it.token;
 			fresh.origin = it.origin;
-			Instructions.add(&changed, fresh);
-			Numbers.add(&old_places, i);
+			changed.add(fresh);
+			old_places.add(i);
 			next := fresh.next_added;
 			fresh.next_added = 0;
 			fresh = next;
@@ -258,8 +252,8 @@ compact :: () {
 		it.added = 0;
 		places_in_loop[i] = changed.count;
 		if it.is_removed { continue; }
-		Instructions.add(&changed, it);
-		Numbers.add(&old_places, i);
+		changed.add(it);
+		old_places.add(i);
 	}
 	places[part.count] = changed.count;
 	for i: 0..changed.count - 1 {
@@ -270,7 +264,7 @@ compact :: () {
 		if target < part.count && old_places[i] >= target && old_places[i] < part[target].loop_end { it.imm = places_in_loop[target]; }
 	}
 	for i: 0..part.count - 1 { part[i].loop_end = 0; }
-	Instructions.free(&part);
+	part.free();
 	part = changed;
 }
 
@@ -298,10 +292,10 @@ is_end_of_code :: (op: Op) -> bool { return op == Op.JUMP || op == Op.RETURN || 
 find_code_blocks :: () {
 	for i: 0..code_blocks.count - 1 {
 		block := code_blocks[i];
-		Numbers.free(&block.next);
+		block.next.free();
 		free(block);
 	}
-	CodeBlocks.clear(&code_blocks);
+	code_blocks.clear();
 
 	count := part.count;
 	starts: *bool = malloc(count + 1);
@@ -323,7 +317,7 @@ find_code_blocks :: () {
 			new_block: *CodeBlock = malloc(sizeof(CodeBlock));
 			new_block.start = i;
 			new_block.continues = i > 0 && !targets[i] && !is_end_of_code(part[i - 1].op);
-			CodeBlocks.add(&code_blocks, new_block);
+			code_blocks.add(new_block);
 		}
 		code_blocks[code_blocks.count - 1].end = i + 1;
 		block_of[i] = code_blocks.count - 1;
@@ -331,8 +325,8 @@ find_code_blocks :: () {
 	for i: 0..code_blocks.count - 1 {
 		block := code_blocks[i];
 		last := part[block.end - 1];
-		if is_jump(last.op) && last.imm < count { Numbers.add(&block.next, block_of[last.imm]); }
-		if !is_end_of_code(last.op) && block.end < count { Numbers.add(&block.next, block_of[block.end]); }
+		if is_jump(last.op) && last.imm < count { block.next.add(block_of[last.imm]); }
+		if !is_end_of_code(last.op) && block.end < count { block.next.add(block_of[block.end]); }
 	}
 }
 
@@ -417,14 +411,14 @@ clean_jumps :: () -> bool {
 remove_unreachable_code :: () {
 	reachable: *bool = malloc(code_blocks.count);
 	defer free(reachable);
-	waiting: Numbers.Array;
-	defer Numbers.free(&waiting);
-	Numbers.add(&waiting, 0);
+	waiting: Array(s64);
+	defer waiting.free();
+	waiting.add(0);
 	while waiting.count > 0 {
-		index := Numbers.pop(&waiting);
+		index := waiting.pop();
 		if reachable[index] { continue; }
 		reachable[index] = true;
-		for i: 0..code_blocks[index].next.count - 1 { Numbers.add(&waiting, code_blocks[index].next[i]); }
+		for i: 0..code_blocks[index].next.count - 1 { waiting.add(code_blocks[index].next[i]); }
 	}
 	for i: 0..code_blocks.count - 1 {
 		if reachable[i] { continue; }
@@ -444,7 +438,7 @@ start_values :: () {
 new_value :: (reg: s64) -> s64 {
 	old := register_values[reg];
 	if old >= 0 && values[old].home == reg { values[old].home = -1; }
-	if value_count == values.count { Values.add(&values, malloc(sizeof(Value))); }
+	if value_count == values.count { values.add(malloc(sizeof(Value))); }
 	value := values[value_count];
 	value.home = reg;
 	value.is_number = false;
@@ -610,15 +604,15 @@ forget_memory :: (address: s64, offset: s64, size: s64) {
 		}
 		if !is_kept { continue; }
 		other := done[kept];			//they only change places, so they can be used again
-		DoneInstructions.set(&done, kept, it);
-		DoneInstructions.set(&done, i, other);
+		done.set(kept, it);
+		done.set(i, other);
 		kept++;
 	}
 	done_count = kept;
 }
 
 add_done :: (op: Op, kind: Kind, a: s64, b: s64, imm: s64, result: s64, size: s64) {
-	if done_count == done.count { DoneInstructions.add(&done, malloc(sizeof(Done))); }
+	if done_count == done.count { done.add(malloc(sizeof(Done))); }
 	it := done[done_count];
 	it.op = op;
 	it.kind = kind;
@@ -770,13 +764,13 @@ join_original :: (move_index: s64, first: s64) -> bool {
 }
 
 // ---------------------------------------- variables in memory
-memory_variables: MemoryVariables.Array;
+memory_variables: Array(*MemoryVariable);
 
 variable_at :: (start: s64) -> s64 {
 	for i: 0..memory_variables.count - 1 { if memory_variables[i].start == start { return i; } }
 	variable: *MemoryVariable = malloc(sizeof(MemoryVariable));
 	variable.start = start;
-	MemoryVariables.add(&memory_variables, variable);
+	memory_variables.add(variable);
 	return memory_variables.count - 1;
 }
 
@@ -793,7 +787,7 @@ add_member :: (variable: *MemoryVariable, offset: s64, kind: Kind) {
 	member: *Member = malloc(sizeof(Member));
 	member.offset = offset;
 	member.kind = kind;
-	Members.add(&variable.members, member);
+	variable.members.add(member);
 }
 
 is_in_range :: (offset: s64, from: s64, size: s64) -> bool { return offset >= from && offset < from + size; }
@@ -958,10 +952,10 @@ find_variables :: () {
 	for i: 0..memory_variables.count - 1 {
 		variable := memory_variables[i];
 		for q: 0..variable.members.count - 1 { free(variable.members[q]); }
-		Members.free(&variable.members);
+		variable.members.free();
 		free(variable);
 	}
-	MemoryVariables.clear(&memory_variables);
+	memory_variables.clear();
 	find_code_blocks();
 	find_live_registers();
 	for i: 0..code_blocks.count - 1 { find_variables(i); }
@@ -1038,7 +1032,7 @@ move_to_registers :: () -> bool {
 // ---------------------------------------- loops
 
 //All must have only one entry
-find_loops :: (loops: *CodeLoops.Array) {
+find_loops :: (loops: *Array(*CodeLoop)) {
 	ends: *s64 = malloc((part.count + 1) * 8);		//index of the end + 1
 	defer free(ends);
 	for i: 0..part.count - 1 { if is_jump(part[i].op) && part[i].imm <= i { ends[part[i].imm] = i + 1; } }
@@ -1054,7 +1048,7 @@ find_loops :: (loops: *CodeLoops.Array) {
 		loop: *CodeLoop = malloc(sizeof(CodeLoop));
 		loop.start = start;
 		loop.end = end;
-		CodeLoops.add(loops, loop);
+		loops.add(loop);
 	}
 }
 
@@ -1063,7 +1057,7 @@ move_constants :: () {
 	has_floats := false;
 	for i: 0..part.count - 1 { if is_float_constant(part[i]) { has_floats = true; } }
 	if !has_floats { return; }
-	loops: CodeLoops.Array;
+	loops: Array(*CodeLoop);
 	find_loops(&loops);
 
 	changed := false;
@@ -1082,7 +1076,7 @@ move_constants :: () {
 				reg = optimized.register_count;
 				optimized.register_count++;
 				moved := new_instruction(Op.CONST, Kind.NONE, reg, -1, it.b, it.imm);
-				Instructions.add(&loop.constants, moved);
+				loop.constants.add(moved);
 				add_before(part[loop.start], moved);
 				part[loop.start].loop_end = loop.end + 1;
 			}
@@ -1094,8 +1088,8 @@ move_constants :: () {
 			break;
 		}
 	}
-	for i: 0..loops.count - 1 { Instructions.free(&loops[i].constants); free(loops[i]); }
-	CodeLoops.free(&loops);
+	for i: 0..loops.count - 1 { loops[i].constants.free(); free(loops[i]); }
+	loops.free();
 	if !changed { return; }
 	compact();
 	find_code_blocks();
@@ -1108,10 +1102,10 @@ move_constants :: () {
 is_float_constant :: (it: *Instruction) -> bool { return it.op == Op.CONST && (it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE); }
 
 // ---------------------------------------- texts
-joins: Joins.Array;
-store_places: Numbers.Array;		//stores to memory of the procedure, only values of texts
-store_values: Numbers.Array;
-store_offsets: Numbers.Array;
+joins: Array(*Join);
+store_places: Array(s64);			//stores to memory of the procedure, only values of texts
+store_values: Array(s64);
+store_offsets: Array(s64);
 
 is_join_call :: (it: *Instruction) -> bool { return it.op == Op.CALL && (it.is_text_join || it.imm == concat_procedure); }
 
@@ -1124,8 +1118,8 @@ find_store :: (offset: s64) -> s64 {
 //Parts of the join in this call, empty when it's something else
 find_join_parts :: (it: *Instruction, join_info: *Join) {
 	if it.imm == concat_procedure && it.b == 2 {
-		Numbers.add(&join_info.parts, value_of(it.a));
-		Numbers.add(&join_info.parts, value_of(it.a + 1));
+		join_info.parts.add(value_of(it.a));
+		join_info.parts.add(value_of(it.a + 1));
 	}
 	if !it.is_text_join { return; }
 	list := values[value_of(it.a)];
@@ -1133,20 +1127,20 @@ find_join_parts :: (it: *Instruction, join_info: *Join) {
 	if list.base != Base.LOCAL || !count.is_number { return; }
 	for i: 0..count.number - 1 {
 		store_index := find_store(list.offset + i * 8);
-		if store_index < 0 { Numbers.clear(&join_info.parts); return; }
-		Numbers.add(&join_info.parts, store_values[store_index]);
-		Numbers.add(&join_info.stores, store_places[store_index]);
+		if store_index < 0 { join_info.parts.clear(); return; }
+		join_info.parts.add(store_values[store_index]);
+		join_info.stores.add(store_places[store_index]);
 	}
 }
 
 //Finds all joins in the block, how many times is every value used and which instructions can be between two joins
 find_joins :: (block: *CodeBlock) {
 	start_values();
-	Numbers.clear(&store_places);
-	Numbers.clear(&store_values);
-	Numbers.clear(&store_offsets);
-	for i: 0..joins.count - 1 { Numbers.free(&joins[i].parts); Numbers.free(&joins[i].stores); free(joins[i]); }
-	Joins.clear(&joins);
+	store_places.clear();
+	store_values.clear();
+	store_offsets.clear();
+	for i: 0..joins.count - 1 { joins[i].parts.free(); joins[i].stores.free(); free(joins[i]); }
+	joins.clear();
 
 	for i: block.start..block.end - 1 {
 		it := part[i];
@@ -1158,9 +1152,9 @@ find_joins :: (block: *CodeBlock) {
 		if it.op == Op.STORE && it.kind == Kind.U64 {
 			address := values[value_of(it.r)];
 			if address.base == Base.LOCAL {
-				Numbers.add(&store_places, i);
-				Numbers.add(&store_values, value_of(it.a));
-				Numbers.add(&store_offsets, address.offset + it.imm);
+				store_places.add(i);
+				store_values.add(value_of(it.a));
+				store_offsets.add(address.offset + it.imm);
 			}
 		}
 
@@ -1175,8 +1169,8 @@ find_joins :: (block: *CodeBlock) {
 		each_written(it) reg: { describe_value(it, values[new_value(*reg)]); }
 		if found == 0 { continue; }
 		if found.parts.count == 0 {
-			Numbers.free(&found.parts);
-			Numbers.free(&found.stores);
+			found.parts.free();
+			found.stores.free();
 			free(found);
 			continue;
 		}
@@ -1184,14 +1178,14 @@ find_joins :: (block: *CodeBlock) {
 		found.result = register_values[it.r];
 		found.next = -1;
 		found.part = -1;
-		Joins.add(&joins, found);
+		joins.add(found);
 		for q: 0..found.stores.count - 1 { //the list is only for this call
 			part[found.stores[q]].is_harmless = true;
 			for w: 0..store_places.count - 1 {
 				if store_places[w] != found.stores[q] { continue; }
-				Numbers.remove(&store_places, w);
-				Numbers.remove(&store_values, w);
-				Numbers.remove(&store_offsets, w);
+				store_places.remove(w);
+				store_values.remove(w);
+				store_offsets.remove(w);
 				break;
 			}
 		}

@@ -2,7 +2,7 @@
 
 #import "types";
 #import "bytecode";
-Places :: #import "array" (T = Place);
+#import "arrays";
 
 // ---------------------------------------- variables and memory
 in_register :: (type: *Node, reg: s64) -> Place {
@@ -444,15 +444,15 @@ build_letter :: (node: *Node) -> s64 {
 }
 
 build_operator :: (operator_node: *Node, left: *Node, right: *Node) -> s64 {
-	arguments: Nodes.Array;
-	Nodes.add(&arguments, left);
-	Nodes.add(&arguments, right);
+	arguments: Array(*Node);
+	arguments.add(left);
+	arguments.add(right);
 	return build_call_procedure(operator_node.procedure, arguments);
 }
 
 build_conversion :: (operator_node: *Node, value: *Node) -> s64 {
-	arguments: Nodes.Array;
-	Nodes.add(&arguments, value);
+	arguments: Array(*Node);
+	arguments.add(value);
 	return build_call_procedure(operator_node.procedure, arguments);
 }
 
@@ -610,11 +610,11 @@ build_procedure_value :: (procedure: *Node) -> s64 {
 build_callback :: (procedure: *Node, token: *Token) -> s64 {
 	params := parameters(procedure);
 	if params.count != 4 { fail(token, "Procedure with #c_call must have four parameters like window procedure"); }
-	kinds: Numbers.Array;
+	kinds: Array(s64);
 	for i: 0..params.count - 1 {
 		type := type_of_declaration(params[i]);
 		if !is_integer(type) && !is_pointer(type) { fail(params[i].token, "Parameter of #c_call can be only number or pointer"); }
-		Numbers.add(&kinds, cast(s64) kind_of(type));
+		kinds.add(cast(s64) kind_of(type));
 	}
 	if is_failed { return 0; }
 	index := procedure_index(procedure);
@@ -714,10 +714,10 @@ find_join :: (operator_node: *Node) -> *Node {
 	return 0;
 }
 
-collect_texts :: (node: *Node, operator_node: *Node, parts: *Nodes.Array) {
+collect_texts :: (node: *Node, operator_node: *Node, parts: *Array(*Node)) {
 	if is_failed { return; }
 	if node.kind != NodeKind.BINARY || node.operation != ADD || find_operator(ADD, node.left, node.right, node.token) != operator_node {
-		Nodes.add(parts, node);
+		parts.add(node);
 		return;
 	}
 	collect_texts(node.left, operator_node, parts);
@@ -730,8 +730,8 @@ build_join :: (binary: *Node, operator_node: *Node) -> s64 {
 	join_node := find_join(operator_node);
 	if is_failed { return 0; }
 	if join_node == 0 { return -1; }
-	parts: Nodes.Array;
-	defer Nodes.free(&parts);
+	parts: Array(*Node);
+	defer parts.free();
 	collect_texts(binary, operator_node, &parts);
 	if is_failed { return 0; }
 
@@ -859,7 +859,7 @@ move_pointer :: (pointer: s64, count: s64, type: *Node, operation: s64) -> s64 {
 build_compare :: (left: s64, right: s64, type: *Node, is_equal: bool) -> s64 {
 	if is_failed { return 0; }
 	result := new_register();
-	differences: Numbers.Array;
+	differences: Array(s64);
 	compare_parts(left, right, type, &differences);
 	emit(Op.MOVE, result, constant(cast(s64) is_equal));
 	jump_to_end := emit_jump();
@@ -870,10 +870,10 @@ build_compare :: (left: s64, right: s64, type: *Node, is_equal: bool) -> s64 {
 }
 
 //Jumps away with the first difference. Values of structs and arrays are addresses
-compare_parts :: (left: s64, right: s64, type: *Node, differences: *Numbers.Array) {
+compare_parts :: (left: s64, right: s64, type: *Node, differences: *Array(s64)) {
 	if is_failed { return; }
 	if !is_aggregate(type) {
-		Numbers.add(differences, emit(Op.JUMP_IF_NOT, -1, build_operation(IS_EQUAL, left, right, type)));
+		differences.add(emit(Op.JUMP_IF_NOT, -1, build_operation(IS_EQUAL, left, right, type)));
 		return;
 	}
 	if is_fixed_array(type) {
@@ -908,7 +908,7 @@ compare_parts :: (left: s64, right: s64, type: *Node, differences: *Numbers.Arra
 		first := new_registers(2);
 		emit(Op.MOVE, first, left_member);
 		emit(Op.MOVE, first + 1, right_member);
-		Numbers.add(differences, emit(Op.JUMP_IF_NOT, -1, build_call(own, first, 2)));
+		differences.add(emit(Op.JUMP_IF_NOT, -1, build_call(own, first, 2)));
 	}
 }
 
@@ -1023,7 +1023,7 @@ hidden_variable :: (type: *Node, reg: s64, token: *Token, scope: *Node) -> *Node
 	*declaration.name = *token;
 	declaration.name.value = " value";
 	declaration.value_type = type;
-	Nodes.add(&block.items, declaration);
+	block.items.add(declaration);
 	if is_aggregate(type) {
 		place := new_variable(declaration, type);
 		store(&place, reg);
@@ -1048,10 +1048,10 @@ build_own_set :: (index: *Node, setter: *Node, value: *Node) -> s64 {
 	object := index.type;
 	if is_pointer(type_of_declaration(params[0])) { object = make_unary(REFERENCE, object, index.token); }
 	check_view(value, type_of_declaration(params[2]), false);
-	arguments: Nodes.Array;
-	Nodes.add(&arguments, object);
-	Nodes.add(&arguments, index.count_value);
-	Nodes.add(&arguments, value);
+	arguments: Array(*Node);
+	arguments.add(object);
+	arguments.add(index.count_value);
+	arguments.add(value);
 	where = index.token;
 	return build_call_procedure(setter, arguments);
 }
@@ -1270,7 +1270,7 @@ build_value_call :: (call: *Node) -> s64 {
 }
 
 // ---------------------------------------- printing of struct and array
-printed_types: Nodes.Array;		//structs around the printed value, it can contain itself through s64[]
+printed_types: Array(*Node);	//structs around the printed value, it can contain itself through s64[]
 
 //Text without quotes from the compiler: names of members and brackets
 print_text :: (text: string) { print_basic(constant_string(text), type_string); }
@@ -1288,11 +1288,11 @@ print_value :: (value: s64, type: *Node) {
 
 	saved_register := next_register;
 	if type.type_kind == TypeKind.VARIANT {	//Circle(2.5)
-		for it: Nodes.list(printed_types) { if it == type { print_text("{...}"); return; } }
-		Nodes.add(&printed_types, type);
+		for it: printed_types.list() { if it == type { print_text("{...}"); return; } }
+		printed_types.add(type);
 		tag := load_tag(value, type);
-		jumps: Numbers.Array;
-		for member: Nodes.list(type.members.items) {
+		jumps: Array(s64);
+		for member: type.members.items.list() {
 			if member.type == 0 { continue; }
 			jump := jump_if_other(tag, member, type);
 			print_text(member.name.value + "(");
@@ -1301,18 +1301,18 @@ print_value :: (value: s64, type: *Node) {
 			print_inside(&place);
 			next_register = inside_register;
 			print_text(")");
-			Numbers.add(&jumps, emit_jump());
+			jumps.add(emit_jump());
 			set_jump(jump);
 		}
 		print_basic(tag, type.tag);
 		set_jumps(jumps);
-		Nodes.pop(&printed_types);
+		printed_types.pop();
 		next_register = saved_register;
 		return;
 	}
 	if type.type_kind == TypeKind.STRUCT {
-		for it: Nodes.list(printed_types) { if it == type { print_text("{...}"); return; } }
-		Nodes.add(&printed_types, type);
+		for it: printed_types.list() { if it == type { print_text("{...}"); return; } }
+		printed_types.add(type);
 		size_of(type);
 		text := "{ ";
 		for i: 0..type.members.items.count - 1 {
@@ -1325,7 +1325,7 @@ print_value :: (value: s64, type: *Node) {
 			text = ", ";
 		}
 		print_text(if type.members.items.count == 0 then "{ }" else " }");
-		Nodes.pop(&printed_types);
+		printed_types.pop();
 		next_register = saved_register;
 		return;
 	}
@@ -1457,7 +1457,7 @@ check_format :: (call: *Node) {
 	if used < call.values.count { fail(call.values[used].token, "There are more values than places with % in the text"); }
 }
 
-build_call_procedure :: (procedure: *Node, arguments: Nodes.Array, call: *Node = 0) -> s64 {
+build_call_procedure :: (procedure: *Node, arguments: Array(*Node), call: *Node = 0) -> s64 {
 	if is_failed { return 0; }
 	if can_be_inlined(procedure) { return build_inline_call(procedure, arguments, call); }
 	if has(procedure, IS_EXPAND) { fail(where, "Procedure '%' with #expand can't call itself", procedure.name.value); return 0; }
@@ -1466,7 +1466,7 @@ build_call_procedure :: (procedure: *Node, arguments: Nodes.Array, call: *Node =
 	is_foreign := has(procedure, IS_FOREIGN);
 	params := parameters(procedure);
 	returned := return_types(procedure);
-	defer { Nodes.free(&params); Nodes.free(&returned); }
+	defer { params.free(); returned.free(); }
 
 	//arguments must be in registers next to each other
 	first := new_registers(max(arguments.count, returned.count));
@@ -1486,21 +1486,21 @@ build_call_procedure :: (procedure: *Node, arguments: Nodes.Array, call: *Node =
 //Arguments are already in registers
 build_call :: (procedure: *Node, first: s64, count: s64) -> s64 {
 	returned := return_types(procedure);
-	defer Nodes.free(&returned);
+	defer returned.free();
 	index := procedure_index(procedure);
 	emit(Op.CALL, first, first, count, index);
 	return copy_results(first, returned);
 }
 
 //Returned struct is still in memory of the called procedure, next call would overwrite it
-copy_results :: (first: s64, returned: Nodes.Array) -> s64 {
+copy_results :: (first: s64, returned: Array(*Node)) -> s64 {
 	for i: 0..returned.count - 1 {
 		if is_aggregate(returned[i]) { emit(Op.MOVE, first + i, copy_struct(first + i, returned[i])); }
 	}
 	return first;
 }
 
-build_foreign_call :: (procedure: *Node, params: Nodes.Array, returned: Nodes.Array, first: s64) {
+build_foreign_call :: (procedure: *Node, params: Array(*Node), returned: Array(*Node), first: s64) {
 	if returned.count > 1 { fail(procedure.token, "Foreign procedure can return only one value"); }
 	if params.count > 12 { fail(procedure.token, "Foreign procedure can have at most 12 parameters"); }
 	if is_failed { return; }
@@ -1521,11 +1521,11 @@ build_foreign_call :: (procedure: *Node, params: Nodes.Array, returned: Nodes.Ar
 		if is_view(type) { fail(params[i].token, "Foreign procedure can't have parameter '%', use pointer", type_to_string(type)); }
 		kind := Kind.U64;
 		if !is_aggregate(type) { kind = kind_of(type); }
-		Numbers.add(&foreign.parameters, cast(s64) kind);
+		foreign.parameters.add(cast(s64) kind);
 	}
 	foreign.result = Kind.S64;
 	if returned.count > 0 { foreign.result = kind_of(returned[0]); }
-	Foreigns.add(&foreigns, foreign);
+	foreigns.add(foreign);
 
 	if !is_in_runtime(where) { call_runtime("flush"); }	//foreign procedure can print or wait
 	emit(Op.CALL_FOREIGN, first, first, params.count, foreigns.count - 1);

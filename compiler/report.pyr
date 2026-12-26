@@ -4,11 +4,10 @@
 //(for example with the next statement). On the way is_failed set: nothing is reported and most procedures return immediately
 
 #import "token";
-Letters :: #import "array" (T = string);
+#import "system";
+#import "arrays";
 Texts :: #import "string";
 Colors :: #import "colors";
-
-Reports :: #import "array" (T = *Report);
 
 Report :: struct {
 	token: *Token;
@@ -18,7 +17,7 @@ Report :: struct {
 error_count := 0;
 is_failed := false;
 catching := 0;				//how many places around can continue after error, without them it ends the program
-reported: Reports.Array;	//the same error can be found more times, for example in every copy of generic procedure
+reported: Array(*Report);	//the same error can be found more times, for example in every copy of generic procedure
 
 MAX_CODE_WIDTH :: 110;		//longer line is cut around the token
 
@@ -50,7 +49,7 @@ report_error :: (token: *Token, message: string) -> bool {
 		new_report: *Report = malloc(sizeof(Report));
 		new_report.token = token;
 		new_report.message = message;
-		Reports.add(&reported, new_report);
+		reported.add(new_report);
 	}
 	report("error", token, message);
 	return true;
@@ -188,10 +187,4 @@ has_bom :: (code: string) -> bool {
 	return code.count >= 3 && cast(u8) code[0] == 0xEF && cast(u8) code[1] == 0xBB && cast(u8) code[2] == 0xBF;
 }
 
-#if OS == Windows {
-	ExitProcess :: (code: u32) #foreign "kernel32.dll";
-	exit :: (code: s64) { ExitProcess(cast(u32) code); }
-}
-else {
-	#if ARCH == ARM64 { exit :: (code: s64) #foreign "syscall 94"; } else { exit :: (code: s64) #foreign "syscall 231"; }
-}
+exit :: (code: s64) { #if OS == Windows { ExitProcess(cast(u32) code); } else { sys_exit_group(code); } }

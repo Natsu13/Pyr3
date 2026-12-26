@@ -2,10 +2,7 @@
 
 #import "bytecode";
 #import "arm64";
-Bytes :: #import "array" (T = u8);
-Relocations :: #import "array" (T = Relocation);
-Functions :: #import "array" (T = *NativeFunction);
-LabelUses :: #import "array" (T = LabelUse);
+#import "arrays";
 
 RAX :: 0; RCX :: 1; RDX :: 2; RBX :: 3; RSP :: 4; RBP :: 5; RSI :: 6; RDI :: 7;
 R8 :: 8; R9 :: 9; R10 :: 10; R11 :: 11; R12 :: 12; R13 :: 13; R14 :: 14; R15 :: 15;
@@ -52,7 +49,6 @@ NativeVariable :: struct {
 	from: s64;
 	to: s64;
 }
-NativeVariables :: #import "array" (T = NativeVariable);
 
 NativeFunction :: struct {
 	start: s64;
@@ -60,13 +56,13 @@ NativeFunction :: struct {
 	prologue_size: s64;
 	open_offset: s64;		//only for ARM64, the frame is ready there, address of return is stored by the first instruction of the opening
 	link_offset: s64;		//behind this instruction
-	push_offsets: Numbers.Array;	//behind the push, on ARM64 it's stored behind the opening
-	push_registers: Numbers.Array;
+	push_offsets: Array(s64);		//behind the push, on ARM64 it's stored behind the opening
+	push_registers: Array(s64);
 	stack_size: s64;
-	change_offsets: Numbers.Array;	//stack behind the start: position and size of the frame with address of return
-	change_sizes: Numbers.Array;
+	change_offsets: Array(s64);		//stack behind the start: position and size of the frame with address of return
+	change_sizes: Array(s64);
 	body: s64;			//parameters are on their places from here
-	variables: NativeVariables.Array;	//only with with_variables
+	variables: Array(NativeVariable);	//only with with_variables
 }
 
 LabelUse :: struct {
@@ -75,16 +71,16 @@ LabelUse :: struct {
 }
 
 //Finished machine code, format of file doesn't matter here
-image_code: Bytes.Array;
-image_data: Bytes.Array;
+image_code: Array(u8);
+image_data: Array(u8);
 zero_size := 0;
 entry := 0;
-imports: Foreigns.Array;
-relocations: Relocations.Array;
-functions: Functions.Array;
+imports: Array(*Foreign);
+relocations: Array(Relocation);
+functions: Array(*NativeFunction);
 
-labels: Numbers.Array;
-label_uses: LabelUses.Array;
+labels: Array(s64);
+label_uses: Array(LabelUse);
 
 ALU_ADD :: 0; ALU_OR :: 1; ALU_AND :: 4; ALU_SUB :: 5; ALU_XOR :: 6; ALU_CMP :: 7;
 
@@ -125,22 +121,22 @@ at :: (symbol: Symbol) -> Operand {
 is_register :: (operand: Operand) -> bool { return operand.reg != NO_REGISTER; }
 
 // ---------------------------------------- bytes
-add_byte :: (value: s64) { Bytes.add(&image_code, cast(u8) value); }
+add_byte :: (value: s64) { image_code.add(cast(u8) value); }
 
-add_number :: (bytes: *Bytes.Array, value: s64, size: s64) {
-	for i: 0..size - 1 { Bytes.add(bytes, cast(u8) (value >> i * 8)); }
+add_number :: (bytes: *Array(u8), value: s64, size: s64) {
+	for i: 0..size - 1 { bytes.add(cast(u8) (value >> i * 8)); }
 }
-set_number :: (bytes: *Bytes.Array, offset: s64, value: s64, size: s64) {
+set_number :: (bytes: *Array(u8), offset: s64, value: s64, size: s64) {
 	for i: 0..size - 1 { bytes.data[offset + i] = cast(u8) (value >> i * 8); }
 }
-add_text :: (bytes: *Bytes.Array, text: string) { for i: 0..text.count - 1 { Bytes.add(bytes, cast(u8) text[i]); } }
-add_bytes :: (bytes: *Bytes.Array, added: Bytes.Array) {
-	Bytes.reserve(bytes, bytes.count + added.count);
+add_text :: (bytes: *Array(u8), text: string) { for i: 0..text.count - 1 { bytes.add(cast(u8) text[i]); } }
+add_bytes :: (bytes: *Array(u8), added: Array(u8)) {
+	bytes.reserve(bytes.count + added.count);
 	copy_memory(bytes.data + bytes.count, added.data, added.count);
 	bytes.count += added.count;
 }
 //Adds zeros until it has the size
-fill_to :: (bytes: *Bytes.Array, size: s64) { while bytes.count < size { Bytes.add(bytes, 0); } }
+fill_to :: (bytes: *Array(u8), size: s64) { while bytes.count < size { bytes.add(0); } }
 align :: (value: s64, size: s64) -> s64 { return (value + size - 1) / size * size; }
 
 add_relocation :: (section: s64, offset: s64, target: Symbol, is_absolute: bool, rest: s64) {
@@ -150,7 +146,7 @@ add_relocation :: (section: s64, offset: s64, target: Symbol, is_absolute: bool,
 	relocation.target = target;
 	relocation.is_absolute = is_absolute;
 	relocation.rest = rest;
-	Relocations.add(&relocations, relocation);
+	relocations.add(relocation);
 }
 
 fits_in_8 :: (value: s64) -> bool { return value >= -128 && value <= 127; }
@@ -203,14 +199,14 @@ instruction :: (opcode: s64, reg: s64, other: s64, flags: s64) { instruction(opc
 
 // ---------------------------------------- labels
 new_label :: () -> s64 {
-	Numbers.add(&labels, -1);
+	labels.add(-1);
 	return labels.count - 1;
 }
 set_label :: (label: s64) { labels.data[label] = image_code.count; }
 
 add_label_distance :: (label: s64) {
 	use: LabelUse = { image_code.count, label };
-	LabelUses.add(&label_uses, use);
+	label_uses.add(use);
 	add_number(&image_code, 0, 4);
 }
 

@@ -1,8 +1,9 @@
-//What the compiler needs from the system besides files
+//Paths and other things what the compiler needs from the system besides files
 
+#import "system";
 File :: #import "file";
 Process :: #import "process";
-System :: #import "arguments";		//has procedures for texts in UTF-16
+Arguments :: #import "arguments";		//has procedures for texts in UTF-16
 
 SEPARATOR :: "\\";					//only for Windows, Linux has /
 
@@ -35,14 +36,12 @@ join :: (folder: string, file: string) -> string {
 }
 
 #if OS == Windows {
-	GetModuleFileNameW :: (module: ptr, name: ptr, size: u32) -> u32 #foreign "kernel32.dll";
-	GetFinalPathNameByHandleW :: (file: ptr, name: ptr, size: u32, flags: u32) -> u32 #foreign "kernel32.dll";
 	MAX_NAME :: 32768;
 
 	exe_file :: () -> string {
 		name: *u16 = malloc(MAX_NAME * 2);
 		defer free(name);
-		return System.to_utf8(name, GetModuleFileNameW(0, name, MAX_NAME));
+		return Arguments.to_utf8(name, GetModuleFileNameW(0, name, MAX_NAME));
 	}
 
 	//The same for every way how can be the file written, empty when it doesn't exist
@@ -53,42 +52,25 @@ join :: (folder: string, file: string) -> string {
 		defer free(name);
 		size := GetFinalPathNameByHandleW(cast(ptr) file, name, MAX_NAME, 0);
 		File.close_file(file);
-		return System.to_utf8(name, size);
+		return Arguments.to_utf8(name, size);
 	}
 
 	make_executable :: (path: string) { }
 
-	GetTempPathW :: (size: u32, name: ptr) -> u32 #foreign "kernel32.dll";
-	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
-	Sleep :: (milliseconds: u32) #foreign "kernel32.dll";
 	//Name for exe which nobody else uses
 	temporary_file :: () -> string {
 		name: *u16 = malloc(MAX_NAME * 2);
 		defer free(name);
-		return System.to_utf8(name, GetTempPathW(MAX_NAME, name)) + "pyr3-test-" + to_string(cast(s64) GetCurrentProcessId()) + ".exe";
+		return Arguments.to_utf8(name, GetTempPathW(MAX_NAME, name)) + "pyr3-test-" + to_string(cast(s64) GetCurrentProcessId()) + ".exe";
 	}
 	wait :: (milliseconds: s64) { Sleep(cast(u32) milliseconds); }
 }
 else {
-	#if ARCH == ARM64 {
-		HERE :: -100;
-		readlinkat :: (folder: s64, name: string, target: ptr, size: s64) -> s64 #foreign "syscall 78";
-		fchmodat :: (folder: s64, name: string, rights: s64) -> s64 #foreign "syscall 53";
-		getpid :: () -> s64 #foreign "syscall 172";
-
-		readlink :: (name: string, target: ptr, size: s64) -> s64 { return readlinkat(HERE, name, target, size); }
-		chmod :: (name: string, rights: s64) -> s64 { return fchmodat(HERE, name, rights); }
-	}
-	else {
-		readlink :: (name: string, target: ptr, size: s64) -> s64 #foreign "syscall 89";
-		chmod :: (name: string, rights: s64) -> s64 #foreign "syscall 90";
-		getpid :: () -> s64 #foreign "syscall 39";
-	}
 	MAX_NAME :: 4096;
 
 	read_link :: (name: string) -> string {
 		target: *char = malloc(MAX_NAME);
-		return to_string(target, max(readlink(name, target, MAX_NAME), 0));
+		return to_string(target, max(sys_readlink(name, target, MAX_NAME), 0));
 	}
 
 	exe_file :: () -> string { return read_link("/proc/self/exe"); }
@@ -101,8 +83,8 @@ else {
 		return name;
 	}
 
-	make_executable :: (path: string) { chmod(path, 493); }
+	make_executable :: (path: string) { sys_chmod(path, 493); }
 
-	temporary_file :: () -> string { return "/tmp/pyr3-test-" + to_string(getpid()); }
+	temporary_file :: () -> string { return "/tmp/pyr3-test-" + to_string(sys_getpid()); }
 	wait :: (milliseconds: s64) { }
 }

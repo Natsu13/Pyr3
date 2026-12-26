@@ -17,7 +17,7 @@ b jump 14000000|blr call D63F0000|dc cache D50B7B20|ic cache D50B7520|cbz zero B
 nop plain D503201F|yield plain D503203F|dmb plain D5033BBF|dsb plain D5033B9F|isb plain D5033FDF|svc number D4000001|brk number D4200000|
 beq jump 54000000|bne jump 54000001|bhs jump 54000002|blo jump 54000003|bmi jump 54000004|bpl jump 54000005|bvs jump 54000006|bvc jump 54000007|
 bhi jump 54000008|bls jump 54000009|bge jump 5400000A|blt jump 5400000B|bgt jump 5400000C|ble jump 5400000D";
-arm_rules: AsmRules.Map;
+arm_rules: Map(string, *AsmRule);
 
 //x18 and from x27 to x30 belong to the system and to the compiler, so they aren't here
 find_arm_register :: (name: string) -> s64, s64, AsmKind { //number, size and kind, NUMBER when it isn't register
@@ -79,11 +79,11 @@ write_arm_operand :: (it: *AsmOperand) {
 encode_arm_instruction :: () {
 	if arm_rules.count == 0 { create_asm_rules(ARM_RULES, &arm_rules); }
 	name := if asm_it.prefixes.count == 0 then asm_it.name else asm_it.prefixes[0].value;
-	rule, is_known := AsmRules.get(&arm_rules, name);
+	rule, is_known := arm_rules.get(name);
 	if !is_known { fail(asm_it.token, "Unknown instruction '%'", name); return; }
-	AsmOperands.clear(&asm_operands);
+	asm_operands.clear();
 	for i: 0..asm_it.operands.count - 1 {
-		AsmOperands.add(&asm_operands, asm_it.operands[i]);
+		asm_operands.add(asm_it.operands[i]);
 		prepare_arm_operand(asm_operands.data + i);
 		if is_failed { return; }
 	}
@@ -101,7 +101,7 @@ encode_arm_memory :: (opcode: s64, size: s64, reg: s64, it: *AsmOperand) {
 		if it.size != size { fail_sizes(size, it.size); return; }
 		variable := asm_variables[it.variable];
 		place: AsmPlace = { image_code.count, variable.slot, 0 };
-		AsmPlaces.add(&asm_result.places, place);
+		asm_result.places.add(place);
 		arm_place(opcode, size, reg, ARM_STACK, 0);
 	}
 	else { wrong_operands(); }

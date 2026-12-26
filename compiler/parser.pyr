@@ -5,8 +5,7 @@
 #import "lexer";
 #import "asm";
 
-
-tokens: Tokens.Array;
+tokens: Array(*Token);
 token_index := 0;
 main_scope: *Node = 0;		//all operators and imports belong here
 declared_name := "";			//of declaration whose value is parsed
@@ -17,21 +16,21 @@ static_depth := 0;			//how many #if are around
 generic_allowed := false;
 generic_found := false;
 
-changed_names: Names.Map;	//variables with these names are somewhere changed
-address_taken: Names.Map;	//files and names used there with & operator, these can't be only in register
+changed_names: Map(string, bool);	//variables with these names are somewhere changed
+address_taken: Map(string, bool);	//files and names used there with & operator, these can't be only in register
 is_address_taken :: (name: *Token) -> bool {
-	return Names.contains(&address_taken, name.code.name + "|" + name.value) || (outer_address_taken && Names.contains(&address_taken, "|" + name.value));
+	return address_taken.contains(name.code.name + "|" + name.value) || (outer_address_taken && address_taken.contains("|" + name.value));
 }
 outer_address_taken := false;	//is there any &@name, its file isn't known, so it's saved without it
 
 is_name_forgotten := false;		//inside of #test which isn't used
-mark_name :: (names: *Names.Map, name: string) { if !is_name_forgotten { Names.set(names, name, true); } }
+mark_name :: (names: *Map(string, bool), name: string) { if !is_name_forgotten { names.set(name, true); } }
 
 is_testing := false;			//--test, main runs tests of the main file
 keeps_tests := false;			//only in the main file with --test
 
 //Adds to the main block or creates new one
-parse :: (all: Tokens.Array, main_block: *Node) -> *Node {
+parse :: (all: Array(*Token), main_block: *Node) -> *Node {
 	saved_tokens := tokens;
 	saved_index := token_index;
 	saved_main := main_scope;
@@ -107,8 +106,8 @@ parse_statements :: (block: *Node) {
 			jump = 0;
 		}
 		if statement.kind == NodeKind.RETURN || statement.kind == NodeKind.JUMP { jump = statement; }
-		if statement.kind == NodeKind.OPERATOR { Nodes.add(&main_scope.items, statement); }
-		else if !is_old_intrinsic(statement) { Nodes.add(&block.items, statement); }
+		if statement.kind == NodeKind.OPERATOR { main_scope.items.add(statement); }
+		else if !is_old_intrinsic(statement) { block.items.add(statement); }
 	}
 	current_scope = saved;
 }
@@ -155,7 +154,7 @@ parse_test :: (block: *Node) -> bool {
 	*declaration.name = *start;
 	declaration.name.value = "__test_" + to_string(start.row) + "_" + to_string(start.column);
 	declaration.value = procedure;
-	Nodes.add(&block.items, declaration);
+	block.items.add(declaration);
 	return true;
 }
 
@@ -183,7 +182,7 @@ parse_body :: () -> *Node {
 	block := make(NodeKind.BLOCK, token());
 	saved := current_scope;
 	current_scope = block;
-	Nodes.add(&block.items, parse_statement());
+	block.items.add(parse_statement());
 	current_scope = saved;
 	return block;
 }
@@ -225,8 +224,8 @@ parse_statement :: () -> *Node {
 
 	// a, b = b, a;
 	list := make(NodeKind.LIST, left.token);
-	Nodes.add(&list.items, left);
-	while eat_if(TokenType.COMMA) { Nodes.add(&list.items, parse_binary(0)); }
+	list.items.add(left);
+	while eat_if(TokenType.COMMA) { list.items.add(parse_binary(0)); }
 
 	assigment := make_binary(ASSIGN, expect(TokenType.ASSIGN, "after list of variables"), list);
 	for i: 0..list.items.count - 1 { mark_changed(list.items[i]); }
@@ -261,8 +260,8 @@ parse_block_call :: (call: *Node) -> *Node {
 		return block_call;
 	}
 	if !is(TokenType.LEFT_BLOCK) {
-		TokenList.add(&block_call.names, eat());
-		while eat_if(TokenType.COMMA) { TokenList.add(&block_call.names, eat()); }
+		block_call.names.add(eat());
+		while eat_if(TokenType.COMMA) { block_call.names.add(eat()); }
 		expect(TokenType.COLON, "before block");
 	}
 	block_call.body = parse_block();
@@ -291,7 +290,7 @@ parse_declaration :: (value_scope: *Node) -> *Node {
 			item.name = name;
 			item.belongs_to = declaration;
 			item.index = declaration.list.items.count;
-			Nodes.add(&declaration.list.items, item);
+			declaration.list.items.add(item);
 			if !eat_if(TokenType.COMMA) { break; }
 			name = parse_name();
 		}
@@ -361,11 +360,11 @@ parse_list :: () -> *Node {
 		if is(TokenType.IDENT) && is_next(1, TokenType.ASSIGN) {	//{ y = 2 }
 			name := eat();
 			eat();
-			for it: TokenList.list(list.names) { if it.value == name.value { fail(name, "Value of '%' is already there", name.value); } }
-			TokenList.add(&list.names, name);
+			for it: list.names.list() { if it.value == name.value { fail(name, "Value of '%' is already there", name.value); } }
+			list.names.add(name);
 		}
 		else if list.names.count > 0 { fail(token(), "Value without name can't be behind value with name"); }
-		Nodes.add(&list.items, parse_list_or_expression());
+		list.items.add(parse_list_or_expression());
 		if !eat_if(TokenType.COMMA) { break; }
 	}
 	expect(TokenType.RIGHT_BLOCK, "at the end of list");
@@ -395,8 +394,8 @@ parse_values :: () -> *Node {
 	first := parse_list_or_expression();
 	if !is(TokenType.COMMA) { return first; }
 	list := make(NodeKind.LIST, first.token);
-	Nodes.add(&list.items, first);
-	while eat_if(TokenType.COMMA) { Nodes.add(&list.items, parse_list_or_expression()); }
+	list.items.add(first);
+	while eat_if(TokenType.COMMA) { list.items.add(parse_list_or_expression()); }
 	return list;
 }
 
@@ -537,8 +536,8 @@ parse_postfix :: (operand: *Node) -> *Node {
 				if is(TokenType.IDENT) && is_next(1, TokenType.ASSIGN) {	//f(count = 5)
 					name := eat();
 					eat();
-					for it: TokenList.list(call.names) { if it.value == name.value { fail(name, "Argument '%' is already there", name.value); } }
-					TokenList.add(&call.names, name);
+					for it: call.names.list() { if it.value == name.value { fail(name, "Argument '%' is already there", name.value); } }
+					call.names.add(name);
 				}
 				else if call.names.count > 0 { fail(token(), "Argument without name can't be behind argument with name"); }
 				argument := parse_list_or_expression();
@@ -550,7 +549,7 @@ parse_postfix :: (operand: *Node) -> *Node {
 					many.left = argument;
 					argument = many;
 				}
-				Nodes.add(&call.arguments.items, argument);
+				call.arguments.items.add(argument);
 				if !eat_if(TokenType.COMMA) { break; }
 				if is(TokenType.RIGHT_PARENTHESE) { fail(token(), "Missing expression after comma in parameters"); }
 			}
@@ -768,7 +767,7 @@ parse_type :: () -> *Node {
 			call.left = type;
 			call.arguments = make(NodeKind.BLOCK, eat());
 			while !is(TokenType.RIGHT_PARENTHESE) {
-				Nodes.add(&call.arguments.items, parse_type());
+				call.arguments.items.add(parse_type());
 				if !eat_if(TokenType.COMMA) { break; }
 			}
 			expect(TokenType.RIGHT_PARENTHESE, "after types of struct");
@@ -784,18 +783,18 @@ parse_type :: () -> *Node {
 		eat();
 	}
 
-	arrays: Nodes.Array;
+	arrays: Array(*Node);
 	while is(TokenType.LEFT_BRACKET) {
 		array := make_type(TypeKind.ARRAY, eat());
 		if is(TokenType.RIGHT_BRACKET) { array.flags = array.flags | HAS_NO_COUNT; }
 		else if eat_if(TokenType.RANGE) { array.count = READ_ONLY_VIEW; }	//s64[..]
 		else { array.count_value = parse_expression(); }
 		expect(TokenType.RIGHT_BRACKET, "after size of array");
-		Nodes.add(&arrays, array);
+		arrays.add(array);
 	}
 	//s64[2][3] is two times array of three elements
 	while arrays.count > 0 {
-		array := Nodes.pop(&arrays);
+		array := arrays.pop();
 		array.type = type;
 		type = array;
 	}
@@ -854,7 +853,7 @@ parse_procedure_type :: () -> *Node {
 			parameter.name.value = "";
 		}
 		parameter.type = parse_type();
-		Nodes.add(&shape.header.items, parameter);
+		shape.header.items.add(parameter);
 		if !eat_if(TokenType.COMMA) { break; }
 		if is(TokenType.RIGHT_PARENTHESE) { fail(token(), "Missing parameter after comma"); }
 	}
@@ -863,8 +862,8 @@ parse_procedure_type :: () -> *Node {
 
 	if is_list_of_types() {
 		list := make(NodeKind.LIST, eat());
-		Nodes.add(&list.items, parse_type());
-		while eat_if(TokenType.COMMA) { Nodes.add(&list.items, parse_type()); }
+		list.items.add(parse_type());
+		while eat_if(TokenType.COMMA) { list.items.add(parse_type()); }
 		expect(TokenType.RIGHT_PARENTHESE, "after return types");
 		shape.type = list;
 	}
@@ -879,8 +878,8 @@ parse_generic_types :: (type: *Node) {
 	while true {
 		if !eat_if(TokenType.DOLAR) { fail(token(), "Expected generic type, for example struct ($T)"); }
 		name := parse_name();
-		for it: TokenList.list(type.names) { if it.value == name.value { fail(name, "Generic type '%' is already there", name.value); } }
-		TokenList.add(&type.names, name);
+		for it: type.names.list() { if it.value == name.value { fail(name, "Generic type '%' is already there", name.value); } }
+		type.names.add(name);
 		if !eat_if(TokenType.COMMA) { break; }
 	}
 	expect(TokenType.RIGHT_PARENTHESE, "after generic types");
@@ -908,7 +907,7 @@ parse_struct :: (kind: TypeKind) -> *Node {
 			if kind == TypeKind.STRUCT { fail(token(), "Expected 'name: type' as member of struct"); }
 			fail(token(), "Expected 'name: type' as member of union");
 		}
-		Nodes.add(&type.members.items, parse_declaration());
+		type.members.items.add(parse_declaration());
 	}
 	current_scope = saved;
 	in_c_struct = saved_c_struct;
@@ -940,7 +939,7 @@ parse_enum :: () -> *Node {
 				has_values = true;
 			}
 		}
-		Nodes.add(&type.members.items, member);
+		type.members.items.add(member);
 	}
 	current_scope = saved;
 	eat();
@@ -967,7 +966,7 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 	while !is(TokenType.RIGHT_PARENTHESE) {
 		if !is_one_declaration() { fail(token(), "Expected 'name: type' as parameter"); }
 		if is_next(2, TokenType.DIRECTIVE) && next_token(3).value == "block" {
-			Nodes.add(&procedure.header.items, parse_block_parameter());
+			procedure.header.items.add(parse_block_parameter());
 			procedure.flags = procedure.flags | HAS_BLOCK;
 			if is(TokenType.COMMA) { fail(token(), "#block must be the last parameter"); }
 			break;
@@ -988,7 +987,7 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 			parameter.flags = parameter.flags | IS_MANY;
 			procedure.flags = procedure.flags | HAS_MANY | IS_GENERIC_PROCEDURE;
 		}
-		Nodes.add(&procedure.header.items, parameter);
+		procedure.header.items.add(parameter);
 		if !eat_if(TokenType.COMMA) { break; }
 		if is(TokenType.RIGHT_PARENTHESE) { fail(token(), "Missing parameter after comma"); }
 	}
@@ -1001,8 +1000,8 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 		procedure.type = parse_return_type(procedure, 0);
 		if is(TokenType.COMMA) {
 			list := make(NodeKind.LIST, procedure.type.token);
-			Nodes.add(&list.items, procedure.type);
-			while eat_if(TokenType.COMMA) { Nodes.add(&list.items, parse_return_type(procedure, list.items.count)); }
+			list.items.add(procedure.type);
+			while eat_if(TokenType.COMMA) { list.items.add(parse_return_type(procedure, list.items.count)); }
 			procedure.type = list;
 		}
 		if bracket { expect(TokenType.RIGHT_PARENTHESE, "after return types"); }
@@ -1077,7 +1076,7 @@ parse_block_parameter :: () -> *Node {
 		if !is_one_declaration() { fail(token(), "Expected 'name: type' as parameter of block"); }
 		parameter := parse_declaration();
 		if parameter.value != 0 || parameter.type == 0 || has(parameter, IS_GENERIC) { fail(parameter.token, "Parameter of block must be only 'name: type'"); }
-		Nodes.add(&declaration.block_parameters.items, parameter);
+		declaration.block_parameters.items.add(parameter);
 		if !eat_if(TokenType.COMMA) { break; }
 	}
 	current_scope = saved;
@@ -1087,11 +1086,11 @@ parse_block_parameter :: () -> *Node {
 
 //operator + :: (a: Vector($T), b: Vector($T)) -> Vector(T). Alone $T would change also operators of basic types
 has_pointers :: (procedure: *Node) -> bool {
-	for it: Nodes.list(procedure.header.items) { if it.type == 0 || it.type.kind != NodeKind.TYPE || it.type.type_kind != TypeKind.POINTER { return false; } }
+	for it: procedure.header.items.list() { if it.type == 0 || it.type.kind != NodeKind.TYPE || it.type.type_kind != TypeKind.POINTER { return false; } }
 	return true;
 }
 is_generic_operator :: (node: *Node) -> bool {
-	for it, i: Nodes.list(node.procedure.header.items) {
+	for it, i: node.procedure.header.items.list() {
 		if !has(it, IS_GENERIC) { continue; }
 		type := it.type;
 		while type.kind == NodeKind.TYPE && type.type_kind == TypeKind.POINTER { type = type.type; }
@@ -1129,7 +1128,7 @@ parse_operator :: () -> *Node {
 	procedure := parse_procedure(is_conversion);
 	node.procedure = procedure;
 	if has(procedure, IS_EXPAND) { fail(node.token, "Operator can't have #expand"); }
-	for it: Nodes.list(procedure.header.items) { if it.default_value != 0 { fail(it.token, "Parameter of operator can't have default value"); } }
+	for it: procedure.header.items.list() { if it.default_value != 0 { fail(it.token, "Parameter of operator can't have default value"); } }
 	is_wrong := is_generic_operator(node);
 	if is_conversion {
 		if procedure.header.items.count != 1 || procedure.body == 0 || procedure.type == 0 || procedure.type.kind == NodeKind.LIST
@@ -1194,7 +1193,7 @@ parse_static_condition :: (start: *Token) -> *Node {
 	if is(TokenType.DIRECTIVE) && is_next(1, TokenType.KEYWORD_IF) {
 		block := make(NodeKind.BLOCK, token());
 		block.flags = block.flags | HAS_NO_SCOPE;
-		Nodes.add(&block.items, parse_static_condition(eat()));
+		block.items.add(parse_static_condition(eat()));
 		node.failed = block;
 	}
 	else { node.failed = parse_static_body(); }
@@ -1209,8 +1208,8 @@ parse_static_body :: () -> *Node {
 	while !is(TokenType.END_OF_FILE) && !is(TokenType.RIGHT_BLOCK) {
 		if eat_if(TokenType.SEMICOLON) || parse_test(block) { continue; }
 		statement := parse_statement();
-		if statement.kind == NodeKind.OPERATOR && current_scope != main_scope { Nodes.add(&main_scope.items, statement); }
-		else { Nodes.add(&block.items, statement); }
+		if statement.kind == NodeKind.OPERATOR && current_scope != main_scope { main_scope.items.add(statement); }
+		else { block.items.add(statement); }
 	}
 	static_depth--;
 	expect(TokenType.RIGHT_BLOCK, "at the end of #if");
@@ -1238,7 +1237,7 @@ parse_switch :: () -> *Node {
 	declaration := make(NodeKind.DECLARATION, start);
 	declaration.name = start;
 	declaration.value = parse_binary(0);
-	Nodes.add(&block.items, declaration);
+	block.items.add(declaration);
 
 	expect(TokenType.LEFT_BLOCK, "after value of switch");
 	last: *Node = 0;
@@ -1250,7 +1249,7 @@ parse_switch :: () -> *Node {
 			node.condition.right = parse_case(start);
 		}
 		node.pass = parse_case_body(node.condition, start, declaration.value);
-		if last == 0 { Nodes.add(&block.items, node); } else { last.failed = node; }
+		if last == 0 { block.items.add(node); } else { last.failed = node; }
 		last = node;
 	}
 	if eat_if(TokenType.KEYWORD_ELSE) {
@@ -1308,7 +1307,7 @@ parse_case_body :: (condition: *Node, name: *Token, value: *Node) -> *Node {
 		declaration.value = address;
 	}
 	current_scope = saved;
-	Nodes.add(&block.items, declaration);
+	block.items.add(declaration);
 
 	expect(TokenType.LEFT_BLOCK, "at the start of block");
 	parse_statements(block);
@@ -1355,7 +1354,7 @@ parse_for :: () -> *Node {
 			if declaration.index == 0 { node.item = declaration; }
 			else if declaration.index == 1 { node.key = declaration; }
 			else { fail(declaration.token, "For can have only value and key"); }
-			Nodes.add(&node.header.items, declaration);
+			node.header.items.add(declaration);
 			if !eat_if(TokenType.COMMA) { break; }
 		}
 		expect(TokenType.COLON, "in for");
@@ -1386,7 +1385,7 @@ parse_static_assert :: (start: *Token) -> *Node {
 	error.flags = error.flags | IS_ASSERT;
 	if eat_if(TokenType.COMMA) {
 		error.value = parse_expression();
-		while eat_if(TokenType.COMMA) { Nodes.add(&error.items, parse_expression()); }
+		while eat_if(TokenType.COMMA) { error.items.add(parse_expression()); }
 	}
 	else {
 		error.value = make_literal(start, Literal.TEXT);
@@ -1398,7 +1397,7 @@ parse_static_assert :: (start: *Token) -> *Node {
 	condition.failed = make(NodeKind.BLOCK, start);
 	condition.pass.flags = condition.pass.flags | HAS_NO_SCOPE;
 	condition.failed.flags = condition.failed.flags | HAS_NO_SCOPE;
-	Nodes.add(&condition.failed.items, error);
+	condition.failed.items.add(error);
 	return condition;
 }
 
@@ -1414,7 +1413,7 @@ parse_directive :: () -> *Node {
 		stored.stored_kind = StoredKind.ERROR;
 		expect(TokenType.LEFT_PARENTHESE, "after #compile_error");
 		stored.value = parse_expression();
-		while eat_if(TokenType.COMMA) { Nodes.add(&stored.items, parse_expression()); }
+		while eat_if(TokenType.COMMA) { stored.items.add(parse_expression()); }
 		expect(TokenType.RIGHT_PARENTHESE, "after arguments");
 		return stored;
 	}
@@ -1441,13 +1440,13 @@ parse_asm :: (start: *Token) -> *Node {
 		it.token = expect(TokenType.IDENT, "as instruction");
 		it.name = it.token.value;
 		it.label = "";
-		AsmInstructions.add(&node.asm, it);
+		node.asm.add(it);
 		if eat_if(TokenType.COLON) { it.label = it.name; continue; }
 
 		row := it.token.row;
 		prefix := it.token;
 		while is_asm_prefix(it.name) && is(TokenType.IDENT) && token().row == row {
-			TokenList.add(&it.prefixes, prefix);
+			it.prefixes.add(prefix);
 			prefix = eat();
 			it.name = prefix.value;
 		}
@@ -1467,9 +1466,9 @@ is_asm_prefix :: (name: string) -> bool {
 add_asm_variable :: (node: *Node, is_address: bool) -> s64 {
 	ident := make(NodeKind.IDENT, token());
 	ident.name = parse_name();
-	if is_address { mark_name(&address_taken, ident.name.code.name + "|" + ident.name.value); Numbers.add(&node.addresses, 1); }
-	else { mark_changed(ident); Numbers.add(&node.addresses, 0); }
-	Nodes.add(&node.items, ident);
+	if is_address { mark_name(&address_taken, ident.name.code.name + "|" + ident.name.value); node.addresses.add(1); }
+	else { mark_changed(ident); node.addresses.add(0); }
+	node.items.add(ident);
 	return node.items.count - 1;
 }
 
@@ -1527,7 +1526,7 @@ parse_asm_operand :: (node: *Node, instruction: *AsmInstruction) {
 		operand.number = parse_asm_number();
 		if is_minus { operand.number = -operand.number; }
 	}
-	AsmOperands.add(&instruction.operands, operand);
+	instruction.operands.add(operand);
 }
 
 parse_asm_address :: (node: *Node, operand: *AsmOperand) {
@@ -1550,8 +1549,8 @@ parse_asm_address :: (node: *Node, operand: *AsmOperand) {
 			else { fail(name, "Address can be only [register + register * number + number]"); }
 		}
 		else if is(TokenType.IDENT) {
-			Numbers.add(&operand.names, add_asm_variable(node, false));
-			Numbers.add(&operand.signs, sign);
+			operand.names.add(add_asm_variable(node, false));
+			operand.signs.add(sign);
 			if eat_if(TokenType.MUL) { //register of other processor, #if can choose this code only for it
 				parse_asm_number();
 				operand.is_wrong = true;
@@ -1580,7 +1579,7 @@ parse_import :: (start: *Token) -> *Node {
 		argument.name = parse_name();
 		expect(TokenType.ASSIGN, "after name of import argument");
 		argument.value = parse_expression();
-		Nodes.add(&directive.items, argument);
+		directive.items.add(argument);
 		if !eat_if(TokenType.COMMA) { break; }
 	}
 	expect(TokenType.RIGHT_PARENTHESE, "after arguments of import");

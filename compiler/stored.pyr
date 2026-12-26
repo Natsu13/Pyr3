@@ -3,17 +3,15 @@
 
 #import "files";
 #import "runner";
-Runs :: #import "array" (T = *Run);
-RunCounts :: #import "map" (K = string, V = s64);
-CopiedBlocks :: #import "array" (T = *Copied);
-CopiedPlaces :: #import "map" (K = s64, V = *Copied);
+#import "arrays";
+#import "maps";
 
 //Value is made by the procedure when the runner needs it for the first time, uses are waiting for it
 Run :: struct {
 	node: *Node;
 	index: s64;
 	key: string;
-	uses: Numbers.Array;	//instructions
+	uses: Array(s64);		//instructions
 	procedure: s64;
 	is_running: bool;
 	is_ready: bool;
@@ -21,9 +19,9 @@ Run :: struct {
 	number: s64;
 	text: string;
 }
-runs: Runs.Array;
-asserts: Nodes.Array;	//#assert waiting for #run
-run_counts: RunCounts.Map;
+runs: Array(*Run);
+asserts: Array(*Node);	//#assert waiting for #run
+run_counts: Map(string, s64);
 
 //Elements copied from memory of the program to data of the exe
 Copied :: struct {
@@ -33,13 +31,13 @@ Copied :: struct {
 	block: *DataBlock;
 	next: *Copied;			//from the same address
 }
-copied: CopiedBlocks.Array;		//they can be still waiting for it
-copied_places: CopiedPlaces.Map;
+copied: Array(*Copied);			//they can be still waiting for it
+copied_places: Map(s64, *Copied);
 
 new_block :: (size: s64) -> *DataBlock {
 	block: *DataBlock = malloc(sizeof(DataBlock));
 	block.address = -1;
-	Bytes.reserve(&block.bytes, size);		//memory is filled with zeros
+	block.bytes.reserve(size);				//memory is filled with zeros
 	block.bytes.count = size;
 	return block;
 }
@@ -47,13 +45,13 @@ new_block :: (size: s64) -> *DataBlock {
 add_new_block :: (size: s64) -> *DataBlock {
 	block := new_block(size);
 	block.index = data_blocks.count;
-	DataBlocks.add(&data_blocks, block);
+	data_blocks.add(block);
 	return block;
 }
 
 add_place :: (block: *DataBlock, offset: s64, text: string, target: *DataBlock, inside: s64) {
 	place: DataPlace = { offset, text, target, inside };
-	DataPlaces.add(&block.places, place);
+	block.places.add(place);
 }
 
 build_stored :: (node: *Node) -> s64 {
@@ -95,16 +93,16 @@ add_run :: (node: *Node) {
 	run.index = runs.count;
 	run.text = "";
 	key := format("%:%:%", to_string(node.token.row), to_string(node.token.column), node.token.code.name) + "|" + type_to_string(type);
-	count := RunCounts.get(&run_counts, key);	//every copy of the procedure has its own value
-	RunCounts.set(&run_counts, key, count + 1);
+	count := run_counts.get(key);				//every copy of the procedure has its own value
+	run_counts.set(key, count + 1);
 	run.key = key + "|" + to_string(count);
-	Runs.add(&runs, run);
+	runs.add(run);
 	node.stored_index = runs.count;
 }
 
 build_run :: (run: *Run) -> s64 {
 	reg := new_register();
-	Numbers.add(&run.uses, emit(Op.CONST, reg, -1, CONSTANT_RUN, run.index));
+	run.uses.add(emit(Op.CONST, reg, -1, CONSTANT_RUN, run.index));
 	return reg;
 }
 
@@ -132,7 +130,7 @@ evaluate_runs :: () {
 		procedure.body = create(NodeKind.BLOCK, token, node.scope);
 		result := create(NodeKind.RETURN, token, procedure.body);
 		result.value = node.value;
-		Nodes.add(&procedure.body.items, result);
+		procedure.body.items.add(result);
 		runs[i].procedure = procedure_index(procedure);
 		build_procedures();
 		i++;
@@ -173,8 +171,8 @@ evaluate_run :: (run: *Run) {
 		if is_flat(it.type) && !is_aggregate(it.type) { copy_memory(it.block.bytes.data, it.from, it.count * element); }
 		else { for q: 0..it.count - 1 { copy_value(it.from + q * element, it.type, it.block, q * element); } }
 	}
-	CopiedBlocks.clear(&copied);
-	CopiedPlaces.clear(&copied_places);
+	copied.clear();
+	copied_places.clear();
 
 	copy_memory(&run.number, block.bytes.data, 8);
 	run.kind = CONSTANT_NUMBER;
@@ -194,7 +192,7 @@ evaluate_run :: (run: *Run) {
 }
 
 set_uses :: (run: *Run) {
-	for it: Numbers.list(run.uses) {
+	for it: run.uses.list() {
 		code[it].b = run.kind;
 		code[it].imm = run.number;
 		code[it].text = run.text;
@@ -204,7 +202,7 @@ set_uses :: (run: *Run) {
 //Index of block which is only this address
 address_in_block :: (block: *DataBlock, inside: s64) -> s64 {
 	if inside == 0 { return block.index; }
-	for it: DataBlocks.list(data_blocks) { if it.base == block && it.inside == inside { return it.index; } }
+	for it: data_blocks.list() { if it.base == block && it.inside == inside { return it.index; } }
 	address := add_new_block(0);
 	address.base = block;
 	address.inside = inside;
@@ -214,7 +212,7 @@ address_in_block :: (block: *DataBlock, inside: s64) -> s64 {
 //Unused bytes between members stay zero, so the exe is always the same
 copy_flat :: (from: *u8, type: *Node, to: *u8) {
 	if type.type_kind == TypeKind.STRUCT {
-		for it: Nodes.list(type.members.items) { copy_flat(from + it.offset, type_of_declaration(it), to + it.offset); }
+		for it: type.members.items.list() { copy_flat(from + it.offset, type_of_declaration(it), to + it.offset); }
 	}
 	else if is_fixed_array(type) && is_aggregate(type.element) {
 		size := size_of(type.element);
@@ -225,7 +223,7 @@ copy_flat :: (from: *u8, type: *Node, to: *u8) {
 
 //The same elements are copied only once, so pointers to them stay the same as they were
 copy_block :: (from: *u8, type: *Node, count: s64) -> *DataBlock {
-	first, _ := CopiedPlaces.get(&copied_places, cast(s64) from);
+	first, _ := copied_places.get(cast(s64) from);
 	it := first;
 	while it != 0 {
 		if it.type == type && it.count == count { return it.block; }
@@ -237,15 +235,15 @@ copy_block :: (from: *u8, type: *Node, count: s64) -> *DataBlock {
 	new_copy.count = count;
 	new_copy.block = add_new_block(count * size_of(type));
 	new_copy.next = first;
-	CopiedPlaces.set(&copied_places, cast(s64) from, new_copy);
-	CopiedBlocks.add(&copied, new_copy);
+	copied_places.set(cast(s64) from, new_copy);
+	copied.add(new_copy);
 	return new_copy.block;
 }
 
 copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
 	if is_flat(type) { copy_flat(from, type, block.bytes.data + offset); return; }
 	if type.type_kind == TypeKind.STRUCT {
-		for it: Nodes.list(type.members.items) { copy_value(from + it.offset, type_of_declaration(it), block, offset + it.offset); }
+		for it: type.members.items.list() { copy_value(from + it.offset, type_of_declaration(it), block, offset + it.offset); }
 		return;
 	}
 	if type.type_kind == TypeKind.VARIANT {	//only the value which is there
@@ -254,7 +252,7 @@ copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
 		copy_memory(cast(ptr) &number, from, size);
 		copy_flat(from, type.tag, block.bytes.data + offset);
 		bits := if size == 8 then -1 else (1 << size * 8) - 1;
-		for it: Nodes.list(type.members.items) {
+		for it: type.members.items.list() {
 			if it.type != 0 && (it.enum_value & bits) == number { copy_value(from + it.offset, type_of_declaration(it), block, offset + it.offset); }
 		}
 		return;
@@ -287,7 +285,7 @@ copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
 		add_place(block, offset, "", copy_block(cast(ptr) start, type.element, size / max(size_of(type.element), 1)), address - start);
 		return;
 	}
-	for it: DataBlocks.list(data_blocks) {		//value of other #run
+	for it: data_blocks.list() {				//value of other #run
 		start = cast(s64) it.loaded;
 		if start != 0 && address >= start && address < start + max(it.bytes.count, 1) { add_place(block, offset, "", it, address - start); return; }
 	}
@@ -295,10 +293,10 @@ copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
 }
 
 //Values made by the same source code compiled for this system, #run in both of them have the same keys
-take_values :: (others: Runs.Array) {
-	for run: Runs.list(runs) {
+take_values :: (others: Array(*Run)) {
+	for run: runs.list() {
 		found := false;
-		for it: Runs.list(others) {
+		for it: others.list() {
 			if it.key != run.key { continue; }
 			run.kind = it.kind;
 			run.number = it.number;

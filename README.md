@@ -407,7 +407,7 @@ It builds also itself, so for next changes `Pyr3.exe` isn't needed. The result c
 pyr --build=pyr2 compiler/pyr3.pyr
 ```
 - `lexer.pyr` makes tokens from `token.pyr`, `parser.pyr` makes tree from `tree.pyr`, `report.pyr` prints errors with colors from `colors.pyr` and in its beginning is how the code continues after them
-- `modules.pyr` loads imported files, `types.pyr` finds types and procedures, `copier.pyr` makes copies of generic procedures
+- `modules.pyr` loads imported files (`paths.pyr` works with their names), `types.pyr` finds types and procedures, `copier.pyr` makes copies of generic procedures
 - `builder.pyr` and `expressions.pyr` make instructions from `bytecode.pyr`, `listing.pyr` prints them
 - `owners.pyr` calls `operator free` and `operator =`
 - `stored.pyr` prepares values of `#run` and `#embed`, `runner.pyr` runs the bytecode for them as `BytecodeRunner` in C++

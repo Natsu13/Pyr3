@@ -2,9 +2,8 @@
 
 #import "assembler";
 #import "arm64_asm";
-AsmRules :: #import "map" (K = string, V = *AsmRule);
-AsmLabels :: #import "map" (K = string, V = s64);
-AsmVariables :: #import "array" (T = AsmVariable);
+#import "arrays";
+#import "maps";
 
 //How is the name from the source code used
 AsmVariable :: struct {
@@ -57,16 +56,16 @@ pmovmskb mask D7 66|movmskps mask 50 0|movmskpd mask 50 66";
 conditions: string[] = { "o", "no", "b c nae", "ae nb nc", "e z", "ne nz", "be na", "a nbe", "s", "ns", "p pe", "np po", "l nge", "ge nl", "le ng", "g nle" };
 register_words: string[] = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
 
-asm_rules: AsmRules.Map;
-asm_labels: AsmLabels.Map;
-asm_variables: AsmVariables.Array;
+asm_rules: Map(string, *AsmRule);
+asm_labels: Map(string, s64);
+asm_variables: Array(AsmVariable);
 asm_result: *AsmCode = 0;
 asm_it: *AsmInstruction = 0;
-asm_operands: AsmOperands.Array;	//of this instruction, prepared
+asm_operands: Array(AsmOperand);	//of this instruction, prepared
 asm_depth := 0;						//how many bytes are on the stack
 
 // ---------------------------------------- list of instructions
-create_asm_rules :: (list: string, rules: *AsmRules.Map) {
+create_asm_rules :: (list: string, rules: *Map(string, *AsmRule)) {
 	start := 0;
 	for i: 0..list.count {
 		if i < list.count && list[i] != 124 { continue; }
@@ -77,7 +76,7 @@ create_asm_rules :: (list: string, rules: *AsmRules.Map) {
 		if words.count > 3 { rule.prefix = from_hex(words[3]); }
 		if words.count > 4 { rule.size = from_hex(words[4]); }
 		if words.count > 5 { rule.store = from_hex(words[5]); }
-		AsmRules.set(rules, words[0], rule);
+		rules.set(words[0], rule);
 		start = i + 1;
 	}
 }
@@ -114,10 +113,10 @@ find_asm_register :: (name: string) -> s64, s64, AsmKind { //number, size and ki
 }
 
 // ---------------------------------------- the whole block
-encode_asm :: (node: *Node, variables: AsmVariables.Array) -> *AsmCode {
+encode_asm :: (node: *Node, variables: Array(AsmVariable)) -> *AsmCode {
 	if asm_rules.count == 0 { create_asm_rules(ASM_RULES, &asm_rules); }
 	saved_code := image_code;	//instructions are always written to the image
-	empty: Bytes.Array;
+	empty: Array(u8);
 	image_code = empty;
 	first_label := labels.count;
 	first_use := label_uses.count;
@@ -126,8 +125,8 @@ encode_asm :: (node: *Node, variables: AsmVariables.Array) -> *AsmCode {
 	asm_result = result;
 	asm_variables = variables;
 	asm_depth = 0;
-	AsmLabels.clear(&asm_labels);
-	for 1..variables.count { Numbers.add(&result.written, 0); }
+	asm_labels.clear();
+	for 1..variables.count { result.written.add(0); }
 	encode_instructions(node);
 	if !is_failed { finish_labels(); }
 
@@ -142,18 +141,18 @@ encode_instructions :: (node: *Node) {
 	for i: 0..node.asm.count - 1 {
 		it := node.asm[i];
 		if it.label.count == 0 { continue; }
-		if AsmLabels.contains(&asm_labels, it.label) { fail(it.token, "Label '%' is already defined", it.label); return; }
-		AsmLabels.set(&asm_labels, it.label, new_label());
+		if asm_labels.contains(it.label) { fail(it.token, "Label '%' is already defined", it.label); return; }
+		asm_labels.set(it.label, new_label());
 	}
 	for i: 0..node.asm.count - 1 {
 		asm_it = node.asm[i];
 		if asm_it.label.count > 0 {
-			label, _ := AsmLabels.get(&asm_labels, asm_it.label);
+			label, _ := asm_labels.get(asm_it.label);
 			set_label(label);
 			continue;
 		}
 		line: AsmLine = { image_code.count, asm_it.token };
-		AsmLines.add(&asm_result.lines, line);
+		asm_result.lines.add(line);
 		if is_arm { encode_arm_instruction(); } else { encode_instruction(); }
 		if is_failed { return; }
 	}
@@ -162,17 +161,17 @@ encode_instructions :: (node: *Node) {
 
 encode_instruction :: () {
 	for i: 0..asm_it.prefixes.count - 1 {
-		prefix, _ := AsmRules.get(&asm_rules, asm_it.prefixes[i].value);
+		prefix, _ := asm_rules.get(asm_it.prefixes[i].value);
 		add_byte(prefix.opcode);
 	}
-	AsmOperands.clear(&asm_operands);
+	asm_operands.clear();
 	for i: 0..asm_it.operands.count - 1 {
-		AsmOperands.add(&asm_operands, asm_it.operands[i]);
+		asm_operands.add(asm_it.operands[i]);
 		prepare_operand(asm_operands.data + i);
 		if is_failed { return; }
 	}
 
-	rule, is_known := AsmRules.get(&asm_rules, asm_it.name);
+	rule, is_known := asm_rules.get(asm_it.name);
 	if !is_known {
 		if !encode_condition() { fail(asm_it.token, "Unknown instruction '%'", asm_it.name); }
 	}
@@ -243,7 +242,7 @@ encode :: (opcode: s64, reg: s64, it: *AsmOperand, flags: s64, immediate_size: s
 		instruction(opcode, reg, at(RSP, UNKNOWN_OFFSET), flags, immediate_size, immediate);
 		variable := asm_variables[it.variable];
 		place: AsmPlace = { image_code.count - immediate_size - 4, variable.slot, asm_depth };
-		AsmPlaces.add(&asm_result.places, place);
+		asm_result.places.add(place);
 	}
 }
 encode :: (opcode: s64, reg: s64, it: *AsmOperand, flags: s64) { encode(opcode, reg, it, flags, 0, 0); }
@@ -291,7 +290,7 @@ check_number :: (it: *AsmOperand, size: s64) {
 
 //Returns false when there is no such label
 label_of :: (it: *AsmOperand) -> s64, bool {
-	label, is_known := AsmLabels.get(&asm_labels, it.name);
+	label, is_known := asm_labels.get(it.name);
 	if !is_known { fail(it.token, "Label '%' not found", it.name); }
 	return label, is_known;
 }

@@ -1,19 +1,18 @@
 //Writes finished machine code to file: exe for Windows and ELF for Linux
 
 #import "assembler";
-#import "system";
+#import "paths";
 #import "pdb";
 #import "dwarf";
-Libraries :: #import "array" (T = *Library);
-Parts :: #import "array" (T = *Part);
+#import "arrays";
 
 FILE_PAGE :: 0x1000;
 section_addresses: s64[3];
 
-to_text :: (bytes: Bytes.Array) -> string { return to_string(cast(ptr) bytes.data, bytes.count); }
+to_text :: (bytes: Array(u8)) -> string { return to_string(cast(ptr) bytes.data, bytes.count); }
 
 //Addresses in code and data, imported_address is of the place where will the system write address of the first import
-finish_relocations :: (base: s64, import_places: Numbers.Array) {
+finish_relocations :: (base: s64, import_places: Array(s64)) {
 	for i: 0..relocations.count - 1 {
 		it := relocations.data + i;
 		target := 0;
@@ -34,19 +33,19 @@ FILE_BLOCK :: 0x200;
 
 Library :: struct {
 	name: string;
-	procedures: Letters.Array;
-	places: Numbers.Array;		//address for every procedure
+	procedures: Array(string);
+	places: Array(s64);			//address for every procedure
 }
 Part :: struct {
 	name: string;
 	flags: s64;
-	content: Bytes.Array;
+	content: Array(u8);
 	size: s64;
 	address: s64;
 }
 
-parts: Parts.Array;
-libraries: Libraries.Array;
+parts: Array(*Part);
+libraries: Array(*Library);
 
 next_address :: () -> s64 {
 	if parts.count == 0 { return FILE_PAGE; }
@@ -54,14 +53,14 @@ next_address :: () -> s64 {
 	return align(last.address + last.size, FILE_PAGE);
 }
 
-add_part :: (name: string, flags: s64, content: Bytes.Array, size: s64) -> s64 {
+add_part :: (name: string, flags: s64, content: Array(u8), size: s64) -> s64 {
 	part: *Part = malloc(sizeof(Part));
 	part.address = next_address();
 	part.name = name;
 	part.flags = flags;
 	part.content = content;
 	part.size = max(size, 1);
-	Parts.add(&parts, part);
+	parts.add(part);
 	return part.address;
 }
 
@@ -86,17 +85,17 @@ find_library :: (name: string) -> *Library {
 	}
 	library: *Library = malloc(sizeof(Library));
 	library.name = name;
-	Libraries.insert(&libraries, position, library);
+	libraries.insert(position, library);
 	return library;
 }
 
 //Windows fills addresses of procedures, places are where they will be
-create_imports :: (address: s64, places: *Numbers.Array) -> Bytes.Array {
+create_imports :: (address: s64, places: *Array(s64)) -> Array(u8) {
 	for i: 0..imports.count - 1 {
 		library := find_library(dll_name(imports[i].library));
 		is_known := false;
 		for q: 0..library.procedures.count - 1 { if library.procedures[q] == imports[i].name { is_known = true; } }
-		if !is_known { Letters.add(&library.procedures, imports[i].name); }
+		if !is_known { library.procedures.add(imports[i].name); }
 	}
 
 	names_size := 0;
@@ -109,10 +108,10 @@ create_imports :: (address: s64, places: *Numbers.Array) -> Bytes.Array {
 	name_address := first_table + table_size * 2;
 	library_address := name_address + names_size;
 
-	directory: Bytes.Array;
-	table: Bytes.Array;
-	names: Bytes.Array;
-	library_names: Bytes.Array;
+	directory: Array(u8);
+	table: Array(u8);
+	names: Array(u8);
+	library_names: Array(u8);
 	for i: 0..libraries.count - 1 {
 		library := libraries[i];
 		add_number(&directory, first_table + table.count, 4);
@@ -120,11 +119,11 @@ create_imports :: (address: s64, places: *Numbers.Array) -> Bytes.Array {
 		add_number(&directory, library_address + library_names.count, 4);
 		add_number(&directory, first_table + table_size + table.count, 4);
 		add_text(&library_names, library.name);
-		Bytes.add(&library_names, 0);
+		library_names.add(0);
 
 		for q: 0..library.procedures.count - 1 {
 			name := library.procedures[q];
-			Numbers.add(&library.places, first_table + table_size + table.count);
+			library.places.add(first_table + table_size + table.count);
 			add_number(&table, name_address + names.count, 8);
 			end := names.count + align(name.count + 3, 2);
 			add_number(&names, 0, 2);
@@ -135,7 +134,7 @@ create_imports :: (address: s64, places: *Numbers.Array) -> Bytes.Array {
 	}
 	for i: 0..imports.count - 1 {
 		library := find_library(dll_name(imports[i].library));
-		for q: 0..library.procedures.count - 1 { if library.procedures[q] == imports[i].name { Numbers.add(places, library.places[q]); } }
+		for q: 0..library.procedures.count - 1 { if library.procedures[q] == imports[i].name { places.add(library.places[q]); } }
 	}
 
 	fill_to(&directory, first_table - address);
@@ -147,25 +146,25 @@ create_imports :: (address: s64, places: *Numbers.Array) -> Bytes.Array {
 }
 
 //How to return from the function, Windows needs it for errors
-add_unwind_info :: (info: *Bytes.Array, function: *NativeFunction) {
-	codes: Numbers.Array;
-	defer Numbers.free(&codes);
+add_unwind_info :: (info: *Array(u8), function: *NativeFunction) {
+	codes: Array(s64);
+	defer codes.free();
 	size := function.stack_size;
 	if size > 0 {
-		if size <= 128 { Numbers.add(&codes, function.prologue_size | 2 << 8 | (size / 8 - 1) << 12); }
+		if size <= 128 { codes.add(function.prologue_size | 2 << 8 | (size / 8 - 1) << 12); }
 		else if size < 512 * 1024 {
-			Numbers.add(&codes, function.prologue_size | 1 << 8);
-			Numbers.add(&codes, size / 8);
+			codes.add(function.prologue_size | 1 << 8);
+			codes.add(size / 8);
 		}
 		else {
-			Numbers.add(&codes, function.prologue_size | 1 << 8 | 1 << 12);
-			Numbers.add(&codes, size);
-			Numbers.add(&codes, size >> 16);
+			codes.add(function.prologue_size | 1 << 8 | 1 << 12);
+			codes.add(size);
+			codes.add(size >> 16);
 		}
 	}
 	i := function.push_offsets.count - 1;
 	while i >= 0 {
-		Numbers.add(&codes, function.push_offsets[i] | function.push_registers[i] << 12);
+		codes.add(function.push_offsets[i] | function.push_registers[i] << 12);
 		i--;
 	}
 
@@ -173,14 +172,14 @@ add_unwind_info :: (info: *Bytes.Array, function: *NativeFunction) {
 	add_number(info, function.prologue_size, 1);
 	add_number(info, codes.count, 1);
 	add_number(info, 0, 1);
-	if codes.count % 2 != 0 { Numbers.add(&codes, 0); }
+	if codes.count % 2 != 0 { codes.add(0); }
 	for q: 0..codes.count - 1 { add_number(info, codes[q], 2); }
 }
 
 //It must be the next part
-create_function_table :: () -> Bytes.Array {
-	table: Bytes.Array;
-	info: Bytes.Array;
+create_function_table :: () -> Array(u8) {
+	table: Array(u8);
+	info: Array(u8);
 	info_address := next_address() + functions.count * 12;
 	for i: 0..functions.count - 1 {
 		add_number(&table, section_addresses[IN_CODE] + functions[i].start, 4);
@@ -193,15 +192,15 @@ create_function_table :: () -> Bytes.Array {
 }
 
 //The absolute addresses are changed by Windows when it loads the program somewhere else
-create_relocation_table :: () -> Bytes.Array {
-	table: Bytes.Array;
+create_relocation_table :: () -> Array(u8) {
+	table: Array(u8);
 	last_page := next_address() / FILE_PAGE;
-	pages: *Numbers.Array = malloc((last_page + 1) * sizeof(Numbers.Array));
+	pages: *Array(s64) = malloc((last_page + 1) * sizeof(Array(s64)));
 	for i: 0..relocations.count - 1 {
 		it := relocations.data + i;
 		if !it.is_absolute { continue; }
 		place := section_addresses[it.section] + it.offset;
-		Numbers.add(pages + place / FILE_PAGE, place % FILE_PAGE);
+		pages[place / FILE_PAGE].add(place % FILE_PAGE);
 	}
 	for i: 0..last_page {
 		places := pages[i];
@@ -223,12 +222,12 @@ DEBUG_SIZE :: 28;
 with_debugger :: () -> bool { return is_debug && !is_testing; }	//file for debugger
 
 write_exe :: (file: string, without_console: bool) -> bool {
-	nothing: Bytes.Array;
+	nothing: Array(u8);
 	section_addresses[IN_CODE] = add_part(".text", READABLE | EXECUTABLE, image_code, image_code.count);
 	section_addresses[IN_DATA] = add_part(".data", READABLE | WRITABLE | WITH_DATA, image_data, image_data.count);
 	section_addresses[IN_ZERO] = add_part(".bss", READABLE | WRITABLE | 0x80, nothing, zero_size);
 
-	import_places: Numbers.Array;
+	import_places: Array(s64);
 	imported := create_imports(next_address(), &import_places);
 	import_address := add_part(".idata", READABLE | WRITABLE | WITH_DATA, imported, imported.count);
 
@@ -242,7 +241,7 @@ write_exe :: (file: string, without_console: bool) -> bool {
 
 	//Where is the file for debugger
 	pdb_file := concat(substring(file, 0, file.count - 4), ".pdb");
-	identity: Bytes.Array;
+	identity: Array(u8);
 	debug_address := 0;
 	if with_debugger() {
 		prepare_pdb();
@@ -251,7 +250,7 @@ write_exe :: (file: string, without_console: bool) -> bool {
 		for i: 0..parts.count - 1 { position += align(parts[i].content.count, FILE_BLOCK); }
 		name := name_of(pdb_file);
 		debug_address = next_address();
-		content: Bytes.Array;
+		content: Array(u8);
 		add_number(&content, 0, 12);
 		add_number(&content, 2, 4);
 		add_number(&content, 4 + 16 + 4 + name.count + 1, 4);
@@ -264,7 +263,7 @@ write_exe :: (file: string, without_console: bool) -> bool {
 		add_part(".debug", READABLE | WITH_DATA, content, content.count);
 	}
 
-	exe: Bytes.Array;
+	exe: Array(u8);
 	headers_size := align(64 + 264 + parts.count * 40, FILE_BLOCK);
 	add_text(&exe, "MZ");
 	fill_to(&exe, 60);
@@ -329,8 +328,8 @@ write_exe :: (file: string, without_console: bool) -> bool {
 	}
 	fill_to(&exe, align(exe.count, FILE_BLOCK));
 	if with_debugger() {
-		sections: Bytes.Array;
-		for i: 0..parts.count * 40 - 1 { Bytes.add(&sections, exe.data[64 + 264 + i]); }
+		sections: Array(u8);
+		for i: 0..parts.count * 40 - 1 { sections.add(exe.data[64 + 264 + i]); }
 		if !write_pdb(pdb_file, identity, sections) { return false; }
 	}
 	return File.write(file, to_text(exe));
@@ -340,10 +339,10 @@ write_exe :: (file: string, without_console: bool) -> bool {
 ELF_BASE :: 0x400000;		//program is always at the same address
 ARM_PAGE :: 0x10000;		//the biggest one which the system can have
 
-add_name :: (names: *Bytes.Array, name: string) -> s64 {
+add_name :: (names: *Array(u8), name: string) -> s64 {
 	offset := names.count;
 	add_text(names, name);
-	Bytes.add(names, 0);
+	names.add(0);
 	return offset;
 }
 
@@ -352,7 +351,7 @@ start_table :: () -> s64 {
 	return image_data.count;
 }
 
-add_dynamic :: (table: *Bytes.Array, kind: s64, value: s64) {
+add_dynamic :: (table: *Array(u8), kind: s64, value: s64) {
 	add_number(table, kind, 8);
 	add_number(table, value, 8);
 }
@@ -361,13 +360,13 @@ elf_loader :: () -> string { return if is_arm then "/lib/ld-linux-aarch64.so.1" 
 
 //Tables for system loader: which libraries and procedures are needed. Returns offsets of the main table, name of the loader and place for addresses
 add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
-	names: Bytes.Array;
-	Bytes.add(&names, 0);
-	dynamic: Bytes.Array;
-	used: Names.Map;
+	names: Array(u8);
+	names.add(0);
+	dynamic: Array(u8);
+	used: Map(string, bool);
 	for i: 0..imports.count - 1 {
-		if Names.contains(&used, imports[i].library) { continue; }
-		Names.set(&used, imports[i].library, true);
+		if used.contains(imports[i].library) { continue; }
+		used.set(imports[i].library, true);
 		add_dynamic(&dynamic, 1, add_name(&names, imports[i].library));		//NEEDED
 	}
 
@@ -420,7 +419,7 @@ add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
 	return table, loader, slots;
 }
 
-add_elf_header :: (content: *Bytes.Array, kind: s64, flags: s64, offset: s64, address: s64, file_size: s64, memory_size: s64, alignment: s64) {
+add_elf_header :: (content: *Array(u8), kind: s64, flags: s64, offset: s64, address: s64, file_size: s64, memory_size: s64, alignment: s64) {
 	add_number(content, kind, 4);
 	add_number(content, flags, 4);
 	add_number(content, offset, 8);
@@ -431,8 +430,8 @@ add_elf_header :: (content: *Bytes.Array, kind: s64, flags: s64, offset: s64, ad
 	add_number(content, alignment, 8);
 }
 
-elf_sections: Bytes.Array;
-elf_section_names: Bytes.Array;
+elf_sections: Array(u8);
+elf_section_names: Array(u8);
 elf_section_count := 0;
 add_elf_section :: (name: string, type: s64, flags: s64, address: s64, offset: s64, size: s64, alignment: s64) {
 	add_number(&elf_sections, elf_section_names.count, 4);
@@ -448,13 +447,13 @@ add_elf_section :: (name: string, type: s64, flags: s64, address: s64, offset: s
 	elf_section_count++;
 }
 
-add_debug_section :: (content: *Bytes.Array, name: string, added: Bytes.Array) {
+add_debug_section :: (content: *Array(u8), name: string, added: Array(u8)) {
 	add_elf_section(name, 1, 0, 0, content.count, added.count, 1);
 	add_bytes(content, added);
 }
 
 //Only debuggers read sections, system doesn't need them
-add_elf_sections :: (content: *Bytes.Array, data_offset: s64) {
+add_elf_sections :: (content: *Array(u8), data_offset: s64) {
 	code := section_addresses[IN_CODE];
 	zero := section_addresses[IN_ZERO];
 	fill_to(&elf_sections, 64);			//the first one is empty
@@ -464,7 +463,7 @@ add_elf_sections :: (content: *Bytes.Array, data_offset: s64) {
 	add_elf_section(".data", 1, 3, section_addresses[IN_DATA], data_offset, image_data.count, 16);
 	add_elf_section(".bss", 8, 3, zero, data_offset + image_data.count, zero_size, 16);
 	prepare_dwarf(code, zero);
-	nodes: Bytes.Array;
+	nodes: Array(u8);
 	add_nodes(&nodes);
 	add_debug_section(content, ".debug_abbrev", nodes);
 	add_debug_section(content, ".debug_info", dwarf_info);
@@ -501,11 +500,11 @@ create_elf :: () -> string {
 	section_addresses[IN_CODE] = ELF_BASE + code_offset;
 	section_addresses[IN_DATA] = data_address;
 	section_addresses[IN_ZERO] = zero_address;
-	import_places: Numbers.Array;
-	for i: 0..imports.count - 1 { Numbers.add(&import_places, data_address + slots + i * 8); }
+	import_places: Array(s64);
+	for i: 0..imports.count - 1 { import_places.add(data_address + slots + i * 8); }
 	finish_relocations(0, import_places);
 
-	content: Bytes.Array;
+	content: Array(u8);
 	add_number(&content, 0x464C457F, 4);	//ELF
 	add_number(&content, 0x10102, 4);		//64 bits, little endian
 	add_number(&content, 0, 8);

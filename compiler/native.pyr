@@ -1,9 +1,8 @@
 //Bytecode of one procedure prepared for generating of machine code, it's same for all processors
 
 #import "bytecode";
-NativeInstructions :: #import "array" (T = *NativeInstruction);
-Blocks :: #import "array" (T = *Block);
-KnownNumbers :: #import "map" (K = s64, V = s64);
+#import "arrays";
+#import "maps";
 
 NativeInstruction :: struct {
 	op: Op;
@@ -18,8 +17,8 @@ NativeInstruction :: struct {
 	is_constant: bool;	//value is used instead of the last operand (a for STORE, b for others)
 	value: s64;
 	is_fused: bool;		//result of comparison is used only by the next jump
-	arguments: Numbers.Array;	//registers for CALL, CALL_FOREIGN and RETURN
-	results: Numbers.Array;		//registers with results of CALL
+	arguments: Array(s64);		//registers for CALL, CALL_FOREIGN and RETURN
+	results: Array(s64);		//registers with results of CALL
 	is_removed: bool;
 	is_target: bool;	//something jumps here
 }
@@ -27,7 +26,7 @@ NativeInstruction :: struct {
 Block :: struct {
 	start: s64;
 	end: s64;
-	next: Numbers.Array;
+	next: Array(s64);
 	live: *bool;		//registers which will be still read, at the end
 	live_before: *bool;	//and at the start
 }
@@ -39,13 +38,13 @@ Range :: struct {		//of register
 	is_used: bool;
 }
 
-native: NativeInstructions.Array;	//the last one is empty, only something can jump there
-spare: NativeInstructions.Array;		//for next procedures
+native: Array(*NativeInstruction);	//the last one is empty, only something can jump there
+spare: Array(*NativeInstruction);		//for next procedures
 native_parameters := 0;
 kept: *bool = 0;						//registers with variables for debugger, they are always on the stack
 ranges: *Range = 0;
 range_count := 0;
-blocks: Blocks.Array;
+blocks: Array(*Block);
 live_memory: *bool = 0;				//live and live_before of all blocks
 shared_count := 0;					//registers behind them have value only in one block
 
@@ -110,7 +109,7 @@ is_without_change :: (it: *NativeInstruction) -> bool {
 }
 
 //results are counts of returned values for all procedures
-prepare_native :: (procedure: *ProcedureCode, end: s64, results: Numbers.Array) {
+prepare_native :: (procedure: *ProcedureCode, end: s64, results: Array(s64)) {
 	free_native();
 	native_parameters = procedure.parameter_count;
 	range_count = procedure.register_count;
@@ -133,16 +132,16 @@ prepare_native :: (procedure: *ProcedureCode, end: s64, results: Numbers.Array) 
 			it.value = it.imm;
 		}
 		if is_jump(it.op) { it.imm -= procedure.address; }
-		if it.op == Op.CALL || it.op == Op.CALL_FOREIGN || it.op == Op.CALL_VALUE || it.op == Op.ASM || it.op == Op.RETURN { for q: 0..it.b - 1 { Numbers.add(&it.arguments, it.a + q); } }
-		if it.op == Op.CALL { for q: 0..results[it.imm] - 1 { Numbers.add(&it.results, it.r + q); } }
-		if it.op == Op.CALL_VALUE { for q: 0..it.imm - 1 { Numbers.add(&it.results, it.r + q); } }
-		if it.op == Op.ASM { for q: 0..asms[it.imm].result_count - 1 { Numbers.add(&it.results, it.r + q); } }
-		NativeInstructions.add(&native, it);
+		if it.op == Op.CALL || it.op == Op.CALL_FOREIGN || it.op == Op.CALL_VALUE || it.op == Op.ASM || it.op == Op.RETURN { for q: 0..it.b - 1 { it.arguments.add(it.a + q); } }
+		if it.op == Op.CALL { for q: 0..results[it.imm] - 1 { it.results.add(it.r + q); } }
+		if it.op == Op.CALL_VALUE { for q: 0..it.imm - 1 { it.results.add(it.r + q); } }
+		if it.op == Op.ASM { for q: 0..asms[it.imm].result_count - 1 { it.results.add(it.r + q); } }
+		native.add(it);
 	}
 	last := new_instruction();
 	last.is_removed = true;
 	last.index = native.count;
-	NativeInstructions.add(&native, last);
+	native.add(last);
 
 	find_blocks();
 	use_constants();
@@ -182,7 +181,7 @@ is_kept :: (reg: s64) -> bool { return reg < shared_count && kept[reg]; }
 //Memory from the previous procedure is used again
 new_instruction :: () -> *NativeInstruction {
 	if spare.count == 0 { return malloc(sizeof(NativeInstruction)); }
-	it := NativeInstructions.pop(&spare);
+	it := spare.pop();
 	fresh: NativeInstruction;
 	fresh.arguments = it.arguments;
 	fresh.results = it.results;
@@ -192,11 +191,11 @@ new_instruction :: () -> *NativeInstruction {
 
 free_native :: () {
 	for i: 0..native.count - 1 {
-		Numbers.clear(&native[i].arguments);
-		Numbers.clear(&native[i].results);
-		NativeInstructions.add(&spare, native[i]);
+		native[i].arguments.clear();
+		native[i].results.clear();
+		spare.add(native[i]);
 	}
-	NativeInstructions.clear(&native);
+	native.clear();
 	free_blocks();
 	free(ranges);
 	ranges = 0;
@@ -204,10 +203,10 @@ free_native :: () {
 
 free_blocks :: () {
 	for i: 0..blocks.count - 1 {
-		Numbers.free(&blocks[i].next);
+		blocks[i].next.free();
 		free(blocks[i]);
 	}
-	Blocks.clear(&blocks);
+	blocks.clear();
 	free(live_memory);
 	live_memory = 0;
 }
@@ -235,7 +234,7 @@ find_blocks :: () {
 		if starts[i] {
 			block: *Block = malloc(sizeof(Block));
 			block.start = i;
-			Blocks.add(&blocks, block);
+			blocks.add(block);
 		}
 		blocks[blocks.count - 1].end = i + 1;
 		block_of[i] = blocks.count - 1;
@@ -246,36 +245,36 @@ find_blocks :: () {
 		last := native[block.end - 1];
 		continues := true;
 		if !last.is_removed {
-			if is_jump(last.op) { Numbers.add(&block.next, block_of[last.imm]); }
+			if is_jump(last.op) { block.next.add(block_of[last.imm]); }
 			continues = last.op != Op.JUMP && last.op != Op.RETURN && last.op != Op.NO_RETURN;
 		}
-		if continues && block.end < count { Numbers.add(&block.next, block_of[block.end]); }
+		if continues && block.end < count { block.next.add(block_of[block.end]); }
 	}
 }
 
 remove_unreachable :: () {
 	reachable: *bool = malloc(blocks.count);
 	defer free(reachable);
-	waiting: Numbers.Array;
-	defer Numbers.free(&waiting);
-	Numbers.add(&waiting, 0);
+	waiting: Array(s64);
+	defer waiting.free();
+	waiting.add(0);
 	while waiting.count > 0 {
-		index := Numbers.pop(&waiting);
+		index := waiting.pop();
 		if reachable[index] { continue; }
 		reachable[index] = true;
-		for i: 0..blocks[index].next.count - 1 { Numbers.add(&waiting, blocks[index].next[i]); }
+		for i: 0..blocks[index].next.count - 1 { waiting.add(blocks[index].next[i]); }
 	}
 	for i: 0..blocks.count - 1 {
 		if reachable[i] { continue; }
 		for q: blocks[i].start..blocks[i].end - 1 { native[q].is_removed = true; }
-		Numbers.clear(&blocks[i].next);
+		blocks[i].next.clear();
 	}
 }
 
-known: KnownNumbers.Map;
+known: Map(s64, s64);
 
 use_known :: (it: *NativeInstruction, reg: s64) {
-	value, ok := KnownNumbers.get(&known, reg);
+	value, ok := known.get(reg);
 	if !ok || !fits_in_32(value) { return; }
 	it.is_constant = true;
 	it.value = value;
@@ -292,18 +291,18 @@ change_to_constant :: (it: *NativeInstruction, value: s64) {
 //Known number can be directly in the instruction
 use_constants :: () {
 	for i: 0..blocks.count - 1 {
-		KnownNumbers.free(&known);
+		known.free();
 		for q: blocks[i].start..blocks[i].end - 1 {
 			it := native[q];
 			use_constants(it);
-			each_result(it) reg: { KnownNumbers.remove(&known, *reg); }
-			if it.op == Op.CONST && it.b != CONSTANT_STRING && it.b != CONSTANT_TYPE && it.b != CONSTANT_DATA { KnownNumbers.set(&known, it.r, it.imm); }
+			each_result(it) reg: { known.remove(*reg); }
+			if it.op == Op.CONST && it.b != CONSTANT_STRING && it.b != CONSTANT_TYPE && it.b != CONSTANT_DATA { known.set(it.r, it.imm); }
 		}
 	}
 }
 
 use_constants :: (it: *NativeInstruction) {
-	value, is_known := KnownNumbers.get(&known, it.a);
+	value, is_known := known.get(it.a);
 	is_number := is_typed(it.op) && !is_float_kind(it.kind);
 
 	if it.op == Op.FROM_INT && is_number && is_known {
@@ -316,7 +315,7 @@ use_constants :: (it: *NativeInstruction) {
 		if it.op > Op.LE { return; }
 		can_swap := false;
 		switch it.op { case Op.ADD, Op.MUL, Op.BIT_AND, Op.BIT_OR, Op.BIT_XOR, Op.EQ, Op.NE { can_swap = true; } }
-		if can_swap && is_known && !KnownNumbers.contains(&known, it.b) { it.a, it.b = it.b, it.a; }
+		if can_swap && is_known && !known.contains(it.b) { it.a, it.b = it.b, it.a; }
 		use_known(it, it.b);
 		if it.is_constant && it.value == 0 && (it.op == Op.DIV || it.op == Op.MOD) { it.is_constant = false; }
 		if is_without_change(it) {
@@ -431,68 +430,68 @@ remove_useless :: () -> bool {
 
 //x = y; z = x + 1;   ->   z = y + 1;   only when x isn't needed in next blocks
 use_originals :: () {
-	originals: KnownNumbers.Map;
+	originals: Map(s64, s64);
 	for q: 0..blocks.count - 1 {
-		KnownNumbers.free(&originals);
+		originals.free();
 		for i: blocks[q].start..blocks[q].end - 1 {
 			it := native[i];
 			if it.is_removed { continue; }
 			each_use(it) reg: {
-				original, ok := KnownNumbers.get(&originals, *reg);
+				original, ok := originals.get(*reg);
 				if ok { *reg = original; }
 			}
 			each_result(it) reg: {
-				KnownNumbers.remove(&originals, *reg);
+				originals.remove(*reg);
 				k := originals.count - 1;	//the last one moves to the place of the removed one
 				while k >= 0 {
-					if originals.values[k] == *reg { KnownNumbers.remove(&originals, originals.keys[k]); }
+					if originals.values[k] == *reg { originals.remove(originals.keys[k]); }
 					k--;
 				}
 			}
-			if it.op == Op.MOVE && it.a != it.r && !blocks[q].live[it.r] { KnownNumbers.set(&originals, it.r, it.a); }
+			if it.op == Op.MOVE && it.a != it.r && !blocks[q].live[it.r] { originals.set(it.r, it.a); }
 		}
 	}
-	KnownNumbers.free(&originals);
+	originals.free();
 }
 
 //Bytecode uses the same register for many temporary values. Every value which doesn't leave its block gets its own register,
 //so it occupies register of the processor only when it's needed
 split_registers :: () {
 	count := shared_count;
-	names: KnownNumbers.Map;
-	is_local: Numbers.Array;		//for every result in the block, from the last one
+	names: Map(s64, s64);
+	is_local: Array(s64);			//for every result in the block, from the last one
 	for q: 0..blocks.count - 1 {
 		block := blocks[q];
 		is_leaving := block.live;	//it will be found again
-		Numbers.clear(&is_local);
+		is_local.clear();
 		i := block.end - 1;
 		while i >= block.start {
 			start := is_local.count;
 			each_result(native[i]) reg: {
-				Numbers.insert(&is_local, start, cast(s64) !is_leaving[*reg]);
+				is_local.insert(start, cast(s64) !is_leaving[*reg]);
 				is_leaving[*reg] = false;
 			}
 			i--;
 		}
 
-		KnownNumbers.free(&names);
+		names.free();
 		for k: block.start..block.end - 1 {
 			each_use(native[k]) reg: {
-				name, ok := KnownNumbers.get(&names, *reg);
+				name, ok := names.get(*reg);
 				if ok { *reg = name; }
 			}
 			each_result(native[k]) reg: {
-				if Numbers.pop(&is_local) != 0 {
-					KnownNumbers.set(&names, *reg, count);
+				if is_local.pop() != 0 {
+					names.set(*reg, count);
 					*reg = count;
 					count++;
 				}
-				else { KnownNumbers.remove(&names, *reg); }
+				else { names.remove(*reg); }
 			}
 		}
 	}
-	KnownNumbers.free(&names);
-	Numbers.free(&is_local);
+	names.free();
+	is_local.free();
 	range_count = count;
 }
 

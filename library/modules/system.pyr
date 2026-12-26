@@ -14,6 +14,7 @@
 		sys_unlinkat :: (folder: s64, name: string, flags: s64) -> s64 #foreign "syscall 35";
 		sys_renameat :: (from_folder: s64, from: string, to_folder: s64, to: string) -> s64 #foreign "syscall 38";
 		sys_chdir :: (name: string) -> s64 #foreign "syscall 49";
+		sys_fchmodat :: (folder: s64, name: string, rights: s64) -> s64 #foreign "syscall 53";
 		sys_openat :: (folder: s64, name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 56";
 		sys_close :: (file: s64) -> s64 #foreign "syscall 57";
 		sys_pipe :: (files: *s32, flags: s64) -> s64 #foreign "syscall 59";
@@ -22,12 +23,15 @@
 		sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 63";
 		sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 64";
 		sys_ppoll :: (files: ptr, count: s64, time: *Moment, mask: ptr, size: s64) -> s64 #foreign "syscall 73";
+		sys_readlinkat :: (folder: s64, name: string, target: ptr, size: s64) -> s64 #foreign "syscall 78";
 		sys_statat :: (folder: s64, name: string, result: ptr, flags: s64) -> s64 #foreign "syscall 79";
+		sys_exit_group :: (code: s64) #foreign "syscall 94";
 		sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 98";
 		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 101";
 		sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 113";
 		sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 123";
 		sys_sigaltstack :: (stack: ptr, old: ptr) -> s64 #foreign "syscall 132";
+		sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 134";
 		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 135";
 		sys_sigtimedwait :: (mask: *u64, info: ptr, time: ptr, size: s64) -> s64 #foreign "syscall 137";
 		sys_getpid :: () -> s64 #foreign "syscall 172";
@@ -36,6 +40,8 @@
 		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 226";
 		sys_wait :: (process: s64, status: *s64, options: s64, usage: ptr) -> s64 #foreign "syscall 260";
 		sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 278";
+		sys_memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 279";
+		sys_execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 281";
 
 		//ARM64 has only the newer ones, there can be names in other opened folder
 		CURRENT_FOLDER :: -100;
@@ -46,6 +52,8 @@
 		sys_mkdir :: (name: string, rights: s64) -> s64 { return sys_mkdirat(CURRENT_FOLDER, name, rights); }
 		sys_rmdir :: (name: string) -> s64 { return sys_unlinkat(CURRENT_FOLDER, name, 512); }		//AT_REMOVEDIR
 		sys_unlink :: (name: string) -> s64 { return sys_unlinkat(CURRENT_FOLDER, name, 0); }
+		sys_readlink :: (name: string, target: ptr, size: s64) -> s64 { return sys_readlinkat(CURRENT_FOLDER, name, target, size); }
+		sys_chmod :: (name: string, rights: s64) -> s64 { return sys_fchmodat(CURRENT_FOLDER, name, rights); }
 		sys_poll :: (files: ptr, count: s64, milliseconds: s64) -> s64 {
 			if milliseconds < 0 { return sys_ppoll(files, count, 0, 0, 8); }
 			time: Moment = { milliseconds / 1000, milliseconds % 1000 * 1000000 };
@@ -64,6 +72,7 @@
 		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
 		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 10";
 		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
+		sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 13";
 		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 14";
 		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
 		sys_getpid :: () -> s64 #foreign "syscall 39";
@@ -75,14 +84,19 @@
 		sys_mkdir :: (name: string, rights: s64) -> s64 #foreign "syscall 83";
 		sys_rmdir :: (name: string) -> s64 #foreign "syscall 84";
 		sys_unlink :: (name: string) -> s64 #foreign "syscall 87";
+		sys_readlink :: (name: string, target: ptr, size: s64) -> s64 #foreign "syscall 89";
+		sys_chmod :: (name: string, rights: s64) -> s64 #foreign "syscall 90";
 		sys_sigtimedwait :: (mask: *u64, info: ptr, time: ptr, size: s64) -> s64 #foreign "syscall 128";
 		sys_sigaltstack :: (stack: ptr, old: ptr) -> s64 #foreign "syscall 131";
 		sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 202";
 		sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 204";
 		sys_getdents :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 217";
 		sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 228";
+		sys_exit_group :: (code: s64) #foreign "syscall 231";
 		sys_pipe :: (files: *s32, flags: s64) -> s64 #foreign "syscall 293";
 		sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 318";
+		sys_memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 319";
+		sys_execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 322";
 	}
 }
 else {
@@ -93,6 +107,8 @@ else {
 	CloseHandle :: (file: ptr) -> s32 #foreign "kernel32.dll";
 	DeleteFileW :: (name: ptr) -> s32 #foreign "kernel32.dll";
 	MultiByteToWideChar :: (page: u32, flags: u32, from: string, from_count: s32, to: ptr, to_count: s32) -> s32 #foreign "kernel32.dll";
+	GetTempPathW :: (size: u32, name: ptr) -> u32 #foreign "kernel32.dll";
+	GetFinalPathNameByHandleW :: (file: ptr, name: ptr, size: u32, flags: u32) -> u32 #foreign "kernel32.dll";
 	FindFirstFileW :: (name: ptr, data: ptr) -> ptr #foreign "kernel32.dll";
 	FindNextFileW :: (search: ptr, data: ptr) -> s32 #foreign "kernel32.dll";
 	FindClose :: (search: ptr) -> s32 #foreign "kernel32.dll";
@@ -105,8 +121,10 @@ else {
 	WideCharToMultiByte :: (page: u32, flags: u32, from: ptr, from_count: s32, to: ptr, to_size: s32, letter: ptr, used: ptr) -> s32 #foreign "kernel32.dll";
 	GetStdHandle :: (kind: s32) -> ptr #foreign "kernel32.dll";
 	GetConsoleMode :: (file: ptr, mode: *u32) -> s32 #foreign "kernel32.dll";
+	GetConsoleScreenBufferInfo :: (file: ptr, info: ptr) -> s32 #foreign "kernel32.dll";
 	SetConsoleMode :: (file: ptr, mode: u32) -> s32 #foreign "kernel32.dll";
 	ReadConsoleW :: (file: ptr, data: ptr, size: u32, count: *u32, control: ptr) -> s32 #foreign "kernel32.dll";
+	GetEnvironmentVariableW :: (name: ptr, value: ptr, size: u32) -> u32 #foreign "kernel32.dll";
 	GetCommandLineW :: () -> ptr #foreign "kernel32.dll";
 	CreateNamedPipeW :: (name: ptr, mode: u32, type: u32, count: u32, out_size: u32, in_size: u32, time: u32, security: ptr) -> ptr #foreign "kernel32.dll";
 	CreateEventW :: (security: ptr, is_manual: s32, state: s32, name: ptr) -> ptr #foreign "kernel32.dll";
@@ -117,6 +135,7 @@ else {
 	WaitForMultipleObjects :: (count: u32, handles: ptr, is_all: s32, milliseconds: u32) -> u32 #foreign "kernel32.dll";
 	WaitForSingleObject :: (handle: ptr, milliseconds: u32) -> u32 #foreign "kernel32.dll";
 	GetExitCodeProcess :: (process: ptr, code: *s32) -> s32 #foreign "kernel32.dll";
+	ExitProcess :: (code: u32) #foreign "kernel32.dll";
 	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
 	GetCurrentThreadId :: () -> u32 #foreign "kernel32.dll";
 	QueryPerformanceCounter :: (time: *s64) -> s32 #foreign "kernel32.dll";
@@ -127,6 +146,18 @@ else {
 	GetActiveProcessorCount :: (group: u16) -> u32 #foreign "kernel32.dll";
 	AcquireSRWLockExclusive :: (lock: ptr) #foreign "kernel32.dll";
 	ReleaseSRWLockExclusive :: (lock: ptr) #foreign "kernel32.dll";
+	AddVectoredExceptionHandler :: (first: u32, handler: ptr) -> ptr #foreign "kernel32.dll";
+	RemoveVectoredExceptionHandler :: (handler: ptr) -> u32 #foreign "kernel32.dll";
+	SetUnhandledExceptionFilter :: (handler: ptr) -> ptr #foreign "kernel32.dll";
+	RtlAddFunctionTable :: (table: ptr, count: u32, base: ptr) -> s32 #foreign "kernel32.dll";
+	VirtualAlloc :: (address: ptr, size: s64, kind: u32, protection: u32) -> ptr #foreign "kernel32.dll";
+	VirtualProtect :: (address: ptr, size: s64, protection: u32, old: *u32) -> s32 #foreign "kernel32.dll";
+	GetProcessHeap :: () -> ptr #foreign "kernel32.dll";
+	HeapAlloc :: (heap: ptr, flags: u32, size: s64) -> ptr #foreign "kernel32.dll";
+	HeapFree :: (heap: ptr, flags: u32, block: ptr) -> s32 #foreign "kernel32.dll";
+	LoadLibraryA :: (name: string) -> ptr #foreign "kernel32.dll";
+	GetProcAddress :: (library: ptr, name: string) -> ptr #foreign "kernel32.dll";
+	GetModuleFileNameW :: (module: ptr, name: ptr, size: u32) -> u32 #foreign "kernel32.dll";
 	Sleep :: (milliseconds: u32) #foreign "kernel32.dll";
 	QueryPerformanceFrequency :: (count: *s64) -> s32 #foreign "kernel32.dll";
 	GetSystemTimeAsFileTime :: (time: *s64) #foreign "kernel32.dll";

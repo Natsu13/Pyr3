@@ -61,7 +61,7 @@ arm_address_of_symbol :: (to: s64, symbol: Symbol) {
 	word(0x90000000 | to);
 	word(0x91000000 | to << 5 | to);
 }
-set_arm_address :: (content: *Bytes.Array, place: s64, address: s64, target: s64) {
+set_arm_address :: (content: *Array(u8), place: s64, address: s64, target: s64) {
 	pages := (target >> 12) - (address >> 12);
 	code: *u32 = cast(ptr) (content.data + place);
 	first := cast(s64) code[0];
@@ -108,7 +108,7 @@ set_arm_variable :: (place: s64, offset: s64) { set_bits(place, (offset >> (read
 // ---------------------------------------- labels
 arm_jump :: (opcode: s64, label: s64) {
 	use: LabelUse = { image_code.count, label };
-	LabelUses.add(&label_uses, use);
+	label_uses.add(use);
 	word(opcode);
 }
 

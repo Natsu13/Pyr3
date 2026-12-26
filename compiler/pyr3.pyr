@@ -10,7 +10,7 @@
 #import "stored";
 #import "runner";
 #import "run";
-Arguments :: #import "array" (T = string);
+#import "arrays";
 
 to_number :: (text: string) -> s64 {
 	number := 0;
@@ -88,26 +88,26 @@ find_file :: (name: string) -> string {
 
 //Only the tests, in own process with the same options
 run_tests_first :: (file_index: s64) {
-	used: Arguments.Array;
+	used: Array(string);
 	for i: 0..file_index {
-		it := System.get(i);
+		it := Arguments.get(i);
 		is_skipped := starts_with(it, "--build") || starts_with(it, "--target=") || it == "--run" || it == "--no-console";
-		if i == file_index || !is_skipped { Arguments.add(&used, it); }
+		if i == file_index || !is_skipped { used.add(it); }
 	}
-	code, ok := Process.run_here(exe_file(), Arguments.list(used));
+	code, ok := Process.run_here(exe_file(), used.list());
 	if !ok { println("Tests can't be started"); exit(2); }
 	if code != 0 { exit(code); }
 }
 
 //Exe with tests is only temporary, it runs itself again for every test. Names are the tests which run, nothing means all of them
-run_tests :: (names: Arguments.Array) {
+run_tests :: (names: Array(string)) {
 	exe := temporary_file();
 	written := if target_system == "Linux" then write_elf(exe) else write_exe(exe, false);
 	if !written { println("File '%s' can't be written", exe); exit(2); }
-	used: Arguments.Array;
-	Arguments.add(&used, exe);
-	for it: Arguments.list(names) { Arguments.add(&used, it); }
-	code, ok := Process.run_here(exe, Arguments.list(used));
+	used: Array(string);
+	used.add(exe);
+	for it: names.list() { used.add(it); }
+	code, ok := Process.run_here(exe, used.list());
 	if !ok { println("Tests can't be started"); code = 2; }
 	for 1..20 { if File.delete(exe) { break; } wait(50); }	//antivirus can still read it
 	exit(code);
@@ -122,20 +122,20 @@ main :: () {
 	without_console := false;
 	is_build := false;
 	is_run := false;
-	test_names: Arguments.Array;
-	addresses: Numbers.Array;
+	test_names: Array(string);
+	addresses: Array(s64);
 	set_target(HOST_TARGET);
 
-	for i: 0..System.count - 1 {
-		argument := System.get(i);
+	for i: 0..Arguments.count - 1 {
+		argument := Arguments.get(i);
 		if starts_with(argument, "--build=") { is_build = true; build_name = option_value(argument, "--build="); }
 		else if argument == "--build" { is_build = true; }
 		else if argument == "--test" { is_testing = true; }
-		else if starts_with(argument, "--test=") { is_testing = true; Arguments.add(&test_names, option_value(argument, "--test=")); }
+		else if starts_with(argument, "--test=") { is_testing = true; test_names.add(option_value(argument, "--test=")); }
 		else if argument == "--run" { is_run = true; }
 		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); }
 		else if argument == "--debug" { is_debug = true; }
-		else if starts_with(argument, "--address=") { Numbers.add(&addresses, to_address(option_value(argument, "--address="))); }
+		else if starts_with(argument, "--address=") { addresses.add(to_address(option_value(argument, "--address="))); }
 		else if argument == "--no-console" { without_console = true; }
 		else if starts_with(argument, "--prelude=") { prelude_file = find_file(option_value(argument, "--prelude=")); }
 		else if argument == "--no-prelude" { prelude_file = ""; }
@@ -166,7 +166,7 @@ main :: () {
 	}
 	if source.count == 0 || (without_console && !is_build) { print_help(); }
 	if is_build {
-		if first_argument <= System.count {
+		if first_argument <= Arguments.count {
 			println("Options must be before the file and arguments of the program are used when the exe is started");
 			exit(2);
 		}
@@ -240,30 +240,30 @@ compile :: (path: string, text: string, prelude_file: string) {
 
 //Everything what compile left in global variables, so it can be called again. Only data_blocks stay, the values are there
 forget_program :: () {
-	Names.clear(&changed_names);
-	Names.clear(&address_taken);
+	changed_names.clear();
+	address_taken.clear();
 	outer_address_taken = false;
 	is_in_expand = false;
-	Names.clear(&runtime_files);
-	Names.clear(&library_files);
-	Modules.clear(&loaded);
-	ImportedFiles.clear(&imported);
-	Nodes.clear(&runtime_uses);
-	Nodes.clear(&modules);
+	runtime_files.clear();
+	library_files.clear();
+	loaded.clear();
+	imported.clear();
+	runtime_uses.clear();
+	modules.clear();
 	operators_modules = 0;
-	Nodes.clear(&prelude_modules);
-	Instances.clear(&instances);
-	Counted.clear(&counted);
-	Instructions.clear(&code);
-	AsmCodes.clear(&asms);
-	Procedures.clear(&procedures);
-	Foreigns.clear(&foreigns);
-	Variables.clear(&globals);
-	Numbers.clear(&startup);
-	RunCounts.clear(&run_counts);
-	nothing: Runs.Array;
+	prelude_modules.clear();
+	instances.clear();
+	counted.clear();
+	code.clear();
+	asms.clear();
+	procedures.clear();
+	foreigns.clear();
+	globals.clear();
+	startup.clear();
+	run_counts.clear();
+	nothing: Array(*Run);
 	runs = nothing;
-	Nodes.clear(&asserts);
+	asserts.clear();
 	program = 0;
 	prelude = 0;
 	runtime = 0;

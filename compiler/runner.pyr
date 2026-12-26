@@ -2,9 +2,10 @@
 //Memory of the program is normal memory of the compiler, so results are read directly from their addresses
 
 #import "stored";
+#import "system";
+#import "arrays";
+#import "maps";
 Output :: #import "output";
-Frames :: #import "array" (T = Frame);
-Memories :: #import "map" (K = s64, V = s64);
 
 Frame :: struct {
 	procedure: *ProcedureCode;
@@ -22,11 +23,11 @@ MAX_MEMORY :: 33554432;
 MAX_ARGUMENTS :: 32;		//of foreign procedure
 RUNTIME_HEADER :: 16;		//HEADER_SIZE in runtime.pyr
 
-frames: Frames.Array;
+frames: Array(Frame);
 all_registers: *s64 = 0;
 all_memory: *u8 = 0;
 globals_memory: *u8 = 0;
-memories: Memories.Map;				//size for every block given to runtime
+memories: Map(s64, s64);			//size for every block given to runtime
 running: *Instruction = 0;
 run_token: *Token = 0;				//evaluated #run
 called_token: *Token = 0;			//where was runtime or foreign procedure called
@@ -54,7 +55,7 @@ evaluate_all :: (count: s64) {
 	free_block(all_memory);
 	free_block(globals_memory);
 	for i: 0..memories.count - 1 { free_block(cast(ptr) memories.keys[i]); }
-	Memories.clear(&memories);
+	memories.clear();
 }
 
 find_services :: () {
@@ -105,7 +106,7 @@ push_frame :: (index: s64, result: s64) -> bool {
 	//callbacks have results behind their registers
 	if cast(s64) (frame.registers + frame.procedure.register_count + 16) > cast(s64) (all_registers + MAX_REGISTERS) { return false; }
 	if cast(s64) (frame.memory + frame.procedure.memory_size) > cast(s64) (all_memory + MAX_MEMORY) { return false; }
-	Frames.add(&frames, frame);
+	frames.add(frame);
 	return true;
 }
 
@@ -358,7 +359,7 @@ text_address :: (text: string) -> s64 {
 //Memory for the program with real addresses instead of places. Blocks can have addresses of each other
 load_block :: (block: *DataBlock) -> *u8 {
 	if block.base != 0 { return load_block(block.base) + block.inside; }
-	added: DataBlocks.Array;
+	added: Array(*DataBlock);
 	result := place_loaded(block, &added);
 	i := 0;
 	while i < added.count {
@@ -370,15 +371,15 @@ load_block :: (block: *DataBlock) -> *u8 {
 			*target = if place.block == 0 then text_address(with_zero(place.text)) else cast(s64) (place_loaded(place.block, &added) + place.inside);
 		}
 	}
-	DataBlocks.free(&added);
+	added.free();
 	return result;
 }
 
-place_loaded :: (block: *DataBlock, added: *DataBlocks.Array) -> *u8 {
+place_loaded :: (block: *DataBlock, added: *Array(*DataBlock)) -> *u8 {
 	if block.loaded == 0 {
 		block.loaded = malloc(block.bytes.count + 8);
 		copy_memory(block.loaded, block.bytes.data, block.bytes.count);
-		DataBlocks.add(added, block);
+		added.add(block);
 	}
 	return block.loaded;
 }
@@ -390,9 +391,9 @@ call_service :: (service: Service, arguments: *s64, result: *s64) {
 		case Service.GET_MEMORY {
 			size := arguments[0];
 			result[0] = if size < 0 then 0 else cast(s64) allocate_block(size);
-			if result[0] != 0 { Memories.set(&memories, result[0], size); }
+			if result[0] != 0 { memories.set(result[0], size); }
 		}
-		case Service.RETURN_MEMORY { if Memories.remove(&memories, arguments[0]) { free_block(cast(ptr) arguments[0]); } }
+		case Service.RETURN_MEMORY { if memories.remove(arguments[0]) { free_block(cast(ptr) arguments[0]); } }
 		case Service.EXIT { exit_run(arguments[0]); }
 		case Service.FAIL { run_error(text_from(arguments[1])); }
 		case Service.FAIL_HERE { run_error(text_from(arguments[0])); }
@@ -410,7 +411,7 @@ text_from :: (address: s64) -> string {
 
 //Address of block from malloc with this address in it and its size
 find_memory :: (address: s64) -> s64, s64 {
-	size, is_known := Memories.get(&memories, address - RUNTIME_HEADER);
+	size, is_known := memories.get(address - RUNTIME_HEADER);
 	if is_known { return address, size - RUNTIME_HEADER; }
 	for i: 0..memories.count - 1 {
 		start := memories.keys[i] + RUNTIME_HEADER;
@@ -440,7 +441,7 @@ call_foreign :: (foreign: *Foreign, arguments: *s64) -> s64 {
 }
 
 //Memory with these instructions which can be run
-make_executable :: (instructions: Bytes.Array) -> ptr {
+make_executable :: (instructions: Array(u8)) -> ptr {
 	place := allocate_code(instructions.count);
 	if place == 0 { run_error("Not enough memory for #asm"); }
 	copy_memory(place, instructions.data, instructions.count);
@@ -453,7 +454,7 @@ execute_asm :: (source: *AsmCode, arguments: *s64, results: *s64) {
 	if source.loaded == 0 {
 		instructions := code_around(source);
 		source.loaded = make_executable(instructions);
-		Bytes.free(&instructions);
+		instructions.free();
 	}
 
 	values: *s64 = malloc((count + 4) * 8);
@@ -469,7 +470,7 @@ native_callback :: (index: s64) -> s64 {
 	if it.callback_address == 0 {
 		instructions := code_of_callback(index);
 		it.callback_address = cast(s64) make_executable(instructions);
-		Bytes.free(&instructions);
+		instructions.free();
 	}
 	return it.callback_address;
 }
@@ -510,14 +511,14 @@ on_callback :: (a: s64, b: s64, c: s64, d: s64) -> s64 #c_call {
 		}
 	}
 
-	new_code :: (instructions: s64[]) -> Bytes.Array {
-		result: Bytes.Array;
+	new_code :: (instructions: s64[]) -> Array(u8) {
+		result: Array(u8);
 		for it: instructions { add_number(&result, it, 4); }
 		return result;
 	}
 
 	//The code expects variables on the stack, so there is small procedure around it. It gets address of the variables in x0
-	code_around :: (source: *AsmCode) -> Bytes.Array {
+	code_around :: (source: *AsmCode) -> Array(u8) {
 		VARIABLES :: 16;		//the address is before them
 		count := source.kinds.count;
 		size := (VARIABLES + 8 * count + 15) / 16 * 16;
@@ -564,11 +565,11 @@ on_callback :: (a: s64, b: s64, c: s64, d: s64) -> s64 #c_call {
 		}
 	}
 
-	code_of_callback :: (index: s64) -> Bytes.Array {
+	code_of_callback :: (index: s64) -> Array(u8) {
 		procedure: ptr = on_callback;
 		place: ptr = &callback_index;
 		saved := image_code;
-		empty: Bytes.Array;
+		empty: Array(u8);
 		image_code = empty;
 		arm_number(ARM_ADDRESS, cast(s64) place);
 		arm_number(ARM_VALUE, index);
@@ -613,9 +614,9 @@ else {
 	}
 
 	//The code expects variables on the stack, so there is small procedure around it. It gets address of the variables in rcx
-	code_around :: (source: *AsmCode) -> Bytes.Array {
+	code_around :: (source: *AsmCode) -> Array(u8) {
 		VARIABLES :: 32;				//place for arguments of procedures called from the code is before them
-		instructions: Bytes.Array;
+		instructions: Array(u8);
 		count := source.kinds.count;
 		address_offset := VARIABLES + 8 * count;
 		size := (address_offset + 8 + 15) / 16 * 16 + 8;	//8 pushes and return address before it
@@ -644,7 +645,7 @@ else {
 		return instructions;
 	}
 
-	add_code :: (instructions: *Bytes.Array, opcode: s64, size: s64, number: s64) {
+	add_code :: (instructions: *Array(u8), opcode: s64, size: s64, number: s64) {
 		add_number(instructions, opcode, size);
 		add_number(instructions, number, 4);
 	}
@@ -659,10 +660,10 @@ else {
 		}
 	}
 
-	code_of_callback :: (index: s64) -> Bytes.Array {
+	code_of_callback :: (index: s64) -> Array(u8) {
 		procedure: ptr = on_callback;
 		place: ptr = &callback_index;
-		instructions: Bytes.Array;
+		instructions: Array(u8);
 		add_number(&instructions, 0xB848, 2);			//mov rax, place
 		add_number(&instructions, cast(s64) place, 8);
 		add_code(&instructions, 0x00C7, 2, index);		//mov dword [rax], index
@@ -678,7 +679,7 @@ else {
 flush_output :: () {
 	if is_ending || flush_procedure < 0 { return; }
 	is_ending = true;		//when it fails again
-	Frames.clear(&frames);
+	frames.clear();
 	call_procedure(flush_procedure);
 	is_ending = false;
 }
@@ -730,12 +731,6 @@ on_wrong_code :: (position: s64, message: string) {
 }
 
 #if OS == Windows {
-	GetProcessHeap :: () -> ptr #foreign "kernel32.dll";
-	HeapAlloc :: (heap: ptr, flags: u32, size: s64) -> ptr #foreign "kernel32.dll";
-	HeapFree :: (heap: ptr, flags: u32, block: ptr) -> s32 #foreign "kernel32.dll";
-	AddVectoredExceptionHandler :: (first: u32, handler: ptr) -> ptr #foreign "kernel32.dll";
-	RemoveVectoredExceptionHandler :: (handler: ptr) -> u32 #foreign "kernel32.dll";
-
 	allocate_block :: (size: s64) -> ptr { return HeapAlloc(GetProcessHeap(), 8, size); }	//filled with zeros
 	free_block :: (block: ptr) { HeapFree(GetProcessHeap(), 0, block); }
 	allocate_code :: (size: s64) -> ptr { return VirtualAlloc(0, size, 0x3000, 4); }
@@ -781,17 +776,11 @@ on_wrong_code :: (position: s64, message: string) {
 }
 else {
 	#if ARCH == ARM64 {
-		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 222";
-		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 215";
-		sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 134";
 		NUMBERS :: 8;			//how many numbers for C are in registers
 		SIGNAL_FLAGS :: 0x48000004;		//as in linux.pyr
 		CONTEXT_POSITION :: 55;
 	}
 	else {
-		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
-		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
-		sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 13";
 		NUMBERS :: 6;
 		SIGNAL_FLAGS :: 0x4C000004;
 		CONTEXT_POSITION :: 21;
@@ -862,7 +851,7 @@ else {
 			if call_code == 0 {
 				instructions := new_code(CALL_CODE);
 				call_code = make_executable(instructions);
-				Bytes.free(&instructions);
+				instructions.free();
 			}
 			next_code := call_code;
 			number: s64;
@@ -899,12 +888,12 @@ else {
 		last_floats: ptr = 0;
 		call_with_places :: (address: ptr, places: *s64, floats: s64) -> s64, s64 {
 			if last_floats == 0 {		// #asm can use only xmm0 to xmm5
-				instructions: Bytes.Array;
+				instructions: Array(u8);
 				add_number(&instructions, 0x6073100F41F2, 6);		//movsd xmm6, [r11 + 96]
 				add_number(&instructions, 0x687B100F41F2, 6);		//movsd xmm7, [r11 + 104]
 				add_number(&instructions, 0xE2FF41, 3);				//jmp r10
 				last_floats = make_executable(instructions);
-				Bytes.free(&instructions);
+				instructions.free();
 			}
 			next_code := last_floats;
 			number: s64;

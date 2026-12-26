@@ -22,7 +22,7 @@ NODE_ENUM_VALUE :: 15;
 NODE_PROCEDURE :: 16;
 
 //Number, tag, has it children, pairs of attribute and its form, 0, 0
-add_nodes :: (bytes: *Bytes.Array) {
+add_nodes :: (bytes: *Array(u8)) {
 	add_node(bytes, { 1, 0x11, 1, 0x25, 0x08, 0x13, 0x0B, 0x03, 0x08, 0x11, 0x01, 0x12, 0x07, 0x10, 0x17 });	//producer, language, name, start, size, lines
 	add_node(bytes, { 2, 0x2E, 1, 0x03, 0x08, 0x11, 0x01, 0x12, 0x06, 0x40, 0x18, 0x3F, 0x19, 0x27, 0x19 });	//name, start, size, frame, external, prototyped
 	add_node(bytes, { 3, 0x05, 0, 0x03, 0x08, 0x49, 0x13, 0x02, 0x18 });	//name, type, place
@@ -39,10 +39,10 @@ add_nodes :: (bytes: *Bytes.Array) {
 	add_node(bytes, { 14, 0x04, 1, 0x03, 0x08, 0x0B, 0x0F, 0x49, 0x13 });	//name, size, type
 	add_node(bytes, { 15, 0x28, 0, 0x03, 0x08, 0x1C, 0x0D });				//name, value
 	add_node(bytes, { 16, 0x15, 0, 0x27, 0x19 });							//prototyped
-	Bytes.add(bytes, 0);
+	bytes.add(0);
 }
 //Only pairs with attributes can end with zero
-add_node :: (bytes: *Bytes.Array, values: s64[15]) {
+add_node :: (bytes: *Array(u8), values: s64[15]) {
 	count := 15;
 	while count > 3 && values[count - 1] == 0 { count--; }
 	for i: 0..count - 1 { add_number(bytes, values[i], 1); }
@@ -71,22 +71,22 @@ ARM_RETURN_ADDRESS :: 30;
 //Only with this start of the name uses gdb our lines to find where are parameters ready
 PRODUCER :: "clang lines, Pyr";
 
-dwarf_info: Bytes.Array;
-dwarf_lines: Bytes.Array;
-dwarf_frames: Bytes.Array;
-used_type_names: Letters.Array;		//types written at the end, the first ones have no node
-used_type_nodes: Nodes.Array;
-used_type_indexes: Offsets.Map;
-type_use_places: Numbers.Array;		//in info, address of the type is known later
-type_use_indexes: Numbers.Array;
+dwarf_info: Array(u8);
+dwarf_lines: Array(u8);
+dwarf_frames: Array(u8);
+used_type_names: Array(string);		//types written at the end, the first ones have no node
+used_type_nodes: Array(*Node);
+used_type_indexes: Map(string, s64);
+type_use_places: Array(s64);		//in info, address of the type is known later
+type_use_indexes: Array(s64);
 
-add_unsigned :: (bytes: *Bytes.Array, value: s64) {
+add_unsigned :: (bytes: *Array(u8), value: s64) {
 	rest := value;
 	while rest > 127 { add_number(bytes, (rest & 127) | 128, 1); rest = rest >> 7; }
 	add_number(bytes, rest, 1);
 }
 
-add_signed :: (bytes: *Bytes.Array, value: s64) {
+add_signed :: (bytes: *Array(u8), value: s64) {
 	rest := value;
 	while rest < -64 || rest > 63 { add_number(bytes, (rest & 127) | 128, 1); rest = rest >> 7; }
 	add_number(bytes, rest & 127, 1);
@@ -94,7 +94,7 @@ add_signed :: (bytes: *Bytes.Array, value: s64) {
 
 //Program is usually run in WSL, there are disks of Windows in /mnt
 linux_path :: (path: string) -> string {
-	result: Bytes.Array;
+	result: Array(u8);
 	start := 0;
 	if path.count >= 2 && path[1] == ':' {
 		disk := cast(s64) path[0];
@@ -110,22 +110,22 @@ linux_path :: (path: string) -> string {
 // ---------------------------------------- types
 add_used_type :: (name: string, type: *Node) -> s64 {
 	index := used_type_names.count;
-	Offsets.set(&used_type_indexes, name, index);
-	Letters.add(&used_type_names, name);
-	Nodes.add(&used_type_nodes, type);
+	used_type_indexes.set(name, index);
+	used_type_names.add(name);
+	used_type_nodes.add(type);
 	return index;
 }
 
 use_type_at :: (index: s64) {
-	Numbers.add(&type_use_places, dwarf_info.count);
-	Numbers.add(&type_use_indexes, index);
+	type_use_places.add(dwarf_info.count);
+	type_use_indexes.add(index);
 	add_number(&dwarf_info, 0, 4);
 }
 
 use_type :: (type: *Node) {
 	name := debug_name(type);
 	index := 0;
-	if Offsets.contains(&used_type_indexes, name) { index = Offsets.get(&used_type_indexes, name); }
+	if used_type_indexes.contains(name) { index = used_type_indexes.get(name); }
 	else { index = add_used_type(name, type); }
 	use_type_at(index);
 }
@@ -165,10 +165,10 @@ add_count_member :: () {
 
 //Content of type is behind the procedures, types used in it are added to the list
 add_dwarf_types :: () {
-	places: Numbers.Array;
+	places: Array(s64);
 	i := 0;
 	while i < used_type_names.count {
-		Numbers.add(&places, dwarf_info.count);
+		places.add(dwarf_info.count);
 		add_dwarf_type(i, used_type_names[i], used_type_nodes[i]);
 		i++;
 	}
@@ -263,7 +263,7 @@ add_dwarf_type :: (index: s64, name: string, type: *Node) {
 
 // ---------------------------------------- procedures and variables
 //Value of string is address of its content, debugger shows the content directly
-add_dwarf_variable :: (kind: s64, name: string, type: *Node, place: *Bytes.Array) {
+add_dwarf_variable :: (kind: s64, name: string, type: *Node, place: *Array(u8)) {
 	start_node(kind, name);
 	if is_text_type(type) { use_type_at(TYPE_TEXT); add_number(place, PLACE_POINTED, 1); }
 	else { use_type(type); }
@@ -272,7 +272,7 @@ add_dwarf_variable :: (kind: s64, name: string, type: *Node, place: *Bytes.Array
 }
 
 add_dwarf_local :: (kind: s64, variable: NativeVariable) {
-	place: Bytes.Array;
+	place: Array(u8);
 	add_number(&place, PLACE_FRAME, 1);
 	add_signed(&place, variable.offset);
 	add_dwarf_variable(kind, variable.info.name, type_of_declaration(variable.info.declaration), &place);
@@ -289,20 +289,20 @@ add_dwarf_function :: (function: *DebugFunction, address: s64) {
 	add_number(&dwarf_info, 0, 1);
 	for i: 0..function.parameters.count - 1 { add_dwarf_local(NODE_PARAMETER, function.parameters[i]); }
 
-	starts: Numbers.Array;
-	ends: Numbers.Array;
-	Numbers.add(&starts, 0);
-	Numbers.add(&ends, size);
+	starts: Array(s64);
+	ends: Array(s64);
+	starts.add(0);
+	ends.add(size);
 	for i: 0..function.variables.count - 1 {
 		it := function.variables[i];
-		while ends[ends.count - 1] <= it.from { Numbers.pop(&starts); Numbers.pop(&ends); end_node(); }
+		while ends[ends.count - 1] <= it.from { starts.pop(); ends.pop(); end_node(); }
 		to := min(it.to, ends[ends.count - 1]);
 		if starts[starts.count - 1] != it.from || ends[ends.count - 1] != to {
 			start_node(NODE_BLOCK);
 			add_number(&dwarf_info, address + it.from, 8);
 			add_number(&dwarf_info, to - it.from, 4);
-			Numbers.add(&starts, it.from);
-			Numbers.add(&ends, to);
+			starts.add(it.from);
+			ends.add(to);
 		}
 		add_dwarf_local(NODE_VARIABLE, it);
 	}
@@ -319,7 +319,7 @@ LINE_BODY :: 10;
 LINE_END :: 1;
 LINE_ADDRESS :: 2;
 
-add_file_table :: (table: *Bytes.Array) {
+add_file_table :: (table: *Array(u8)) {
 	header: s64[18] = { 1, 1, 1, -3, 12, 13,		//size of instruction, instructions together, is statement, short instructions are not used
 		0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1 };		//how many numbers are behind the instruction
 	for i: 0..17 { add_number(table, header[i], 1); }
@@ -390,13 +390,13 @@ debug_register :: (reg: s64) -> s64 {
 }
 
 //Size is at the start and everything is aligned to 8
-add_frame_record :: (content: *Bytes.Array) {
+add_frame_record :: (content: *Array(u8)) {
 	fill_to(content, align(content.count + 4, 8) - 4);
 	add_number(&dwarf_frames, content.count, 4);
 	add_bytes(&dwarf_frames, *content);
 }
 
-add_frame_size :: (content: *Bytes.Array, distance: s64, size: s64) {
+add_frame_size :: (content: *Array(u8), distance: s64, size: s64) {
 	if distance < 64 { add_number(content, FRAME_ADVANCE | distance, 1); }
 	else { add_number(content, FRAME_ADVANCE_FAR, 1); add_number(content, distance, 4); }
 	add_number(content, FRAME_SIZE, 1);
@@ -405,7 +405,7 @@ add_frame_size :: (content: *Bytes.Array, distance: s64, size: s64) {
 
 //How to find who called the procedure from any its place
 add_dwarf_frame :: (function: *NativeFunction, address: s64) {
-	content: Bytes.Array;
+	content: Array(u8);
 	add_number(&content, 0, 4);
 	add_number(&content, address, 8);
 	add_number(&content, function.end - function.start, 8);
@@ -439,7 +439,7 @@ add_dwarf_frame :: (function: *NativeFunction, address: s64) {
 }
 
 //Return address is in x30 until it's stored. Saved registers are under it
-add_arm_frame :: (function: *NativeFunction, content: *Bytes.Array) {
+add_arm_frame :: (function: *NativeFunction, content: *Array(u8)) {
 	position := 0;
 	if function.open_offset > 0 {
 		add_frame_size(content, function.link_offset, 16);
@@ -471,17 +471,17 @@ add_arm_frame :: (function: *NativeFunction, content: *Bytes.Array) {
 		is_closed = size == 0;
 	}
 }
-add_saved_link :: (content: *Bytes.Array) {
+add_saved_link :: (content: *Array(u8)) {
 	add_number(content, FRAME_REGISTER | ARM_RETURN_ADDRESS, 1);
 	add_unsigned(content, 1);
 }
-add_saved_register :: (function: *NativeFunction, content: *Bytes.Array, index: s64) {
+add_saved_register :: (function: *NativeFunction, content: *Array(u8), index: s64) {
 	add_number(content, FRAME_REGISTER | debug_register(function.push_registers[index]), 1);
 	add_unsigned(content, function.push_registers.count - index + 1);
 }
 
 add_first_frame :: () {
-	start: Bytes.Array;
+	start: Array(u8);
 	add_number(&start, 0xFFFFFFFF, 4);
 	add_number(&start, 3, 2);			//version
 	add_unsigned(&start, 1);
@@ -506,7 +506,7 @@ prepare_dwarf :: (code_address: s64, zero_address: s64) {
 	add_used_type("string content", 0);
 	add_first_frame();
 
-	table: Bytes.Array;
+	table: Array(u8);
 	add_file_table(&table);
 	add_number(&dwarf_lines, 0, 4);		//here will be the size
 	add_number(&dwarf_lines, 4, 2);		//version
@@ -539,7 +539,7 @@ prepare_dwarf :: (code_address: s64, zero_address: s64) {
 	for i: 0..globals.count - 1 {
 		it := globals[i];
 		if it.name[0] == ' ' { continue; }
-		place: Bytes.Array;
+		place: Array(u8);
 		add_number(&place, PLACE_ADDRESS, 1);
 		add_number(&place, zero_address + globals_place + it.index, 8);
 		add_dwarf_variable(NODE_VARIABLE, it.name, type_of_declaration(it.declaration), &place);
