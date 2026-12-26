@@ -196,6 +196,8 @@
         { "name": "variable.other.constant.pyr3", "match": "\\b[A-Z][A-Z0-9_]+\\b" },
         { "name": "variable.other.property.pyr3", "match": "(?<=[^.]\\.)[A-Za-z_]\\w*" },
         { "name": "entity.name.type.pyr3", "match": "\\b[A-Z]\\w*(?=\\s*\\.(?!\\.))" },
+        { "name": "variable.other.constant.pyr3", "match": "\\b(?:Windows|Linux)\\b" },
+        { "name": "entity.name.type.pyr3", "match": "\\b(?:[A-Z]|[A-Z]\\w*[a-z]\\w*)\\b(?!\\s*[;:])" },
         { "name": "variable.other.pyr3", "match": "\\b[A-Za-z_]\\w*" }
       ]
     },
