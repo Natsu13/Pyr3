@@ -1,0 +1,2 @@
+a :: (type: typeof(s64)) { }
+main :: () { }

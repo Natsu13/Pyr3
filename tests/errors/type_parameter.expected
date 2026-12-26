@@ -1,0 +1,18 @@
+type_parameter.pyr:8,10
+No procedure 'good' matches arguments (s64)
+type_parameter.pyr:8,28
+No procedure 'good' matches arguments (s64)
+type_parameter.pyr:8,46
+No procedure 'good' matches arguments ({...})
+type_parameter.pyr:8,71
+No procedure 'good' matches arguments (type)
+type_parameter.pyr:8,97
+Unknown identifier 'Unknown'
+type_parameter.pyr:9,2
+No procedure 'only' matches arguments (type)
+type_parameter.pyr:9,46
+Struct 'Both($A)' needs types
+type_parameter.pyr:10,15
+No procedure 'two' matches arguments (s64, type)
+type_parameter.pyr:1,45
+'type' is constant

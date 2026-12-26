@@ -1557,6 +1557,7 @@ bool BytecodeBuilder::is_new_value(AST_Expression* expression) {
 	case AST_CAST:
 		return types->find_conversion(types->type_of(((AST_Cast*)expression)->cast_expression), types->type_of(expression), true) != NULL;
 	case AST_TYPE: { //operator []
+		if (!(expression->flags & ARRAY_IDENT)) return false; //s64
 		auto kind = types->type_of(((AST_Array*)expression)->point_to)->kind;
 		return kind == AST_TYPE_STRUCT || kind == AST_TYPE_UNION;
 	}
@@ -1978,7 +1979,7 @@ BytecodeBuilder::Place BytecodeBuilder::place_of(AST_Expression* expression) {
 		auto name = ((AST_Ident*)expression)->name;
 		types->type_of(expression); //reports unknown identifier
 		auto declaration = types->find_declaration(name->value, expression->scope);
-		if ((declaration->flags & (AST_DECLARATION_FLAG_CONSTANT | DECLARATION_IS_GENERIC_TYPE_DEFINTION))
+		if ((declaration->flags & (AST_DECLARATION_FLAG_CONSTANT | DECLARATION_IS_GENERIC_TYPE_DEFINTION)) || types->is_type_pattern(declaration->assigmet_type)
 			|| (declaration->value != NULL && declaration->value->type == AST_PROCEDURE))
 			interpret->fail(name, "'%s' is constant", name->value.c_str());
 		return place_of_variable(declaration, name);

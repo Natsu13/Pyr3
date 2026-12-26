@@ -43,6 +43,7 @@ is_new_value :: (node: *Node) -> bool {
 		case NodeKind.BINARY { return find_variant(node) != 0 || node.operation != ASSIGN && node.operation != MEMBER && assigned_operation(node.operation) == 0; }
 		case NodeKind.CAST { return find_conversion(type_of(node.left), type_of(node), true) != 0; }
 		case NodeKind.TYPE {
+			if !has(node, IS_INDEX) { return false; }	//s64
 			kind := type_of(node.type).type_kind;
 			return kind == TypeKind.STRUCT || kind == TypeKind.UNION;	//operator []
 		}

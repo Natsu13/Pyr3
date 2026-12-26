@@ -286,6 +286,7 @@ class Completer {
 		if (type.args) return `${this.format(Object.assign({}, type, { args: undefined }), null)}(${type.args.map((it) => (it && it.generic !== undefined && !(ctx && ctx.subst.has(it.name)) ? '$' : '') + this.format(it, ctx)).join(', ')})`;
 		switch (type.k) {
 		case 'pointer': return '*' + this.format(type.to, ctx);
+		case 'type': return `typeof(${this.format(type.of, ctx)})`;
 		case 'array': return `${this.format(type.of, ctx)}[${type.size}]`;
 		case 'dot': return `${this.format(type.left, null)}.${type.name}`;
 		case 'name': {
@@ -537,6 +538,15 @@ class Completer {
 		let subst = ctx.subst;
 		symbol.procedure.params.forEach((param, k) => {
 			if (!args[k] || !param.type || (!args[k].value && args_ctx.doc.v(args[k][0] + 1) === '=')) return;
+			if (param.type.k === 'type') {	// create(Point) for type: typeof($T)
+				const name = param.type.of && param.type.of.generic !== undefined && param.type.of.name;
+				if (!name || args[k].value) return;
+				const { type } = args_ctx.doc.parse_type(args[k][0] + (args_ctx.doc.v(args[k][0] + 1) === '=' ? 2 : 0));
+				if (!type) return;
+				if (subst === ctx.subst) subst = new Map(subst);
+				subst.set(name, { type, ctx: args_ctx });
+				return;
+			}
 			let pattern = param.type, depth = 0;
 			const is_address = pattern && pattern.k === 'pointer';
 			while (pattern && (pattern.k === 'pointer' || pattern.k === 'array') && !param.many) { pattern = pattern.to || pattern.of; depth++; }

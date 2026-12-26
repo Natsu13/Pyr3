@@ -251,7 +251,16 @@ parse_declaration :: (value_scope: *Node) -> *Node {
 		if declaration.list != 0 { fail(token(), "Param list declaration can't have specified type, please use :="); }
 		generic_allowed = true;		//value: $T, value: *$T
 		generic_found = false;
-		declaration.type = parse_type();
+		if is(TokenType.KEYWORD_TYPEOF) {	//type: typeof($T), the argument is type
+			type := make(NodeKind.SIZEOF, eat());
+			type.flags = IS_TYPEOF;
+			expect(TokenType.LEFT_PARENTHESE, "after typeof");
+			type.left = parse_type();
+			expect(TokenType.RIGHT_PARENTHESE, "after typeof");
+			if !generic_found { fail(type.token, "'typeof' can be here only for parameter with new type, for example 'type: typeof($T)'"); }
+			declaration.type = type;
+		}
+		else { declaration.type = parse_type(); }
 		if generic_found { declaration.flags = declaration.flags | IS_GENERIC; }
 		generic_allowed = false;
 		generic_found = false;

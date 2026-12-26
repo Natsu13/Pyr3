@@ -286,6 +286,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
     `for person: data["people"] { }` goes through list or object, where `names[index]` are the names
   - `person: Json.Value; person.set("name", "Eva"); person.add(5);` makes object or list, value given there belongs to it. `data.find("name")` is address for changes inside
   - `Json.write(data)` is on one line, `Json.write(data, "  ")` has every value on its own. The same number is always read back. `data.free()` frees everything inside
+  - `person, ok, error := Json.parse(Person, text);` fills struct and `Json.write(person)` writes it. What isn't in the text has its default value, what isn't in the struct is skipped.
+    Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct and `Array` from module `arrays`. `error.name` is the member with wrong value
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```
@@ -391,6 +393,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
 - `T.is_enum`, `T.is_struct`, `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
   as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
+- `create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }` has type as argument: `point := create(Point);`. Every type has its own copy of the procedure.
+  - Inside is `type` the same as `T`. `typeof(*$T)` takes only pointers and `typeof(Pair($A, $B))` only this struct. It can have default type: `type: typeof($T) = s64`.
 - `for it, name: membersof(person) { println("%s = %v", name, it); }` goes through members of struct, `name` is constant string.
   `for *it: membersof(person) { }` gives addresses, so the members can be changed. It can be also pointer to struct: `membersof(&person)`.
   - The body is placed once for every member, so `#if typeof(it) == string { }` works there, but `break` and `continue` not.

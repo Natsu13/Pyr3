@@ -12,9 +12,17 @@
 //  tags.add("red");  tags.add(1.5);
 //  person.set("tags", tags);                         it belongs to person now, so only person.free() is needed
 //  text := Json.write(person);                       write(person, "  ") has every value on its own line
+//
+//Structs, names are the same as names of the members:
+//  person, ok, error := Json.parse(Person, text);    what isn't in the text has its default value, what isn't in the struct is skipped
+//  text := Json.write(person);
+//Members can be string, bool, numbers, enum (its name), Value, other struct and Array from module arrays
+//Texts and arrays in the struct belong to it, so free them when they aren't needed
+//
 //data["name"] is the same value without copy of its memory. To change something inside use data.find("name"), it's address or 0
 
 String :: #import "string";
+Arrays :: #import "dynamic_array";
 
 Kind :: enum { NULL; BOOL; NUMBER; TEXT; LIST; OBJECT; }
 
@@ -26,6 +34,7 @@ Value :: struct {
 	names: *string;		//of OBJECT, in the same order as in the text
 	count: s64;
 	capacity: s64;
+	position: s64;		//where it was in the text
 	kind: Kind;
 	is_integer: bool;	//it was written without decimals and integer is exact
 	is_true: bool;
@@ -33,6 +42,7 @@ Value :: struct {
 
 Error :: struct {
 	text := "";
+	name := "";			//member of the struct with wrong value
 	line: s64;			//both from 1
 	column: s64;		//in bytes
 }
@@ -47,17 +57,35 @@ parse :: (text: string) -> Value, bool, Error {
 		skip_spaces(&reader);
 		if reader.position < text.count { fail(&reader, "There is something behind the end"); }
 	}
-	error: Error;
-	if reader.error.count == 0 { return result, true, error; }
-
+	if reader.error.count == 0 {
+		nothing: Error;
+		return result, true, nothing;
+	}
 	free(&result);
-	error.text = reader.error;
+	return result, false, error_at(text, reader.position, reader.error);
+}
+
+//The same to struct (or string, number, Array...). After error is there only what was read before it
+parse :: (type: typeof($T), text: string) -> T, bool, Error {
+	result: T;
+	data, ok, error := parse(text);
+	if !ok { return result, false, error; }
+	reader: Reader;
+	ok = fill(&reader, &data, &result);
+	free(&data);
+	if !ok { error = error_at(text, reader.position, reader.error); error.name = reader.name; }
+	return result, ok, error;
+}
+
+error_at :: (text: string, position: s64, message: string) -> Error {
+	error: Error;
+	error.text = message;
 	error.line = 1;
 	error.column = 1;
-	for i: 0..min(reader.position, text.count) - 1 {
+	for i: 0..min(position, text.count) - 1 {
 		if text[i] == '\n' { error.line++; error.column = 1; } else { error.column++; }
 	}
-	return result, false, error;
+	return error;
 }
 
 //Every level starts with indent, everything is on one line when it's empty
@@ -67,6 +95,14 @@ write :: (value: Value, indent: string = "") -> string {
 	result := String.to_string(&text);
 	String.free(&text);
 	return result;
+}
+
+//Struct, Array and others
+write :: (value: $T, indent: string = "") -> string {
+	made := from_member(value);
+	text := write(made, indent);
+	free(&made);
+	return text;
 }
 
 //Also with everything inside
@@ -140,12 +176,13 @@ remove :: (value: *Value, index: s64) {
 	}
 }
 
-//string, bool, numbers, enum (its name) and Value, which isn't copied
+//string, bool, numbers, enum (its name), struct, Array and Value, which isn't copied
 from :: (value: $T) -> Value {
 	#if T == Value { return value; }
 	else {
 		result: Value;
 		#if T == string { result.kind = Kind.TEXT; result.text = substring(value, 0, value.count); }
+		else #if T == char { result.kind = Kind.TEXT; result.text = new_text(1); result.text.data[0] = value; }
 		else #if T == bool { result.kind = Kind.BOOL; result.is_true = value; }
 		else #if T.is_enum { return from(value.name); }
 		else #if T == float { set_number(&result, from_float(value)); }
@@ -154,9 +191,113 @@ from :: (value: $T) -> Value {
 			if value > 0x7FFFFFFFFFFFFFFF { set_number(&result, cast(f64) value); }
 			else { set_integer(&result, cast(s64) value); }
 		}
-		else { set_integer(&result, value); }
+		else #if T.is_integer { set_integer(&result, value); }
+		else #if T.is_struct {
+			result.kind = Kind.OBJECT;
+			for it, name: membersof(value) { add_item(&result, from_member(it), substring(name, 0, name.count)); }
+		}
+		else { json_cant_use_this_type(value); }
 		return result;
 	}
+}
+from :: (value: Arrays.Array($T)) -> Value {
+	result := list();
+	for i: 0..value.count - 1 { add_item(&result, from_member(value.data[i]), ""); }
+	return result;
+}
+//Value inside of struct belongs still to the struct
+from_member :: (value: $T) -> Value {
+	#if T == Value { return copy(value); }
+	else { return from(value); }
+}
+
+//Also with everything inside
+copy :: (value: Value) -> Value {
+	result := value;
+	result.items = 0;
+	result.names = 0;
+	result.count = 0;
+	result.capacity = 0;
+	if value.kind == Kind.TEXT { result.text = substring(value.text, 0, value.text.count); }
+	for i: 0..value.count - 1 {
+		name := "";
+		if value.kind == Kind.OBJECT { name = substring(value.names[i], 0, value.names[i].count); }
+		add_item(&result, copy(value.items[i]), name);
+	}
+	return result;
+}
+
+// ---------------------------------------- filling of structs
+//Texts are moved, so the value has nothing to free then. null changes nothing
+fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
+	#if T == Value { *to = *value; nothing: Value; *value = nothing; return true; }
+	else {
+		if value.kind == Kind.NULL { return true; }
+		reader.position = value.position;
+		#if T == string {
+			if value.kind != Kind.TEXT { return fail(reader, "Text is needed"); }
+			*to = value.text;
+			nothing: Value;
+			*value = nothing;
+		}
+		else #if T == char {
+			if value.kind != Kind.TEXT || value.text.count != 1 { return fail(reader, "Text with one letter is needed"); }
+			*to = value.text[0];
+		}
+		else #if T == bool {
+			if value.kind != Kind.BOOL { return fail(reader, "true or false is needed"); }
+			*to = value.is_true;
+		}
+		else #if T.is_enum {
+			if value.kind != Kind.TEXT { return fail(reader, "Name from enum is needed"); }
+			for it, name: membersof(T) { if name == value.text { *to = it; return true; } }
+			return fail(reader, "Enum has no value with this name");
+		}
+		else #if T.is_integer { return fill_integer(reader, value, to); }
+		else #if T == float || T == f64 {
+			if value.kind != Kind.NUMBER { return fail(reader, "Number is needed"); }
+			*to = cast(T) value.number;
+		}
+		else #if T.is_struct {
+			if value.kind != Kind.OBJECT { return fail(reader, "Object is needed"); }
+			for *it, name: membersof(to) {
+				found := find(value, name);
+				if found != 0 && !fill(reader, found, it) {
+					if reader.name.count == 0 { reader.name = name; }
+					return false;
+				}
+			}
+		}
+		else { json_cant_use_this_type(to); }
+		return true;
+	}
+}
+fill :: (reader: *Reader, value: *Value, to: *Arrays.Array($T)) -> bool {
+	if value.kind == Kind.NULL { return true; }
+	reader.position = value.position;
+	if value.kind != Kind.LIST { return fail(reader, "List is needed"); }
+	for i: 0..value.count - 1 {
+		item: T;
+		ok := fill(reader, value.items + i, &item);
+		Arrays.add(to, item);
+		if !ok { return false; }
+	}
+	return true;
+}
+
+fill_integer :: (reader: *Reader, value: *Value, to: *$T) -> bool {
+	if value.kind != Kind.NUMBER { return fail(reader, "Number is needed"); }
+	#if T == u64 {	//bigger ones are only in number
+		if !value.is_integer && value.number >= 9223372036854775808.0 && value.number < 18446744073709551616.0 { *to = cast(u64) value.number; return true; }
+	}
+	if value.number >= 9223372036854775808.0 && !value.is_integer || value.number < -9223372036854775808.0 { return fail(reader, "Number is too big or too small"); }
+	if !value.is_integer && cast(f64) value.integer != value.number { return fail(reader, "Number without decimals is needed"); }
+	number := cast(T) value.integer;
+	is_right := cast(s64) number == value.integer;
+	#if !T.is_signed { is_right = is_right && value.integer >= 0; }
+	if !is_right { return fail(reader, "Number is too big or too small"); }
+	*to = number;
+	return true;
 }
 
 // ----------------------------------------
@@ -197,6 +338,7 @@ MAX_DEPTH :: 1000;		//so bad text can't use the whole stack
 Reader :: struct {
 	text := "";
 	error := "";
+	name := "";			//member with the error
 	position: s64;		//also of the error
 }
 
@@ -229,6 +371,7 @@ read_value :: (reader: *Reader, result: *Value, depth: s64) -> bool {
 	if reader.position >= reader.text.count { return fail(reader, "Value is missing"); }
 	if depth > MAX_DEPTH { return fail(reader, "There are too many lists and objects inside of each other"); }
 
+	result.position = reader.position;
 	letter := next(reader);
 	if letter == '{' {
 		reader.position++;

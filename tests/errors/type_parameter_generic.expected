@@ -1,0 +1,2 @@
+type_parameter_generic.pyr:1,13
+'typeof' can be here only for parameter with new type, for example 'type: typeof($T)'

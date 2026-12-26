@@ -558,6 +558,7 @@ AST_Enum* TypeResolver::enum_in_for(AST_Expression* each) {
 
 // ---------------------------------------------------------------- types written in code
 
+bool TypeResolver::is_type_pattern(AST_Expression* pattern) { return pattern != NULL && pattern->type == AST_TYPESIZEOF && (pattern->flags & AST_TYPESIZEOF_IS_TYPEOF); }
 static bool is_struct_pattern(AST_Expression* pattern) { return pattern->type == AST_UNARYOP && ((AST_Unary*)pattern)->operation == UNOP_CALL; } // Pair($A, $B)
 
 AST_Struct* TypeResolver::generic_struct(AST_Expression* expression) {
@@ -652,6 +653,7 @@ AST_Type* TypeResolver::static_type(AST_Expression* expression) {
 		auto declaration = find_declaration(ident->name->value, ident->scope);
 		if (declaration == NULL) return NULL;
 		if (declaration->flags & DECLARATION_IS_GENERIC_TYPE_DEFINTION) return (AST_Type*)declaration->assigmet_type;
+		if (is_type_pattern(declaration->assigmet_type)) return static_type(((AST_TypeSizeOf*)declaration->assigmet_type)->of);
 		if (!(declaration->flags & AST_DECLARATION_FLAG_CONSTANT) || declaration->value == NULL) return NULL;
 
 		if (declaration->is_resolving) return NULL; // a :: a;
@@ -1205,7 +1207,7 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 	if (declaration->assigmet_type != NULL) {
 		if (declaration->flags & TYPE_DEFINITION_GENERIC) interpret->fail(declaration->token, "Generic type can be used only in parameters");
 
-		AST_Type* type = resolve_type(declaration->assigmet_type);
+		AST_Type* type = is_type_pattern(declaration->assigmet_type) ? interpret->type_definition : resolve_type(declaration->assigmet_type);
 		if (is_basic(type, AST_Type_void)) interpret->fail(declaration->token, "'%s' can't be void", name);
 
 		//size of s64[] is from the list of values
@@ -1745,6 +1747,7 @@ AST_Type* TypeResolver::bound_type(AST_Expression* pattern, const vector<Binding
 //*$T is better than $T and Pair(s64, $T) is better than Pair($A, $B)
 static bool has_generic(AST_Expression* pattern);
 static int generic_depth(AST_Expression* pattern) {
+	if (TypeResolver::is_type_pattern(pattern)) return 1 + generic_depth(((AST_TypeSizeOf*)pattern)->of);
 	if (pattern != NULL && is_struct_pattern(pattern)) {
 		int depth = 0;
 		for (auto it : ((AST_Unary*)pattern)->arguments->expressions) depth += has_generic(it) ? generic_depth(it) : 1;
@@ -1758,6 +1761,7 @@ static int generic_depth(AST_Expression* pattern) {
 }
 
 static bool has_generic(AST_Expression* pattern) {
+	if (TypeResolver::is_type_pattern(pattern)) return has_generic(((AST_TypeSizeOf*)pattern)->of);
 	if (is_struct_pattern(pattern)) for (auto it : ((AST_Unary*)pattern)->arguments->expressions) if (has_generic(it)) return true;
 	auto shape = pattern_shape(pattern);
 	if (shape != NULL) {
@@ -1808,6 +1812,12 @@ int TypeResolver::match_arguments(AST_Procedure* procedure, const vector<AST_Exp
 			result = min(result, match);
 			continue;
 		}
+		if (is_type_pattern(params[i]->assigmet_type)) { //type: typeof($T) needs type
+			auto pattern = ((AST_TypeSizeOf*)params[i]->assigmet_type)->of;
+			AST_Type* given = static_type(argument);
+			if (given == NULL || !infer_generic(pattern, given, bindings) || !same_type(bound_type(pattern, bindings), given)) return CONVERSION_NONE;
+			continue;
+		}
 		AST_Type* have = type_of(argument);
 		AST_Type* need = NULL;
 
@@ -1826,6 +1836,7 @@ int TypeResolver::match_arguments(AST_Procedure* procedure, const vector<AST_Exp
 }
 
 string TypeResolver::pattern_to_string(AST_Expression* pattern) {
+	if (is_type_pattern(pattern)) return "typeof(" + pattern_to_string(((AST_TypeSizeOf*)pattern)->of) + ")";
 	if (pattern->type == AST_IDENT) return (pattern->flags & AST_IDENT_FLAG_GENERIC ? "$" : "") + ((AST_Ident*)pattern)->name->value;
 	if (pattern->type == AST_TYPE && ((AST_Type*)pattern)->kind == AST_TYPE_POINTER) return "*" + pattern_to_string(((AST_Pointer*)pattern)->point_to);
 	if (pattern->type == AST_TYPE && ((AST_Type*)pattern)->kind == AST_TYPE_ARRAY) {

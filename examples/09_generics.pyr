@@ -45,6 +45,12 @@ main :: () {
 	for it: prices { println("%s costs %.2f", it.first, it.second); }
 	prices.free();
 
+	//type as argument
+	floor := create(Point);
+	floor.y = 2;
+	println(floor.y);
+	free(floor);
+
 	//works for every struct
 	house: House = { name = "Villa", door = { 3, 4 } };
 	write(house);
@@ -84,6 +90,7 @@ reversed :: (it: Pair($A, $B)) -> Pair(B, A) {
 }
 
 create :: (target: **$T) { *target = malloc(sizeof(T)); }
+create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }
 
 swap :: (a: *$T, b: *T) { old := *a; *a = *b; *b = old; }
 

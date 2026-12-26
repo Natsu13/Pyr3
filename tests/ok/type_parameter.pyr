@@ -1,0 +1,41 @@
+//type: typeof($T) takes type as argument
+#import "arrays";
+Point :: struct { x: s64; y: s64 = 7; }
+Pair :: struct ($A, $B) { first: A; second: B; }
+Color :: enum { RED; GREEN; }
+Id :: u16;
+
+create :: (type: typeof($T), count := 1) -> *T { result: *T = malloc(count * sizeof(T)); return result; }
+default :: (type: typeof($T)) -> T { result: type; return result; }
+name :: (type: typeof($T)) -> string { return type.name; }
+describe :: (value: $T) -> string { return "value"; }
+describe :: (type: typeof($T)) -> string { return "type"; }
+describe :: (type: typeof(*$T)) -> string { return "pointer to " + T.name; }
+describe :: (type: typeof(Pair($A, $B))) -> string { return "pair of " + A.name + " and " + B.name; }
+size :: (type: typeof($T)) -> s64 #inline { return sizeof(type); }
+find :: (type: typeof($T), text: string) -> T, bool {
+	for it, name: membersof(type) { if name == text { return it, true; } }
+	return cast(T) 0, false;
+}
+nested :: (type: typeof($T)) -> s64 { #if type.is_struct { return membersof(type).count; } else { return size(type) + size(T); } }
+default_type :: (count: s64, type: typeof($T) = Point) -> s64 { return count * sizeof(T); }
+repeat :: (type: typeof($T), body: #block (value: T)) { value: T; body(value); }
+convert :: (type: typeof($T), value: $S) -> T { return cast(T) value; }
+AT_COMPILATION :: #run size(Point);
+
+main :: () {
+	numbers := create(s64, 3);
+	numbers[2] = 5; println(numbers[2]); free(numbers);
+	point := create(Point); println(typeof(point)); free(point);
+	println(default(Point).y); println(default(string).count + default(type = Id));
+	println(name(Color)); println(name(*Point)); println(name(Pair(s64, string))); println(name(typeof(point)));
+	println(describe(5)); println(describe(Point)); println(describe(*Point)); println(describe(Pair(s64, bool))); println(describe(point));
+	println(size(Id) + size(Array(s64)));
+	color, ok := find(Color, "GREEN"); println("%v %v", color, ok);
+	none, is_none := find(Color, "BLUE"); println(is_none);
+	println(nested(Point)); println(nested(Id));
+	println(default_type(2)); println(default_type(2, u8));
+	repeat(f64) x: { println(x); }
+	println(convert(u8, 300)); println(convert(f64, 5));
+	println(AT_COMPILATION);
+}

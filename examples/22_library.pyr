@@ -1,5 +1,6 @@
 //Small examples of modules from the library: sort, math, random, time, folder, process and json
 #import "sort";
+#import "arrays";
 Math :: #import "math";
 Random :: #import "random";
 Time :: #import "time";
@@ -16,6 +17,9 @@ make_table :: () -> f64[91] {
 	for i: 0..90 { table[i] = Math.sin(Math.radians(cast(f64) i)); }
 	return table;
 }
+
+Color :: enum { RED; BLUE; }
+Player :: struct { name := ""; color := Color.RED; lives := 3; scores: Array(s64); }
 
 main :: () {
 	//---------------------------------------- sort
@@ -70,4 +74,12 @@ main :: () {
 	println(text);
 	free(text.data);
 	data.free();
+
+	//the same with struct
+	player, is_player, player_error := Json.parse(Player, "{ \"name\": \"Eva\", \"color\": \"BLUE\", \"scores\": [3, 8] }");
+	if !is_player { println("line %d: %s in %s", player_error.line, player_error.text, player_error.name); }
+	player.scores.add(10);
+	println("%s is %v with %d lives", player.name, player.color, player.lives);
+	println(Json.write(player));
+	player.scores.free();
 }

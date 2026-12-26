@@ -1,0 +1,63 @@
+//JSON to struct and back
+Json :: #import "json";
+#import "arrays";
+#import "memory";
+Color :: enum { RED; GREEN; }
+Point :: struct { x: f64; y: float = 2.5; }
+Person :: struct {
+	name := "nobody"; age: u8; color := Color.GREEN; is_tall: bool; letter: char;
+	place: Point; points: Array(Point); tags: Array(string); extra: Json.Value; id: u64; change: s16 = -5;
+}
+Small :: struct { name := ""; letter: char; color := Color.RED; numbers: Array(s64); inside: Json.Value; }
+
+free_person :: (person: *Person) {
+	person.points.free();
+	for it: person.tags { free(it.data); }
+	person.tags.free();
+	person.extra.free();
+}
+try :: (type: typeof($T), text: string) {
+	result, ok, error := Json.parse(T, text);
+	if ok { println(Json.write(result)); }
+	else { println("%d:%d %s '%s'", error.line, error.column, error.text, error.name); }
+}
+
+main :: () {
+	text := "{ \"name\": \"Eva\", \"age\": 30, \"color\": \"RED\", \"is_tall\": true, \"letter\": \"x\", \"unknown\": [1, {}], \"place\": { \"x\": 1.5 }, \"points\": [{ \"y\": 1 }, {}], \"tags\": [\"a\", \"b\"], \"extra\": { \"any\": [1, null] }, \"id\": 18446744073709549568 }";
+	person, ok, error := Json.parse(Person, text);
+	println("%v %s %d %v %v %v %v %v", ok, person.name, person.age, person.color, person.is_tall, person.letter, person.place.x, person.place.y);
+	println("%d %v %s %v %v %d", person.points.count, person.points[0].y, person.tags[1], person.extra["any"][0].number, person.id, person.change);
+	println(Json.write(person));
+	pretty := Json.write(person.place, "  ");
+	println(pretty);
+	free_person(&person);
+
+	data: Json.Value;
+	point: Point = { 1, 2 };
+	data.set("point", point);
+	println(Json.write(data));
+
+	try(Person, "{}");
+	try(Array(s64), "[1, 2, 3.0, -4]");
+	try(Array(Array(string)), "[[\"a\"], [], null]");
+	try(string, "\"text\"");
+	try(f64, "0.1");
+	try(Color, "\"GREEN\"");
+	println("errors");
+	try(Person, "{\n  \"name\": 5 }");
+	try(Person, "{ \"age\": 256 }"); try(Person, "{ \"age\": -1 }"); try(Person, "{ \"age\": 1.5 }"); try(Person, "{ \"age\": \"5\" }");
+	try(Person, "{ \"color\": \"BLUE\" }"); try(Person, "{ \"is_tall\": 1 }"); try(Person, "{ \"letter\": \"ab\" }");
+	try(Person, "{ \"place\": { \"x\": \"a\" } }"); try(Person, "{ \"points\": [{}, 5] }"); try(Person, "{ \"points\": {} }"); try(Person, "[]");
+	try(Person, "{ \"change\": 32768 }"); try(Person, "{ \"change\": -32768 }"); try(s64, "9223372036854775808"); try(s64, "9223372036854775807"); try(u64, "18446744073709551616"); try(Person, "{ ");
+
+	check: MemoryCheck;
+	check.use() {
+		small, is_right := Json.parse(Small, "{ \"name\": \"a\\n\", \"numbers\": [1, 2], \"inside\": [\"x\"], \"other\": \"y\" }");
+		written := Json.write(small);
+		free(written.data);
+		free(small.name.data); small.numbers.free(); small.inside.free();
+		bad, is_bad := Json.parse(Point, "{ \"x\": 1, \"y\": \"text\" }");
+	}
+	check.report();
+	println("end");
+}

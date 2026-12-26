@@ -236,7 +236,16 @@ AST_Declaration* Parser::parse_declaration(AST_Block* value_scope) {
 
 		generic_allowed = true; //value: $T, value: *$T
 		generic_found = false;
-		declaration->assigmet_type = parse_type();
+		if (is(TOKEN_KEYWORD_TYPEOF)) { //type: typeof($T), the argument is type
+			auto type = make<AST_TypeSizeOf>(eat());
+			type->flags |= AST_TYPESIZEOF_IS_TYPEOF;
+			expect('(', "after typeof");
+			type->of = parse_type();
+			expect(')', "after typeof");
+			if (!generic_found) interpret->fail(type->token, "'typeof' can be here only for parameter with new type, for example 'type: typeof($T)'");
+			declaration->assigmet_type = type;
+		}
+		else declaration->assigmet_type = parse_type();
 		if (generic_found) declaration->flags |= TYPE_DEFINITION_GENERIC;
 		generic_allowed = generic_found = false;
 	}

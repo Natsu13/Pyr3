@@ -1,0 +1,12 @@
+size :: (type: typeof($T), n := 1) -> s64 { type = s64; return sizeof(T); }
+good :: (type: typeof($T), n := 1) -> s64 { return sizeof(T); }
+only :: (type: typeof(*$T)) { }
+two :: (a: $T, b: typeof($T)) { println(T.name); }
+Both :: struct ($A) { a: A; }
+main :: () {
+	a := 5;
+	println(good(a)); println(good(5)); println(good({ 1, 2 })); println(good(void)); println(good(Unknown));
+	only(s64); println(size(s64)); println(good(Both));
+	two(5, s64); two(5, string);
+	good(s64);
+}

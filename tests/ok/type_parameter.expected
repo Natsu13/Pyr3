@@ -1,0 +1,24 @@
+5
+*struct<Point>
+7
+0
+enum
+*struct<Point>
+struct<Pair(s64, string)>
+*struct<Point>
+value
+type
+pointer to struct<Point>
+pair of s64 and bool
+value
+26
+GREEN true
+false
+2
+4
+32
+2
+0
+44
+5
+16

@@ -67,7 +67,7 @@ place_of :: (node: *Node) -> Place {
 		type_of(node);		//reports unknown identifier
 		if is_failed { return no_place(); }
 		declaration := find_declaration(node.name.value, node.scope);
-		if has(declaration, IS_CONSTANT | IS_BOUND_TYPE) || (declaration.value != 0 && declaration.value.kind == NodeKind.PROCEDURE) {
+		if has(declaration, IS_CONSTANT | IS_BOUND_TYPE) || is_type_pattern(declaration.type) || (declaration.value != 0 && declaration.value.kind == NodeKind.PROCEDURE) {
 			fail(node.name, "'%' is constant", node.name.value);
 			return no_place();
 		}

@@ -577,6 +577,9 @@ enum_in_for :: (each: *Node) -> *Node {
 }
 
 // ---------------------------------------- types written in code
+//type: typeof($T)
+is_type_pattern :: (pattern: *Node) -> bool { return pattern != 0 && pattern.kind == NodeKind.SIZEOF && has(pattern, IS_TYPEOF); }
+
 //Type known in compilation or 0 when it's not type
 static_type :: (node: *Node) -> *Node {
 	if is_failed { return 0; }
@@ -607,6 +610,7 @@ static_type :: (node: *Node) -> *Node {
 	declaration := find_declaration(node.name.value, node.scope);
 	if declaration == 0 { return 0; }
 	if has(declaration, IS_BOUND_TYPE) { return declaration.type; }
+	if is_type_pattern(declaration.type) { return static_type(declaration.type.left); }
 	if !has(declaration, IS_CONSTANT) || declaration.value == 0 { return 0; }
 
 	if declaration.is_resolving { return 0; }	// a :: a;
@@ -1247,7 +1251,7 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 	value := declaration.value;
 	if declaration.type != 0 {
 		if has(declaration, IS_GENERIC) { fail(declaration.token, "Generic type can be used only in parameters"); }
-		type := resolve_type(declaration.type);
+		type := if is_type_pattern(declaration.type) then type_type else resolve_type(declaration.type);
 		if is_basic(type, Basic.VOID) { fail(declaration.token, "'%' can't be void", name); }
 
 		//size of s64[] is from the list of values
@@ -1951,6 +1955,7 @@ bound_type :: (pattern: *Node, bindings: *Bindings.Array) -> *Node {
 
 //*$T is better than $T and Pair(s64, $T) is better than Pair($A, $B)
 generic_depth :: (pattern: *Node) -> s64 {
+	if is_type_pattern(pattern) { return 1 + generic_depth(pattern.left); }
 	if pattern != 0 && is_unary(pattern, CALL) {
 		depth := 0;
 		for it: Nodes.list(pattern.arguments.items) { depth += if has_generic(it) then generic_depth(it) else 1; }
@@ -1988,6 +1993,7 @@ arrange_arguments :: (procedure: *Node, call: *Node, limit: s64, values: *Nodes.
 }
 
 has_generic :: (pattern: *Node) -> bool {
+	if is_type_pattern(pattern) { return has_generic(pattern.left); }
 	if is_unary(pattern, CALL) { for it: Nodes.list(pattern.arguments.items) { if has_generic(it) { return true; } } }
 	if is_procedure_pattern(pattern) {
 		for it: Nodes.list(pattern.shape.header.items) { if has_generic(it.type) { return true; } }
@@ -2016,6 +2022,12 @@ match_arguments :: (procedure: *Node, arguments: Nodes.Array, bindings: *Binding
 			result = min(result, list_match);
 			continue;
 		}
+		if is_type_pattern(params[i].type) {	//type: typeof($T) needs type
+			pattern := params[i].type.left;
+			given := static_type(argument);
+			if is_failed || given == 0 || !infer_generic(pattern, given, bindings) || !same_type(bound_type(pattern, bindings), given) || is_failed { return NO_CONVERSION; }
+			continue;
+		}
 		have := type_of(argument);
 		if is_failed { return NO_CONVERSION; }
 		need: *Node = 0;
@@ -2034,6 +2046,7 @@ match_arguments :: (procedure: *Node, arguments: Nodes.Array, bindings: *Binding
 }
 
 pattern_to_string :: (pattern: *Node) -> string {
+	if is_type_pattern(pattern) { return "typeof(" + pattern_to_string(pattern.left) + ")"; }
 	if pattern.kind == NodeKind.IDENT {
 		if has(pattern, IS_GENERIC_NAME) { return concat("$", pattern.name.value); }
 		return pattern.name.value;

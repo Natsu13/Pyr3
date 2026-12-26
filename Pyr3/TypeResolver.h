@@ -120,6 +120,7 @@ public:
 	void check_enum_number(AST_Expression* value, AST_Expression* number);
 	AST_Procedure* find_own_for(AST_For* ast_for, AST_Type* type);	//operator for
 	AST_Type* own_for_type(AST_For* ast_for, AST_Type* type, int index);
+	static bool is_type_pattern(AST_Expression* pattern);	//type: typeof($T)
 	bool has_address(AST_Expression* expression);		//variable, member or element
 	AST_Procedure* find_owner(AST_Type* type, int operation);	//operator free or = for this struct
 	bool is_owner(AST_Type* type, int operation);		//it's enough when one member has the operator

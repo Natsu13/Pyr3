@@ -1,0 +1,34 @@
+true Eva 30 RED true x 1.5 2.5
+2 1 b 1 18446744073709549568 -5
+{"name":"Eva","age":30,"color":"RED","is_tall":true,"letter":"x","place":{"x":1.5,"y":2.5},"points":[{"x":0.0,"y":1.0},{"x":0.0,"y":2.5}],"tags":["a","b"],"extra":{"any":[1,null]},"id":1.844674407370955e19,"change":-5}
+{
+  "x": 1.5,
+  "y": 2.5
+}
+{"point":{"x":1.0,"y":2.0}}
+{"name":"nobody","age":0,"color":"GREEN","is_tall":false,"letter":"\u0000","place":{"x":0.0,"y":2.5},"points":[],"tags":[],"extra":null,"id":0,"change":-5}
+[1,2,3,-4]
+[["a"],[],[]]
+"text"
+0.1
+"GREEN"
+errors
+2:11 Text is needed 'name'
+1:10 Number is too big or too small 'age'
+1:10 Number is too big or too small 'age'
+1:10 Number without decimals is needed 'age'
+1:10 Number is needed 'age'
+1:12 Enum has no value with this name 'color'
+1:14 true or false is needed 'is_tall'
+1:13 Text with one letter is needed 'letter'
+1:19 Number is needed 'x'
+1:18 Object is needed 'points'
+1:13 List is needed 'points'
+1:1 Object is needed ''
+1:13 Number is too big or too small 'change'
+{"name":"nobody","age":0,"color":"GREEN","is_tall":false,"letter":"\u0000","place":{"x":0.0,"y":2.5},"points":[],"tags":[],"extra":null,"id":0,"change":-32768}
+1:1 Number is too big or too small ''
+9223372036854775807
+1:1 Number is too big or too small ''
+1:3 Name in quotes is missing ''
+end

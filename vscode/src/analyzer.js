@@ -397,6 +397,7 @@ class Analyzer {
 			const to = this.parse_type(i + 1);
 			return { type: { k: 'pointer', to: to.type }, next: to.next };
 		}
+		if (v === 'typeof' && this.close.has(i + 1)) return { type: { k: 'type', of: this.parse_type(i + 2).type }, next: this.close.get(i + 1) + 1 };	// type: typeof($T)
 		if (v === '#') {
 			const type = { k: 'block', params: [] };
 			let next = i + 2;
