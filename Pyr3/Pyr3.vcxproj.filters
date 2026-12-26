@@ -219,6 +219,8 @@
     <CopyFileToFolders Include="..\library\modules\arrays.pyr" />
     <CopyFileToFolders Include="..\library\modules\dynamic_array.pyr" />
     <CopyFileToFolders Include="..\library\modules\input.pyr" />
+    <CopyFileToFolders Include="..\library\modules\console.pyr" />
+    <CopyFileToFolders Include="..\library\modules\system.pyr" />
     <CopyFileToFolders Include="..\library\modules\file.pyr" />
     <CopyFileToFolders Include="..\library\modules\map.pyr" />
     <CopyFileToFolders Include="..\library\modules\maps.pyr" />

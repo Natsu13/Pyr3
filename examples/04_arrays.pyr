@@ -1,8 +1,6 @@
 //Arrays with fixed size and growing array from module
 
-Numbers :: #import "array" (T = s64);		//every type has its own import
-Names :: #import "array" (T = string);
-Pointers :: #import "array" (T = *s64);
+#import "arrays";
 
 main :: () {
 	//fixed size, filled with zeros
@@ -39,28 +37,28 @@ main :: () {
 
 	//wrong index ends the program with error, try it: scores[5] = 1;
 
-	//growing array
-	numbers: Numbers.Array;
+	//growing array of any type
+	numbers: Array(s64);
 	defer numbers.free();					//returns memory at the end of main
 	for i: 1..5 { numbers.add(i * i); }
-	numbers.insert(0, 100);				//the same as Numbers.insert(&numbers, 0, 100)
+	numbers.insert(0, 100);				//the same as Arrays.insert(&numbers, 0, 100)
 	numbers.remove(1);
 	numbers.set(1, 7);
 	for i: 0..numbers.count - 1 { print(numbers[i]); print(" "); }
 	println();
-	println(Numbers.pop(&numbers));
+	println(numbers.pop());
 	println(sum(numbers));					//it changes to s64[] alone
 
-	names: Names.Array;
-	defer Names.free(&names);
-	Names.add(&names, "Eva");
-	Names.add(&names, "Adam");
+	names: Array(string);
+	defer names.free();
+	names.add("Eva");
+	names.add("Adam");
 	print(names[0]); print(" and "); println(names[1]);
 
 	//pointers to other places
-	pointers: Pointers.Array;
-	defer Pointers.free(&pointers);
-	Pointers.add(&pointers, &scores[0]);
+	pointers: Array(*s64);
+	defer pointers.free();
+	pointers.add(&scores[0]);
 	*pointers[0] = 77;
 	println(scores[0]);
 }

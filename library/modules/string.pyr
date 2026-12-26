@@ -5,7 +5,7 @@
 //  println(String.to_string(&text));
 //  String.free(&text);
 //Letters are bytes, so to_upper, to_lower and pad work right only with ASCII
-Parts :: #import "array" (T = string);
+Parts :: #import "arrays";
 
 // ---------------------------------------- builder
 //Text which grows in one memory, so adding in loop doesn't copy everything again
@@ -156,16 +156,16 @@ replace :: (text: string, from: string, to: string) -> string {
 //"a,,b" has three parts, the second one is empty. Memory of the array is returned by free(parts.data)
 split :: (text: string, separator: string) -> string[] {
 	assert(separator.count > 0);
-	parts: Parts.Array;
+	parts: Parts.Array(string);
 	start := 0;
 	while true {
 		place := find_from(text, separator, start);
 		if place == -1 { break; }
-		Parts.add(&parts, substring(text, start, place - start));
+		parts.add(substring(text, start, place - start));
 		start = place + separator.count;
 	}
-	Parts.add(&parts, substring(text, start, text.count - start));
-	return Parts.list(parts);
+	parts.add(substring(text, start, text.count - start));
+	return parts.list();
 }
 
 join :: (parts: string[..], separator: string) -> string {

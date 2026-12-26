@@ -1,21 +1,20 @@
 //Dictionary: finds value by key
 
-Counts :: #import "map" (K = string, V = s64);		//every pair of types has its own import
-Animals :: #import "map" (K = s64, V = Animal);
+#import "maps";
 
 Animal :: struct { name: string; legs: s64; }
 
 main :: () {
-	ages: Counts.Map;
-	defer Counts.free(&ages);
-	Counts.set(&ages, "Eva", 30);
-	Counts.set(&ages, "Adam", 25);
-	Counts.set(&ages, "Eva", 31);						//the key is there, so only the value changes
+	ages: Map(string, s64);				//type of key and value
+	defer ages.free();
+	ages.set("Eva", 30);				//the same as Maps.set(&ages, "Eva", 30)
+	ages.set("Adam", 25);
+	ages.set("Eva", 31);								//the key is there, so only the value changes
 
-	age, ok := Counts.get(&ages, "Eva");
+	age, ok := ages.get("Eva");
 	if ok { println(age); }
-	println(Counts.contains(&ages, "Petr"));
-	Counts.remove(&ages, "Adam");
+	println(ages.contains("Petr"));
+	ages.remove("Adam");
 	println(ages.count);
 	ages["Petr"] = 40;									//the same as set, reading of key which isn't there is error
 	ages["Petr"] += 1;
@@ -23,26 +22,26 @@ main :: () {
 
 	//how many times is every word in the text
 	words := count_words("the cat and the dog and the bird");
-	Counts.each(&words) word, count: { print(word); print(" "); println(count); }
-	Counts.free(&words);
+	words.each() word, count: { print(word); print(" "); println(count); }
+	words.free();
 
-	animals: Animals.Map;
-	defer Animals.free(&animals);
+	animals: Map(s64, Animal);
+	defer animals.free();
 	spider: Animal = { "spider", 8 };
-	Animals.set(&animals, 5, spider);
-	Animals.find(&animals, 5).legs = 7;					//pointer to the value
-	found := Animals.get(&animals, 5);
+	animals.set(5, spider);
+	animals.find(5).legs = 7;					//pointer to the value
+	found := animals.get(5);
 	print(found.name); print(" has legs: "); println(found.legs);
 }
 
-count_words :: (text: string) -> Counts.Map {
-	result: Counts.Map;
+count_words :: (text: string) -> Map(string, s64) {
+	result: Map(string, s64);
 	start := 0;
 	for i: 0..text.count {
 		if i < text.count && text[i] != 32 { continue; }	//32 is space
 		if i > start {
 			word := substring(text, start, i - start);
-			Counts.set(&result, word, Counts.get(&result, word) + 1);
+			result.set(word, result.get(word) + 1);
 		}
 		start = i + 1;
 	}

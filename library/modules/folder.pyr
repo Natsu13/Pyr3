@@ -7,8 +7,9 @@
 //  path := Folder.join("a", "text.pyr");  name_of(path) is text.pyr, folder_of(path) is a and extension(path) is pyr
 
 #import "sort";
+#import "system";
+#import "arrays";
 Files :: #import "file";
-Entries :: #import "array" (T = Entry);
 
 Entry :: struct {
 	name: string;		//without the folder
@@ -19,9 +20,9 @@ Entry :: struct {
 
 //Everything in the folder sorted by name, the second value is false when it can't be read
 list :: (path: string) -> Entry[], bool {
-	entries: Entries.Array;
+	entries: Array(Entry);
 	ok := read_folder(path, &entries);
-	result := Entries.list(entries);
+	result := entries.list();
 	sort(result, (a: Entry, b: Entry) -> bool { return is_before(a.name, b.name); });
 	return result, ok;
 }
@@ -92,40 +93,12 @@ is_dots :: (name: string) -> bool { return name == "." || name == ".."; }
 
 #if OS == Linux {
 	#if ARCH == ARM64 {
-		HERE :: -100;		//names can be in other opened folder there, this is the current one
-		sys_openat :: (folder: s64, name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 56";
-		sys_close :: (file: s64) -> s64 #foreign "syscall 57";
-		sys_statat :: (folder: s64, name: string, result: ptr, flags: s64) -> s64 #foreign "syscall 79";
-		sys_getcwd :: (name: ptr, size: s64) -> s64 #foreign "syscall 17";
-		sys_chdir :: (name: string) -> s64 #foreign "syscall 49";
-		sys_renameat :: (from_folder: s64, from: string, to_folder: s64, to: string) -> s64 #foreign "syscall 38";
-		sys_mkdirat :: (folder: s64, name: string, rights: s64) -> s64 #foreign "syscall 34";
-		sys_unlinkat :: (folder: s64, name: string, flags: s64) -> s64 #foreign "syscall 35";
-		sys_getdents :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 61";
 
-		sys_open :: (name: string, flags: s64, rights: s64) -> s64 { return sys_openat(HERE, name, flags, rights); }
-		sys_stat :: (name: string, result: ptr) -> s64 { return sys_statat(HERE, name, result, 0); }
-		sys_lstat :: (name: string, result: ptr) -> s64 { return sys_statat(HERE, name, result, 256); }		//AT_SYMLINK_NOFOLLOW
-		sys_rename :: (from: string, to: string) -> s64 { return sys_renameat(HERE, from, HERE, to); }
-		sys_mkdir :: (name: string, rights: s64) -> s64 { return sys_mkdirat(HERE, name, rights); }
-		sys_rmdir :: (name: string) -> s64 { return sys_unlinkat(HERE, name, 512); }		//AT_REMOVEDIR
-		sys_unlink :: (name: string) -> s64 { return sys_unlinkat(HERE, name, 0); }
 
 		O_DIRECTORY :: 16384;
 		STAT_MODE :: 2;				//where it is in the result of stat, other used numbers are at the same place
 	}
 	else {
-		sys_open :: (name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 2";
-		sys_close :: (file: s64) -> s64 #foreign "syscall 3";
-		sys_stat :: (name: string, result: ptr) -> s64 #foreign "syscall 4";
-		sys_lstat :: (name: string, result: ptr) -> s64 #foreign "syscall 6";
-		sys_getcwd :: (name: ptr, size: s64) -> s64 #foreign "syscall 79";
-		sys_chdir :: (name: string) -> s64 #foreign "syscall 80";
-		sys_rename :: (from: string, to: string) -> s64 #foreign "syscall 82";
-		sys_mkdir :: (name: string, rights: s64) -> s64 #foreign "syscall 83";
-		sys_rmdir :: (name: string) -> s64 #foreign "syscall 84";
-		sys_unlink :: (name: string) -> s64 #foreign "syscall 87";
-		sys_getdents :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 217";
 
 		O_DIRECTORY :: 65536;
 		STAT_MODE :: 3;
@@ -133,7 +106,7 @@ is_dots :: (name: string) -> bool { return name == "." || name == ".."; }
 
 	is_separator :: (letter: char) -> bool #inline { return letter == '/'; }
 
-	read_folder :: (path: string, entries: *Entries.Array) -> bool {
+	read_folder :: (path: string, entries: *Array(Entry)) -> bool {
 		file := sys_open(path, O_DIRECTORY, 0);
 		if file < 0 { return false; }
 		data: *u8 = malloc(32768);
@@ -154,7 +127,7 @@ is_dots :: (name: string) -> bool { return name == "." || name == ".."; }
 				entry, ok := entry_of(inside);
 				free(inside.data);
 				entry.name = name;
-				Entries.add(entries, entry);
+				entries.add(entry);
 			}
 		}
 		free(data);
@@ -198,17 +171,6 @@ is_dots :: (name: string) -> bool { return name == "." || name == ".."; }
 	change :: (path: string) -> bool { return sys_chdir(path) == 0; }
 }
 else {
-	FindFirstFileW :: (name: ptr, data: ptr) -> ptr #foreign "kernel32.dll";
-	FindNextFileW :: (search: ptr, data: ptr) -> s32 #foreign "kernel32.dll";
-	FindClose :: (search: ptr) -> s32 #foreign "kernel32.dll";
-	GetFileAttributesExW :: (name: ptr, level: s32, data: ptr) -> s32 #foreign "kernel32.dll";
-	CreateDirectoryW :: (name: ptr, security: ptr) -> s32 #foreign "kernel32.dll";
-	RemoveDirectoryW :: (name: ptr) -> s32 #foreign "kernel32.dll";
-	MoveFileExW :: (from: ptr, to: ptr, flags: u32) -> s32 #foreign "kernel32.dll";
-	GetCurrentDirectoryW :: (size: u32, name: ptr) -> u32 #foreign "kernel32.dll";
-	SetCurrentDirectoryW :: (name: ptr) -> s32 #foreign "kernel32.dll";
-	WideCharToMultiByte :: (page: u32, flags: u32, from: ptr, from_count: s32, to: ptr, to_size: s32, letter: ptr, used: ptr) -> s32 #foreign "kernel32.dll";
-
 	is_separator :: (letter: char) -> bool #inline { return letter == '/' || letter == '\\'; }
 
 	from_wide :: (text: *u16) -> string {
@@ -228,7 +190,7 @@ else {
 		return result;
 	}
 
-	read_folder :: (path: string, entries: *Entries.Array) -> bool {
+	read_folder :: (path: string, entries: *Array(Entry)) -> bool {
 		pattern := join(path, "*");
 		wide := Files.wide_name(pattern);
 		free(pattern.data);
@@ -242,7 +204,7 @@ else {
 			else {
 				entry := entry_from(data.data);
 				entry.name = name;
-				Entries.add(entries, entry);
+				entries.add(entry);
 			}
 			if FindNextFileW(search, data.data) == 0 { break; }
 		}

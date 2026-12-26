@@ -3,6 +3,8 @@
 //  text, ok := File.read("data.txt");
 //  File.write("copy.txt", text);
 
+#import "system";
+
 //The second value is false when the file can't be read
 read :: (name: string) -> string, bool {
 	file := open_file(name, READ);
@@ -60,27 +62,6 @@ write_to :: (file: s64, text: string) -> bool {
 NOT_OPENED :: -1;
 
 #if OS == Linux {
-	#if ARCH == ARM64 {
-		HERE :: -100;		//names can be in other opened folder there, this is the current one
-		sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 63";
-		sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 64";
-		sys_openat :: (folder: s64, name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 56";
-		sys_close :: (file: s64) -> s64 #foreign "syscall 57";
-		sys_seek :: (file: s64, offset: s64, from: s64) -> s64 #foreign "syscall 62";
-		sys_unlinkat :: (folder: s64, name: string, flags: s64) -> s64 #foreign "syscall 35";
-
-		sys_open :: (name: string, flags: s64, rights: s64) -> s64 { return sys_openat(HERE, name, flags, rights); }
-		sys_unlink :: (name: string) -> s64 { return sys_unlinkat(HERE, name, 0); }
-	}
-	else {
-		sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
-		sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 1";
-		sys_open :: (name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 2";
-		sys_close :: (file: s64) -> s64 #foreign "syscall 3";
-		sys_seek :: (file: s64, offset: s64, from: s64) -> s64 #foreign "syscall 8";
-		sys_unlink :: (name: string) -> s64 #foreign "syscall 87";
-	}
-
 	delete :: (name: string) -> bool { return sys_unlink(name) == 0; }
 
 	open_file :: (name: string, mode: s64) -> s64 {
@@ -102,14 +83,6 @@ NOT_OPENED :: -1;
 	close_file :: (file: s64) { sys_close(file); }
 }
 else {
-	CreateFileW :: (name: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr #foreign "kernel32.dll";
-	GetFileSizeEx :: (file: ptr, size: *s64) -> s32 #foreign "kernel32.dll";
-	ReadFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
-	WriteFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
-	CloseHandle :: (file: ptr) -> s32 #foreign "kernel32.dll";
-	DeleteFileW :: (name: ptr) -> s32 #foreign "kernel32.dll";
-	MultiByteToWideChar :: (page: u32, flags: u32, from: string, from_count: s32, to: ptr, to_count: s32) -> s32 #foreign "kernel32.dll";
-
 	//System has names in UTF-16
 	wide_name :: (name: string) -> *u16 {
 		count := MultiByteToWideChar(65001, 0, name, -1, 0, 0);

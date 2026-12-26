@@ -298,6 +298,10 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   Others: `split`, `join`, `replace`, `repeat`, `trim`, `trim_start`, `trim_end`, `to_upper`, `to_lower`, `pad_left`, `pad_right`,
   `find_from`, `find_last`, `count_of`, `compare`, `is_space`
 - `input` reads from keyboard: `read_line`, `ask`, `read_number`
+- `console` has colors and cursor: `color(red, green, blue)`, `background`, `reset`, `clear`, `move_to(column, row)`, `hide_cursor`, `show_cursor`.
+  They write nothing when the output isn't console, `prepare()` says whether it is
+- `system` has procedures of Windows (`System.Sleep(5)`) and calls of Linux (`System.sys_getpid()`), which the other modules use, so they don't have to be declared again.
+  Differences between processors are there too. These are different in every system, so use other modules when they can do it
 - `file` works with whole files: `read`, `write`, `append`, `exists`, `delete`
 - `maps` is dictionary for any types: `#import "maps"; ages: Map(string, s64); ages["Eva"] = 5;`. It has `set`, `get`, `find`, `contains`, `remove`, `each`, `clear`, `free`,
   `ages["Eva"]` (error when the key isn't there), `ages["Eva"] = 5;` and `for key, value: ages { }`.
@@ -348,19 +352,19 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```
-Numbers :: #import "array" (T = s64);
+#import "arrays";
 Input :: #import "input";
 File :: #import "file";
 
 main :: () {
-    numbers: Numbers.Array;
+    numbers: Array(s64);
     while true {
         number, ok := Input.read_number();
         if !ok { break; }
-        Numbers.add(&numbers, number);
+        numbers.add(number);
     }
     for i: 0..numbers.count - 1 { println(numbers[i]); }
-    Numbers.free(&numbers);
+    numbers.free();
 
     text, ok := File.read("data.txt");
     if ok { File.write("copy.txt", text); }

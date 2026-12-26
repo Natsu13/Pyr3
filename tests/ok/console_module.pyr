@@ -1,0 +1,14 @@
+//Output of tests isn't console, so there is only the text
+Console :: #import "console";
+
+main :: () {
+	Console.clear();
+	Console.hide_cursor();
+	Console.color(255, 128, 0);
+	Console.background(0, 0, 40);
+	Console.move_to(3, 5);
+	println("only text");
+	Console.reset();
+	Console.show_cursor();
+	println(Console.prepare());
+}

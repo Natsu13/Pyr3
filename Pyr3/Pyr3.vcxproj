@@ -180,6 +180,14 @@
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\console.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\system.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\modules\file.pyr">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>

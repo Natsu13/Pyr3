@@ -2,6 +2,9 @@
 //  Pyr3 examples\donut.pyr
 //  Pyr3 --build examples\donut.pyr
 
+Time :: #import "time";
+Console :: #import "console";
+
 WIDTH :: 80;
 HEIGHT :: 24;
 FRAMES :: 600;
@@ -15,12 +18,12 @@ screen: u8[100000];	//the whole picture is printed at once, so it doesn't blink
 used := 0;
 
 main :: () {
-	prepare_console();
 	tube: Table; fill(&tube, AROUND);
 	ring: Table; fill(&ring, ALONG);
 	shades := ".,-~:;=!*#$@";
 
-	escape("[2J"); escape("[?25l");	//clear the screen, hide the cursor
+	Console.clear();
+	Console.hide_cursor();
 	for frame: 1..FRAMES {
 		a := cast(f64) frame * 0.04;
 		b := cast(f64) frame * 0.02;
@@ -67,10 +70,9 @@ main :: () {
 		escape("[0m");
 		write("   Pyr3 on "); write(OS.name); write(", frame "); write_number(frame); write("/"); write_number(FRAMES); write("   ");
 		show();
-		wait(16);
+		Time.sleep(16);
 	}
-	escape("[?25h");
-	show();
+	Console.show_cursor();
 	println();
 }
 
@@ -129,24 +131,3 @@ sin :: (angle: f64) -> f64 {
 	return sum;
 }
 cos :: (angle: f64) -> f64 { return sin(angle + PI / 2); }
-
-// ---------------------------------------- system
-#if OS == Linux {
-	Time :: struct #c_struct { seconds: s64; nanoseconds: s64; }
-	#if ARCH == ARM64 { nanosleep :: (time: *Time, rest: ptr) -> s64 #foreign "syscall 101"; }
-	else { nanosleep :: (time: *Time, rest: ptr) -> s64 #foreign "syscall 35"; }
-	wait :: (miliseconds: s64) { time: Time; time.nanoseconds = miliseconds * 1000000; nanosleep(&time, 0); }
-	prepare_console :: () { }
-}
-else {
-	Sleep :: (miliseconds: u32) #foreign "kernel32.dll";
-	GetStdHandle :: (kind: s32) -> ptr #foreign "kernel32.dll";
-	GetConsoleMode :: (file: ptr, mode: *u32) -> s32 #foreign "kernel32.dll";
-	SetConsoleMode :: (file: ptr, mode: u32) -> s32 #foreign "kernel32.dll";
-	wait :: (miliseconds: s64) { Sleep(cast(u32) miliseconds); }
-	prepare_console :: () {	//colors must be turned on
-		mode: u32 = 0;
-		output := GetStdHandle(-11);
-		if GetConsoleMode(output, &mode) != 0 { SetConsoleMode(output, mode | 4); }
-	}
-}

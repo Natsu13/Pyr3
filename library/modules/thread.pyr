@@ -12,6 +12,8 @@
 //print, format, malloc and free can be used everywhere, every printed text is whole. use_memory is only for its own thread
 //and Arena or MemoryCheck can't be used by more threads at once, only GarbageCollector is also for threads started inside of it. On Linux only the first thread can call libraries as libc.
 
+#import "system";
+
 Thread :: struct { task: *Task; }
 
 //Value must exist until the end of the thread
@@ -217,23 +219,6 @@ run_body :: (task: *Task) {
 	CLONE_FLAGS :: 0x350F00;		//everything is common with this thread, id is changed to 0 at the end
 
 	Signal_Stack :: struct { address: ptr; flags: s64; size: s64; }
-	#if ARCH == ARM64 {
-		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 222";
-		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 226";
-		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 215";
-		sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 #foreign "syscall 132";
-		sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 98";
-		sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 123";
-	}
-	else {
-		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
-		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 10";
-		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
-		sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 #foreign "syscall 131";
-		sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 202";
-		sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 204";
-	}
-
 	run_task :: (task: *Task) -> bool {
 		size := GUARD_SIZE + STACK_SIZE + SIGNAL_STACK_SIZE;
 		//The whole stack must be inside of one part, by it runtime recognizes the thread
@@ -330,15 +315,6 @@ run_body :: (task: *Task) {
 	leave :: (lock: *Lock) { if write(&lock.word, 0) == 2 { sys_futex(&lock.word, 129, 1, 0); } }
 }
 else {
-	CreateThread :: (security: ptr, stack: s64, body: ptr, value: ptr, flags: u32, id: ptr) -> ptr #foreign "kernel32.dll";
-	ResumeThread :: (handle: ptr) -> u32 #foreign "kernel32.dll";
-	WaitForSingleObject :: (handle: ptr, milliseconds: u32) -> u32 #foreign "kernel32.dll";
-	CloseHandle :: (handle: ptr) -> s32 #foreign "kernel32.dll";
-	SetThreadStackGuarantee :: (size: *u32) -> s32 #foreign "kernel32.dll";
-	GetActiveProcessorCount :: (group: u16) -> u32 #foreign "kernel32.dll";
-	AcquireSRWLockExclusive :: (lock: ptr) #foreign "kernel32.dll";
-	ReleaseSRWLockExclusive :: (lock: ptr) #foreign "kernel32.dll";
-
 	run_task :: (task: *Task) -> bool {
 		handler: ptr = on_thread;
 		task.handle = CreateThread(0, STACK_SIZE, handler, task, 65540, 0);		//memory is given to the stack when it's needed

@@ -22,7 +22,7 @@
 //data["name"] is the same value without copy of its memory. To change something inside use data.find("name"), it's address or 0
 
 String :: #import "string";
-Arrays :: #import "dynamic_array";
+#import "arrays";
 
 Kind :: enum { NULL; BOOL; NUMBER; TEXT; LIST; OBJECT; }
 
@@ -204,7 +204,7 @@ from :: (value: $T) -> Value {
 		return result;
 	}
 }
-from :: (value: Arrays.Array($T)) -> Value {
+from :: (value: Array($T)) -> Value {
 	result := list();
 	for i: 0..value.count - 1 { add_item(&result, from_member(value.data[i]), ""); }
 	return result;
@@ -283,7 +283,7 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 		return true;
 	}
 }
-fill :: (reader: *Reader, value: *Value, to: *Arrays.Array($T)) -> bool {
+fill :: (reader: *Reader, value: *Value, to: *Array($T)) -> bool {
 	if value.kind == Kind.NULL { return true; }
 	reader.position = value.position;
 	if value.kind != Kind.LIST { return fail(reader, "List is needed"); }

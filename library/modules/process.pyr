@@ -9,9 +9,10 @@
 //  code, ok := Process.run_here("git", { "status" });      the program uses keyboard and output of this one, nothing is returned as text
 //It ends when the program and everything what prints to the same place ends
 
+#import "system";
+#import "arrays";
 String :: #import "string";
 Files :: #import "file";
-Words :: #import "array" (T = string);
 
 Result :: struct {
 	is_started: bool;		//false when there is no such program or it can't be run
@@ -33,61 +34,34 @@ ERRORS :: 2;
 PART_SIZE :: 65536;
 
 #if OS == Linux {
-	#if ARCH == ARM64 {
-		sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 63";
-		sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 64";
-		sys_close :: (file: s64) -> s64 #foreign "syscall 57";
-		sys_ppoll :: (files: ptr, count: s64, time: ptr, mask: ptr, size: s64) -> s64 #foreign "syscall 73";
-		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 135";
-		sys_wait :: (process: s64, status: *s64, options: s64, usage: ptr) -> s64 #foreign "syscall 260";
-		sys_fcntl :: (file: s64, command: s64, value: s64) -> s64 #foreign "syscall 25";
-		sys_sigtimedwait :: (mask: *u64, info: ptr, time: ptr, size: s64) -> s64 #foreign "syscall 137";
-		sys_pipe :: (files: *s32, flags: s64) -> s64 #foreign "syscall 59";
-
-		wait_for_files :: (files: ptr, count: s64) -> s64 { return sys_ppoll(files, count, 0, 0, 8); }
-	}
-	else {
-		sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
-		sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 1";
-		sys_close :: (file: s64) -> s64 #foreign "syscall 3";
-		sys_poll :: (files: ptr, count: s64, milliseconds: s64) -> s64 #foreign "syscall 7";
-		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 14";
-		sys_wait :: (process: s64, status: *s64, options: s64, usage: ptr) -> s64 #foreign "syscall 61";
-		sys_fcntl :: (file: s64, command: s64, value: s64) -> s64 #foreign "syscall 72";
-		sys_sigtimedwait :: (mask: *u64, info: ptr, time: ptr, size: s64) -> s64 #foreign "syscall 128";
-		sys_pipe :: (files: *s32, flags: s64) -> s64 #foreign "syscall 293";
-
-		wait_for_files :: (files: ptr, count: s64) -> s64 { return sys_poll(files, count, -1); }
-	}
-
 	INTERRUPTED :: -4;
 	SIGPIPE_MASK :: 4096;
 
 	run :: (command: string, input: string = "") -> Result {
-		words: Words.Array;
+		words: Array(string);
 		split_command(command, &words);
-		result := run_words(Words.list(words), input);
-		for it: Words.list(words) { free(it.data); }
-		Words.free(&words);
+		result := run_words(words.list(), input);
+		for it: words.list() { free(it.data); }
+		words.free();
 		return result;
 	}
 	run :: (program: string, arguments: string[..], input: string = "") -> Result {
-		words: Words.Array;
-		Words.add(&words, program);
-		for it: arguments { Words.add(&words, it); }
-		result := run_words(Words.list(words), input);
-		Words.free(&words);
+		words: Array(string);
+		words.add(program);
+		for it: arguments { words.add(it); }
+		result := run_words(words.list(), input);
+		words.free();
 		return result;
 	}
 	shell :: (command: string, input: string = "") -> Result { return run("/bin/sh", { "-c", command }, input); }
 	run_here :: (program: string, arguments: string[..]) -> s64, bool {
 		runtime.flush();
-		words: Words.Array;
-		Words.add(&words, program);
-		for it: arguments { Words.add(&words, it); }
+		words: Array(string);
+		words.add(program);
+		for it: arguments { words.add(it); }
 		files: s64[3] = { 0, 1, 2 };
-		process := if program.count > 0 then start(Words.list(words), files) else 0;
-		Words.free(&words);
+		process := if program.count > 0 then start(words.list(), files) else 0;
+		words.free();
 		if process <= 0 { return 0, false; }
 		return wait_for(process), true;
 	}
@@ -98,7 +72,7 @@ PART_SIZE :: 65536;
 	}
 
 	//By the same rules as programs in Windows do it
-	split_command :: (command: string, words: *Words.Array) {
+	split_command :: (command: string, words: *Array(string)) {
 		word: String.Builder;
 		position := 0;
 		while true {
@@ -121,7 +95,7 @@ PART_SIZE :: 65536;
 				for 1..backslashes { String.add(&word, "\\"); }
 				if backslashes == 0 { String.add(&word, command[position]); position++; }
 			}
-			Words.add(words, String.to_string(&word));
+			words.add(String.to_string(&word));
 		}
 		String.free(&word);
 	}
@@ -192,26 +166,26 @@ PART_SIZE :: 65536;
 		}
 
 		//All places where the program can be
-		places: Words.Array;
-		if find(words[0], "/") >= 0 { Words.add(&places, copy(words[0])); }
+		places: Array(string);
+		if find(words[0], "/") >= 0 { places.add(copy(words[0])); }
 		else {
 			begin = 0;
 			for i: 0..path.count {
 				if i < path.count && path[i] != ':' { continue; }
 				folder := if i == begin then copy(".") else substring(path, begin, i - begin);
-				Words.add(&places, folder + "/" + words[0]);
+				places.add(folder + "/" + words[0]);
 				free(folder.data);
 				begin = i + 1;
 			}
 		}
 		addresses: *ptr = malloc((places.count + 1) * 8);
-		for it, i: Words.list(places) { addresses[i] = it.data; }
+		for it, i: places.list() { addresses[i] = it.data; }
 
 		process := start_process(addresses, arguments, variables, files[IN], files[OUT], files[ERRORS]);
 
 		for i: 0..words.count - 1 { free(arguments[i]); }
-		for it: Words.list(places) { free(it.data); }
-		Words.free(&places);
+		for it: places.list() { free(it.data); }
+		places.free();
 		free(path.data);
 		free(addresses);
 		free(arguments);
@@ -339,7 +313,7 @@ PART_SIZE :: 65536;
 		while files[IN] >= 0 || files[OUT] >= 0 || files[ERRORS] >= 0 {
 			states: s64[3];			//file, events and what happened. File -1 is skipped
 			for i: 0..2 { states[i] = (files[i] & 0xFFFFFFFF) | (if i == IN then 4 else 1) << 32; }
-			if wait_for_files(states.data, 3) < 0 { continue; }
+			if sys_poll(states.data, 3, -1) < 0 { continue; }
 			for i: 0..2 {
 				if files[i] < 0 || states[i] >> 48 & 0xFFFF == 0 { continue; }
 				count := 0;
@@ -377,24 +351,6 @@ else {
 		event: ptr;
 		data: *char;
 	}
-	CreateNamedPipeW :: (name: ptr, mode: u32, type: u32, count: u32, out_size: u32, in_size: u32, time: u32, security: ptr) -> ptr #foreign "kernel32.dll";
-	CreateFileW :: (name: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr #foreign "kernel32.dll";
-	CreateEventW :: (security: ptr, is_manual: s32, state: s32, name: ptr) -> ptr #foreign "kernel32.dll";
-	CreateProcessW :: (name: ptr, command: ptr, process: ptr, thread: ptr, inherit: s32, flags: u32, environment: ptr, folder: ptr, info: ptr, result: ptr) -> s32 #foreign "kernel32.dll";
-	InitializeProcThreadAttributeList :: (list: ptr, count: u32, flags: u32, size: *s64) -> s32 #foreign "kernel32.dll";
-	UpdateProcThreadAttribute :: (list: ptr, flags: u32, attribute: s64, value: ptr, size: s64, old: ptr, old_size: ptr) -> s32 #foreign "kernel32.dll";
-	DeleteProcThreadAttributeList :: (list: ptr) #foreign "kernel32.dll";
-	WaitForMultipleObjects :: (count: u32, handles: ptr, is_all: s32, milliseconds: u32) -> u32 #foreign "kernel32.dll";
-	WaitForSingleObject :: (handle: ptr, milliseconds: u32) -> u32 #foreign "kernel32.dll";
-	GetExitCodeProcess :: (process: ptr, code: *s32) -> s32 #foreign "kernel32.dll";
-	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
-	GetCurrentThreadId :: () -> u32 #foreign "kernel32.dll";
-	QueryPerformanceCounter :: (time: *s64) -> s32 #foreign "kernel32.dll";
-	GetConsoleCP :: () -> u32 #foreign "kernel32.dll";
-	CloseHandle :: (handle: ptr) -> s32 #foreign "kernel32.dll";
-	//ReadFile says only by GetLastError whether it's still working and that can be changed before we ask
-	NtReadFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
-	NtWriteFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
 
 	run :: (command: string, input: string = "") -> Result { return run_command(command, input); }
 	run :: (program: string, arguments: string[..], input: string = "") -> Result {
@@ -599,6 +555,7 @@ else {
 			size := cast(u32) min(input.count - written, PART_SIZE);
 			status = NtWriteFile(channel.file, channel.event, 0, 0, channel, input.data + written, size, 0, 0);
 		}
+		//ReadFile says only by GetLastError whether it's still working and that can be changed before we ask
 		else { status = NtReadFile(channel.file, channel.event, 0, 0, channel, channel.data, PART_SIZE, 0, 0); }
 		if status < 0 { close(channel); }
 	}

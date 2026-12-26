@@ -1,0 +1,48 @@
+//Colors and cursor in the console:
+//  Console :: #import "console";
+//  Console.clear();  Console.hide_cursor();
+//  Console.color(255, 128, 0);  println("orange");  Console.reset();
+//  Console.move_to(1, 1);                  column and row, the left upper corner is 1, 1
+//When the output goes to a file or other program, nothing is written, so only the text is there
+
+#import "system";
+
+is_known := false;
+is_ready := false;
+
+//true when colors and moving work. It's called by everything here, own sequences can be written after it
+prepare :: () -> bool {
+	if !is_known {
+		is_known = true;
+		is_ready = runtime.is_console && turn_on();
+	}
+	return is_ready;
+}
+
+//Color of the next text and of the place behind it, every part is from 0 to 255
+color :: (red: s64, green: s64, blue: s64) { if prepare() { print("%c[38;2;%d;%d;%dm", ESCAPE, red, green, blue); } }
+background :: (red: s64, green: s64, blue: s64) { if prepare() { print("%c[48;2;%d;%d;%dm", ESCAPE, red, green, blue); } }
+reset :: () { send("[0m"); }
+
+//The next text is written to the left upper corner
+clear :: () { send("[2J"); move_to(1, 1); }
+move_to :: (column: s64, row: s64) { if prepare() { print("%c[%d;%dH", ESCAPE, row, column); } }
+
+//It stays hidden also after the end of the program
+hide_cursor :: () { send("[?25l"); }
+show_cursor :: () { send("[?25h"); }
+
+// ----------------------------------------
+ESCAPE :: cast(char) 27;
+
+send :: (command: string) { if prepare() { print("%c%s", ESCAPE, command); } }
+
+#if OS == Linux { turn_on :: () -> bool { return true; } }
+else {
+	//Older Windows doesn't know them
+	turn_on :: () -> bool {
+		output := GetStdHandle(-11);
+		mode: u32 = 0;
+		return GetConsoleMode(output, &mode) != 0 && SetConsoleMode(output, mode | 4) != 0;
+	}
+}

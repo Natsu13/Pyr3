@@ -3,6 +3,8 @@
 //  name := Input.ask("Name: ");
 //  number, ok := Input.read_number();
 
+#import "system";
+
 //Without end of line. The second value is false when there is nothing more to read
 read_line :: () -> string, bool {
 	capacity := 64;
@@ -56,21 +58,9 @@ next_byte :: () -> s64 {
 }
 
 #if OS == Linux {
-	#if ARCH == ARM64 {
-		read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 63";
-	}
-	else {
-		read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
-	}
-	read_input :: (data: ptr, size: s64) -> s64 { return read(0, data, size); }
+	read_input :: (data: ptr, size: s64) -> s64 { return sys_read(0, data, size); }
 }
 else {
-	GetStdHandle :: (kind: s32) -> ptr #foreign "kernel32.dll";
-	GetConsoleMode :: (file: ptr, mode: *u32) -> s32 #foreign "kernel32.dll";
-	ReadFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
-	ReadConsoleW :: (file: ptr, data: ptr, size: u32, count: *u32, control: ptr) -> s32 #foreign "kernel32.dll";
-	WideCharToMultiByte :: (page: u32, flags: u32, from: ptr, from_count: s32, to: ptr, to_size: s32, letter: ptr, used: ptr) -> s32 #foreign "kernel32.dll";
-
 	read_input :: (data: ptr, size: s64) -> s64 {
 		file := GetStdHandle(-10);
 		mode: u32 = 0;

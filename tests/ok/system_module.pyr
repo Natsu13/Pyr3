@@ -1,0 +1,26 @@
+//Modules use the same procedures of the system, so they can be imported also without own names
+#import "file";
+#import "input";
+#import "thread";
+#import "random";
+#import "time";
+System :: #import "system";
+
+main :: () {
+	start := clock();
+	#if OS == Windows {
+		System.Sleep(20);
+		println(System.GetCurrentProcessId() > 0);
+	}
+	else {
+		moment: System.Moment = { 0, 20000000 };
+		System.sys_nanosleep(&moment, 0);
+		states: s64[1] = { 0xFFFFFFFF };		//no file, so it only waits
+		println(System.sys_getpid() > 0 && System.sys_poll(states.data, 1, 20) == 0);
+	}
+	println(clock() - start >= 0.015);
+	seed(5);
+	println(between(1, 1));
+	text, ok := read("this file does not exist");
+	println(ok);
+}

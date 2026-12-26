@@ -5,6 +5,7 @@
 //  Time.sleep(500);
 //  tomorrow := Time.local(Time.timestamp() + 24 * 3600);
 
+#import "system";
 Files :: #import "file";
 
 Weekday :: enum { Monday; Tuesday; Wednesday; Thursday; Friday; Saturday; Sunday; }
@@ -85,16 +86,6 @@ days_before :: (year: s64, month: s64) -> s64 {
 divide :: (a: s64, b: s64) -> s64 { return if a < 0 then (a + 1) / b - 1 else a / b; }
 
 #if OS == Linux {
-	Moment :: struct { seconds: s64; nanoseconds: s64; }
-	#if ARCH == ARM64 {
-		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 101";
-		sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 113";
-	}
-	else {
-		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
-		sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 228";
-	}
-
 	system_time :: () -> s64 {
 		moment: Moment;
 		sys_clock_gettime(0, &moment);
@@ -225,12 +216,6 @@ divide :: (a: s64, b: s64) -> s64 { return if a < 0 then (a + 1) / b - 1 else a 
 	}
 }
 else {
-	Sleep :: (milliseconds: u32) #foreign "kernel32.dll";
-	QueryPerformanceCounter :: (count: *s64) -> s32 #foreign "kernel32.dll";
-	QueryPerformanceFrequency :: (count: *s64) -> s32 #foreign "kernel32.dll";
-	GetSystemTimeAsFileTime :: (time: *s64) #foreign "kernel32.dll";
-	SystemTimeToTzSpecificLocalTime :: (zone: ptr, from: *u16, to: *u16) -> s32 #foreign "kernel32.dll";
-
 	system_time :: () -> s64 {
 		time := 0;
 		GetSystemTimeAsFileTime(&time);		//tenths of microsecond from year 1601

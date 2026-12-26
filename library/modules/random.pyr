@@ -4,11 +4,13 @@
 //They are different in every run. After Random.seed(5) or from own generator they are always the same:
 //  dice := Random.create(5);  dice.between(1, 6);
 
+#import "system";
+
 Generator :: struct { state: u64; }
 
 create :: (seed: s64) -> Generator { result: Generator; result.state = cast(u64) seed; return result; }
 
-next     :: (it: *Generator) -> u64 {	//SplitMix64
+next :: (it: *Generator) -> u64 {	//SplitMix64
 	x := move(it);
 	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9;
 	x = (x ^ (x >> 27)) * 0x94D049BB133111EB;
@@ -91,18 +93,9 @@ move :: (it: *Generator) -> u64 {
 }
 
 #if OS == Linux {
-	#if ARCH == ARM64 {
-		sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 278";
-	}
-	else {
-		sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 318";
-	}
 	start_seed :: () -> u64 { value: u64 = 0; sys_getrandom(cast(ptr) &value, 8, 0); return value; }
 }
 else {
-	QueryPerformanceCounter :: (count: *s64) -> s32 #foreign "kernel32.dll";
-	GetSystemTimeAsFileTime :: (time: *s64) #foreign "kernel32.dll";
-	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
 	start_seed :: () -> u64 {
 		count := 0;
 		time := 0;
