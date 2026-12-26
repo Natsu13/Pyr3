@@ -367,7 +367,11 @@ int main(int argc, char* argv[])
 		return is_found ? 0 : 1;
 	}
 	if (test) return run_tests(*program, test_names, only_failed);
-	if (build) return build_exe(*program, target, path, build_name, without_console);
+	if (build) {
+		int code = build_exe(*program, target, path, build_name, without_console);
+		if (print_time && code == 0) printf("\n--------------------\nTokens: %d\nCompilation: %.3f ms\n", (int)lexer.token_count(), miliseconds_since(start));
+		return code;
+	}
 
 	auto print_times = [&]() {
 		printf("\n\n--------------------\nTokens: %d\nCompilation: %.3f ms\nRun: %.3f ms\n",

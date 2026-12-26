@@ -1252,6 +1252,11 @@ build_own_for :: (node: *Node, type: *Node) {
 		if is_pointer(need) && is_read_only(node.each) { fail(node.each.token, "This memory is only for reading"); return; }
 		address := build_expression(node.each);		//value of struct is its address
 		if is_failed { return; }
+		if !is_pointer(need) {		//for it: &list, but the operator has its own copy
+			if node.each.token != 0 { where = node.each.token; }
+			address = copy_owned(address, need);
+			if is_failed { return; }
+		}
 		place := new_variable(parameter, need);
 		store(&place, address);
 		set_ready(parameter);

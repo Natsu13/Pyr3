@@ -1,10 +1,13 @@
 operator_free.pyr:6,35 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
-operator_free.pyr:10,7 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
-operator_free.pyr:11,4 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
-operator_free.pyr:13,7 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
-operator_free.pyr:15,10 error: Save this value to variable first, nothing would free it here
-operator_free.pyr:17,10 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:11,7 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:12,4 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:14,7 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:16,10 error: Save this value to variable first, nothing would free it here
+operator_free.pyr:18,10 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
 operator_free.pyr:7,10 error: Value of #run can't be 'struct<Only>', it has operator free
-operator_free.pyr:19,16 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
 operator_free.pyr:20,16 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
-operator_free.pyr:21,10 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:21,16 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:22,10 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:23,10 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:24,10 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =
+operator_free.pyr:26,10 error: 'struct<Only>' can't be copied, use its address, take(&value) or add operator =

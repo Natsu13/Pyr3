@@ -1260,6 +1260,10 @@ void BytecodeBuilder::build_own_for(AST_For* ast_for, AST_Type* type) {
 	else {
 		if (types->is_pointer(need) && types->is_read_only(ast_for->each)) interpret->fail(ast_for->each->token, "This memory is only for reading");
 		int address = build_expression(ast_for->each); //value of struct is its address
+		if (!types->is_pointer(need)) { //for it: &list, but the operator has its own copy
+			if (ast_for->each->token != NULL) where = ast_for->each->token;
+			address = copy_owned(address, need);
+		}
 		store(new_variable(parameter, need), address);
 		set_variable_ready(parameter);
 	}

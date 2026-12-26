@@ -5,6 +5,7 @@ Inside :: struct { a: s64; only: Only[2]; }
 f :: (it: Only) { }
 g :: (it: *Only) -> Only { return *it; }
 VALUE :: #run make();
+operator for :: (it: Only, body: #block (value: s64)) { body(1); }
 main :: () {
 	a := make();
 	b := a;
@@ -19,4 +20,8 @@ main :: () {
 	e: Only[] = { a };
 	println("%v", a);
 	h, i := a, a;
+	for it: a { }
+	for it: &a { }
+	pointer := &a;
+	for it: pointer { }
 }
