@@ -14,7 +14,8 @@ function find_tests(doc) {
 	doc.tokens.forEach((token, i) => {
 		const name = doc.tokens[i + 2];
 		if (token.v !== '#' || doc.v(i + 1) !== 'test' || !name || name.kind !== 'str' || name.v.length < 3 || !name.v.endsWith('"')) return;
-		const last = doc.v(i + 3) === '{' ? doc.tokens[doc.close.get(i + 3)] : null;
+		const body = doc.v(i + 3) === '(' ? doc.close.get(i + 3) + 1 : i + 3;	// #test "name" (check_memory = true) { }
+		const last = doc.v(body) === '{' ? doc.tokens[doc.close.get(body)] : null;
 		tests.push({ name: name.v.slice(1, -1).replace(/\\([^])/g, (_, letter) => ESCAPES[letter] || letter), start: token.s, end: last ? last.e : name.e });
 	});
 	return tests;

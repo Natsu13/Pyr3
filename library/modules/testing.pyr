@@ -25,13 +25,16 @@ start :: () {
 	if is_child { for i: 0..Arguments.get(1).count - 1 { wanted = wanted * 10 + (cast(s64) Arguments.get(1)[i] - '0'); } }
 }
 
-run :: (name: string, body: #block) {
+//Everything between name and body can be given to the test: #test "name" (check_memory = true) { }
+//Compiler doesn't know these parameters, so new ones can be added here, but they must have default value
+run :: (name: string, check_memory := false, body: #block) {
 	count++;
 	if is_child {
 		if count == wanted {
 			runtime.after_error = show_failed;
 			start_time = Time.clock();
 			use_memory(&tracked) { body(); }
+			if check_memory && block_count > 0 { fail_memory(); }
 			show_result(1);
 			end(0);
 		}
@@ -150,6 +153,16 @@ release :: (state: ptr, address: ptr, size: s64) {
 	block_bytes -= block.size;
 	runtime.unlock(&blocks_lock);
 	free(cast(ptr) block);
+}
+
+//The test got to its end, but it has check_memory = true and something wasn't freed. The error is on the line of the first block
+fail_memory :: () {
+	block := blocks;
+	while block.next != 0 { block = block.next; }
+	println("%sruntime error: Memory wasn't freed", block.place);
+	if block.place.count > 0 { runtime.print_code(block.place); }
+	show_failed();
+	end(1);
 }
 
 show_failed :: () {

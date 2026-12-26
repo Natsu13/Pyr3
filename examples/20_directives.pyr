@@ -224,13 +224,17 @@ system :: () {
 }
 
 
+//#assert is checked in compilation, assert without # when the program runs. Text can have values as in #compile_error
+#assert(sizeof(Aligned) > sizeof(Packed), "Aligned has only %d bytes", sizeof(Aligned));
+
 //#test is test of the code, it runs only with option --test: Pyr3 --test examples/20_directives.pyr
 //In normal program is nothing from it. With --test --build is the exe created only when all tests passed
 #test "count_ones" {
 	assert(count_ones(0) == 0);
 	assert(count_ones(255) == 8);
 }
-#test "area" {
+//With check_memory it fails also when some memory from malloc wasn't freed
+#test "area" (check_memory = true) {
 	r: Rectangle = { 4, 5 };
 	assert(area(r) == 20);
 }

@@ -117,6 +117,10 @@ FAIL      0.06 ms  odd number
 ```
 - Every test runs in its own process, so the others run also after an error and global variables are always new. `main` isn't needed and it doesn't run, code outside of procedures neither.
 - What the test printed and its memory are shown only when it failed. Under memory are places of blocks which weren't freed at the moment of the error.
+- `#test "name" (check_memory = true) { }` fails also when something from `malloc` wasn't freed at the end of the test. The error is on the line where the first such block was allocated.
+  Texts from `format` and `a + b` are such memory too. Memory which stays in global variables also isn't freed.
+- How the tests run is in `library/modules/testing.pyr`, the compiler only calls its procedure `run` for every test. Arguments behind the name are given to it, so new ones can be added there:
+  `run :: (name: string, check_memory := false, times := 1, body: #block)` allows `#test "name" (times = 5) { }`.
 - In normal program is nothing from tests, only their syntax is checked. Tests in imported files don't run, use `--test` on that file.
 - Constant `IS_TEST` is `true` only with `--test`. Tests always run on this computer, also with `--build --target=linux-x64`.
 - VS Code has a button next to every test and shows the error directly in the code, see [vscode](vscode/README.md).
@@ -430,6 +434,9 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `#compile_error("Can't use %s", T.name);` is error with own text in compilation, but only when its branch of `#if` is used: `#if !T.is_struct { #compile_error("Only for structs"); }`.
   - In generic procedure it's reported on the line which called it with this type. It can be also outside of procedures: `#if OS == Linux { #compile_error("Only for Windows"); }`.
   - Text can have `%s`, `%d` and `%v` with values known in compilation: name of type, constant, `sizeof(T)`, value of enum, name from `membersof`. Result of `#run` or decimal number can't be there.
+- `#assert(sizeof(Point) == 16, "Point has %d bytes", sizeof(Point));` is checked in compilation and nothing from it is in the program, `assert` without `#` is checked when it runs.
+  - The text doesn't have to be there and it has the same rules as in `#compile_error`. In generic procedure is the error reported on the line which called it with this type.
+  - The condition must be known in compilation: constants, `sizeof`, `T.is_integer`, `Color.count`. Variables and results of `#run` can't be there.
 - `create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }` has type as argument: `point := create(Point);`. Every type has its own copy of the procedure.
   - Inside is `type` the same as `T`. `typeof(*$T)` takes only pointers and `typeof(Pair($A, $B))` only this struct. It can have default type: `type: typeof($T) = s64`.
 - `for it, name: membersof(person) { println("%s = %v", name, it); }` goes through members of struct, `name` is constant string.

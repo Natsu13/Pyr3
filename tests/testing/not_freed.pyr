@@ -1,0 +1,35 @@
+//run: --test
+//With check_memory everything from malloc must be free at the end of the test
+String :: #import "string";
+#import "arrays";
+Item :: struct { value: s64; }
+create_item :: (value: s64) -> *Item { item: *Item = malloc(sizeof(Item)); item.value = value; return item; }
+saved: *Item = 0;
+
+#test "freed" (check_memory = true) {
+	item := create_item(5);
+	defer free(item);
+	text := format("%d", item.value);
+	assert(text == "5");
+	free(text.data);
+	numbers: Array(s64);
+	for i: 1..100 { numbers.add(i); }
+	numbers.free();
+}
+#test "nothing used" (check_memory = true) { }
+#test "forgotten" (check_memory = true) {
+	first := create_item(1);
+	second := create_item(2);
+	free(create_item(3));
+	third: *u8 = malloc(100);
+	println("test got to its end");
+}
+#test "in global variable" (check_memory = true) { saved = create_item(1); }
+#test "not checked" { create_item(1); }
+#test "also not checked" (check_memory = false) { create_item(1); }
+#test "error is first" (check_memory = true) { create_item(1); assert(false); }
+CHECK :: SIZE > 5;
+SIZE :: 10;
+#test "constant as argument" (check_memory = CHECK && !IS_DIRECT_RUN) { create_item(1); }
+#test "without name of argument" (true) { free(create_item(1)); }
+#test "empty arguments" () { create_item(1); }

@@ -1,0 +1,5 @@
+//run: --test
+#test "a" (memory = true) { }
+#test "b" (check_memory = missing) { }
+#test "c" (check_memory = 5) { }
+main :: () { }

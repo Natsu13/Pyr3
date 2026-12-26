@@ -1009,7 +1009,7 @@ bool TypeResolver::enum_name(AST_Expression* expression, string* result) {
 //Places are the same as in format, but only %s, %d and %v
 string TypeResolver::error_text(AST_Stored* error) {
 	string text, result;
-	if (!const_text(error->value, &text)) interpret->fail(error->value->token, "Text of #compile_error must be known in compilation");
+	if (!const_text(error->value, &text)) interpret->fail(error->value->token, "Text of #%s must be known in compilation", error_name(error));
 	if (error->arguments.empty()) return text;
 
 	size_t used = 0;
@@ -1017,14 +1017,14 @@ string TypeResolver::error_text(AST_Stored* error) {
 		if (text[i] != '%') { result += text[i]; continue; }
 		char letter = ++i < text.size() ? text[i] : 0;
 		if (letter == '%') { result += '%'; continue; }
-		if (letter != 's' && letter != 'd' && letter != 'v') interpret->fail(error->value->token, "Only %%s, %%d and %%v can be in text of #compile_error, for %% itself write %%%%");
+		if (letter != 's' && letter != 'd' && letter != 'v') interpret->fail(error->value->token, "Only %%s, %%d and %%v can be in text of #%s, for %% itself write %%%%", error_name(error));
 		if (used == error->arguments.size()) interpret->fail(error->value->token, "Value for '%%%c' is missing", letter);
 
 		AST_Expression* value = error->arguments[used++];
 		string part;
 		long long number;
 		bool is_text = const_text(value, &part);
-		if (!is_text && !const_int(value, &number)) interpret->fail(value->token, "Value for #compile_error must be known in compilation");
+		if (!is_text && !const_int(value, &number)) interpret->fail(value->token, "Value for #%s must be known in compilation", error_name(error));
 		AST_Type* type = is_text ? NULL : type_of(value);
 		if (letter == 'd' && (is_text || is_basic(type, AST_Type_bool))) interpret->fail(value->token, "Value for '%%d' has different type");
 		if (is_text || (letter != 'd' && enum_name(value, &part))) result += part;
@@ -1085,7 +1085,7 @@ bool TypeResolver::const_float(AST_Expression* expression, double* result) {
 AST_Block* TypeResolver::static_branch(AST_Condition* condition) {
 	type_of(condition->condition); //reports unknown names
 	long long value;
-	if (!const_int(condition->condition, &value)) interpret->fail(condition->token, "Condition of #if must be known in compilation");
+	if (!const_int(condition->condition, &value)) interpret->fail(condition->token, "Condition of #%s must be known in compilation", condition->flags & AST_FLAG_ASSERT ? "assert" : "if");
 	auto branch = (AST_Block*)(value != 0 ? condition->body_pass : condition->body_fail);
 	if (are_modules_resolved) ModuleResolver(interpret, this).resolve_branch(branch);
 	return branch;

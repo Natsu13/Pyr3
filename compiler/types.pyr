@@ -1039,10 +1039,12 @@ enum_name :: (node: *Node) -> string, bool {
 	return "", false;
 }
 
+error_name :: (error: *Node) -> string { return if has(error, IS_ASSERT) then "assert" else "compile_error"; }
+
 //Text of #compile_error, places are the same as in format, but only %s, %d and %v
 error_text :: (error: *Node) -> string {
 	text, is_known := const_text(error.value, 0);
-	if !is_known { fail(error.value.token, "Text of #compile_error must be known in compilation"); return ""; }
+	if !is_known { fail(error.value.token, "Text of #% must be known in compilation", error_name(error)); return ""; }
 	if error.items.count == 0 { return text; }
 
 	result := "";
@@ -1057,11 +1059,11 @@ error_text :: (error: *Node) -> string {
 		start = i;
 		if letter == 37 { result = concat(result, "%"); continue; }
 		if letter != 115 && letter != 100 && letter != 118 {	//s, d, v
-			fail(error.value.token, "Only %s, %d and %v can be in text of #compile_error, for % itself write %%");
+			fail(error.value.token, "Only %s, %d and %v can be in text of #" + error_name(error) + ", for % itself write %%");
 			return "";
 		}
 		if used == error.items.count { fail(error.value.token, "Value for '%' is missing", substring(text, i - 2, 2)); return ""; }
-		result = concat(result, error_value(error.items[used], letter == 100));
+		result = concat(result, error_value(error.items[used], letter == 100, error_name(error)));
 		if is_failed { return ""; }
 		used++;
 	}
@@ -1070,12 +1072,12 @@ error_text :: (error: *Node) -> string {
 	return result;
 }
 
-error_value :: (node: *Node, is_number: bool) -> string {
+error_value :: (node: *Node, is_number: bool, name: string) -> string {
 	text, is_text := const_text(node, 0);
 	number := 0;
 	if !is_text {
 		value, ok := const_int(node);
-		if !ok { fail(node.token, "Value for #compile_error must be known in compilation"); }
+		if !ok { fail(node.token, "Value for #% must be known in compilation", name); }
 		number = value;
 	}
 	if is_failed { return ""; }
@@ -1150,7 +1152,7 @@ const_float :: (node: *Node) -> f64, bool {
 static_branch :: (condition: *Node) -> *Node {
 	type_of(condition.condition);		//reports unknown names
 	value, ok := const_int(condition.condition);
-	if !ok { fail(condition.token, "Condition of #if must be known in compilation"); return 0; }
+	if !ok { fail(condition.token, "Condition of #% must be known in compilation", if has(condition, IS_ASSERT) then "assert" else "if"); return 0; }
 	branch := if value != 0 then condition.pass else condition.failed;
 	if are_modules_resolved { resolve_items(branch); }		//reports what is missing there
 	return branch;

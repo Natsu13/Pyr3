@@ -28,7 +28,8 @@ const DIRECTIVES = {
 	below: 'Block for the procedure is everything to the end of this block',
 	compare: 'Struct can be compared by == and !=, all members must be the same',
 	run: 'Everything behind it runs in compilation, only the result is in the program',
-	test: 'Test of the code, `#test "name" { assert(double(2) == 4); }`. It runs only with option --test, in normal program is nothing from it',
+	test: 'Test of the code, `#test "name" { assert(double(2) == 4); }`. It runs only with option --test, in normal program is nothing from it. With `#test "name" (check_memory = true) { }` it fails also when some memory wasn\'t freed',
+	assert: 'Condition checked in compilation, `#assert(sizeof(T) == 8, "%s has %d bytes", T.name, sizeof(T));`. Text doesn\'t have to be there',
 	embed: 'Content of the file is in the program as `u8[..]`, `DATA :: #embed "file";`',
 	embed_text: 'Content of the file is in the program as string',
 	compile_error: 'Error with own text in compilation, `#if !T.is_struct { #compile_error("%s is not struct", T.name); }`. In unused branch of #if it does nothing',
@@ -935,16 +936,26 @@ class Completer {
 		return null;
 	}
 
+	// #test "name" (check_memory = true) { }   arguments are for procedure run in module testing, open is the parenthesis
+	test_procedure(doc, open) {
+		if (doc.v(open - 2) !== 'test' || doc.v(open - 3) !== '#' || doc.tokens[open - 1].kind !== 'str') return null;
+		const module = this.find_import(doc, 'testing');
+		const symbol = module && module.root.symbols.find((it) => it.kind === 'procedure' && it.name === 'run');
+		return symbol ? { is: 'symbols', found: [{ symbol: Object.assign({ doc: module }, symbol), ctx: { doc: module, pos: 0, subst: EMPTY } }] } : null;
+	}
+
 	// Parameters of procedures which are called around the token
 	named_params(doc, i, position) {
 		for (i--; i > 0 && ![';', '{', '}'].includes(doc.v(i)); i--) {
 			if (doc.open.has(i)) { i = doc.open.get(i); continue; }
 			if (doc.v(i) !== '(') continue;
+			const test = this.test_procedure(doc, i);
 			const start = doc.chain_start(i - 1);
-			if (start === -1 || !doc.is_name(i - 1)) return [];
-			return this.procedures(this.evaluate(start, i, { doc, pos: position, subst: EMPTY })).flatMap(({ symbol, ctx }) => {
+			if (!test && (start === -1 || !doc.is_name(i - 1))) return [];
+			return this.procedures(test || this.evaluate(start, i, { doc, pos: position, subst: EMPTY })).flatMap(({ symbol, ctx }) => {
 				const inside = { doc: symbol.doc, pos: symbol.procedure.scope.s, subst: ctx.subst };
 				return symbol.procedure.scope.symbols.filter((it) => it.is_parameter && !symbol.procedure.params.some((param) => param.many && param.name === it.name))
+					.filter((it) => !test || ![symbol.procedure.params[0].name, symbol.procedure.params[symbol.procedure.params.length - 1].name].includes(it.name))	// the compiler gives name and body
 					.map((it) => ({ symbol: it, ctx: inside }));
 			});
 		}
@@ -1014,11 +1025,12 @@ class Completer {
 			else if ((v === ')' || v === ']') && is_done && doc.open.has(i)) i = doc.open.get(i);
 			else if (v === '(') {
 				const start = doc.chain_start(i - 1);
-				if (start === -1 || !doc.is_name(i - 1)) { argument = 0; continue; }
-				const value = this.evaluate(start, i, { doc, pos: position, subst: EMPTY });
+				const test = this.test_procedure(doc, i);
+				if (!test && (start === -1 || !doc.is_name(i - 1))) { argument = 0; continue; }
+				const value = test || this.evaluate(start, i, { doc, pos: position, subst: EMPTY });
 				const procedures = this.procedures(value);
-				const name = doc.v(i - 1);
-				if (value && value.receiver) argument++;
+				const name = test ? 'run' : doc.v(i - 1);
+				if (test || value && value.receiver) argument++;
 				if (procedures.length === 0) {	// procedure in variable
 					const variable = this.value_of({ value });
 					const called = variable && this.resolve(variable.type, variable.ctx);

@@ -42,6 +42,7 @@ vector<AST_Block*> DirectiveResolver::resolve(AST_Block* main_block, const fs::p
 void DirectiveResolver::add_tests() {
 	vector<AST_Expression*> list;
 	map<string, Token*> names;
+	vector<AST_Declaration*> tests;
 	string code = "main :: () { __testing.start();";
 	for (auto it : program->expressions) {
 		bool is_declaration = it->type == AST_DECLARATION;
@@ -50,6 +51,7 @@ void DirectiveResolver::add_tests() {
 		list.push_back(it);
 		if (!is_declaration || !(it->flags & AST_DECLARATION_FLAG_TEST)) continue;
 
+		tests.push_back((AST_Declaration*)it);
 		auto& name = it->token->value;
 		if (!names.insert({ name, it->token }).second) interpret->report_error(it->token, "Test '%s' is already defined", name.c_str());
 		code += " __testing.run(\"";
@@ -64,6 +66,20 @@ void DirectiveResolver::add_tests() {
 	}
 	program->expressions.swap(list);
 	parse(tests_file(), code + " __testing.finish(); }", program);
+
+	//Arguments from #test "name" (check_memory = true) { } are given to run, wrong ones are reported on the name of the test
+	auto main = (AST_Procedure*)((AST_Declaration*)program->expressions.back())->value;
+	for (size_t i = 0; i < tests.size(); i++) {
+		auto call = ((AST_BlockCall*)((AST_Block*)main->body)->expressions[i + 1])->call;
+		Token* name = ((AST_Ident*)((AST_Binary*)call->left)->right)->name;
+		call->token = tests[i]->token;
+		*name = *tests[i]->token;
+		name->value = "run";
+		auto given = (AST_Unary*)tests[i]->test_call;
+		if (given == NULL) continue;
+		for (auto it : given->arguments->expressions) call->arguments->expressions.push_back(it);
+		call->names = given->names;
+	}
 	program->index.reset();
 }
 

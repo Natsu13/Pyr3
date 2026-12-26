@@ -1,0 +1,35 @@
+ok    freed
+ok    nothing used
+FAIL  forgotten
+    test got to its end
+    not_freed.pyr:6,54 runtime error: Memory wasn't freed
+        6 | create_item :: (value: s64) -> *Item { item: *Item = malloc(sizeof(Item)); item.value = value; return item; }
+          |                                                      ^~~~~~
+    memory: 116 bytes in 3 blocks at the end, 116 bytes at most, malloc was called 4 times
+      not_freed.pyr:24,15 100 bytes
+      not_freed.pyr:6,54 8 bytes
+      not_freed.pyr:6,54 8 bytes
+FAIL  in global variable
+    not_freed.pyr:6,54 runtime error: Memory wasn't freed
+        6 | create_item :: (value: s64) -> *Item { item: *Item = malloc(sizeof(Item)); item.value = value; return item; }
+          |                                                      ^~~~~~
+    memory: 8 bytes in 1 blocks at the end, 8 bytes at most, malloc was called 1 times
+      not_freed.pyr:6,54 8 bytes
+ok    not checked
+ok    also not checked
+FAIL  error is first
+    not_freed.pyr:30,64 runtime error: Assert failed
+       30 | #test "error is first" (check_memory = true) { create_item(1); assert(false); }
+          |                                                                ^~~~~~
+    memory: 8 bytes in 1 blocks at the end, 8 bytes at most, malloc was called 1 times
+      not_freed.pyr:6,54 8 bytes
+FAIL  constant as argument
+    not_freed.pyr:6,54 runtime error: Memory wasn't freed
+        6 | create_item :: (value: s64) -> *Item { item: *Item = malloc(sizeof(Item)); item.value = value; return item; }
+          |                                                      ^~~~~~
+    memory: 8 bytes in 1 blocks at the end, 8 bytes at most, malloc was called 1 times
+      not_freed.pyr:6,54 8 bytes
+ok    without name of argument
+ok    empty arguments
+
+6 of 10 tests passed

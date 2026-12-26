@@ -29,6 +29,7 @@ private:
 	template<class T> T* make(Token* at) { return interpret->create<T>(at, current_scope); }
 
 	void parse_statements(AST_Block* block);
+	AST_Condition* parse_static_assert(Token* start);
 	bool parse_test(vector<AST_Expression*>& list);	//false when there is something else
 	AST_Block* parse_block();
 	AST_Block* parse_body();

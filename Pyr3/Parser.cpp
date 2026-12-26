@@ -87,6 +87,7 @@ bool Parser::parse_test(vector<AST_Expression*>& list) {
 	auto addresses = interpret->address_taken;
 	bool outer = interpret->outer_address_taken;
 	size_t count = main_scope->expressions.size();
+	AST_Expression* call = is('(') ? parse_postfix(make<AST_Ident>(name)) : NULL;	//arguments for procedure run in module testing
 	string saved_name = procedure_name;
 	procedure_name = "test \"" + name->value + "\"";
 
@@ -111,6 +112,7 @@ bool Parser::parse_test(vector<AST_Expression*>& list) {
 	}
 	auto declaration = make<AST_Declaration>(name);
 	declaration->flags |= AST_DECLARATION_FLAG_CONSTANT | AST_DECLARATION_FLAG_TEST;
+	declaration->test_call = call;
 	declaration->ident = make<AST_Ident>(name);
 	declaration->ident->name = interpret->arena.make<Token>();
 	*declaration->ident->name = *start;
@@ -614,7 +616,7 @@ AST_Expression* Parser::parse_operand() {
 		else if (name->value == "line") literal->location = LOCATION_LINE;
 		else if (name->value == "column") literal->location = LOCATION_COLUMN;
 		else if (name->value == "procedure") literal->location = LOCATION_PROCEDURE;
-		else if (name->value == "compile_error") interpret->fail(name, "#compile_error has no value, it can be only on its own");
+		else if (name->value == "compile_error" || name->value == "assert") interpret->fail(name, "#%s has no value, it can be only on its own", name->value.c_str());
 		else interpret->fail(name, "Unknown directive '%s'", name->value.c_str());
 		literal->set_place({ start, procedure_name });
 		return literal;
@@ -1347,12 +1349,45 @@ AST_Expression* Parser::parse_operator() {
 	return op;
 }
 
+// #assert(sizeof(T) == 8, "%s has %d bytes", T.name, sizeof(T))   text doesn't have to be there
+AST_Condition* Parser::parse_static_assert(Token* start) {
+	auto condition = make<AST_Condition>(start);
+	condition->flags |= AST_CONDITION_FLAG_STATIC | AST_FLAG_ASSERT;
+	expect('(', "after #assert");
+	condition->condition = parse_expression();
+
+	auto error = make<AST_Stored>(start);
+	error->kind = STORED_ERROR;
+	error->flags |= AST_FLAG_ASSERT;
+	if (eat_if(',')) {
+		error->value = parse_expression();
+		while (eat_if(',')) error->arguments.push_back(parse_expression());
+	}
+	else {
+		auto text = make<AST_Literal>(start);
+		text->value_type = LITERAL_STRING;
+		text->string_value = "Assert failed";
+		error->value = text;
+	}
+	expect(')', "after arguments");
+
+	auto pass = make<AST_Block>(start);
+	auto fail = make<AST_Block>(start);
+	pass->flags |= AST_BLOCK_FLAG_NO_SCOPE;
+	fail->flags |= AST_BLOCK_FLAG_NO_SCOPE;
+	fail->expressions.push_back(error);
+	condition->body_pass = pass;
+	condition->body_fail = fail;
+	return condition;
+}
+
 AST_Expression* Parser::parse_directive() {
 	Token* start = eat();
 	if (is(TOKEN_KEYWORD_IF)) return parse_static_condition(start);
 	Token* name = expect(TOKEN_IDENT, "after '#'");
 	if (name->value == "import") return parse_import(start);
 	if (name->value == "asm") return parse_asm(start);
+	if (name->value == "assert") return parse_static_assert(start);
 	if (name->value == "compile_error") { // #compile_error("text %s", T.name)
 		auto stored = make<AST_Stored>(start);
 		stored->kind = STORED_ERROR;

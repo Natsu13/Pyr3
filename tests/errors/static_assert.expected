@@ -1,0 +1,8 @@
+static_assert.pyr:2,1
+Point has 12 bytes
+static_assert.pyr:9,2
+string isn't integer
+static_assert.pyr:4,2
+#assert is here
+static_assert.pyr:10,2
+Assert failed

@@ -553,7 +553,7 @@ void BytecodeBuilder::build_error(AST_Stored* error) {
 	for (auto it = types->procedure_around(error->scope); it != NULL; it = types->procedure_around(it->used_in != NULL ? it->used_in->body : NULL)) place = it->used_at;
 	for (AST_Block* it = error->scope; it != NULL; it = it->scope) if (it->belongs_to_procedure != NULL) is_stopped = true;
 	interpret->report_error(place, "%s", text.c_str());
-	if (place != error->token) interpret->report_info(error->token, "#compile_error is here");
+	if (place != error->token) interpret->report_info(error->token, "#%s is here", TypeResolver::error_name(error));
 	throw CompileError();
 }
 

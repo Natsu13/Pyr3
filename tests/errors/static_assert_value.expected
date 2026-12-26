@@ -1,0 +1,2 @@
+static_assert_value.pyr:3,2
+Condition of #assert must be known in compilation

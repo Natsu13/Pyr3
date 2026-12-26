@@ -189,11 +189,15 @@ complete('main :: () { #| }', 'compile_error: #compile_error', 'if');
 // ---------------------------------------- tests
 complete('double :: (x: s64) -> s64 { return x * 2; }\n#test "double" { result := double(2); | }', 'result: s64', 'double');
 complete('#test "a" { inner := 1; }\nmain :: () { | }', '!inner', '!a');
-complete('#| ', 'test: #test');
+complete('#| ', 'test: #test', 'assert: #assert');
+complete('#test "a" (|) { }', 'check_memory =: bool', '!name =', '!body =');
+signature('#test "a" (|) { }', 'run(name: string, check_memory := false, body: #block)', 1);
+complete('#test "a" (check_memory = true) { inner := 1; | }\nmain :: () { }', 'inner: s64', 'main');
+complete('show :: (value: $T) { #assert(T.|, "text"); }', 'is_integer');
 {
 	const same = (name, found, wanted) => check(name, JSON.stringify(found) === JSON.stringify(wanted), JSON.stringify(found));
-	const code = '// #test "no" { }\n#test "one" { if true { } }\nx := "#test";\n#if OS == Windows { #test "with \\"quotes\\" \\\\" { } }\n#test "" { }\n#test "not finished" {';
-	same('find_tests', find_tests(new Analyzer(code, main)).map((it) => [it.name, code.slice(it.start, it.end).length]), [['one', 27], ['with "quotes" \\', 30], ['not finished', 20]]);
+	const code = '// #test "no" { }\n#test "one" { if true { } }\nx := "#test";\n#if OS == Windows { #test "with \\"quotes\\" \\\\" { } }\n#test "" { }\n#test "memory" (check_memory = true) { }\n#test "not finished" {';
+	same('find_tests', find_tests(new Analyzer(code, main)).map((it) => [it.name, code.slice(it.start, it.end).length]), [['one', 27], ['with "quotes" \\', 30], ['memory', 40], ['not finished', 20]]);
 
 	const log = 'ok        0.03 ms  double\r\nFAIL     10.50 ms  half one\r\n    ok        1.00 ms  printed\n    math.pyr:18,2 runtime error: Assert failed\n       18 |     assert(1 == 2);\n    memory: 0 bytes\nok        0.00 ms  last\n\n2 of 3 tests passed in 5 ms\n';
 	for (const size of [1, 7, log.length]) {

@@ -138,6 +138,7 @@ tests_file :: () -> string { return join(join(folder_of(exe_file()), "modules"),
 //Main which runs all tests. Code outside of procedures doesn't run there, only values of variables are made
 add_tests :: () {
 	list: Nodes.Array;
+	tests: Nodes.Array;
 	names: Names.Map;
 	code := "main :: () { __testing.start();";
 	for i: 0..program.items.count - 1 {
@@ -148,6 +149,7 @@ add_tests :: () {
 		Nodes.add(&list, node);
 		if !is_declaration || !has(node, IS_TEST_CASE) { continue; }
 
+		Nodes.add(&tests, node);
 		name := node.token.value;
 		if Names.contains(&names, name) { report_error(node.token, "Test '" + name + "' is already defined"); }
 		Names.set(&names, name, true);
@@ -155,6 +157,19 @@ add_tests :: () {
 	}
 	program.items = list;
 	parse_code(tests_file(), code + " __testing.finish(); }", program);
+
+	//Arguments from #test "name" (check_memory = true) { } are given to run, wrong ones are reported on the name of the test
+	body := program.items[program.items.count - 1].value.body;
+	for test, i: Nodes.list(tests) {
+		call := body.items[i + 1].left;
+		call.token = test.token;
+		*call.left.right.name = *test.token;
+		call.left.right.name.value = "run";
+		if test.left == 0 { continue; }
+		for it: Nodes.list(test.left.arguments.items) { Nodes.add(&call.arguments.items, it); }
+		call.names = test.left.names;
+		test.left = 0;
+	}
 	forget_index(program);
 }
 escaped :: (text: string) -> string {

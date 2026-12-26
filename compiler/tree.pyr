@@ -196,6 +196,7 @@ WITH_BLOCK :: 1;		//UNARY, call of BLOCK_CALL
 IS_METHOD :: 2;			//it was p.length(), changed to length(p), left is name of procedure and not of variable
 IS_STATIC :: 1;			//CONDITION, #if
 IS_CHOICE :: 2;			//if a then b else c
+IS_ASSERT :: 4;			//CONDITION and STORED, #assert(a, "text") is #if a { } else { #compile_error("text"); }
 IS_ADDRESS :: 1;		//FOR, for *it: array, item is address of the element
 IS_REVERSED :: 2;		//for << it: array, from the last one
 

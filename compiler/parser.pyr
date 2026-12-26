@@ -126,6 +126,8 @@ parse_test :: (block: *Node) -> bool {
 	saved_count := main_scope.items.count;
 	saved_name := procedure_name;
 	is_name_forgotten = !keeps_tests;
+	call: *Node = 0;		//arguments for procedure run in module testing
+	if is(TokenType.LEFT_PARENTHESE) { call = parse_postfix(make(NodeKind.IDENT, name)); }
 	procedure_name = "test \"" + name.value + "\"";
 
 	procedure := make(NodeKind.PROCEDURE, start);
@@ -148,6 +150,7 @@ parse_test :: (block: *Node) -> bool {
 
 	declaration := make(NodeKind.DECLARATION, name);
 	declaration.flags = declaration.flags | IS_CONSTANT | IS_TEST_CASE;
+	declaration.left = call;
 	declaration.name = malloc(sizeof(Token));
 	*declaration.name = *start;
 	declaration.name.value = "__test_" + to_string(start.row) + "_" + to_string(start.column);
@@ -614,7 +617,7 @@ parse_operand :: () -> *Node {
 				case "line" { literal.location = Location.LINE; }
 				case "column" { literal.location = Location.COLUMN; }
 				case "procedure" { literal.location = Location.PROCEDURE; }
-				case "compile_error" { fail(name, "#compile_error has no value, it can be only on its own"); }
+				case "compile_error", "assert" { fail(name, "#% has no value, it can be only on its own", name.value); }
 				else { fail(name, "Unknown directive '%'", name.value); }
 			}
 			place: CallPlace;
@@ -1371,12 +1374,41 @@ parse_for :: () -> *Node {
 }
 
 // ---------------------------------------- directives
+// #assert(sizeof(T) == 8, "%s has %d bytes", T.name, sizeof(T))   text doesn't have to be there
+parse_static_assert :: (start: *Token) -> *Node {
+	condition := make(NodeKind.CONDITION, start);
+	condition.flags = condition.flags | IS_STATIC | IS_ASSERT;
+	expect(TokenType.LEFT_PARENTHESE, "after #assert");
+	condition.condition = parse_expression();
+
+	error := make(NodeKind.STORED, start);
+	error.stored_kind = StoredKind.ERROR;
+	error.flags = error.flags | IS_ASSERT;
+	if eat_if(TokenType.COMMA) {
+		error.value = parse_expression();
+		while eat_if(TokenType.COMMA) { Nodes.add(&error.items, parse_expression()); }
+	}
+	else {
+		error.value = make_literal(start, Literal.TEXT);
+		error.value.text = "Assert failed";
+	}
+	expect(TokenType.RIGHT_PARENTHESE, "after arguments");
+
+	condition.pass = make(NodeKind.BLOCK, start);
+	condition.failed = make(NodeKind.BLOCK, start);
+	condition.pass.flags = condition.pass.flags | HAS_NO_SCOPE;
+	condition.failed.flags = condition.failed.flags | HAS_NO_SCOPE;
+	Nodes.add(&condition.failed.items, error);
+	return condition;
+}
+
 parse_directive :: () -> *Node {
 	start := eat();
 	if is(TokenType.KEYWORD_IF) { return parse_static_condition(start); }
 	name := expect(TokenType.IDENT, "after '#'");
 	if name.value == "import" { return parse_import(start); }
 	if name.value == "asm" { return parse_asm(start); }
+	if name.value == "assert" { return parse_static_assert(start); }
 	if name.value == "compile_error" {	// #compile_error("text %s", T.name)
 		stored := make(NodeKind.STORED, start);
 		stored.stored_kind = StoredKind.ERROR;

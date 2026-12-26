@@ -1,0 +1,24 @@
+//Conditions decided in compilation, nothing stays from them in the program
+Point :: struct { x: s64; y: s64; }
+Color :: enum { RED; GREEN; BLUE; }
+SIZE :: 64;
+
+#assert(sizeof(Point) == 16);
+#assert(SIZE % 8 == 0, "SIZE %d can't be divided by 8", SIZE);
+#assert(Color.count == 3, "Add new color to name_of too");
+#if OS == Windows || OS == Linux { #assert(true) } else { #assert(false, "Unknown system") }
+
+sum :: (list: $T[]) -> T {
+	#assert(T.is_integer, "Can't sum %s", T.name);
+	result: T;
+	for it: list { result += it; }
+	return result;
+}
+
+main :: () {
+	numbers: s64[] = { 1, 2, 3 };
+	println(sum(numbers));
+	if numbers.count == 3 #assert(sizeof(s32) == 4);
+	#assert(SIZE > 10 && Point.is_struct);
+	println("end");
+}

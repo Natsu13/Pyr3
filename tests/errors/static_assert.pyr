@@ -1,0 +1,12 @@
+Point :: struct { x: s64; y: s32; }
+#assert(sizeof(Point) == 16, "Point has %d bytes", sizeof(Point));
+only_integers :: (value: $T) {
+	#assert(T.is_integer, "%s isn't integer", T.name);
+	println(value);
+}
+main :: () {
+	only_integers(5);
+	only_integers("a");
+	#assert(1 > 2);
+	x := 5;
+}

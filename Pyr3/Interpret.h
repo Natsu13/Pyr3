@@ -246,6 +246,7 @@ struct AST_Declaration : public AST_Expression {
 	AST_Expression* value = NULL;
 	AST_Expression* default_value = NULL;	//only for parameters, it's used when the argument is missing
 	AST_Block* block_parameters = NULL;	//only for #block
+	AST_Expression* test_call = NULL;	//only for #test, call with its arguments
 
 	AST_Declaration* belongs_to = NULL; //for a, b := x();
 	AST_For* belongs_to_for = NULL;
@@ -513,6 +514,7 @@ struct AST_ProcedureType : public AST_Type {
 };
 
 const int AST_CONDITION_FLAG_STATIC = 0x1; // #if, only one branch is compiled
+const int AST_FLAG_ASSERT = 0x4;			// #assert(a, "text"), it's #if a { } else { #compile_error("text"); }, both have this flag
 const int AST_CONDITION_FLAG_VALUE = 0x2;  // if a then b else c
 
 struct AST_Condition : public AST_Expression {

@@ -81,6 +81,7 @@ public:
 	bool const_int(AST_Expression* expression, long long* result, int depth = 0);
 	bool const_text(AST_Expression* expression, string* result, int depth = 0);	//also type, it's its name
 	bool enum_name(AST_Expression* expression, string* result);
+	static const char* error_name(AST_Stored* error) { return error->flags & AST_FLAG_ASSERT ? "assert" : "compile_error"; }
 	string error_text(AST_Stored* error);	//of #compile_error
 	static AST_Procedure* procedure_around(AST_Block* scope);
 	bool const_float(AST_Expression* expression, double* result);	//in the full precision for f64

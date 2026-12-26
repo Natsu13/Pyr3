@@ -603,7 +603,7 @@ build_error :: (error: *Node) {
 	block := error.scope;
 	while block != 0 { if block.of_procedure != 0 { is_stopped = true; } block = block.scope; }
 	is_new := report_error(place, text);
-	if is_new && place != error.token { report("info", error.token, "#compile_error is here"); }
+	if is_new && place != error.token { report("info", error.token, "#" + error_name(error) + " is here"); }
 	fail_again();
 }
 
