@@ -5,23 +5,23 @@
          //Procedure main
       2:     constant v1 = "N"	//3: name := "N";
       3:          mov v0(name), v1
-      4:     constant v4 = "a"	//4: text := "a" + name;
-      5:          mov v5, v1(text)	//4: operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+      4:     constant v5 = "a"	//4: text := "a" + name;
+      5:          mov v6, v1(text)	//4: operator + :: (first: string, second: string) -> string #inline { return concat(first, second); }
       6:      address v8 = memory + 24
-      7:          mov [v8 + 8], v4 u64
-      8:          mov [v8 + 16], v5 u64
+      7:          mov [v8 + 8], v5 u64
+      8:          mov [v8 + 16], v6 u64
       9:     constant v5 = 1	//5: text = text + to_string(1);
      10:         call to_string:28(v5) -> v7
-     11:          mov [v8 + 24], v7 u64	//4: operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+     11:          mov [v8 + 24], v7 u64	//4: operator + :: (first: string, second: string) -> string #inline { return concat(first, second); }
      12:          mov [v8], v0(name) u64	//6: text = name + text + "c";
      13:     constant v3 = "c"
      14:          mov [v8 + 32], v3 u64
-     15:     constant v5 = "d"	//7: text = text + "d";
-     16:          mov [v8 + 40], v5 u64	//4: operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+     15:     constant v6 = "d"	//7: text = text + "d";
+     16:          mov [v8 + 40], v6 u64	//4: operator + :: (first: string, second: string) -> string #inline { return concat(first, second); }
      17:          mov v9, v8
      18:     constant v10 = 6
-     19:         call join:25(v9, v10) -> v4
-     20:          mov v3, [v4 + 8]	//8: print(text.count);
+     19:         call join:25(v9, v10) -> v5
+     20:          mov v3, [v5 + 8]	//8: print(text.count);
      21:         call runtime.print_signed(v3)
      22:       return 
 
@@ -34,7 +34,7 @@
      26:       return v3
 
          //Procedure concat
-     27:       return v0(a)	//5: concat :: (a: string, b: string) -> string { return a; }
+     27:       return v0(first)	//5: concat :: (first: string, second: string) -> string { return first; }
 
          //Procedure to_string
      28:     constant v2 = "0"	//7: to_string :: (number: s64) -> string { return "0"; }

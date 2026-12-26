@@ -1,8 +1,8 @@
-//Only for test of joined texts, so the printed bytecode is short
+//Only for test of joined texts, so the printed bytecode is short. Names a and b are changed in linux.pyr, there would be other registers
 program :: #program;
 
-operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
-concat :: (a: string, b: string) -> string { return a; }
+operator + :: (first: string, second: string) -> string #inline { return concat(first, second); }
+concat :: (first: string, second: string) -> string { return first; }
 join :: (parts: *string, count: s64) -> string { return parts[0]; }
 to_string :: (number: s64) -> string { return "0"; }
 start :: () { program.main(); }

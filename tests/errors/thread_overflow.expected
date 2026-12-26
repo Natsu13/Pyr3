@@ -1,1 +1,2 @@
-thread_overflow.pyr:3,2 runtime error: Stack overflow
+runtime error: Stack overflow
+  called from deep, thread_overflow.pyr:5,9
