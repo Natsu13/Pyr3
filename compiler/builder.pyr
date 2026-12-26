@@ -236,7 +236,22 @@ add_procedure :: (procedure: *Node, name: string) -> s64 {
 	return procedures.count - 1;
 }
 
+find_library_files :: () {
+	folder := join(folder_of(exe_file()), "modules");
+	for i: 0..modules.count - 1 {
+		last: *Source = 0;
+		for q: 0..modules[i].items.count - 1 {
+			token := modules[i].items[q].token;
+			if token == 0 || token.code == last { continue; }
+			last = token.code;
+			if modules[i] == prelude || folder_of(token.code.name) == folder { Names.set(&library_files, token.code.name, true); }
+		}
+	}
+}
+
 build :: () {
+	find_library_files();
+
 	//First we build everything except procedures, it fills the global variables
 	add_procedure(0, "initialization");
 	current = 0;

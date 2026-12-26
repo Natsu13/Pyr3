@@ -16,7 +16,16 @@ BUFFER_SIZE :: 4096;
 buffer: u8[BUFFER_SIZE];
 used := 0;
 is_console := false;
-Line :: struct { position: s64; place: string; }	//place in source code for machine code
+Line :: struct {		//place in source code for machine code, sorted by position
+	position: u32;
+	frame: u32;			//bytes on the stack before the return address, in lowest bits is what is it
+	place: string;		//empty in runtime
+}
+//Exe without --debug has there only LINE_START without names and LINE_OUTSIDE, errors print addresses
+LINE_LIBRARY :: 1;		//in runtime, in prelude or in module from library
+LINE_START :: 2;		//start of procedure, place is its name. It's empty for library
+LINE_ERRORS :: 4;		//calls of fail at the end of procedure, they have the right place as argument
+LINE_OUTSIDE :: 6;		//called by the system
 
 code_start := 0;
 code_size := 0;
@@ -534,10 +543,7 @@ fail :: (place: string, message: string) {
 	print_string(place);
 	print_string("runtime error: ");
 	print_string(message);
-	print_char(10);
-	#if IS_DIRECT_RUN { print_code(place); }
-	flush();
-	exit_program(1);
+	end_error(place);
 }
 
 fail_index :: (place: string, index: s64, count: s64, is_string: bool) {
@@ -550,10 +556,7 @@ fail_index :: (place: string, index: s64, count: s64, is_string: bool) {
 	if is_string { print_string(" is out of string with "); } else { print_string(" is out of array with "); }
 	print_signed(count);
 	if is_string { print_string(" characters"); } else { print_string(" elements"); }
-	print_char(10);
-	#if IS_DIRECT_RUN { print_code(place); }
-	flush();
-	exit_program(1);
+	end_error(place);
 }
 
 fail_with_number :: (before: string, number: s64, after: string) {
@@ -563,8 +566,14 @@ fail_with_number :: (before: string, number: s64, after: string) {
 	print_string(*current_place);
 	print_string("runtime error: ");
 	print_string(before); print_signed(number); print_string(after);
+	end_error(*current_place);
+}
+
+end_error :: (place: string) {
 	print_char(10);
-	#if IS_DIRECT_RUN { print_code(*current_place); }
+	#if IS_DIRECT_RUN { print_code(place); }
+	flush();			//the stack can be damaged
+	print_calls(place);
 	flush();
 	exit_program(1);
 }
@@ -578,17 +587,170 @@ print_code :: (place: string) {
 }
 
 //Processor reported an error, position is in memory. Error outside of our code is in procedure which we called
-fail_in_code :: (position: s64, message: string) {
+fail_in_code :: (position: s64, stack: s64, message: string) {
 	if is_threaded { enter(); }
 	if is_failing { exit_program(1); }
 	is_failing = true;
 	place := *current_place;
 	if is_our_code(position) {
-		found := 0;
-		for i: 0..line_count - 1 { if lines[i].position <= position - code_start { found = i; } }
-		if lines[found].place.count > 0 { place = lines[found].place; }
+		found := find_line(position);
+		failed.position = position + 1;
+		failed.stack = stack;
+		if lines[found].frame & LINE_OUTSIDE == LINE_START { failed.stack -= not_pushed(code_start + lines[found].position, position, lines[found].frame / 8 * 8); }
+		#if IS_DEBUG {
+			if lines[found].frame & LINE_OUTSIDE == LINE_START { found++; }		//there is the first line
+			if lines[found].place.count > 0 { place = lines[found].place; }
+		}
+		else { place = address_text(position); }
 	}
 	fail(place, message);
+}
+
+find_line :: (position: s64) -> s64 {
+	from := 0;
+	to := line_count;
+	while to - from > 1 {
+		middle := (from + to) / 2;
+		if lines[middle].position <= position - code_start { from = middle; } else { to = middle; }
+	}
+	return from;
+}
+
+//At the start of procedure are instructions push and then sub rsp. Result is how many bytes from the frame aren't on the stack yet
+not_pushed :: (start: s64, position: s64, frame: s64) -> s64 {
+	code: *u8 = cast(ptr) start;
+	rest := frame;
+	i := 0;
+	while rest > 0 {
+		if start + i >= position { return rest; }
+		next := if code[i] == 0x41 then i + 1 else i;		//registers r8 to r15
+		if code[next] < 0x50 || code[next] > 0x57 { break; }
+		i = next + 1;
+		rest -= 8;
+	}
+	if rest == 0 { return 0; }
+	while code[i] != 0x48 || (code[i + 1] != 0x81 && code[i + 1] != 0x83) || code[i + 2] != 0xEC { i++; }	//big frame has loop before it
+	return if position <= start + i then rest else 0;
+}
+
+// ---------------------------------------- calls on the stack
+Walk :: struct {
+	position: s64;		//in code, it's return address
+	address: s64;		//of the found call from the start of code
+	stack: s64;
+	place: string;		//line of the program which was found, empty when it isn't known
+	name: string;		//of the procedure
+}
+failed: Walk;			//set when the processor reported an error
+
+//Finds the next procedure of the program, it goes back by return addresses on the stack. The library is skipped
+next_call :: (walk: *Walk) -> bool {
+	while is_our_code(walk.position) {
+		i := find_line(walk.position - 1);	//return address can be already on the next line
+		frame := cast(s64) lines[i].frame;
+		if frame & LINE_OUTSIDE == LINE_OUTSIDE { return false; }
+		walk.place = "";
+		walk.address = walk.position - 1 - code_start;
+		is_known := frame & LINE_ERRORS == 0;
+		while lines[i].frame & LINE_START == 0 {	//the library can be inlined, then is our line before it
+			if is_known && walk.place.count == 0 && lines[i].frame & LINE_LIBRARY == 0 { walk.place = lines[i].place; }
+			i--;
+		}
+		walk.name = lines[i].place;
+		is_ours := false;
+		#if !IS_DEBUG { is_ours = lines[i].frame & LINE_LIBRARY == 0; }
+		address: *s64 = cast(ptr) (walk.stack + frame / 8 * 8);
+		walk.position = *address;
+		walk.stack += frame / 8 * 8 + 8;
+		if walk.place.count > 0 || walk.name.count > 0 || is_ours { return true; }
+	}
+	return false;
+}
+
+//The last place in the program from which was the runtime called through the library
+user_place :: () -> string {
+	#if !IS_DEBUG { return allocated_at; }
+	if code_size == 0 { return allocated_at; }
+	walk: Walk;
+	place_stack := 0;
+	#asm { mov place_stack, rsp }
+	this := user_place;			//it starts in this procedure
+	address: *s64 = cast(ptr) &this;
+	walk.position = *address + 1;
+	walk.stack = place_stack;
+	while next_call(&walk) { if walk.place.count > 0 { return walk.place; } }
+	return allocated_at;
+}
+
+//Who called the procedure with the error, nothing when it's directly in main
+MAX_CALLS :: 10;
+print_calls :: (place: string) {
+	if code_size == 0 { return; }
+	walk := failed;
+	if walk.position == 0 {
+		calls_stack := 0;
+		#asm { mov calls_stack, rsp }
+		this := print_calls;
+		address: *s64 = cast(ptr) &this;
+		walk.position = *address + 1;
+		walk.stack = calls_stack;
+	}
+	first := "";
+	is_first := true;
+	count := 0;
+	while next_call(&walk) {
+		#if !IS_DEBUG {
+			walk.place = address_text(walk.address + code_start);
+			is_here := failed.position != 0 && walk.address == failed.position - 1 - code_start;
+			if is_first && !is_here {	//the error has its line, but it can be in the library
+				is_first = false;
+				count++;
+				print_string("  in ");
+				print_place(walk.place);
+				print_char(10);
+				continue;
+			}
+		}
+		is_same := is_first && (walk.place.count == 0 || string_equal(walk.place, place));
+		is_first = false;
+		if is_same { first = walk.name; continue; }
+		if count == 0 && first.count > 0 { print_string("  in "); print_string(first); print_char(10); }
+		count++;
+		if count > MAX_CALLS { continue; }
+		print_string("  called from ");
+		print_string(walk.name);
+		if walk.name.count > 0 && walk.place.count > 0 { print_string(", "); }
+		print_place(walk.place);
+		print_char(10);
+	}
+	if count > MAX_CALLS { print_string("  and "); print_signed(count - MAX_CALLS); print_string(" more calls\n"); }
+}
+
+//Address from the start of code, option --address of the compiler changes it to line. The text is valid until the next call
+address_letters: u8[24];
+address_value: Text;
+address_text :: (position: s64) -> string {
+	number := position - code_start;
+	size := 1;
+	while number >> (size * 4) != 0 { size++; }
+	address_letters[0] = 48;
+	address_letters[1] = 120;
+	for i: 0..size - 1 {
+		digit := (number >> ((size - 1 - i) * 4)) & 15;
+		address_letters[i + 2] = cast(u8) (if digit < 10 then digit + 48 else digit + 55);
+	}
+	address_letters[size + 2] = 32;
+	address_value.data = address_letters.data;
+	address_value.count = size + 3;
+	address_pointer := &address_value;
+	place: *string = cast(ptr) &address_pointer;
+	return *place;
+}
+
+//Without the space at the end and without colors, they are there when the program runs without exe
+print_place :: (place: string) {
+	if place.count == 0 { return; }
+	if place[0] == 27 { write(place.data + 5, place.count - 11); } else { write(place.data, place.count - 1); }
 }
 
 is_our_code :: (position: s64) -> bool { return position >= code_start && position < code_start + code_size; }

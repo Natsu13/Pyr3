@@ -202,6 +202,16 @@ Program& BytecodeBuilder::build(const vector<AST_Block*>& modules) {
 	current = 0;
 	program.procedures[0].address = 0;
 	prelude = modules[0]->scope;
+	program.is_debug = interpret->is_debug;
+	auto library_folder = Utils::exe_path() / "modules";
+	for (auto module : modules) {
+		const char* last = NULL;
+		for (auto it : module->expressions) {
+			if (it->token == NULL || it->token->file_name == last) continue;
+			last = it->token->file_name;
+			if (module == prelude || fs::u8path(last).parent_path() == library_folder) program.library_files.insert(last);
+		}
+	}
 	if (interpret->target != NULL) {
 		runtime = modules.back();
 		build_startup();

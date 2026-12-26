@@ -1,0 +1,6 @@
+clean :: (address: ptr) { free(address); }
+main :: () {
+	a := malloc(5);
+	clean(a);
+	clean(a);
+}

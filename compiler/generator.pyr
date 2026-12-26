@@ -11,6 +11,7 @@ Offsets :: #import "map" (K = string, V = s64);
 NativeError :: struct {		//rare code, it's behind the procedure
 	label: s64;
 	place: s64;				//in data
+	token: *Token;
 	message: string;
 	checked: *NativeInstruction;	//or this instruction is CHECK_INDEX
 }
@@ -49,7 +50,29 @@ callback_procedures: Numbers.Array;	//functions for system
 callback_labels: Numbers.Array;
 string_places: Offsets.Map;
 line_positions: Numbers.Array;		//position in code and place in source code
-line_places: Numbers.Array;
+line_places: Numbers.Array;		//name of the procedure for LINE_START
+line_frames: Numbers.Array;			//bytes on the stack before the return address, lowest bits are LINE_LIBRARY and others
+LINE_LIBRARY :: 1;					//the same numbers are in runtime.pyr
+LINE_START :: 2;
+LINE_ERRORS :: 4;
+LINE_OUTSIDE :: 6;
+line_frame := 0;					//of the current procedure
+
+CodePlace :: struct {	//place in source code for option --address, the exe has only a part of them
+	position: s64;
+	token: *Token;
+	procedure: s64;		//-1 when it's called by the system
+	is_error: bool;		//rare code at the end of procedure
+}
+CodePlaces :: #import "array" (T = CodePlace);
+code_places: CodePlaces.Array;		//sorted by position
+with_places := false;
+add_code_place :: (position: s64, token: *Token, procedure: s64, is_error: bool) {
+	if !with_places { return; }
+	place: CodePlace = { position, token, procedure, is_error };
+	CodePlaces.add(&code_places, place);
+}
+procedure_index_now := -1;
 native_places: Numbers.Array;		//these values are known at the end
 native_kinds: Numbers.Array;
 globals_place := 0;
@@ -204,11 +227,12 @@ place_of_token :: (token: *Token) -> s64 {
 	return last_place;
 }
 
-//Values for start in runtime. Table of lines is used when the processor reports an error
+//Values for start in runtime. Table of lines is used when the processor reports an error and for place of allocated memory
 generate_lines :: () {
 	start := image_data.count;
 	for i: 0..line_positions.count - 1 {
-		add_number(&image_data, line_positions[i], 8);
+		add_number(&image_data, line_positions[i], 4);
+		add_number(&image_data, line_frames[i], 4);
 		add_relocation(IN_DATA, image_data.count, symbol_in(IN_DATA, line_places[i]), true, 0);
 		add_number(&image_data, 0, 8);
 	}
@@ -227,9 +251,18 @@ generate_lines :: () {
 }
 
 // ---------------------------------------- procedures
-add_line :: (place: s64) {
-	Numbers.add(&line_positions, image_code.count);
+add_line :: (position: s64, token: *Token) {
+	add_code_place(position, token, procedure_index_now, false);
+	if !is_debug { return; }
+	place := place_of_token(token);
+	last := line_places.count - 1;
+	if line_frames[last] & LINE_OUTSIDE != LINE_START && place == line_places[last] { return; }
+	add_line(position, place, if is_in_library(token) then line_frame | LINE_LIBRARY else line_frame);
+}
+add_line :: (position: s64, place: s64, frame: s64) {
+	Numbers.add(&line_positions, position);
 	Numbers.add(&line_places, place);
+	Numbers.add(&line_frames, frame);
 }
 
 start_function :: () -> *NativeFunction {
@@ -283,8 +316,15 @@ generate_procedure :: (index: s64) {
 	function := start_function();
 	set_label(procedure_labels[index]);
 	last := native[0].token;
-	add_line(place_of_token(last));
+	line_frame = stack_size + 8 * saved.count;
+	name := "";
+	is_ours := info.procedure == 0 || !is_in_library(info.procedure.token);
+	if is_ours && info.procedure != 0 && is_debug { name = info.name; }
+	procedure_index_now = index;
+	add_line(function.start, add_string(name), line_frame | LINE_START | (if is_ours then 0 else LINE_LIBRARY));
+	add_code_place(function.start, last, index, false);
 	generate_prologue(function);
+	add_line(function.start + function.prologue_size, last);
 
 	Numbers.clear(&instruction_labels);
 	for i: 0..native.count - 1 {
@@ -299,8 +339,7 @@ generate_procedure :: (index: s64) {
 		if it.is_removed { continue; }
 		if it.token != last {
 			last = it.token;
-			place := place_of_token(last);
-			if place != line_places[line_places.count - 1] { add_line(place); }
+			add_line(image_code.count, last);
 		}
 		generate_instruction(it);
 		if it.op == Op.ASM { last = 0; }	//it has its own lines
@@ -441,6 +480,7 @@ new_error :: (it: *NativeInstruction, message: string) -> s64 {
 	error: *NativeError = malloc(sizeof(NativeError));
 	error.label = new_label();
 	error.place = place_of_token(it.token);
+	error.token = it.token;
 	error.message = message;
 	if it.op == Op.CHECK_INDEX { error.checked = it; }
 	Errors.add(&native_errors, error);
@@ -448,9 +488,11 @@ new_error :: (it: *NativeInstruction, message: string) -> s64 {
 }
 
 generate_errors :: () {
+	if native_errors.count > 0 && is_debug { add_line(image_code.count, add_string(""), line_frame | LINE_ERRORS); }
 	for i: 0..native_errors.count - 1 {
 		error := native_errors[i];
 		set_label(error.label);
+		add_code_place(image_code.count, error.token, procedure_index_now, true);
 		move_address(RCX, symbol_in(IN_DATA, error.place));
 		checked := error.checked;
 		if checked != 0 {
@@ -478,6 +520,8 @@ generate_callback :: (index: s64, label: s64) {
 	called := procedures[index];
 	function := start_function();
 	set_label(label);
+	add_code_place(function.start, 0, -1, false);
+	add_line(function.start, add_string(""), LINE_OUTSIDE);
 	function.stack_size = 56;
 	alu_constant(ALU_SUB, RSP, 56);
 	function.prologue_size = image_code.count - function.start;
@@ -509,6 +553,8 @@ generate_callback :: (index: s64, label: s64) {
 generate_entry :: () {
 	function := start_function();
 	entry = image_code.count;
+	add_code_place(entry, 0, -1, false);
+	add_line(entry, add_string(""), LINE_OUTSIDE);
 	function.stack_size = entry_stack;
 	alu_constant(ALU_SUB, RSP, entry_stack);
 	function.prologue_size = image_code.count - function.start;
@@ -754,8 +800,7 @@ generate_asm :: (it: *NativeInstruction) {
 	}
 	for i: 0..source.lines.count - 1 {
 		line := source.lines[i];
-		Numbers.add(&line_positions, start + line.offset);
-		Numbers.add(&line_places, place_of_token(line.token));
+		add_line(start + line.offset, line.token);
 	}
 
 	for i: 0..it.results.count - 1 {

@@ -29,6 +29,7 @@ report_unknown := true;
 target_system := "Windows";
 target_runtime := "windows.pyr";
 is_direct_run := false;		//without exe
+is_debug := false;			//errors show calls with lines and names, otherwise only addresses
 first_argument := 1;		//of the program on the command line, for module arguments
 
 //Fills modules, the main block is first and runtime is the last one
@@ -103,6 +104,7 @@ load_prelude :: (path: string) -> *Node {
 	code = add_builtin(code, "OS", format("OS :: System.%;", target_system, "", ""));
 	code = add_builtin(code, "FIRST_ARGUMENT", format("FIRST_ARGUMENT :: %;", to_string(first_argument), "", ""));
 	code = add_builtin(code, "IS_DIRECT_RUN", format("IS_DIRECT_RUN :: %;", to_string(is_direct_run), "", ""));
+	code = add_builtin(code, "IS_DEBUG", format("IS_DEBUG :: %;", to_string(is_debug), "", ""));
 	code = add_builtin(code, "IS_MEMORY_RUN", "IS_MEMORY_RUN :: false;");	//--memory is only in the compiler in C++
 	parse_code("builtins", code, prelude);
 	return prelude;

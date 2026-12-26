@@ -1,0 +1,4 @@
+runtime error: Stack overflow
+  in deep
+  called from deep, calls_deep.pyr:4,9
+ more calls

@@ -1,0 +1,8 @@
+Threads :: #import "thread";
+check :: (n: s64) { assert(n < 3); }
+work :: (n: *s64) { for i: 0..*n { check(i); } }
+main :: () {
+	n := 5;
+	thread := Threads.start(work, &n);
+	thread.wait();
+}

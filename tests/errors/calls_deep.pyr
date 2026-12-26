@@ -1,0 +1,6 @@
+deep :: (n: s64) -> s64 {
+	place: s64[2000];		//more pages
+	place[n % 100] = n;
+	return deep(n + 1) + place[5];
+}
+main :: () { println(deep(1)); }

@@ -1,0 +1,3 @@
+dynamic_array.pyr:10,2 runtime error: Assert failed
+  called from before, calls_library.pyr:7,13
+  called from main, calls_library.pyr:11,2

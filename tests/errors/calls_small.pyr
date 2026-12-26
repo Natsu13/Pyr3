@@ -1,0 +1,5 @@
+deep :: (n: s64, m: s64) -> s64 {
+	a := n * 3; b := m * 5;
+	return deep(n + 1, m) + a * b;
+}
+main :: () { println(deep(1, 2)); }

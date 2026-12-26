@@ -26,6 +26,14 @@ struct NativeFunction {
 	int stack_size;
 };
 
+//Place in source code for option --address, the exe has only a part of them
+struct CodePlace {
+	size_t position;
+	Token* token;
+	int procedure;		//-1 when it's called by the system
+	bool is_error;		//rare code at the end of procedure
+};
+
 struct NativeImage {
 	string code;
 	string data;
@@ -35,4 +43,5 @@ struct NativeImage {
 	vector<ForeignProcedure> imports;
 	vector<Relocation> relocations;
 	vector<NativeFunction> functions;
+	vector<CodePlace> places;	//sorted by position
 };

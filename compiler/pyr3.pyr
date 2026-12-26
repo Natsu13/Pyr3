@@ -17,10 +17,52 @@ to_number :: (text: string) -> s64 {
 	return number;
 }
 
+//Hexadecimal, 0x at the start is optional
+to_address :: (text: string) -> s64 {
+	number := 0;
+	start := if starts_with(text, "0x") || starts_with(text, "0X") then 2 else 0;
+	is_right := text.count > start && text.count <= start + 15;
+	for i: start..text.count - 1 {
+		letter := cast(s64) text[i];
+		digit := if letter >= '0' && letter <= '9' then letter - '0' else if (letter | 32) >= 'a' && (letter | 32) <= 'f' then (letter | 32) - 'a' + 10 else -1;
+		if digit < 0 { is_right = false; }
+		number = number * 16 + digit;
+	}
+	if !is_right { println("Address must be hexadecimal number, for example --address=0x1A3F"); exit(2); }
+	return number;
+}
+
+//Address from error of exe without --debug. Library inlined to our procedure isn't interesting, there is our line before it
+print_address :: (address: s64) -> bool {
+	i := code_places.count - 1;
+	while i >= 0 && code_places[i].position > address { i--; }
+	if i < 0 || address >= image_code.count || code_places[i].token == 0 {
+		println("Address 0x%X isn't in the program", address);
+		return false;
+	}
+	index := code_places[i].procedure;
+	procedure := procedures[index].procedure;
+	token := code_places[i].token;
+	if !code_places[i].is_error && (procedure == 0 || !is_in_library(procedure.token)) {
+		q := i;
+		while q >= 0 && code_places[q].procedure == index {
+			if code_places[q].token != 0 && !is_in_library(code_places[q].token) { token = code_places[q].token; break; }
+			q--;
+		}
+	}
+	print("0x%X is %s:%d,%d", address, name_of(token.code.name), token.row, token.column);
+	if procedure != 0 { print(" in %s", procedures[index].name); }
+	println();
+	print(marked_code(token, Colors.RED));
+	return true;
+}
+
 print_help :: () {
 	println("Usage: pyr [options] file.pyr [arguments of the program]");
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
 	println("  --target=name       platform for --build, windows-x64 or linux-x64");
+	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
+	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
 	println("  --no-console        built exe is without console window");
 	println("  --prelude=file.pyr  start with this file, it runs the program, default is prelude.pyr next to the exe");
 	println("  --no-prelude        only print, assert, malloc and free are defined");
@@ -49,6 +91,7 @@ main :: () {
 	with_optimizer := true;
 	without_console := false;
 	is_build := false;
+	addresses: Numbers.Array;
 	if OS == Linux { set_target("linux-x64"); }
 
 	for i: 0..System.count - 1 {
@@ -56,6 +99,8 @@ main :: () {
 		if starts_with(argument, "--build=") { is_build = true; build_name = option_value(argument, "--build="); }
 		else if argument == "--build" { is_build = true; }
 		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); }
+		else if argument == "--debug" { is_debug = true; }
+		else if starts_with(argument, "--address=") { Numbers.add(&addresses, to_address(option_value(argument, "--address="))); }
 		else if argument == "--no-console" { without_console = true; }
 		else if starts_with(argument, "--prelude=") { prelude_file = find_file(option_value(argument, "--prelude=")); }
 		else if argument == "--no-prelude" { prelude_file = ""; }
@@ -69,6 +114,11 @@ main :: () {
 			break;
 		}
 	}
+	if addresses.count > 0 {
+		if is_debug { println("--address is only for exe without --debug and --memory"); exit(2); }
+		is_build = true;	//everything is the same, only the file isn't written
+		with_places = true;
+	}
 	if source.count == 0 || (without_console && !is_build) { print_help(); }
 	if is_build {
 		if first_argument <= System.count {
@@ -79,6 +129,7 @@ main :: () {
 	}
 	else {
 		is_direct_run = true;
+		is_debug = true;
 		if OS == Linux { set_target("linux-x64"); } else { set_target("windows-x64"); }
 	}
 
@@ -110,6 +161,11 @@ main :: () {
 	if target_system == "Linux" { use_linux_calls(); }
 	generate();
 	if is_direct_run { run_program(); }
+	if with_places {
+		is_found := true;
+		for i: 0..addresses.count - 1 { if !print_address(addresses[i]) { is_found = false; } }
+		exit(if is_found then 0 else 1);
+	}
 
 	exe := build_name;
 	if exe == "" { exe = without_extension(name_of(path)); }
@@ -135,6 +191,7 @@ forget_program :: () {
 	outer_address_taken = false;
 	is_in_expand = false;
 	Names.clear(&runtime_files);
+	Names.clear(&library_files);
 	Modules.clear(&loaded);
 	ImportedFiles.clear(&imported);
 	Nodes.clear(&runtime_uses);

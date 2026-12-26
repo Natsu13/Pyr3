@@ -19,6 +19,8 @@ static void print_help() {
 	printf("Usage: Pyr3 [options] file.pyr [arguments of the program]\n\n"
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
 		"  --target=name       platform for --build, default is windows-x64\n"
+		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
+		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
 		"  --no-console        built exe is without console window\n"
 		"  --prelude=file.pyr  start with this file, it runs the program, default is prelude.pyr next to the exe\n"
 		"  --no-prelude        only print, assert, malloc and free are defined\n"
@@ -53,6 +55,30 @@ static void print_token(Token* token) {
 		token->type, token->number_flags, token->number_value_i, bits, (unsigned long long)token->value.size());
 	fwrite(token->value.data(), 1, token->value.size(), stdout);
 	printf("\n");
+}
+
+//Address from error of exe without --debug. Library inlined to our procedure isn't interesting, there is our line before it
+static bool print_address(const Program& program, const NativeImage& image, size_t address) {
+	auto& places = image.places;
+	int i = (int)(upper_bound(places.begin(), places.end(), address, [](size_t position, const CodePlace& it) { return position < it.position; }) - places.begin()) - 1;
+	if (i < 0 || address >= image.code.size() || places[i].token == NULL) {
+		printf("Address 0x%llX isn't in the program\n", (unsigned long long)address);
+		return false;
+	}
+	auto procedure = program.procedures[places[i].procedure].procedure;
+	auto is_library = [&](Token* token) { return program.library_files.count(token->file_name) != 0 || program.runtime_files.count(token->file_name) != 0; };
+	Token* token = places[i].token;
+	if (!places[i].is_error && (procedure == NULL || !is_library(procedure->token)))
+		for (int q = i; q >= 0 && places[q].procedure == places[i].procedure; q--)
+			if (places[q].token != NULL && !is_library(places[q].token)) {
+				token = places[q].token;
+				break;
+			}
+	string place = place_text(token);
+	printf("0x%llX is %s", (unsigned long long)address, place.substr(0, place.size() - 1).c_str());
+	if (procedure != NULL) printf(" in %s", program.procedures[places[i].procedure].name.c_str());
+	printf("\n%s", marked_text(token, use_color_texts()).c_str());
+	return true;
 }
 
 static double miliseconds_since(chrono::steady_clock::time_point start) {
@@ -120,6 +146,8 @@ int main(int argc, char* argv[])
 	bool build = false;
 	bool without_console = false;
 	string build_name;
+	bool is_debug = false;
+	vector<size_t> addresses;
 	const Target* target = find_target("");
 	string prelude_name;
 	vector<int> memory_lines;
@@ -142,6 +170,15 @@ int main(int argc, char* argv[])
 				return 2;
 			}
 		}
+		else if (argument == "--debug") is_debug = true;
+		else if (argument.compare(0, 10, "--address=") == 0) {
+			char* end;
+			addresses.push_back((size_t)strtoull(argument.c_str() + 10, &end, 16));
+			if (end == argument.c_str() + 10 || *end != 0) {
+				printf("Address must be hexadecimal number, for example --address=0x1A3F\n");
+				return 2;
+			}
+		}
 		else if (argument == "--no-console") without_console = true;
 		else if (argument == "--no-checks") use_checks = false;
 		else if (argument == "--no-optimize") optimize = false;
@@ -160,6 +197,13 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	if (!addresses.empty()) {
+		if (is_debug || print_memory || !memory_lines.empty()) {
+			printf("--address is only for exe without --debug and --memory\n");
+			return 2;
+		}
+		build = true;	//everything is the same, only the file isn't written
+	}
 	if (build && (print_memory || !memory_lines.empty())) {
 		printf("--memory can't be used with --build\n");
 		return 2;
@@ -208,6 +252,7 @@ int main(int argc, char* argv[])
 	auto& builder = compilation.builder;
 	auto& type_resolver = compilation.type_resolver;
 	if (!build) interpret.first_argument = first_argument;
+	interpret.is_debug = !build || is_debug;
 	if (!use_checks) builder.disable_checks();
 	if (print_memory) builder.print_memory_at_end();
 	for (int line : memory_lines) builder.print_memory_on_line(line);
@@ -230,6 +275,7 @@ int main(int argc, char* argv[])
 		if (is_other) {
 			local = make_unique<Compilation>(find_target(""), true, path.u8string(), code);
 			if (!use_checks) local->builder.disable_checks();
+			local->interpret.is_debug = interpret.is_debug;
 			local->compile(path, prelude, false);
 		}
 		auto& used = is_other ? *local : compilation;
@@ -247,6 +293,12 @@ int main(int argc, char* argv[])
 
 	double compile_time = miliseconds_since(start);
 	if (print_bytecode) BytecodeDebuger(*program, &type_resolver).debug();
+	if (!addresses.empty()) {
+		auto image = target->generate(*program, false);
+		bool is_found = true;
+		for (auto address : addresses) is_found &= print_address(*program, image, address);
+		return is_found ? 0 : 1;
+	}
 	if (build) return build_exe(*program, target, path, build_name, without_console);
 
 	auto print_times = [&]() {

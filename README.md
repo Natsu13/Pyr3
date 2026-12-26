@@ -54,6 +54,8 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
+- `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses
+- `--address=0x1A3F` prints the line for address from error of exe without `--debug`, it can be used more times. It needs the same source code, compiler and options as `--build` had
 - `--no-console` is for `--build`, the exe opens no console window
 - `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
 - `--no-prelude` runs `main` directly, only `print`, `assert`, `malloc` and `free` are defined
@@ -74,7 +76,31 @@ test.pyr:3,11 error: Unknown identifier 'count'
     3 |     print(count);
       |           ^~~~~
 ```
-Exe has no source code inside, so its runtime errors have only the place.
+Runtime error shows also which procedures were called, from the last one. Procedures from the library are skipped, so when the error is in it, the first is line of your program:
+```
+test.pyr:1,57 runtime error: Index 5 is out of array with 2 elements
+    1 | inner :: (list: s64[], index: s64) -> s64 { return list[index]; }
+      |                                                         ^~~~~
+  in inner
+  called from middle, test.pyr:4,9
+  called from main, test.pyr:8,10
+```
+There are at most 10 calls and then only their count. Procedure with `#inline` or `#caller` has no own line there and nothing is known about calls through system or other library.
+It isn't there for errors in `#run` and with `--memory`, which prints all procedures with their variables.
+
+Exe has no source code inside. With `--debug` its errors have the place and the calls. Without it are there no names and instead of calls are addresses in the code:
+```
+test.pyr:1,57 runtime error: Index 5 is out of array with 2 elements
+  in 0x517
+  called from 0x56A
+```
+```
+Pyr3 --address=0x56A test.pyr
+0x56A is test.pyr:4,9 in middle
+    4 |     return inner(list, index) + 1;
+      |            ^~~~~
+```
+Invalid memory and stack overflow have there address also instead of the place and `MemoryCheck` shows place in the library, so for these errors use `--debug` or run without exe.
 
 Exit code is 0 when everything is ok, 1 for error in the program and 2 for wrong arguments.
 
@@ -91,7 +117,7 @@ After copying to Linux it can need `chmod +x game`.
 for every system are in `windows.pyr` and `linux.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
 
 Without `--build` is the program the same machine code, only it's placed directly to memory and no file is created (`NativeRunner`).
-Constant `IS_DIRECT_RUN` is `false` in the exe and `true` when the program is run without it.
+Constant `IS_DIRECT_RUN` is `false` in the exe and `true` when the program is run without it. `IS_DEBUG` is `false` only in the exe without `--debug`.
 Libraries are different in every system, constant `OS` can choose, it's `Windows` or `Linux` from enum `System`. Library `"syscall 39"` is direct call of Linux:
 ```
 #if OS == Linux { process_id :: () -> s64 #foreign "syscall 39"; }
@@ -203,7 +229,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `array` and `map` are the same with types given in the import, so they have own name: `Ages :: #import "map" (K = string, V = s64); ages: Ages.Map;`.
   `Ages.Map` and `Map(string, s64)` are the same type
 - `memory` has allocators for `use_memory`: `Arena` returns all memory at once, `MemoryCheck` finds what wasn't freed, what was changed after `free`
-  and what was written behind the end. `arena: Arena; arena.use() { } arena.free();`, `check: MemoryCheck; check.use() { } check.report();`
+  and what was written behind the end. `arena: Arena; arena.use() { } arena.free();`, `check: MemoryCheck; check.use() { } check.report();`.
+  The report has the line of your program, also when the memory is from `+`, `format`, `Array.add` or something else from the library
 - `owners` has types which free their memory alone: `List(T)` is array which is copied whole, `Owned(T)` is one value which can be only moved
   and `Shared(T)` is one value for more owners, the last one frees it
 - `sort` sorts arrays: `sort(numbers)` or `sort(people, (a: Person, b: Person) -> bool { return a.age < b.age; })`. The same elements stay in the original order.

@@ -1,0 +1,55 @@
+//run: --debug
+//Checked memory has place in this file, also when malloc is called somewhere in the library
+#import "memory";
+#import "arrays";
+#import "maps";
+#import "owners";
+String :: #import "string";
+Threads :: #import "thread";
+
+House :: struct { peoples: Array(string); }
+add_people :: (house: *House) { house.peoples.add("John"); }
+
+label :: (number: s64) -> string { return "n" + to_string(number); }
+shorter :: (number: s64) -> string #inline { return to_string(number); }
+checked :: (number: s64) -> string #caller { return to_string(number); }
+in_big_frame :: () -> string {
+	big: s64[2000];
+	big[5] = 7;
+	return format("%d", big[5]);
+}
+twice :: (value: $T) -> T { return value + value; }
+work :: () { text := format("%s", "thread"); }
+
+main :: () {
+	check: MemoryCheck;
+	check.use() {
+		house: House;
+		add_people(&house);
+		text := "a" + "b" + "c";
+		text = label(5);
+		text = shorter(5);
+		text = checked(5);
+		text = in_big_frame();
+		text = twice("ab");
+		text = String.repeat("abc", 2);
+		counts: Map(string, s64);
+		counts.set("a", 1);
+		for i: 1..2 {
+			text = substring("hello", i, 2);
+		}
+		lost := malloc(3);
+		list: List(s64);
+		list.add(1);
+	}
+	mistakes := check.report();
+	println(mistakes);
+	check.free();
+
+	thread_check: MemoryCheck;
+	body :: (check: *MemoryCheck) { check.use() { work(); } }
+	thread := Threads.start(body, &thread_check);
+	thread.wait();
+	println(thread_check.report());
+	thread_check.free();
+}

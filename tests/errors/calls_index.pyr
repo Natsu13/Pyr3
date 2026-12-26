@@ -1,0 +1,9 @@
+inner :: (list: s64[], index: s64) -> s64 { return list[index]; }
+middle :: (index: s64) -> s64 {
+	list: s64[] = { 1, 2 };
+	return inner(list, index) + 1;
+}
+main :: () {
+	println(middle(1));
+	println(middle(5));
+}

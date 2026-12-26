@@ -6,6 +6,10 @@ static const Reg HOME_REGISTERS[] = { RBX, RSI, RDI, R12, R13, R14, R15, RBP };
 static const Reg ARGUMENT_REGISTERS[] = { RCX, RDX, R8, R9 };
 static const Reg RESULT_REGISTERS[] = { RAX, RDX, R8, R9 };
 static const int PAGE_SIZE = 4096;
+static const int LINE_LIBRARY = 1;	//the same numbers are in runtime.pyr
+static const int LINE_START = 2;
+static const int LINE_ERRORS = 4;
+static const int LINE_OUTSIDE = 6;
 
 const X64Platform X64_WINDOWS = { { RCX, RDX, R8, R9 }, 4, 32, false, {}, 40 };
 const X64Platform X64_LINUX = { { RDI, RSI, RDX, RCX, R8, R9 }, 6, 0, true, { RSI, RDI }, 32 };
@@ -137,13 +141,24 @@ Symbol X64Generator::place_of(Token* token) {
 	return add_string(place + '\0' + (with_colors ? "\x1b[0m" : "") + marked_text(token, with_colors), place.size());	//runtime prints the code with error
 }
 
-//Values for start in runtime. Table of lines is used when the processor reports an error
+void X64Generator::add_line(size_t position, Token* token, bool is_error) {
+	image.places.push_back({ position, token, procedure_index, is_error });
+	if (!program.is_debug || is_error) return;
+	if ((lines.back().frame & LINE_OUTSIDE) != LINE_START && place_of(token).offset == lines.back().place.offset) return;
+	lines.push_back({ position, place_of(token), is_library(token) ? frame | LINE_LIBRARY : frame });
+}
+
+bool X64Generator::is_library(Token* token) {
+	return token != NULL && (program.library_files.count(token->file_name) != 0 || program.runtime_files.count(token->file_name) != 0);
+}
+
+//Values for start in runtime. Table of lines is used when the processor reports an error and for place of allocated memory
 void X64Generator::generate_lines() {
 	size_t start = image.data.size();
 	for (auto& it : lines) {
-		uint64_t position = it.first;
-		image.data.append((const char*)&position, 8);
-		image.relocations.push_back({ SECTION_DATA, image.data.size(), it.second, true, 0 });
+		uint32_t values[] = { (uint32_t)it.position, (uint32_t)it.frame };
+		image.data.append((const char*)values, 8);
+		image.relocations.push_back({ SECTION_DATA, image.data.size(), it.place, true, 0 });
 		image.data.append(8, 0);
 	}
 
@@ -206,8 +221,14 @@ void X64Generator::generate_procedure(int index, int end) {
 	code.set_label(labels[index]);
 	NativeFunction function = {};
 	function.start = code.position();
-	lines.push_back({ code.position(), place_of(native.code[0].token) });
+	frame = stack_size + 8 * (int)saved.size();
+	auto& info = program.procedures[index];
+	bool is_ours = info.procedure == NULL || !is_library(info.procedure->token);
+	procedure_index = index;
+	lines.push_back({ function.start, add_string(is_ours && info.procedure != NULL && program.is_debug ? info.name : ""), frame | LINE_START | (is_ours ? 0 : LINE_LIBRARY) });
+	image.places.push_back({ function.start, native.code[0].token, index, false });
 	generate_prologue(function);
+	add_line(function.start + function.prologue_size, native.code[0].token);
 
 	instruction_labels.clear();
 	for (size_t i = 0; i <= native.code.size(); i++) instruction_labels.push_back(native.is_target[i] ? code.new_label() : -1);
@@ -219,8 +240,7 @@ void X64Generator::generate_procedure(int index, int end) {
 		if (it.removed) continue;
 		if (it.token != last) {
 			last = it.token;
-			auto place = place_of(last);
-			if (place.offset != lines.back().second.offset) lines.push_back({ code.position(), place });
+			add_line(code.position(), last);
 		}
 		generate_instruction(it);
 		if (it.instruction == OP_ASM) last = NULL;	//it has its own lines
@@ -307,13 +327,15 @@ void X64Generator::generate_epilogue() {
 
 int X64Generator::error(const NativeInstruction& it, const string& message) {
 	int label = code.new_label();
-	errors.push_back({ label, place_of(it.token), message, it.instruction == OP_CHECK_INDEX ? &it : NULL });
+	errors.push_back({ label, it.token, place_of(it.token), message, it.instruction == OP_CHECK_INDEX ? &it : NULL });
 	return label;
 }
 
 void X64Generator::generate_errors() {
+	if (!errors.empty() && program.is_debug) lines.push_back({ code.position(), add_string(""), frame | LINE_ERRORS });
 	for (auto& it : errors) {
 		code.set_label(it.label);
+		add_line(code.position(), it.token, true);
 		code.address(RCX, it.place);
 		if (it.index != NULL) {
 			code.move(RDX, homes[it.index->a]);
@@ -338,6 +360,8 @@ void X64Generator::generate_callbacks() {
 		code.set_label(it.second);
 		NativeFunction function = {};
 		function.start = code.position();
+		image.places.push_back({ function.start, NULL, -1, false });
+		lines.push_back({ function.start, add_string(""), LINE_OUTSIDE });
 		function.stack_size = 56;
 		code.alu_constant(ALU_SUB, RSP, 56);
 		function.prologue_size = (int)(code.position() - function.start);
@@ -370,6 +394,8 @@ void X64Generator::generate_entry() {
 	image.entry = code.position();
 	NativeFunction function = {};
 	function.start = code.position();
+	image.places.push_back({ function.start, NULL, -1, false });
+	lines.push_back({ function.start, add_string(""), LINE_OUTSIDE });
 	function.stack_size = platform.entry_stack;
 	code.alu_constant(ALU_SUB, RSP, platform.entry_stack);
 	function.prologue_size = (int)(code.position() - function.start);
@@ -605,7 +631,7 @@ void X64Generator::generate_asm(const NativeInstruction& it) {
 		int offset = asm_offset + 8 * place.slot + place.depth;
 		memcpy(&image.code[start + place.offset], &offset, 4);
 	}
-	for (auto& line : source.lines) lines.push_back({ start + line.first, place_of(line.second) });
+	for (auto& line : source.lines) add_line(start + line.first, line.second);
 
 	for (int i = 0; i < (int)it.results.size(); i++) {
 		Reg reg = target(it.results[i], RAX);

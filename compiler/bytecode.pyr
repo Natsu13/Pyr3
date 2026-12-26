@@ -186,6 +186,7 @@ fail_index_procedure := -1;			//gets place, index, count and if it was string
 join_procedure := -1;				//for joining of texts, -1 when prelude doesn't have them
 concat_procedure := -1;
 runtime_files: Names.Map;
+library_files: Names.Map;			//prelude and modules next to the compiler, places in them don't say anything to the user
 
 is_float_kind :: (kind: Kind) -> bool { return kind == Kind.F32 || kind == Kind.F64; }
 is_signed_kind :: (kind: Kind) -> bool { return kind <= Kind.S64; }
@@ -195,4 +196,5 @@ kind_size :: (kind: Kind) -> s64 {
 	return 1 << (cast(s64) kind % 4);
 }
 
+is_in_library :: (token: *Token) -> bool { return is_in_runtime(token) || (token != 0 && Names.contains(&library_files, token.code.name)); }
 is_in_runtime :: (token: *Token) -> bool { return token != 0 && Names.contains(&runtime_files, token.code.name); }

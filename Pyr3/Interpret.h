@@ -565,6 +565,7 @@ private:
 public:
 	const Target* const target;	//platform of the machine code or NULL when the bytecode is run by BytecodeRunner
 	const bool is_direct_run;	//without exe
+	bool is_debug = true;		//errors show calls with lines and names, otherwise only addresses
 	const int pointer_size;
 
 	Interpret(const Target* target, bool is_direct_run);

@@ -1,0 +1,12 @@
+//Error is in the library, the line of the program is only in calls
+#import "arrays";
+#import "sort";
+Item :: struct { a: s64; }
+before :: (a: Item, b: Item) -> bool {
+	list: Array(s64);
+	return list[a.a] < b.a;
+}
+main :: () {
+	items: Item[] = { { 3 }, { 1 } };
+	sort(items, before);
+}

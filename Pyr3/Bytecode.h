@@ -207,6 +207,8 @@ struct Program {
 	int fail_procedure = -1;	//gets place in source code and message
 	int fail_index_procedure = -1;	//gets place, index, count and if it was string
 	set<string> runtime_files;
+	bool is_debug = true;		//lines and names of procedures are in the exe
+	set<string> library_files;	//prelude and modules next to the compiler, places in them don't say anything to the user
 
 	//For BytecodeOptimizer, -1 when prelude doesn't have them
 	int join_procedure = -1;

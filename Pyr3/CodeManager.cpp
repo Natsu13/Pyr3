@@ -27,7 +27,7 @@ const char* CodeManager::debug_runtime() {
 		"text_size :: () -> s64 { return catch_text(0); } end_text :: (to: *u8) { catch_text(cast(s64) to); }"
 		//Allocator of the program isn't used there, only its copy
 		"Memory :: struct { allocate: (state: ptr, size: s64) -> ptr; release: (state: ptr, address: ptr, size: s64); copy: (to: ptr, from: ptr, size: s64); state: ptr; }"
-		"OWN_HEADER_SIZE :: 32; current_memory: *Memory = 0; allocated_at: string;"
+		"OWN_HEADER_SIZE :: 32; current_memory: *Memory = 0; allocated_at: string; user_place :: () -> string { return allocated_at; }"
 		"copy_own :: (to: ptr, from: ptr, size: s64) -> bool { memory := current_memory; if memory == 0 || memory.copy == 0 { return false; }"
 		" current_memory = 0; memory.copy(to, from, size); current_memory = memory; return true; }"
 		"Own_Memory :: struct { memory: *Memory; } own_memories: ptr = 0;"
@@ -51,6 +51,7 @@ void CodeManager::add_builtins(AST_Block* block) {
 	if (!declared.count("OS")) code += string("OS :: System.") + (interpret->target != NULL ? interpret->target->system : "Windows") + ";";
 	if (!declared.count("FIRST_ARGUMENT")) code += "FIRST_ARGUMENT :: " + to_string(interpret->first_argument) + ";";
 	if (!declared.count("IS_DIRECT_RUN")) code += string("IS_DIRECT_RUN :: ") + (interpret->is_direct_run ? "true;" : "false;");
+	if (!declared.count("IS_DEBUG")) code += string("IS_DEBUG :: ") + (interpret->is_debug ? "true;" : "false;");
 	if (!declared.count("IS_MEMORY_RUN")) code += string("IS_MEMORY_RUN :: ") + (interpret->target == NULL ? "true;" : "false;");
 
 	Lexer lexer(interpret, "builtins", code);

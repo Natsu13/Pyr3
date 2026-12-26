@@ -1,0 +1,3 @@
+calls_free.pyr:1,27 runtime error: Invalid pointer for free
+  in clean
+  called from main, calls_free.pyr:5,2

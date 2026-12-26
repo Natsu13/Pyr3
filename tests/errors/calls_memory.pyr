@@ -1,0 +1,9 @@
+//Processor reports it in procedure which has nothing on the stack
+read :: (address: *s64) -> s64 { return *address; }
+save :: (a: s64, b: s64, c: s64) -> s64 {	//and here are registers saved
+	x := read(cast(ptr) (a + 5));
+	return x + a * b + c;
+}
+main :: () {
+	for i: 1..3 { println(save(i, 2, 3) + i); }
+}

@@ -1,0 +1,4 @@
+calls_index.pyr:1,57 runtime error: Index 5 is out of array with 2 elements
+  in inner
+  called from middle, calls_index.pyr:4,9
+  called from main, calls_index.pyr:8,10

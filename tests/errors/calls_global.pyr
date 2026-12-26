@@ -1,0 +1,3 @@
+value := count(4);
+count :: (n: s64) -> s64 { list: s64[2]; return list[n]; }
+main :: () { println(value); }

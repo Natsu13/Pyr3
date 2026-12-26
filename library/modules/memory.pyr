@@ -74,7 +74,7 @@ MemoryCheck :: struct {
 CheckedBlock :: struct {	//the memory is behind it
 	previous: *CheckedBlock;
 	size: s64;				//without the space behind it
-	place: string;			//where was malloc called
+	place: string;			//line of the program, also when malloc is called in some module
 	is_free: s64;
 }
 
@@ -90,7 +90,7 @@ allocate_checked :: (state: ptr, size: s64) -> ptr {
 	block: *CheckedBlock = malloc(sizeof(CheckedBlock) + size + BEHIND_SIZE);
 	block.previous = check.last;
 	block.size = size;
-	block.place = runtime.allocated_at;
+	block.place = runtime.user_place();
 	check.last = block;
 	check.count++;
 	check.bytes += size - runtime.OWN_HEADER_SIZE;

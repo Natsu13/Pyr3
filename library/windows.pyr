@@ -57,7 +57,7 @@ report :: (info: *ptr, is_unhandled: bool) -> s32 {
 	//Errors inside of system are for system, if it can't solve them we are called again
 	position := registers[31];	//rip
 	if !is_our_code(position) && !is_unhandled { return 0; }
-	fail_in_code(position, message);
+	fail_in_code(position, registers[19], message);	//rsp
 	return 0;
 }
 

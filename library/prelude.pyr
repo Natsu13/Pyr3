@@ -145,7 +145,7 @@ concat :: (a: string, b: string) -> string {
 	return result;
 }
 //Compiler changes a + b + c to one join, so every text is copied only once
-operator + :: (a: string, b: string) -> string #inline { return concat(a, b); }
+operator + :: (a: string, b: string) -> string #caller { return concat(a, b); }
 join :: (parts: *string, count: s64) -> string {
 	size := 0;
 	for i: 0..count - 1 { size += parts[i].count; }

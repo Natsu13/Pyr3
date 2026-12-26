@@ -20,6 +20,7 @@ class X64Generator {
 private:
 	struct Error { //rare code, it's behind the procedure
 		int label;
+		Token* token;
 		Symbol place;
 		string message;
 		const NativeInstruction* index;	//or this instruction is OP_CHECK_INDEX
@@ -28,6 +29,7 @@ private:
 	const Program& program;
 	const X64Platform& platform;
 	const bool is_direct_run;
+	int procedure_index = -1;
 	const bool with_colors;
 	NativeImage image;
 	X64Assembler code;
@@ -39,7 +41,13 @@ private:
 	map<string, Symbol> strings;
 	map<const DataBlock*, Symbol> blocks;
 	unordered_map<const StringValue*, Symbol> constants;
-	vector<pair<size_t, Symbol>> lines;		//position in code and place in source code
+	struct CodeLine {
+		size_t position;
+		Symbol place;	//in source code, name of the procedure for LINE_START
+		int frame;		//bytes on the stack before the return address, lowest bits are LINE_LIBRARY and others
+	};
+	vector<CodeLine> lines;
+	int frame = 0;
 	vector<Relocation> native_values;		//they are known at the end
 	Symbol globals = {}, more_results = {}, current_place = {};
 
@@ -84,6 +92,8 @@ private:
 	void generate_errors();
 	void generate_callbacks();
 	void generate_entry();
+	void add_line(size_t position, Token* token, bool is_error = false);
+	bool is_library(Token* token);
 	void generate_lines();
 
 	Reg load(int reg, Reg temporary);		//register of processor with the value

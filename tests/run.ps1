@@ -1,5 +1,6 @@
 # Runs all tests: .\tests\run.ps1 [-Exe path\to\Pyr3.exe] [-Build] [-Target linux-x64] [-Pyr]
-#   -Build         every program is built to exe first and then the exe is tested
+#   -Build         every program is built to exe first and then the exe is tested, programs from errors with --debug
+#                  .addresses are lines which must be printed by --address for addresses from the exe without --debug
 #   ok\*.pyr       output must be same as in .expected and exit code 0
 #   .input         this is what the program reads from keyboard
 #   first line "//run: --memory" are options for Pyr3
@@ -94,7 +95,8 @@ foreach ($test in Get-ChildItem $folders) {
     elseif ($Pyr) { $result = Start-Program $compiler "$options `"$($test.FullName)`" $arguments" $keyboard }
     elseif ($Build) {
         $built = Join-Path $folder "$($test.BaseName).exe"
-        $result = Start-Program $Exe "$options --target=$Target `"--build=$built`" `"$($test.FullName)`""
+        $debug = if ($isError) { '--debug' } else { '' }
+        $result = Start-Program $Exe "$options $debug --target=$Target `"--build=$built`" `"$($test.FullName)`""
         if ($result.Code -eq 0) {
             if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }
             else { $result = Start-Program $built $arguments $keyboard }
@@ -121,6 +123,21 @@ foreach ($test in Get-ChildItem $folders) {
     if ($problem) {
         $failed++
         Write-Host "FAIL $($test.Directory.Name)\$($test.BaseName): $problem`n" -ForegroundColor Red
+    }
+
+    $lines = [IO.Path]::ChangeExtension($test.FullName, '.addresses')
+    if (-not $Build -or -not (Test-Path $lines)) { continue }
+    $count++
+    $built = Join-Path $folder "$($test.BaseName)-addresses.exe"
+    $null = Start-Program $Exe "--target=$Target `"--build=$built`" `"$($test.FullName)`""
+    $result = if ($isLinux) { Start-Linux "'$(Get-LinuxPath $built)'" } else { Start-Program $built '' }
+    $error_output = $result.Output
+    $addresses = [regex]::Matches($error_output, '0x[0-9A-F]+') | ForEach-Object { "--address=$($_.Value)" } | Select-Object -Unique
+    $output = (Start-Program $Exe "--target=$Target $addresses `"$($test.FullName)`"").Output
+    $missing = (Read-Text $lines).Split("`n") | Where-Object { -not $output.Contains($_) }
+    if ($result.Code -ne 1 -or $error_output -match 'called from [^0]' -or $missing) {
+        $failed++
+        Write-Host "FAIL $($test.Directory.Name)\$($test.BaseName) addresses: missing $($missing -join ' | ')`noutput:`n$error_output`n$output" -ForegroundColor Red
     }
 }
 
