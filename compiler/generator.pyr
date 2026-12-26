@@ -845,10 +845,7 @@ generate_asm :: (it: *NativeInstruction) {
 	for i: 0..source.places.count - 1 {
 		place := source.places[i];
 		offset := asm_offset + 8 * place.slot + place.depth;
-		if is_arm { //it's in the instruction divided by size of the variable
-			opcode := read_word(start + place.offset);
-			set_bits(start + place.offset, (offset >> (opcode >> 30)) << 10);
-		}
+		if is_arm { set_arm_variable(start + place.offset, offset); }
 		else { set_number(&image_code, start + place.offset, offset, 4); }
 	}
 	for i: 0..source.lines.count - 1 {

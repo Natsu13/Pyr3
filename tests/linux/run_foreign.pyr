@@ -4,7 +4,7 @@
 	powf :: (a: float, b: float) -> float #foreign "libm.so.6";
 	qsort :: (data: ptr, count: s64, size: s64, compare: ptr) #foreign "libc.so.6";
 	getpid :: () -> s32 #foreign "libc.so.6";
-	sys_getpid :: () -> s64 #foreign "syscall 39";
+	#if ARCH == ARM64 { sys_getpid :: () -> s64 #foreign "syscall 172"; } else { sys_getpid :: () -> s64 #foreign "syscall 39"; }
 	sprintf :: (to: ptr, format: string, a: s64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) -> s32 #foreign "libc.so.6";
 	snprintf :: (to: ptr, size: s64, format: string, a: s64, b: s64, c: s64, d: f64, e: s64, f: s64) -> s32 #foreign "libc.so.6";
 

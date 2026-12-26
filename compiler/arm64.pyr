@@ -102,6 +102,9 @@ arm_value_of :: (operand: Operand) -> s64 {
 	return ARM_VALUE;
 }
 
+//Place in instruction from #asm, there it's divided by size of the variable
+set_arm_variable :: (place: s64, offset: s64) { set_bits(place, (offset >> (read_word(place) >> 30)) << 10); }
+
 // ---------------------------------------- labels
 arm_jump :: (opcode: s64, label: s64) {
 	use: LabelUse = { image_code.count, label };

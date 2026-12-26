@@ -1,0 +1,10 @@
+main :: () {
+	x: s64 = 0;
+	#asm {
+		ldr x0, x
+		mov x1, 5
+		str x1, [x0 + 8]
+		str x1, x
+	}
+	print(x);
+}

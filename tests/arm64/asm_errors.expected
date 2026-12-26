@@ -34,3 +34,9 @@ asm_errors.pyr:19,11
 Instruction 'blr' can't have these operands
 asm_errors.pyr:20,11
 Instruction 'blr' can't have these operands
+asm_errors.pyr:21,11
+Instruction 'dc' can't have these operands
+asm_errors.pyr:22,11
+Instruction 'ic' can't have these operands
+asm_errors.pyr:23,11
+Instruction 'dc' can't have these operands

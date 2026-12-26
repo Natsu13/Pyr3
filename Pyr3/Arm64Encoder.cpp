@@ -10,8 +10,8 @@ static const char* RULES =
 	"ldar ordered C8DFFC00|stlr ordered C89FFC00|ldxr ordered C85F7C00|ldaxr ordered C85FFC00|stxr exclusive C8007C00|stlxr exclusive C800FC00|"
 	"fadd floats 1E602800|fsub floats 1E603800|fmul floats 1E600800|fdiv floats 1E601800|"
 	"fsqrt float 1E61C000|fneg float 1E614000|fabs float 1E60C000|fmov float 1E604000|"
-	"b jump 14000000|blr call D63F0000|cbz zero B4000000|cbnz zero B5000000|"
-	"nop plain D503201F|yield plain D503203F|dmb plain D5033BBF|isb plain D5033FDF|svc number D4000001|brk number D4200000|";
+	"b jump 14000000|blr call D63F0000|dc cache D50B7B20|ic cache D50B7520|cbz zero B4000000|cbnz zero B5000000|"
+	"nop plain D503201F|yield plain D503203F|dmb plain D5033BBF|dsb plain D5033B9F|isb plain D5033FDF|svc number D4000001|brk number D4200000|";
 
 static const char* CONDITIONS[] = { "eq", "ne", "hs", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le" };
 
@@ -58,6 +58,7 @@ bool Arm64Encoder::find_register(const string& name, AsmOperand& operand) {
 }
 
 bool Arm64Encoder::is_label(const string& instruction, size_t operand) {
+	if (instruction == "dc" || instruction == "ic") return operand == 0; //it's name of the operation
 	return (instruction[0] == 'b' && instruction != "blr") || ((instruction == "cbz" || instruction == "cbnz") && operand == 1);
 }
 
@@ -164,6 +165,10 @@ void Arm64Encoder::encode_rule(const Rule& rule, vector<AsmOperand>& operands) {
 	else if (form == "call") { //it changes the same registers as normal call
 		if (count != 1 || !is_plain(0) || operands[0].size != 8) wrong();
 		code.instruction(opcode | reg(0) << 5);
+	}
+	else if (form == "cache") { //code written to memory can run only after them
+		if (count != 2 || operands[0].kind != ASM_LABEL || operands[0].name != (it->name == "dc" ? "cvau" : "ivau") || !is_plain(1) || operands[1].size != 8) wrong();
+		code.instruction(opcode | reg(1));
 	}
 	else if (form == "jump") {
 		if (count != 1) wrong();

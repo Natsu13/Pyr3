@@ -281,7 +281,7 @@ without_extension :: (name: string) -> string {
 	return substring(name, 0, end);
 }
 
-#if OS == Linux { HOST_TARGET :: "linux-x64"; } else { HOST_TARGET :: "windows-x64"; }
+HOST_TARGET :: if OS == Windows then "windows-x64" else if ARCH == ARM64 then "linux-arm64" else "linux-x64";
 target_name := HOST_TARGET;
 
 set_target :: (name: string) {

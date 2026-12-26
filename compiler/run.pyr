@@ -109,8 +109,14 @@ with_zero :: (text: string) -> string { return concat(text, ""); }
 	}
 }
 else {
-	memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 319";
-	execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 322";
+	#if ARCH == ARM64 {
+		memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 279";
+		execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 281";
+	}
+	else {
+		memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 319";
+		execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 322";
+	}
 
 	to_pointers :: (texts: Letters.Array) -> ptr {
 		pointers: **char = malloc((texts.count + 1) * 8);

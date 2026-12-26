@@ -439,37 +439,6 @@ call_foreign :: (foreign: *Foreign, arguments: *s64) -> s64 {
 	return if foreign.result == Kind.F64 then real else number;
 }
 
-//Floats are in both kinds of registers, so it's right for every procedure of Windows
-call_native :: (address: ptr, arguments: *s64) -> s64, s64 {
-	number: s64;
-	real: s64;
-	#asm {
-		mov rax, address
-		mov r11, arguments
-		sub rsp, 256
-		mov rcx, 31
-	next:
-		mov rdx, [r11 + rcx * 8]
-		mov [rsp + rcx * 8], rdx
-		dec rcx
-		jns next
-		mov rcx, [r11]
-		mov rdx, [r11 + 8]
-		mov r8, [r11 + 16]
-		mov r9, [r11 + 24]
-		movq xmm0, rcx
-		movq xmm1, rdx
-		movq xmm2, r8
-		movq xmm3, r9
-		call rax
-		add rsp, 256
-		mov number, rax
-		movq rax, xmm0
-		mov real, rax
-	}
-	return number, real;
-}
-
 //Memory with these instructions which can be run
 make_executable :: (instructions: Bytes.Array) -> ptr {
 	place := allocate_code(instructions.count);
@@ -479,12 +448,175 @@ make_executable :: (instructions: Bytes.Array) -> ptr {
 	return place;
 }
 
-//The code expects variables on the stack, so there is small procedure around it. It gets address of the variables in rcx
 execute_asm :: (source: *AsmCode, arguments: *s64, results: *s64) {
-	VARIABLES :: 32;				//place for arguments of procedures called from the code is before them
 	count := source.kinds.count;
 	if source.loaded == 0 {
+		instructions := code_around(source);
+		source.loaded = make_executable(instructions);
+		Bytes.free(&instructions);
+	}
+
+	values: *s64 = malloc((count + 4) * 8);
+	for i: 0..count - 1 { values[i] = arguments[i]; }
+	call_with_rcx(source.loaded, values);
+	for i: 0..source.result_count - 1 { results[i] = extend_number(values[i], cast(Kind) source.kinds[i]); }
+	free(values);
+}
+
+//System needs real address of function. Every procedure has small code which writes its index and continues to on_callback
+native_callback :: (index: s64) -> s64 {
+	it := procedures[index];
+	if it.callback_address == 0 {
+		instructions := code_of_callback(index);
+		it.callback_address = cast(s64) make_executable(instructions);
+		Bytes.free(&instructions);
+	}
+	return it.callback_address;
+}
+
+on_callback :: (a: s64, b: s64, c: s64, d: s64) -> s64 #c_call {
+	index := callback_index;
+	arguments: s64[4] = { a, b, c, d };
+	it := procedures[index];
+	saved_running := running;
+	in_foreign = false;
+	until := frames.count;
+	if !push_frame(index, 0) { run_error("Stack overflow"); }
+	window := frames.data[until].registers;
+	for i: 0..it.callback_kinds.count - 1 { window[i] = extend_number(arguments[i], cast(Kind) it.callback_kinds[i]); }
+	execute(until);
+	running = saved_running;
+	in_foreign = true;
+	return if it.callback_returns then window[0] else 0;
+}
+
+// ---------------------------------------- machine code
+#if ARCH == ARM64 {
+	//Stack can't be changed in #asm for ARM64, so these are complete procedures. Written instructions must be also removed from the caches
+	flush_code :: (place: ptr, size: s64) {
+		end := place + size;
+		#asm {
+			ldr x0, place
+			ldr x1, end
+		next:
+			dc cvau, x0
+			dsb
+			ic ivau, x0
+			add x0, x0, 16		//lines can't be smaller
+			cmp x0, x1
+			blo next
+			dsb
+			isb
+		}
+	}
+
+	new_code :: (instructions: s64[]) -> Bytes.Array {
+		result: Bytes.Array;
+		for it: instructions { add_number(&result, it, 4); }
+		return result;
+	}
+
+	//The code expects variables on the stack, so there is small procedure around it. It gets address of the variables in x0
+	code_around :: (source: *AsmCode) -> Bytes.Array {
+		VARIABLES :: 16;		//the address is before them
+		count := source.kinds.count;
+		size := (VARIABLES + 8 * count + 15) / 16 * 16;
+		saved := image_code;	//instructions are always written to the image
+		start: s64[5] = {
+			0xA9BB53F3, 0xA9015BF5, 0xA90263F7, 0xA9036BF9,		//stp x19, x20, [sp, -80]! and others to x26
+			0xF90023FE											//str x30, [sp, 64]
+		};
+		image_code = new_code(start);
+		arm_add_number(ARM_STACK, ARM_STACK, -size);
+		arm_place(ARM_STORE, 8, 0, ARM_STACK, 0);
+		for i: 0..count - 1 {
+			arm_place(ARM_LOAD, 8, 1, 0, 8 * i);
+			arm_place(ARM_STORE, 8, 1, ARM_STACK, VARIABLES + 8 * i);
+		}
+		source.loaded_start = image_code.count;
+		add_bytes(&image_code, source.code);
+		for i: 0..source.places.count - 1 {
+			place := source.places[i];
+			set_arm_variable(source.loaded_start + place.offset, VARIABLES + 8 * place.slot);
+		}
+		arm_place(ARM_LOAD, 8, 0, ARM_STACK, 0);
+		for i: 0..count - 1 {
+			arm_place(ARM_LOAD, 8, 1, ARM_STACK, VARIABLES + 8 * i);
+			arm_place(ARM_STORE, 8, 1, 0, 8 * i);
+		}
+		arm_add_number(ARM_STACK, ARM_STACK, size);
+		word(0xF94023FE);		//ldr x30, [sp, 64]
+		word(0xA9436BF9);		//ldp x25, x26, [sp, 48] and others to x19
+		word(0xA94263F7);
+		word(0xA9415BF5);
+		word(0xA8C553F3);
+		word(0xD65F03C0);		//ret
+		result := image_code;
+		image_code = saved;
+		return result;
+	}
+
+	call_with_rcx :: (address: ptr, argument: ptr) {
+		#asm {
+			ldr x5, address
+			ldr x0, argument
+			blr x5
+		}
+	}
+
+	code_of_callback :: (index: s64) -> Bytes.Array {
+		procedure: ptr = on_callback;
+		place: ptr = &callback_index;
+		saved := image_code;
+		empty: Bytes.Array;
+		image_code = empty;
+		arm_number(ARM_ADDRESS, cast(s64) place);
+		arm_number(ARM_VALUE, index);
+		arm_place(ARM_STORE, 8, ARM_VALUE, ARM_ADDRESS, 0);
+		arm_number(ARM_ADDRESS, cast(s64) procedure);
+		word(0xD61F0000 | ARM_ADDRESS << 5);	//br x16
+		result := image_code;
+		image_code = saved;
+		return result;
+	}
+}
+else {
+	//Floats are in both kinds of registers, so it's right for every procedure of Windows
+	call_native :: (address: ptr, arguments: *s64) -> s64, s64 {
+		number: s64;
+		real: s64;
+		#asm {
+			mov rax, address
+			mov r11, arguments
+			sub rsp, 256
+			mov rcx, 31
+		next:
+			mov rdx, [r11 + rcx * 8]
+			mov [rsp + rcx * 8], rdx
+			dec rcx
+			jns next
+			mov rcx, [r11]
+			mov rdx, [r11 + 8]
+			mov r8, [r11 + 16]
+			mov r9, [r11 + 24]
+			movq xmm0, rcx
+			movq xmm1, rdx
+			movq xmm2, r8
+			movq xmm3, r9
+			call rax
+			add rsp, 256
+			mov number, rax
+			movq rax, xmm0
+			mov real, rax
+		}
+		return number, real;
+	}
+
+	//The code expects variables on the stack, so there is small procedure around it. It gets address of the variables in rcx
+	code_around :: (source: *AsmCode) -> Bytes.Array {
+		VARIABLES :: 32;				//place for arguments of procedures called from the code is before them
 		instructions: Bytes.Array;
+		count := source.kinds.count;
 		address_offset := VARIABLES + 8 * count;
 		size := (address_offset + 8 + 15) / 16 * 16 + 8;	//8 pushes and return address before it
 		add_number(&instructions, 0x5541544157565553, 8);			//push rbx, rbp, rsi, rdi, r12, r13
@@ -509,36 +641,25 @@ execute_asm :: (source: *AsmCode, arguments: *s64, results: *s64) {
 		add_code(&instructions, 0xC48148, 3, size);
 		add_number(&instructions, 0x5C415D415E415F41, 8);
 		add_number(&instructions, 0xC35B5D5E5F, 5);
-		source.loaded = make_executable(instructions);
-		Bytes.free(&instructions);
+		return instructions;
 	}
 
-	values: *s64 = malloc((count + 4) * 8);
-	for i: 0..count - 1 { values[i] = arguments[i]; }
-	call_with_rcx(source.loaded, values);
-	for i: 0..source.result_count - 1 { results[i] = extend_number(values[i], cast(Kind) source.kinds[i]); }
-	free(values);
-}
-
-add_code :: (instructions: *Bytes.Array, opcode: s64, size: s64, number: s64) {
-	add_number(instructions, opcode, size);
-	add_number(instructions, number, 4);
-}
-
-call_with_rcx :: (address: ptr, argument: ptr) {
-	#asm {
-		mov rax, address
-		mov rcx, argument
-		sub rsp, 32
-		call rax
-		add rsp, 32
+	add_code :: (instructions: *Bytes.Array, opcode: s64, size: s64, number: s64) {
+		add_number(instructions, opcode, size);
+		add_number(instructions, number, 4);
 	}
-}
 
-//System needs real address of function. Every procedure has small code which writes its index and continues to on_callback
-native_callback :: (index: s64) -> s64 {
-	it := procedures[index];
-	if it.callback_address == 0 {
+	call_with_rcx :: (address: ptr, argument: ptr) {
+		#asm {
+			mov rax, address
+			mov rcx, argument
+			sub rsp, 32
+			call rax
+			add rsp, 32
+		}
+	}
+
+	code_of_callback :: (index: s64) -> Bytes.Array {
 		procedure: ptr = on_callback;
 		place: ptr = &callback_index;
 		instructions: Bytes.Array;
@@ -548,26 +669,8 @@ native_callback :: (index: s64) -> s64 {
 		add_number(&instructions, 0xB848, 2);			//mov rax, on_callback
 		add_number(&instructions, cast(s64) procedure, 8);
 		add_number(&instructions, 0xE0FF, 2);			//jmp rax
-		it.callback_address = cast(s64) make_executable(instructions);
-		Bytes.free(&instructions);
+		return instructions;
 	}
-	return it.callback_address;
-}
-
-on_callback :: (a: s64, b: s64, c: s64, d: s64) -> s64 #c_call {
-	index := callback_index;
-	arguments: s64[4] = { a, b, c, d };
-	it := procedures[index];
-	saved_running := running;
-	in_foreign = false;
-	until := frames.count;
-	if !push_frame(index, 0) { run_error("Stack overflow"); }
-	window := frames.data[until].registers;
-	for i: 0..it.callback_kinds.count - 1 { window[i] = extend_number(arguments[i], cast(Kind) it.callback_kinds[i]); }
-	execute(until);
-	running = saved_running;
-	in_foreign = true;
-	return if it.callback_returns then window[0] else 0;
 }
 
 // ---------------------------------------- errors
@@ -677,9 +780,22 @@ on_wrong_code :: (position: s64, message: string) {
 	}
 }
 else {
-	sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
-	sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
-	sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 13";
+	#if ARCH == ARM64 {
+		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 222";
+		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 215";
+		sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 134";
+		NUMBERS :: 8;			//how many numbers for C are in registers
+		SIGNAL_FLAGS :: 0x48000004;		//as in linux.pyr
+		CONTEXT_POSITION :: 55;
+	}
+	else {
+		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
+		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
+		sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 13";
+		NUMBERS :: 6;
+		SIGNAL_FLAGS :: 0x4C000004;
+		CONTEXT_POSITION :: 21;
+	}
 
 	//Size is before the block, it's needed for munmap
 	allocate_block :: (size: s64) -> ptr {
@@ -699,7 +815,7 @@ else {
 		if address < 0 && address > -4096 { return 0; }
 		return cast(ptr) address;
 	}
-	protect_code :: (place: ptr, size: s64) { }
+	protect_code :: (place: ptr, size: s64) { #if ARCH == ARM64 { flush_code(place, size); } }
 
 	dlopen :: (name: string, flags: s32) -> ptr #foreign "libc.so.6";
 	dlsym :: (library: ptr, name: string) -> ptr #foreign "libc.so.6";
@@ -713,83 +829,134 @@ else {
 		if foreign.address == 0 { run_error(format("Procedure '%' is not in library '%'", foreign.name, foreign.library, "")); }
 	}
 
-	//The first 6 numbers and 8 floats are in registers, others are on the stack
+	//The first numbers and 8 floats are in registers, others are on the stack
 	call_library :: (foreign: *Foreign, arguments: *s64) -> s64, s64 {
-		places: s64[14 + MAX_ARGUMENTS];
+		places: s64[NUMBERS + 8 + MAX_ARGUMENTS];
 		numbers := 0;
 		floats := 0;
 		others := 0;
 		for i: 0..foreign.parameters.count - 1 {
 			with_float := is_float_kind(cast(Kind) foreign.parameters[i]);
-			if with_float && floats < 8 { places[6 + floats] = arguments[i]; floats++; }
-			else if !with_float && numbers < 6 { places[numbers] = arguments[i]; numbers++; }
-			else { places[14 + others] = arguments[i]; others++; }
+			if with_float && floats < 8 { places[NUMBERS + floats] = arguments[i]; floats++; }
+			else if !with_float && numbers < NUMBERS { places[numbers] = arguments[i]; numbers++; }
+			else { places[NUMBERS + 8 + others] = arguments[i]; others++; }
 		}
 		number, real := call_with_places(foreign.address, places.data, floats);
 		fflush(0);		//the compiler ends without libc, so its text would be lost
 		return number, real;
 	}
 
-	last_floats: ptr = 0;
-	call_with_places :: (address: ptr, places: *s64, floats: s64) -> s64, s64 {
-		if last_floats == 0 {		// #asm can use only xmm0 to xmm5
-			instructions: Bytes.Array;
-			add_number(&instructions, 0x6073100F41F2, 6);		//movsd xmm6, [r11 + 96]
-			add_number(&instructions, 0x687B100F41F2, 6);		//movsd xmm7, [r11 + 104]
-			add_number(&instructions, 0xE2FF41, 3);				//jmp r10
-			last_floats = make_executable(instructions);
-			Bytes.free(&instructions);
+	#if ARCH == ARM64 {
+		//It gets the address and the places
+		CALL_CODE: s64[] = {
+			0xA9BE7BFD, 0x910003FD,								//stp x29, x30, [sp, -32]!;  mov x29, sp
+			0xAA0003F0, 0xAA0103F1,								//mov x16, x0;  mov x17, x1
+			0xD10403FF, 0x91020029, 0xD2801F0A,					//sub sp, sp, 256;  add x9, x1, 128;  mov x10, 248
+			0xF86A692B, 0xF82A6BEB, 0xF100214A, 0x54FFFFAA,		//ldr x11, [x9, x10];  str x11, [sp, x10];  subs x10, x10, 8;  b.ge -12
+			0x6D440620, 0x6D450E22, 0x6D461624, 0x6D471E26,		//ldp d0, d1, [x17, 64] and others to d7
+			0xA9400620, 0xA9410E22, 0xA9421624, 0xA9431E26,		//ldp x0, x1, [x17] and others to x7
+			0xD63F0200, 0x910003BF, 0xA8C27BFD, 0xD65F03C0		//blr x16;  mov sp, x29;  ldp x29, x30, [sp], 32;  ret
+		};
+		call_code: ptr = 0;
+		call_with_places :: (address: ptr, places: *s64, floats: s64) -> s64, s64 {
+			if call_code == 0 {
+				instructions := new_code(CALL_CODE);
+				call_code = make_executable(instructions);
+				Bytes.free(&instructions);
+			}
+			next_code := call_code;
+			number: s64;
+			real: s64;
+			#asm {
+				ldr x5, next_code
+				ldr x0, address
+				ldr x1, places
+				blr x5
+				str x0, number
+				str d0, real
+			}
+			return number, real;
 		}
-		next_code := last_floats;
-		number: s64;
-		real: s64;
-		#asm {
-			mov r10, address
-			mov r11, places
-			mov rax, floats
-			sub rsp, 256
-			mov rcx, 31
-		next:
-			mov rdx, [r11 + rcx * 8 + 112]
-			mov [rsp + rcx * 8], rdx
-			dec rcx
-			jns next
-			movsd xmm0, [r11 + 48]
-			movsd xmm1, [r11 + 56]
-			movsd xmm2, [r11 + 64]
-			movsd xmm3, [r11 + 72]
-			movsd xmm4, [r11 + 80]
-			movsd xmm5, [r11 + 88]
-			mov rdi, [r11]
-			mov rsi, [r11 + 8]
-			mov rdx, [r11 + 16]
-			mov rcx, [r11 + 24]
-			mov r8, [r11 + 32]
-			mov r9, [r11 + 40]
-			call next_code
-			add rsp, 256
-			mov number, rax
-			movq rax, xmm0
-			mov real, rax
-		}
-		return number, real;
-	}
 
-	call_system :: (number: s64, arguments: *s64) -> s64 {
-		result: s64;
-		#asm {
-			mov rax, number
-			mov r11, arguments
-			mov rdi, [r11]
-			mov rsi, [r11 + 8]
-			mov rdx, [r11 + 16]
-			mov r10, [r11 + 24]
-			mov r8, [r11 + 32]
-			mov r9, [r11 + 40]
-			syscall
-			mov result, rax
+		call_system :: (number: s64, arguments: *s64) -> s64 {
+			result: s64;
+			#asm {
+				ldr x8, number
+				ldr x9, arguments
+				ldr x0, [x9]
+				ldr x1, [x9 + 8]
+				ldr x2, [x9 + 16]
+				ldr x3, [x9 + 24]
+				ldr x4, [x9 + 32]
+				ldr x5, [x9 + 40]
+				svc 0
+				str x0, result
+			}
+			return result;
 		}
-		return result;
+	}
+	else {
+		last_floats: ptr = 0;
+		call_with_places :: (address: ptr, places: *s64, floats: s64) -> s64, s64 {
+			if last_floats == 0 {		// #asm can use only xmm0 to xmm5
+				instructions: Bytes.Array;
+				add_number(&instructions, 0x6073100F41F2, 6);		//movsd xmm6, [r11 + 96]
+				add_number(&instructions, 0x687B100F41F2, 6);		//movsd xmm7, [r11 + 104]
+				add_number(&instructions, 0xE2FF41, 3);				//jmp r10
+				last_floats = make_executable(instructions);
+				Bytes.free(&instructions);
+			}
+			next_code := last_floats;
+			number: s64;
+			real: s64;
+			#asm {
+				mov r10, address
+				mov r11, places
+				mov rax, floats
+				sub rsp, 256
+				mov rcx, 31
+			next:
+				mov rdx, [r11 + rcx * 8 + 112]
+				mov [rsp + rcx * 8], rdx
+				dec rcx
+				jns next
+				movsd xmm0, [r11 + 48]
+				movsd xmm1, [r11 + 56]
+				movsd xmm2, [r11 + 64]
+				movsd xmm3, [r11 + 72]
+				movsd xmm4, [r11 + 80]
+				movsd xmm5, [r11 + 88]
+				mov rdi, [r11]
+				mov rsi, [r11 + 8]
+				mov rdx, [r11 + 16]
+				mov rcx, [r11 + 24]
+				mov r8, [r11 + 32]
+				mov r9, [r11 + 40]
+				call next_code
+				add rsp, 256
+				mov number, rax
+				movq rax, xmm0
+				mov real, rax
+			}
+			return number, real;
+		}
+
+		call_system :: (number: s64, arguments: *s64) -> s64 {
+			result: s64;
+			#asm {
+				mov rax, number
+				mov r11, arguments
+				mov rdi, [r11]
+				mov rsi, [r11 + 8]
+				mov rdx, [r11 + 16]
+				mov r10, [r11 + 24]
+				mov r8, [r11 + 32]
+				mov r9, [r11 + 40]
+				syscall
+				mov result, rax
+			}
+			return result;
+		}
 	}
 
 	SignalAction :: struct { handler: ptr; flags: s64; restorer: ptr; mask: u64; }
@@ -803,9 +970,9 @@ else {
 		}
 		action: SignalAction;
 		action.handler = on_run_signal;
-		action.flags = 0x4C000004;		//as in linux.pyr
+		action.flags = SIGNAL_FLAGS;
 		sys_sigaction(11, &action, &last_segment, 8);
 		sys_sigaction(7, &action, &last_bus, 8);
 	}
-	on_run_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call { on_wrong_code(context[21], "Access to invalid memory"); }
+	on_run_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call { on_wrong_code(context[CONTEXT_POSITION], "Access to invalid memory"); }
 }

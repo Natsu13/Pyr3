@@ -18,4 +18,7 @@ main :: () {
 	{ #asm { mov rax, 1 } }
 	{ #asm { blr w1 } }
 	{ #asm { blr x1, x2 } }
+	{ #asm { dc ivau, x0 } }
+	{ #asm { ic ivau, w0 } }
+	{ #asm { dc x0 } }
 }

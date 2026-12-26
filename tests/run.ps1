@@ -9,7 +9,7 @@
 #   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
 #   -Target linux-arm64 -Remote name@address    programs for ARM64 run on other computer by ssh, there are also tests in arm64\.
 #                  They are in a temporary folder there, two run at the same time and at the end is the folder deleted
-#   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first
+#   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first. With linux-arm64 it runs on the other computer
 #   -Debugger      as -Build, but every exe is built for debugger with --debug --no-optimize
 #   -Jobs          how many tests run at the same time, default is one for every core. They are printed as they end, failed ones once more at the end
 param([string]$Exe, [switch]$Build, [string]$Target, [string]$Remote, [switch]$Pyr, [switch]$Debugger, [int]$Jobs = [Environment]::ProcessorCount)
@@ -20,7 +20,6 @@ if ($Target) { $Build = $true } else { $Target = 'windows-x64' }
 if ($Pyr) { $Build = $false }
 $isLinux = $Target -like 'linux*'
 $isArm = $Target -like '*arm64'
-if ($isArm -and $Pyr) { Write-Host "The compiler in Pyr doesn't run on ARM64 yet, use -Exe with it to test programs built by it."; exit 2 }
 if ($isArm -and -not $Remote) { Write-Host 'Programs for ARM64 need a computer where they can run: -Remote name@address'; exit 2 }
 $root = Split-Path $PSScriptRoot
 if (-not $Exe) {
@@ -123,7 +122,7 @@ try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { }
 
 #Prelude, runtime and modules are searched next to the exe
 if ($Pyr) {
-    $compiler = Join-Path (Split-Path $Exe) "pyr-run-$PID.exe"
+    $compiler = if ($isArm) { "$folder\pyr" } else { Join-Path (Split-Path $Exe) "pyr-run-$PID.exe" }
     $result = Start-Program $Exe "--target=$Target `"--build=$compiler`" `"$root\compiler\pyr3.pyr`""
     if ($result.Code -ne 0) { Write-Host $result.Output; exit 1 }
 }
@@ -146,30 +145,36 @@ $run_test = {
     Get-Problem $result
 }
 
-#File program is there only when it must run on the other computer, errors of the compiler are checked here
+#File start.sh is there only when something must run on the other computer. Without -Pyr are errors of the compiler checked here
 $build_test = {
-    $result = Start-Build "$folder\program"
-    if ($result.Code -ne 0) { return Get-Problem $result }
-    [IO.File]::WriteAllText("$folder\start.sh", "exec ../program $arguments`n")
+    $command = "../program $arguments"
+    if ($Pyr) { $command = "../../pyr $($options.Replace("=$root/", '=../../')) '../../tests/$($test.Directory.Name)/$($test.Name)' $arguments" }
+    else {
+        $result = Start-Build "$folder\program"
+        if ($result.Code -ne 0) { return Get-Problem $result }
+    }
+    [IO.File]::WriteAllText("$folder\start.sh", "exec $command`n")
     if ($keyboard) { Copy-Item $keyboard "$folder\input" } else { [IO.File]::WriteAllText("$folder\input", '') }
 }
 
 #Without arguments runs everything, otherwise one test. Every result is one line: number of test, exit code, time and output
 $remote_script = @'
 if [ -z "$1" ]; then
+    if [ -f pyr ]; then chmod +x pyr; fi
     ls -d [0-9]* | sort -n | nice xargs -P 2 -n 1 sh run.sh
     exit
 fi
 mkdir "$1/run"
 cd "$1/run"
-chmod +x ../program
+if [ -f ../program ]; then chmod +x ../program; fi
 start=$(date +%s%N)
+ulimit -f 20480 #10 MB, program which prints all the time would fill the disk
 timeout 20 sh ../start.sh < ../input > ../output 2> /dev/null
 code=$?
 time=$((($(date +%s%N) - start) / 1000000))
 echo "$1 $code $time $(base64 -w 0 ../output)" > ../result
 flock ../../run.sh cat ../result
-rm ../program
+rm -f ../program
 '@
 
 $folders = @("$PSScriptRoot\ok\*.pyr", "$PSScriptRoot\errors\*.pyr")
@@ -225,8 +230,10 @@ function Write-Result($name, $time, $problem) {
 #Sends all built programs in one file and reads results as the tests end
 function Start-Remote($programs) {
     $count = $programs.Count
+    #Compiler needs also its library, it's next to the exe, and sources of the tests
+    $compiler_files = if ($Pyr) { @('pyr', '-C', (Split-Path $Exe), 'prelude.pyr', 'runtime.pyr', 'linux.pyr', 'windows.pyr', 'modules', '-C', $root, 'tests') } else { @() }
     [IO.File]::WriteAllText("$folder\run.sh", $remote_script.Replace("`r", '') + "`n")
-    & "$env:SystemRoot\System32\tar.exe" -czf "$folder\programs.tar.gz" -C $folder run.sh $programs.Keys
+    & "$env:SystemRoot\System32\tar.exe" -czf "$folder\programs.tar.gz" -C $folder run.sh $programs.Keys $compiler_files
     if ($LASTEXITCODE -ne 0) { throw "tar.exe can't pack the programs" }
 
     $info = New-Object Diagnostics.ProcessStartInfo 'ssh.exe', "-o BatchMode=yes $Remote `"D=`$(mktemp -d /tmp/pyr3-tests-XXXXXX) && cd `$D && tar xzf - && sh run.sh; cd /; rm -rf `$D`""
@@ -277,7 +284,7 @@ try {
         foreach ($test in $ended) {
             $result = $test.Shell.EndInvoke($test.Handle)[0]
             $test.Shell.Dispose()
-            if ($isArm -and -not $result.Problem -and (Test-Path "$folder\$($test.Index)\program")) { $programs[$test.Index] = $test; continue }
+            if ($isArm -and -not $result.Problem -and (Test-Path "$folder\$($test.Index)\start.sh")) { $programs[$test.Index] = $test; continue }
             Write-Result $test.Name $result.Time $result.Problem
         }
         if (-not $ended) { Start-Sleep -Milliseconds 10 }
@@ -287,7 +294,7 @@ try {
 finally {
     $pool.Close()
     Remove-Item -Recurse $folder
-    if ($Pyr) { Remove-Item $compiler }
+    if ($Pyr -and -not $isArm) { Remove-Item $compiler }
     try { [Console]::InputEncoding = $inputEncoding } catch { }
 }
 Write-Host

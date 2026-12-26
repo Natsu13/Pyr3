@@ -70,8 +70,20 @@ join :: (folder: string, file: string) -> string {
 	wait :: (milliseconds: s64) { Sleep(cast(u32) milliseconds); }
 }
 else {
-	readlink :: (name: string, target: ptr, size: s64) -> s64 #foreign "syscall 89";
-	chmod :: (name: string, rights: s64) -> s64 #foreign "syscall 90";
+	#if ARCH == ARM64 {
+		HERE :: -100;
+		readlinkat :: (folder: s64, name: string, target: ptr, size: s64) -> s64 #foreign "syscall 78";
+		fchmodat :: (folder: s64, name: string, rights: s64) -> s64 #foreign "syscall 53";
+		getpid :: () -> s64 #foreign "syscall 172";
+
+		readlink :: (name: string, target: ptr, size: s64) -> s64 { return readlinkat(HERE, name, target, size); }
+		chmod :: (name: string, rights: s64) -> s64 { return fchmodat(HERE, name, rights); }
+	}
+	else {
+		readlink :: (name: string, target: ptr, size: s64) -> s64 #foreign "syscall 89";
+		chmod :: (name: string, rights: s64) -> s64 #foreign "syscall 90";
+		getpid :: () -> s64 #foreign "syscall 39";
+	}
 	MAX_NAME :: 4096;
 
 	read_link :: (name: string) -> string {
@@ -91,7 +103,6 @@ else {
 
 	make_executable :: (path: string) { chmod(path, 493); }
 
-	getpid :: () -> s64 #foreign "syscall 39";
 	temporary_file :: () -> string { return "/tmp/pyr3-test-" + to_string(getpid()); }
 	wait :: (milliseconds: s64) { }
 }

@@ -192,4 +192,6 @@ has_bom :: (code: string) -> bool {
 	ExitProcess :: (code: u32) #foreign "kernel32.dll";
 	exit :: (code: s64) { ExitProcess(cast(u32) code); }
 }
-else { exit :: (code: s64) #foreign "syscall 231"; }
+else {
+	#if ARCH == ARM64 { exit :: (code: s64) #foreign "syscall 94"; } else { exit :: (code: s64) #foreign "syscall 231"; }
+}

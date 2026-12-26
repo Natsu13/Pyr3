@@ -34,7 +34,7 @@ or made on Windows, by any of the two compilers:
 ```
 Release\Pyr3.exe --build=library\pyr --target=linux-x64 compiler\pyr3.pyr
 ```
-Copy `library/pyr` to the folder `library` of the repository on Linux (x64, glibc 2.34 or newer). In WSL it's enough to go to the same folder:
+Copy `library/pyr` to the folder `library` of the repository on Linux (x64, glibc 2.34 or newer). For ARM64, for example Raspberry Pi with 64 bit system, build it with `--target=linux-arm64`, everything else is the same there. In WSL it's enough to go to the same folder:
 ```
 chmod +x library/pyr
 ./library/pyr examples/01_variables.pyr            runs the program
@@ -154,7 +154,7 @@ The result is real machine code for 64 bit Windows (default) or Linux. It needs 
 used by `#foreign`, all of them must exist when the program starts. On Windows it also uses `kernel32.dll`, on Linux nothing else.
 After copying to Linux it can need `chmod +x game`.
 
-`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. The compiler itself runs only on x64, so copy the program there. All modules work there.
+`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. Copy the program there, or build it directly there by [`pyr`](#linux). All modules work there.
 There are no informations for gdb yet, errors of program built with `--debug` have lines and names as everywhere.
 
 `print`, `malloc`, reports of errors and everything else what the program needs is written in Pyr3 in `runtime.pyr`, things different
@@ -286,6 +286,7 @@ With `--target=linux-arm64` are there instructions of ARM64:
 ```
 - Registers are `x0` to `x17`, `x19` to `x26` (`w0`... for 32 bits), `d0` to `d7` and `s0` to `s7`. The stack can't be changed, `sp` can be only read.
 - Address is `[register + number]`, address of variable is `adr x0, name`. Labels are for `b`, `beq`, `bne`, `blt`..., `cbz` and `cbnz`. `blr x5` calls procedure by its address.
+- Program which writes instructions to memory must use `dc cvau, x0`, `dsb`, `ic ivau, x0`, `dsb` and `isb` before it runs them, `tests/arm64/new_code.pyr` does it.
 - The list of instructions is in the beginning of `Arm64Encoder.cpp`.
 
 ## Modules
@@ -378,7 +379,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Debugger
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-arm64 -Remote name@address
 ```
 More tests run at the same time, one for every core of the processor (`-Jobs 4` changes it). They are printed as they end and names of the failed ones are once more at the end.
-With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64`. With `-Debugger` they are built with `--debug --no-optimize`.
+With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64` and `-Target linux-arm64`, there it runs directly on that computer. With `-Debugger` they are built with `--debug --no-optimize`.
 Programs for ARM64 are built here and run on other computer by `ssh`, for example on Raspberry Pi. It must work with a key, without asking for password.
 They are only in a temporary folder there, two of them run at the same time, and the folder is deleted at the end.
 Options for Pyr3 are on the first line, `//run: --memory`, or there can be arguments of the program, `//arguments: one two`.

@@ -1,0 +1,35 @@
+//Program writes instructions to memory and runs them, caches of the processor must know about them
+mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> ptr #foreign "syscall 222";
+
+run :: (code: *u32) -> s64 {
+	result: s64;
+	end := code + 2;
+	#asm {
+		ldr x0, code
+		ldr x1, end
+		mov x5, x0
+	next:
+		dc cvau, x0
+		dsb
+		ic ivau, x0
+		add x0, x0, 16
+		cmp x0, x1
+		blo next
+		dsb
+		isb
+		blr x5
+		str x0, result
+	}
+	return result;
+}
+
+main :: () {
+	code: *u32 = mmap(0, 4096, 7, 0x22, -1, 0);
+	total := 0;
+	for i: 0..999 { //always at the same place
+		code[0] = cast(u32) (0xD2800000 | i << 5);		//mov x0, i
+		code[1] = 0xD65F03C0;							//ret
+		total += run(code);
+	}
+	println(total);
+}

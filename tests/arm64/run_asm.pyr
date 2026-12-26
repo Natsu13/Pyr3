@@ -1,0 +1,51 @@
+//#asm of ARM64 called by #run, the compiler runs it on the same processor. On other computer it's code for that one
+#if ARCH == ARM64 {
+	mix :: (a: s64, b: u8, c: s32) -> s64 {
+		result: s64;
+		#asm {
+			ldr x19, a			//the compiler must have it back
+			ldrb w1, b
+			ldrsw x2, c
+			mul x19, x19, x2
+			add x19, x19, x1
+			str x19, result
+			mov w1, 7
+			strb w1, b
+		}
+		return result * 10 + b;
+	}
+	half :: (x: f64) -> f64 {
+		r := x;
+		two: f64 = 2;
+		#asm {
+			ldr d0, r
+			ldr d1, two
+			fdiv d0, d0, d1
+			str d0, r
+		}
+		return r;
+	}
+	twice :: (value: s64, b: ptr, c: ptr, d: ptr) -> s64 #c_call { return value * 2; }
+	call :: (procedure: ptr, value: s64) -> s64 {
+		result: s64;
+		#asm {
+			ldr x5, procedure
+			ldr x0, value
+			blr x5
+			str x0, result
+		}
+		return result;
+	}
+}
+else {
+	mix :: (a: s64, b: u8, c: s32) -> s64 { return (a * c + b) * 10 + 7; }
+	half :: (x: f64) -> f64 { return x / 2; }
+	twice :: (value: s64) -> s64 { return value * 2; }
+	call :: (procedure: (value: s64) -> s64, value: s64) -> s64 { return procedure(value); }
+}
+
+main :: () {
+	println(#run mix(1000, 200, -3));
+	println(#run half(2.5));
+	println(#run call(twice, 21));
+}
