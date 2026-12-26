@@ -9,6 +9,7 @@ values given to blocks (`repeat(5) { index }`), directives and files for `#impor
 node build.js
 code --install-extension pyr3.vsix
 ```
+On Windows `install.cmd` does both. Then run `Developer: Reload Window` in VS Code.
 
 `prelude.pyr` and `modules` are searched in the folders above the opened file, then the copy inside of the extension is used.
 Setting `pyr3.path` can choose another folder.
