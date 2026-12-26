@@ -7,14 +7,12 @@ It has two compilers and both make exactly the same exe:
 - `pyr` in `compiler/` is written in Pyr3 itself, it runs on Windows and also on Linux (x64 and ARM64)
 
 ## Download
-Finished compiler `pyr` for Windows and Linux x64 is in [releases](https://github.com/Natsu13/Pyr3/releases/latest), with everything what it needs and with examples:
+Finished compiler `pyr` for Windows, Linux x64 and Linux ARM64 (`pyr-linux-arm64.tar.gz`) is in [releases](https://github.com/Natsu13/Pyr3/releases/latest), with everything what it needs and with examples:
 ```
 tar xzf pyr-linux-x64.tar.gz
 cd pyr-linux-x64
 ./pyr examples/01_variables.pyr
 ```
-For ARM64 it isn't there yet, [build it](#linux) by any of the other ones.
-
 ## Build
 ### Windows
 Open `Pyr3.sln` in Visual Studio 2022 (C++17) and build it for x64. The result is `Release\Pyr3.exe` (or `Debug\Pyr3.exe`) and everything what it needs is copied next to it:

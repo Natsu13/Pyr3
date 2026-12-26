@@ -1,51 +1,99 @@
 //Instructions of the processor written directly in the program. Variables are used by their names,
 //the compiler puts them to the right place and it knows which registers are changed.
-//These are for x64, instructions of ARM64 are in tests/arm64/asm.pyr
+//Every processor has its own instructions, #if chooses the right ones
 
-//How many numbers of the processor's clock passed
-clock :: () -> u64 {
-	result: u64;
-	#asm {
-		rdtsc
-		shl rdx, 32
-		or rax, rdx
-		mov result, rax
+Time :: #import "time";
+
+#if ARCH == X64 {
+	//How many numbers of the processor's clock passed
+	clock :: () -> u64 {
+		result: u64;
+		#asm {
+			rdtsc
+			shl rdx, 32
+			or rax, rdx
+			mov result, rax
+		}
+		return result;
 	}
-	return result;
+
+	count_ones :: (number: u64) -> s64 {
+		count := 0;
+		#asm {
+			popcnt rax, number
+			mov count, rax
+		}
+		return count;
+	}
+
+	//Four numbers at once
+	add_all :: (to: float[], from: float[]) {
+		data := to.data;
+		other := from.data;
+		left := min(to.count, from.count) / 4;
+		#asm {
+			mov rdi, data
+			mov rsi, other
+			mov rcx, left
+		next:
+			test rcx, rcx
+			jz done
+			movups xmm0, [rdi]
+			movups xmm1, [rsi]
+			addps xmm0, xmm1
+			movups [rdi], xmm0
+			add rdi, 16
+			add rsi, 16
+			dec rcx
+			jmp next
+		done:
+		}
+		for i: min(to.count, from.count) / 4 * 4..min(to.count, from.count) - 1 { to[i] = to[i] + from[i]; }
+	}
 }
+else {
+	//The clock of the processor can't be read by these instructions, so it's time in nanoseconds
+	clock :: () -> u64 { return cast(u64) (Time.clock() * 1000000000.0); }
 
-count_ones :: (number: u64) -> s64 {
-	count := 0;
-	#asm {
-		popcnt rax, number
-		mov count, rax
+	//number & (number - 1) removes the last one
+	count_ones :: (number: u64) -> s64 {
+		count := 0;
+		#asm {
+			ldr x0, number
+			mov x1, 0
+		next:
+			cbz x0, done
+			sub x2, x0, 1
+			and x0, x0, x2
+			add x1, x1, 1
+			b next
+		done:
+			str x1, count
+		}
+		return count;
 	}
-	return count;
-}
 
-//Four numbers at once
-add_all :: (to: float[], from: float[]) {
-	data := to.data;
-	other := from.data;
-	left := min(to.count, from.count) / 4;
-	#asm {
-		mov rdi, data
-		mov rsi, other
-		mov rcx, left
-	next:
-		test rcx, rcx
-		jz done
-		movups xmm0, [rdi]
-		movups xmm1, [rsi]
-		addps xmm0, xmm1
-		movups [rdi], xmm0
-		add rdi, 16
-		add rsi, 16
-		dec rcx
-		jmp next
-	done:
+	add_all :: (to: float[], from: float[]) {
+		data := to.data;
+		other := from.data;
+		left := min(to.count, from.count);
+		#asm {
+			ldr x0, data
+			ldr x1, other
+			ldr x2, left
+		next:
+			cbz x2, done
+			ldr s0, [x0]
+			ldr s1, [x1]
+			fadd s0, s0, s1
+			str s0, [x0]
+			add x0, x0, 4
+			add x1, x1, 4
+			sub x2, x2, 1
+			b next
+		done:
+		}
 	}
-	for i: min(to.count, from.count) / 4 * 4..min(to.count, from.count) - 1 { to[i] = to[i] + from[i]; }
 }
 
 main :: () {
