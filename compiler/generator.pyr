@@ -1,5 +1,5 @@
 //Changes bytecode to machine code for x64. Our procedures are called as in Windows on all platforms:
-//arguments are in rcx, rdx, r8, r9 and then on the stack, results are in rax, rdx, r8, r9 and then in memory
+//arguments are in rcx, rdx, r8, r9 and then on the stack, results are in rax, rdx, r8, r9 and then on the stack behind the arguments
 
 #import "native";
 #import "assembler";
@@ -76,7 +76,6 @@ procedure_index_now := -1;
 native_places: Numbers.Array;		//these values are known at the end
 native_kinds: Numbers.Array;
 globals_place := 0;
-more_results := 0;
 current_place := 0;
 
 //State of procedure which is just now generating
@@ -119,7 +118,6 @@ generate :: () {
 
 	find_used();
 	globals_place = zero_memory(globals_size);
-	more_results = zero_memory(64 * 8);
 	empty := add_string("");
 	current_place = image_data.count;
 	add_number(&image_data, 0, 8);
@@ -299,7 +297,8 @@ generate_procedure :: (index: s64) {
 			case Op.CALL, Op.CALL_FOREIGN, Op.CALL_VALUE {
 				has_calls = true;
 				if it.op == Op.CALL_FOREIGN { has_foreign = true; }
-				argument_count = max(argument_count, it.b);
+				count := if it.op == Op.CALL_VALUE then it.b - 1 else it.b;
+				argument_count = max(max(argument_count, it.b), max(count, 4) + it.results.count - 4);
 			}
 			case Op.ASM {
 				has_calls = true;
@@ -549,8 +548,9 @@ generate_callback :: (index: s64, label: s64) {
 	set_label(label);
 	add_code_place(function.start, 0, -1, false);
 	add_line(function.start, add_string(""), LINE_OUTSIDE);
-	function.stack_size = 56;
-	alu_constant(ALU_SUB, RSP, 56);
+	size := 56 + (max(result_counts[index] - 4, 0) + 1) / 2 * 16;	//other results are there too
+	function.stack_size = size;
+	alu_constant(ALU_SUB, RSP, size);
 	function.prologue_size = image_code.count - function.start;
 
 	//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
@@ -566,13 +566,13 @@ generate_callback :: (index: s64, label: s64) {
 	}
 	place := at(symbol_in(IN_DATA, current_place));
 	move(RAX, place);
-	move_to_place(at(RSP, 40), RAX);
+	move_to_place(at(RSP, size - 16), RAX);
 	call_label(procedure_labels[index]);
-	move(RCX, at(RSP, 40));
+	move(RCX, at(RSP, size - 16));
 	move_to_place(place, RCX);
 	if !called.callback_returns { clear_register(RAX); }
 
-	alu_constant(ALU_ADD, RSP, 56);
+	alu_constant(ALU_ADD, RSP, size);
 	add_stack_change(function, 8);
 	add_byte(0xC3);
 	finish_function(function);
@@ -659,7 +659,7 @@ generate_instruction :: (it: *NativeInstruction) {
 				if i < 4 { move(result_registers[i], homes[it.arguments[i]]); }
 				else {
 					move(RAX, homes[it.arguments[i]]);
-					move_to_place(more_result(i), RAX);
+					move_to_place(at(RSP, line_frame + 8 + 8 * (max(native_parameters, 4) + i - 4)), RAX);
 				}
 				i--;
 			}
@@ -702,8 +702,6 @@ generate_instruction :: (it: *NativeInstruction) {
 		else { generate_typed(it); }
 	}
 }
-
-more_result :: (index: s64) -> Operand { return at(symbol_in(IN_ZERO, more_results + (index - 4) * 8)); }
 
 generate_constant :: (it: *NativeInstruction) {
 	reg := result_in(it.r, RAX);
@@ -778,7 +776,7 @@ generate_call :: (it: *NativeInstruction) {
 	for i: 0..it.results.count - 1 {
 		if i < 4 { save_result(it.results[i], result_registers[i]); }
 		else {
-			move(RAX, more_result(i));
+			move(RAX, at(RSP, 8 * (max(count, 4) + i - 4)));
 			save_result(it.results[i], RAX);
 		}
 	}

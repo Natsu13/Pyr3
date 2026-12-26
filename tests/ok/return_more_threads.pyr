@@ -1,0 +1,45 @@
+//The fifth and next returned values belong to the thread which called the procedure
+Threads :: #import "thread";
+wrong := 0;
+
+six :: (a: s64) -> s64, s64, s64, s64, s64, s64 { return a, a + 1, a + 2, a + 3, a + 4, a + 5; }
+//Arguments are on the stack too, returned values can't change them
+turn :: (a: s64, b: s64, c: s64, d: s64, e: s64, f: s64, g: s64) -> s64, s64, s64, s64, s64, s64, s64, s64 {
+	return g, f, e, d, c, b, a, a + g;
+}
+deep :: (depth: s64, a: s64) -> s64, s64, s64, s64, s64, s64 {
+	if depth == 0 { return a, a, a, a, a, a; }
+	b, c, d, e, f, g := deep(depth - 1, a + 1);
+	return g, f + 1, e + 2, d + 3, c + 4, b + 5;
+}
+window :: (a: ptr, b: u32, c: s64, d: s64) -> s64, s64, s64, s64, s64, s64, s64 #c_call { return 1, 2, 3, 4, 5, 6, 7; }
+
+work :: (id: *s64) {
+	call := six;
+	for i: 1..300000 {
+		n := *id * 1000;
+		a, b, c, d, e, f := six(n);
+		if a != n || e != n + 4 || f != n + 5 { Threads.add(&wrong, 1); }
+		a, b, c, d, e, f = call(n + 7);
+		if a != n + 7 || e != n + 11 || f != n + 12 { Threads.add(&wrong, 1); }
+	}
+}
+
+main :: () {
+	a, b, c, d, e, f, g, h := turn(1, 2, 3, 4, 5, 6, 7);
+	println("%d %d %d %d %d %d %d %d", a, b, c, d, e, f, g, h);
+	other := turn;
+	a, b, c, d, e, f, g, h = other(a, b, c, d, e, f, g);
+	println("%d %d %d %d %d %d %d %d", a, b, c, d, e, f, g, h);
+	i, j, k, l, m, n := deep(3, 10);
+	println("%d %d %d %d %d %d", i, j, k, l, m, n);
+	println(turn(1, 2, 3, 4, 5, 6, 7) + 1);
+
+	address: ptr = window;
+	println(address != 0);
+
+	ids: s64[4];
+	for q: 0..3 { ids[q] = q; }
+	Threads.each(ids, work);
+	println("wrong %d", wrong);
+}

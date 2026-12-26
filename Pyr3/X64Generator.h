@@ -15,7 +15,7 @@ extern const X64Platform X64_WINDOWS;
 extern const X64Platform X64_LINUX;
 
 //Changes bytecode to machine code for x64. Our procedures are called as in Windows on all platforms:
-//arguments are in rcx, rdx, r8, r9 and then on the stack, results are in rax, rdx, r8, r9 and then in memory
+//arguments are in rcx, rdx, r8, r9 and then on the stack, results are in rax, rdx, r8, r9 and then on the stack behind the arguments
 class X64Generator {
 private:
 	struct Error { //rare code, it's behind the procedure
@@ -49,7 +49,7 @@ private:
 	vector<CodeLine> lines;
 	int frame = 0;
 	vector<Relocation> native_values;		//they are known at the end
-	Symbol globals = {}, more_results = {}, current_place = {};
+	Symbol globals = {}, current_place = {};
 
 	//State of procedure which is just now generating
 	const NativeCode* procedure = NULL;

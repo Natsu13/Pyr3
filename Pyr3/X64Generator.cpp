@@ -37,7 +37,6 @@ NativeImage X64Generator::generate() {
 	find_used(ends);
 	globals = zero_memory(program.globals_size);
 	image.globals = globals.offset;
-	more_results = zero_memory(64 * 8);
 	auto empty = add_string("");
 	image.data.append(8, 0);
 	current_place = { SECTION_DATA, image.data.size() - 8 };
@@ -201,7 +200,8 @@ void X64Generator::generate_procedure(int index, int end) {
 		else if (it.instruction == OP_CALL || it.instruction == OP_CALL_FOREIGN || it.instruction == OP_CALL_VALUE) {
 			has_calls = true;
 			has_foreign |= it.instruction == OP_CALL_FOREIGN;
-			arguments = max(arguments, it.b);
+			int count = it.instruction == OP_CALL_VALUE ? it.b - 1 : it.b;
+			arguments = max(max(arguments, it.b), max(count, 4) + (int)it.results.size() - 4);
 		}
 		else if (it.instruction == OP_ASM) {
 			has_calls = true;
@@ -380,8 +380,9 @@ void X64Generator::generate_callbacks() {
 		function.start = code.position();
 		image.places.push_back({ function.start, NULL, -1, false });
 		lines.push_back({ function.start, add_string(""), LINE_OUTSIDE });
-		function.stack_size = 56;
-		code.alu_constant(ALU_SUB, RSP, 56);
+		int size = 56 + (max(results[it.first] - 4, 0) + 1) / 2 * 16;	//other results are there too
+		function.stack_size = size;
+		code.alu_constant(ALU_SUB, RSP, size);
 		function.prologue_size = (int)(code.position() - function.start);
 
 		//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
@@ -394,13 +395,13 @@ void X64Generator::generate_callbacks() {
 		for (size_t i = 0; i < called.callback_parameters.size(); i++)
 			if (kind_size(called.callback_parameters[i]) < 8) code.extend(ARGUMENT_REGISTERS[i], ARGUMENT_REGISTERS[i], called.callback_parameters[i]);
 		code.move(RAX, current_place);
-		code.store(Operand(RSP, 40), RAX);
+		code.store(Operand(RSP, size - 16), RAX);
 		code.call(labels[it.first]);
-		code.move(RCX, Operand(RSP, 40));
+		code.move(RCX, Operand(RSP, size - 16));
 		code.store(current_place, RCX);
 		if (!called.callback_returns) code.zero(RAX);
 
-		code.alu_constant(ALU_ADD, RSP, 56);
+		code.alu_constant(ALU_ADD, RSP, size);
 		function.stack_changes.push_back({ (int)(code.position() - function.start), 8 });
 		code.ret();
 		function.end = code.position();
@@ -542,7 +543,7 @@ void X64Generator::generate_instruction(const NativeInstruction& it) {
 			if (i < 4) code.move(RESULT_REGISTERS[i], homes[it.arguments[i]]);
 			else {
 				code.move(RAX, homes[it.arguments[i]]);
-				code.store(Symbol{ more_results.section, more_results.offset + (i - 4) * 8 }, RAX);
+				code.store(Operand(RSP, frame + 8 + 8 * (max(procedure->parameter_count, 4) + i - 4)), RAX);
 			}
 		}
 		generate_epilogue(*current_function);
@@ -609,7 +610,7 @@ void X64Generator::generate_call(const NativeInstruction& it) {
 	for (int i = 0; i < (int)it.results.size(); i++) {
 		if (i < 4) save(it.results[i], RESULT_REGISTERS[i]);
 		else {
-			code.move(RAX, Symbol{ more_results.section, more_results.offset + (i - 4) * 8 });
+			code.move(RAX, Operand(RSP, 8 * (max(count, 4) + i - 4)));
 			save(it.results[i], RAX);
 		}
 	}
