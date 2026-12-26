@@ -1,5 +1,5 @@
 test_argument.pyr:2,7
 No procedure 'run' matches arguments (string, memory = bool, #block)
-run :: (name: string, check_memory: bool = ..., timeout: s64 = ..., #block)
+run :: (name: string, check_memory: bool = ..., timeout: s64 = ..., alone: bool = ..., #block)
 test_argument.pyr:3,27
 missing

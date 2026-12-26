@@ -30,6 +30,13 @@ Write-Host "Testing $Exe"
 $folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-tests-$PID"
 New-Item -ItemType Directory $folder | Out-Null
 
+#Tests are printed as they end, so their order is always different
+function Sort-Tests($text) {
+    $parts = $text -split "`n`n", 2
+    $parts[0] = @($parts[0] -split '(?m)^(?=ok  |FAIL)' | ForEach-Object { $_.TrimEnd("`n") } | Where-Object { $_ } | Sort-Object) -join "`n"
+    $parts -join "`n`n"
+}
+
 function Read-Text($path) { [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8).Replace("`r", '').TrimEnd("`n") }
 
 function Start-Program($file, $arguments, $keyboard) {
@@ -114,7 +121,10 @@ foreach ($test in Get-ChildItem $folders) {
         $output = $result.Output
         $expected = Read-Text ([IO.Path]::ChangeExtension($test.FullName, '.expected'))
         $code = if ($isError -or ($isTesting -and $expected -match '(?m)^FAIL')) { 1 } else { 0 }
-        if ($isTesting) { $output = $output -replace '(?m)^(ok  |FAIL) +\d+\.\d\d ms', '$1' -replace 'passed in \d+ ms', 'passed' }
+        if ($isTesting) {
+            $output = Sort-Tests ($output -replace '(?m)^(ok  |FAIL) +\d+\.\d\d ms', '$1' -replace 'passed in \d+ ms', 'passed')
+            $expected = Sort-Tests $expected
+        }
 
         $problem = $null
         if ($result.Code -ne $code) { $problem = "exit code $($result.Code), expected $code" }

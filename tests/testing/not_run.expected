@@ -4,4 +4,5 @@ FAIL  wrong
           |                 ^~~~~~
     memory: nothing was allocated
 
+failed: wrong
 0 of 1 tests passed

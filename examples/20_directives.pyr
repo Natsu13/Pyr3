@@ -236,6 +236,7 @@ system :: () {
 	assert(count_ones(255) == 8);
 }
 //With check_memory it fails also when some memory from malloc wasn't freed. Longer test than timeout (in ms) is stopped
+//Tests run at the same time, with alone = true runs no other with it
 #test "area" (check_memory = true, timeout = 5000) {
 	r: Rectangle = { 4, 5 };
 	assert(area(r) == 20);

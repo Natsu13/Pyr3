@@ -1,0 +1,19 @@
+//run: --test
+//Tests run at the same time and they are printed as they end. Those with alone = true run after the others one by one
+Time :: #import "time";
+File :: #import "file";
+NAME :: "pyr3_together_test.tmp";
+
+use_file :: (text: string) {
+	assert(File.write(NAME, text));
+	Time.sleep(20);
+	saved, ok := File.read(NAME);
+	assert(ok && saved == text);
+	File.delete(NAME);
+}
+#test "slow" { Time.sleep(100); println("not printed"); }
+#test "file a" (alone = true) { use_file("a"); }
+#test "failed" { Time.sleep(50); println("text"); assert(false); }
+#test "file b" (alone = true) { use_file("b"); }
+#test "fast" { }
+#test "file c" (alone = true) { use_file("c"); }

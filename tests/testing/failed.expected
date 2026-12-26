@@ -40,4 +40,9 @@ FAIL  end of program
     Program ended with code 3 before the end of the test
 ok    last
 
+failed: odd number
+failed: index
+failed: many blocks
+failed: address
+failed: end of program
 2 of 7 tests passed

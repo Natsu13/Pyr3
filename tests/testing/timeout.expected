@@ -32,4 +32,8 @@ FAIL  both arguments
 ok    in time
 ok    without limit
 
+failed: loop
+failed: sleep
+failed: in memory
+failed: both arguments
 2 of 6 tests passed

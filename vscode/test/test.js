@@ -190,8 +190,8 @@ complete('main :: () { #| }', 'compile_error: #compile_error', 'if');
 complete('double :: (x: s64) -> s64 { return x * 2; }\n#test "double" { result := double(2); | }', 'result: s64', 'double');
 complete('#test "a" { inner := 1; }\nmain :: () { | }', '!inner', '!a');
 complete('#| ', 'test: #test', 'assert: #assert');
-complete('#test "a" (|) { }', 'check_memory =: bool', 'timeout =: s64', '!name =', '!body =');
-signature('#test "a" (|) { }', 'run(name: string, check_memory := false, timeout := 60000, body: #block)', 1);
+complete('#test "a" (|) { }', 'check_memory =: bool', 'timeout =: s64', 'alone =: bool', '!name =', '!body =');
+signature('#test "a" (|) { }', 'run(name: string, check_memory := false, timeout := 60000, alone := false, body: #block)', 1);
 complete('#test "a" (check_memory = true) { inner := 1; | }\nmain :: () { }', 'inner: s64', 'main');
 complete('show :: (value: $T) { #assert(T.|, "text"); }', 'is_integer');
 {

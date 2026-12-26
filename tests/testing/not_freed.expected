@@ -34,4 +34,8 @@ FAIL  constant as argument
 ok    without name of argument
 ok    empty arguments
 
+failed: forgotten
+failed: in global variable
+failed: error is first
+failed: constant as argument
 6 of 10 tests passed

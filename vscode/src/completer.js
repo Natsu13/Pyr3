@@ -28,7 +28,7 @@ const DIRECTIVES = {
 	below: 'Block for the procedure is everything to the end of this block',
 	compare: 'Struct can be compared by == and !=, all members must be the same',
 	run: 'Everything behind it runs in compilation, only the result is in the program',
-	test: 'Test of the code, `#test "name" { assert(double(2) == 4); }`. It runs only with option --test, in normal program is nothing from it. With `#test "name" (check_memory = true) { }` it fails also when some memory wasn\'t freed, `(timeout = 500)` is the longest time in ms',
+	test: 'Test of the code, `#test "name" { assert(double(2) == 4); }`. It runs only with option --test, in normal program is nothing from it. With `#test "name" (check_memory = true) { }` it fails also when some memory wasn\'t freed, `(timeout = 500)` is the longest time in ms and with `(alone = true)` no other test runs at the same time',
 	assert: 'Condition checked in compilation, `#assert(sizeof(T) == 8, "%s has %d bytes", T.name, sizeof(T));`. Text doesn\'t have to be there. Values from #run can be there too, `#assert(#run double(2) == 4);`',
 	embed: 'Content of the file is in the program as `u8[..]`, `DATA :: #embed "file";`',
 	embed_text: 'Content of the file is in the program as string',

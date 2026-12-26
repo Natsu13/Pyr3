@@ -1,18 +1,29 @@
 //Runs tests written as #test "name" { }. Compiler with --test imports it and calls these procedures from main:
 //  start();  run("name") { }  for every test  finish();
 //Every test runs in its own process of the same exe, so the others run also after an error and global variables are always new.
+//More of them run at the same time, one for every core. Every one is printed when it ends and the failed ones are once more at the end.
 //The exe is started with its own path and names of tests, nothing means all of them. The process for one test gets "" and its number
 
 Arguments :: #import "arguments";
 Process :: #import "process";
 String :: #import "string";
+Threads :: #import "thread";
 Time :: #import "time";
+Tests :: #import "array" (T = Test);
 
 RESULT :: "\0pyr3-test:";	//behind the output of the test: 1 when it got to its end, space and time in thousandths of ms
 MAX_BLOCKS :: 10;
 
+Test :: struct {			//only tests which should run
+	name: string;
+	number: s64;
+	alone: bool;
+	is_ok: bool;
+}
+
 count := 0;				//all tests in the file
-used := 0;
+tests: Tests.Array;
+printing: Threads.Lock;
 passed := 0;
 start_time: f64 = 0;
 is_child := false;
@@ -29,7 +40,8 @@ start :: () {
 //Compiler doesn't know these parameters, so new ones can be added here, but they must have default value
 //  check_memory   the test fails when it doesn't free everything
 //  timeout        the longest time in ms, 0 is without limit
-run :: (name: string, check_memory := false, timeout := 60000, body: #block) {
+//  alone          no other test runs at the same time, for tests which use the same file or measure time
+run :: (name: string, check_memory := false, timeout := 60000, alone := false, body: #block) {
 	count++;
 	if is_child {
 		if count == wanted {
@@ -42,18 +54,21 @@ run :: (name: string, check_memory := false, timeout := 60000, body: #block) {
 			end(0);
 		}
 	}
-	else if is_selected(name) { run_process(name); }
+	else if is_selected(name) { Tests.add(&tests, { name, count, alone }); }
 }
 
 finish :: () {
-	if used == 0 {
+	if tests.count == 0 {
 		if Arguments.count == 1 { println("There are no tests, write them as #test \"name\" { }"); }
 		else { println("There is no test with this name"); }
 		end(1);
 	}
+	Threads.each(Tests.list(tests), (test: *Test) { if !test.alone { run_process(test); } });
+	for *test: Tests.list(tests) { if test.alone { run_process(test); } }
 	println();
-	println("%d of %d tests passed in %.0f ms", passed, used, (Time.clock() - start_time) * 1000.0);
-	end(if passed == used then 0 else 1);
+	for *test: Tests.list(tests) { if !test.is_ok { println("failed: %s", test.name); } }
+	println("%d of %d tests passed in %.0f ms", passed, tests.count, (Time.clock() - start_time) * 1000.0);
+	end(if passed == tests.count then 0 else 1);
 }
 
 end :: (code: s64) { runtime.flush(); runtime.exit_program(cast(s32) code); }
@@ -64,13 +79,18 @@ is_selected :: (name: string) -> bool {
 }
 
 // ---------------------------------------- all tests
-run_process :: (name: string) {
-	used++;
-	number := to_string(count);
+run_process :: (test: *Test) {
+	number := to_string(test.number);
 	begin := Time.clock();
 	result := Process.run(Arguments.get(0), { "", number });
 	time := (Time.clock() - begin) * 1000.0;
+	free(number.data);
+	printing.use() { show_test(test, &result, time); }
+	result.free();
+}
 
+show_test :: (test: *Test, result: *Process.Result, measured: f64) {
+	time := measured;
 	//The last one, the test could print the same
 	end := result.output.count - RESULT.count;
 	while end >= 0 && !is_result(result.output, end) { end--; }
@@ -87,8 +107,9 @@ run_process :: (name: string) {
 		time = cast(f64) microseconds / 1000.0;
 	}
 	is_ok := is_done && result.code == 0;
+	test.is_ok = is_ok;
 	if is_ok { passed++; }
-	println("%s %9.2f ms  %s", if is_ok then "ok  " else "FAIL", time, name);
+	println("%s %9.2f ms  %s", if is_ok then "ok  " else "FAIL", time, test.name);
 	if !is_ok {
 		show_inside(result.output, if end >= 0 then end else result.output.count);
 		show_inside(result.errors, result.errors.count);
@@ -96,8 +117,6 @@ run_process :: (name: string) {
 		else if end < 0 { println("    Program ended with code %d before the end of the test", result.code); }
 	}
 	runtime.flush();		//the log is seen also when the next test is slow
-	free(number.data);
-	result.free();
 }
 
 is_result :: (text: string, start: s64) -> bool {

@@ -1,0 +1,16 @@
+ok    slow
+ok    file a
+FAIL  failed
+    text
+    together.pyr:16,51 runtime error: Assert failed
+       16 | #test "failed" { Time.sleep(50); println("text"); assert(false); }
+          |                                                   ^~~~~~
+      in test "failed"
+      called from together.pyr:15,25
+    memory: nothing was allocated
+ok    file b
+ok    fast
+ok    file c
+
+failed: failed
+5 of 6 tests passed

@@ -113,6 +113,7 @@ FAIL      0.06 ms  odd number
     memory: 24 bytes in 1 blocks at the end, 24 bytes at most, malloc was called 1 times
       half.pyr:5,13 24 bytes
 
+failed: odd number
 1 of 2 tests passed in 25 ms
 ```
 - Every test runs in its own process, so the others run also after an error and global variables are always new. `main` isn't needed and it doesn't run, code outside of procedures neither.
@@ -120,8 +121,9 @@ FAIL      0.06 ms  odd number
 - `#test "name" (check_memory = true) { }` fails also when something from `malloc` wasn't freed at the end of the test. The error is on the line where the first such block was allocated.
   Texts from `format` and `a + b` are such memory too. Memory which stays in global variables also isn't freed.
 - Every test has a time limit of one minute, then it fails with the error on the line where it was: `#test "name" (timeout = 500) { }` changes it to 500 ms and `timeout = 0` is without limit.
+- More tests run at the same time, one for every core of the processor. Every one is printed as soon as it ends and names of the failed ones are once more at the end. Tests which use the same file or measure time need `#test "name" (alone = true) { }`, such tests run after the others one by one.
 - How the tests run is in `library/modules/testing.pyr`, the compiler only calls its procedure `run` for every test. Arguments behind the name are given to it, so new ones can be added there:
-  `run :: (name: string, check_memory := false, timeout := 60000, times := 1, body: #block)` allows `#test "name" (times = 5) { }`.
+  `run :: (name: string, check_memory := false, timeout := 60000, alone := false, times := 1, body: #block)` allows `#test "name" (times = 5) { }`.
 - In normal program is nothing from tests, only their syntax is checked. Tests in imported files don't run, use `--test` on that file.
 - Constant `IS_TEST` is `true` only with `--test`. Tests always run on this computer, also with `--build --target=linux-x64`.
 - VS Code has a button next to every test and shows the error directly in the code, see [vscode](vscode/README.md).
