@@ -148,17 +148,22 @@ Exit code is 0 when everything is ok, 1 for error in the program and 2 for wrong
 ```
 Pyr3 --build game.pyr
 Pyr3 --build --target=linux-x64 game.pyr
+Pyr3 --build --target=linux-arm64 game.pyr
 ```
 The result is real machine code for 64 bit Windows (default) or Linux. It needs no other files and no C runtime, only libraries
 used by `#foreign`, all of them must exist when the program starts. On Windows it also uses `kernel32.dll`, on Linux nothing else.
 After copying to Linux it can need `chmod +x game`.
+
+`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. The compiler itself runs only on x64, so copy the program there. What is not finished yet:
+- modules `file`, `folder`, `arguments`, `process` and `thread` (and modules which use them) are reported as error
+- there are no informations for gdb, errors of program built with `--debug` have lines and names as everywhere
 
 `print`, `malloc`, reports of errors and everything else what the program needs is written in Pyr3 in `runtime.pyr`, things different
 for every system are in `windows.pyr` and `linux.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
 
 Without `--build` is the program the same machine code, only it's placed directly to memory and no file is created (`NativeRunner`).
 Constant `IS_DIRECT_RUN` is `false` in the exe and `true` when the program is run without it. `IS_DEBUG` is `false` only in the exe without `--debug`.
-Libraries are different in every system, constant `OS` can choose, it's `Windows` or `Linux` from enum `System`. Library `"syscall 39"` is direct call of Linux:
+Libraries are different in every system, constant `OS` can choose, it's `Windows` or `Linux` from enum `System`. Constant `ARCH` is the processor, `X64` or `ARM64` from enum `Processor`, numbers of system calls are different there. Library `"syscall 39"` is direct call of Linux:
 ```
 #if OS == Linux { process_id :: () -> s64 #foreign "syscall 39"; }
 else {
@@ -194,8 +199,8 @@ How it's made and what is needed for next platform:
   `text = text + "a"; text = text + b;` is one `join`. Members of small structs and slices are in registers when nobody needs address of the variable,
   and constants are set only once before the loop (only floats, other numbers are directly in the instructions). It works inside of one procedure. With `--memory` it's off, all variables must be there
 - `NativeCode` prepares it (removes useless instructions, finds which values are needed at the same time), it's same for all processors
-- `X64Generator` changes it to machine code for x64, differences between systems are in `X64Platform`
-- `AsmEncoder` changes instructions from `#asm` to machine code
+- `NativeGenerator` changes it to machine code, differences between systems are in `NativePlatform`. Instructions are written by `Assembler`: `X64Assembler` or `Arm64Assembler`, registers have names from x64 in both of them
+- `AsmEncoder` changes instructions from `#asm` to machine code, `Arm64Encoder` is for ARM64
 - `PeWriter` writes exe for Windows, `PdbWriter` and `PdbTypes` file for its debugger, `ElfWriter` file for Linux and `DwarfWriter` informations for gdb in it. `DebugWriter` has lines and variables for both debuggers
 - `Target.cpp` has list of platforms for `--target=name`
 
@@ -270,7 +275,19 @@ sum :: (data: *s64, count: s64) -> s64 {
 - There are normal instructions for numbers and bits, jumps, `cmov` and `set`, `rep movsb` and others for texts, `lock`, `syscall`, `cpuid`, `rdtsc`
   and SSE2 for `float`, `f64` and four numbers at once. The list is in the beginning of `AsmEncoder.cpp`. Unknown instruction or wrong operands are normal errors.
 
-`#if` can choose the right one for the system. `linux.pyr` calls Linux this way.
+`#if` can choose the right one for the system and `#if ARCH == ARM64` for the processor, the other code can have instructions which this processor doesn't know. `linux.pyr` calls Linux this way.
+
+With `--target=linux-arm64` are there instructions of ARM64:
+```
+#asm {
+    ldr x0, a        // variables are only for ldr and str
+    add x0, x0, 5
+    str x0, result
+}
+```
+- Registers are `x0` to `x17`, `x19` to `x26` (`w0`... for 32 bits), `d0` to `d7` and `s0` to `s7`. The stack can't be changed, `sp` can be only read.
+- Address is `[register + number]`, address of variable is `adr x0, name`. Labels are for `b`, `beq`, `bne`, `blt`..., `cbz` and `cbnz`.
+- The list of instructions is in the beginning of `Arm64Encoder.cpp`.
 
 ## Modules
 Files for import in folder `library/modules`, the build copies them to `modules` next to the exe. They are written in Pyr3 and work on Windows and Linux.
@@ -389,7 +406,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `owners.pyr` calls `operator free` and `operator =`
 - `stored.pyr` prepares values of `#run` and `#embed`, `runner.pyr` runs the bytecode for them as `BytecodeRunner` in C++
 - `optimizer.pyr` makes them shorter, it's the same as `BytecodeOptimizer` in C++
-- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code, `asm.pyr` is for `#asm`, `files.pyr` writes the exe, `pdb.pyr` and `pdb_types.pyr` file for Visual Studio, `dwarf.pyr` informations for gdb, `debug.pyr` has what they need both and `run.pyr` runs it without file
+- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code (`arm64.pyr` for ARM64), `asm.pyr` and `arm64_asm.pyr` are for `#asm`, `files.pyr` writes the exe, `pdb.pyr` and `pdb_types.pyr` file for Visual Studio, `dwarf.pyr` informations for gdb, `debug.pyr` has what they need both and `run.pyr` runs it without file
 - `.\tests\compiler.ps1` builds the compiler by itself and compares it with the one in C++ on all programs in tests, examples and `compiler/`
 - `.\tests\lexer.ps1` compares only lexers, tokens are printed by `compiler/tokens.pyr`
 

@@ -2,7 +2,7 @@
 #include "ModuleResolver.h"
 #include "BytecodeRunner.h"
 #include "Target.h"
-#include "AsmEncoder.h"
+#include "Arm64Encoder.h"
 #include "CodeManager.h"
 #include "Copier.h"
 #include "Utils.h"
@@ -635,11 +635,11 @@ void BytecodeBuilder::build_asm(AST_Asm* code) {
 		if ((declaration->flags & (AST_DECLARATION_FLAG_CONSTANT | DECLARATION_IS_GENERIC_TYPE_DEFINTION)) || (declaration->value != NULL && declaration->value->type == AST_PROCEDURE))
 			interpret->fail(ident->name, "'%s' can't be used in #asm, only variables and integer constants", name.c_str());
 		if (!code->addresses[i] && types->is_aggregate(type))
-			interpret->fail(ident->name, "'%s' of type '%s' is too big for register, use its address: lea rax, %s", name.c_str(), types->type_to_string(type).c_str(), name.c_str());
+			interpret->fail(ident->name, "'%s' of type '%s' is too big for register, use its address: %s, %s", name.c_str(), types->type_to_string(type).c_str(), is_arm(interpret->target) ? "adr x0" : "lea rax", name.c_str());
 
 		for (size_t q = 0; q < used.size(); q++) {
 			if (used[q].declaration != declaration) continue;
-			if (used[q].is_address != code->addresses[i]) interpret->fail(ident->name, "'%s' is used with lea, so in this #asm work with it only by its address", name.c_str());
+			if (used[q].is_address != code->addresses[i]) interpret->fail(ident->name, "'%s' is used with %s, so in this #asm work with it only by its address", name.c_str(), is_arm(interpret->target) ? "adr" : "lea");
 			variable.slot = (int)q;
 		}
 		if (variable.slot < 0) {
@@ -651,7 +651,7 @@ void BytecodeBuilder::build_asm(AST_Asm* code) {
 		names.push_back(variable);
 	}
 
-	auto result = AsmEncoder(interpret, names).encode(code);
+	auto result = is_arm(interpret->target) ? Arm64Encoder(interpret, names).encode(code) : AsmEncoder(interpret, names).encode(code);
 	vector<int> order;
 	vector<int> positions(used.size());
 	result.written.resize(used.size());

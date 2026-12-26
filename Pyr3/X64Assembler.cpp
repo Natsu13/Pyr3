@@ -33,12 +33,12 @@ void X64Assembler::instruction(int opcode, int reg, const Operand& operand, int 
 	number(immediate, immediate_size);
 }
 
-int X64Assembler::new_label() {
+int Assembler::new_label() {
 	labels.push_back(-1);
 	return (int)labels.size() - 1;
 }
 
-void X64Assembler::set_label(int label) {
+void Assembler::set_label(int label) {
 	labels[label] = (long long)position();
 }
 

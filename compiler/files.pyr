@@ -23,6 +23,7 @@ finish_relocations :: (base: s64, import_places: Numbers.Array) {
 		content := &image_data;
 		if it.section == IN_CODE { content = &image_code; }
 		if it.is_absolute { set_number(content, it.offset, base + target, 8); }
+		else if is_arm { set_arm_address(content, it.offset, section_addresses[it.section] + it.offset, target); }
 		else { set_number(content, it.offset, target - (section_addresses[it.section] + it.offset + 4 + it.rest), 4); }
 	}
 }
@@ -337,6 +338,7 @@ write_exe :: (file: string, without_console: bool) -> bool {
 
 // ---------------------------------------- Linux
 ELF_BASE :: 0x400000;		//program is always at the same address
+ARM_PAGE :: 0x10000;		//the biggest one which the system can have
 
 add_name :: (names: *Bytes.Array, name: string) -> s64 {
 	offset := names.count;
@@ -354,6 +356,8 @@ add_dynamic :: (table: *Bytes.Array, kind: s64, value: s64) {
 	add_number(table, kind, 8);
 	add_number(table, value, 8);
 }
+
+elf_loader :: () -> string { return if is_arm then "/lib/ld-linux-aarch64.so.1" else "/lib64/ld-linux-x86-64.so.2"; }
 
 //Tables for system loader: which libraries and procedures are needed. Returns offsets of the main table, name of the loader and place for addresses
 add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
@@ -381,7 +385,7 @@ add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
 	relocated := start_table();
 	for i: 0..imports.count - 1 {
 		add_number(&image_data, data_address + slots + i * 8, 8);
-		add_number(&image_data, (i + 1) << 32 | 6, 8);	//GLOB_DAT
+		add_number(&image_data, (i + 1) << 32 | (if is_arm then 1025 else 6), 8);	//GLOB_DAT
 		add_number(&image_data, 0, 8);
 	}
 
@@ -398,7 +402,7 @@ add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
 	text := start_table();
 	add_bytes(&image_data, names);
 	loader := start_table();
-	add_name(&image_data, "/lib64/ld-linux-x86-64.so.2");
+	add_name(&image_data, elf_loader());
 
 	add_dynamic(&dynamic, 4, data_address + hash);
 	add_dynamic(&dynamic, 5, data_address + text);
@@ -485,7 +489,8 @@ create_elf :: () -> string {
 
 	//The same page of file can be in memory twice, so nothing must be aligned in the file
 	data_offset := align(code_end, 16);
-	data_address := align(ELF_BASE + code_end, FILE_PAGE) + data_offset % FILE_PAGE;
+	page := if is_arm then ARM_PAGE else FILE_PAGE;
+	data_address := align(ELF_BASE + code_end, page) + data_offset % page;
 
 	table := 0;
 	loader := 0;
@@ -505,7 +510,7 @@ create_elf :: () -> string {
 	add_number(&content, 0x10102, 4);		//64 bits, little endian
 	add_number(&content, 0, 8);
 	add_number(&content, 2, 2);				//executable
-	add_number(&content, 62, 2);			//x64
+	add_number(&content, if is_arm then 183 else 62, 2);	//ARM64 or x64
 	add_number(&content, 1, 4);
 	add_number(&content, section_addresses[IN_CODE] + entry, 8);
 	add_number(&content, 64, 8);			//here are the next headers
@@ -517,9 +522,9 @@ create_elf :: () -> string {
 	add_number(&content, 0, 4);
 
 	size := image_data.count;
-	if is_dynamic { add_elf_header(&content, 3, 4, data_offset + loader, data_address + loader, 28, 28, 1); }
-	add_elf_header(&content, 1, 5, 0, ELF_BASE, code_end, code_end, FILE_PAGE);
-	add_elf_header(&content, 1, 6, data_offset, data_address, size, zero_address + zero_size - data_address, FILE_PAGE);
+	if is_dynamic { add_elf_header(&content, 3, 4, data_offset + loader, data_address + loader, elf_loader().count + 1, elf_loader().count + 1, 1); }
+	add_elf_header(&content, 1, 5, 0, ELF_BASE, code_end, code_end, page);
+	add_elf_header(&content, 1, 6, data_offset, data_address, size, zero_address + zero_size - data_address, page);
 	if is_dynamic { add_elf_header(&content, 2, 6, data_offset + table, data_address + table, size - table, size - table, 8); }
 	add_elf_header(&content, 0x6474E551, 6, 0, 0, 0, 0, 16);
 
@@ -527,7 +532,7 @@ create_elf :: () -> string {
 	add_bytes(&content, image_code);
 	fill_to(&content, data_offset);
 	add_bytes(&content, image_data);
-	if with_places { add_elf_sections(&content, data_offset); }	//not for program run directly
+	if with_places && !is_arm { add_elf_sections(&content, data_offset); }	//not for program run directly, dwarf.pyr knows only x64
 	return to_text(content);
 }
 

@@ -14,7 +14,7 @@ struct Relocation {
 	Section section;
 	size_t offset;
 	Symbol target;
-	bool absolute;		//64 bit address, otherwise 32 bit distance from the end of the instruction
+	bool absolute;		//64 bit address, otherwise 32 bit distance from the end of the instruction. ARM64 has there instructions adrp and add
 	int rest;			//bytes of the instruction behind this place
 };
 
@@ -46,6 +46,7 @@ struct CodePlace {
 };
 
 struct NativeImage {
+	bool is_arm = false;
 	string code;
 	string data;
 	size_t zero_size = 0;

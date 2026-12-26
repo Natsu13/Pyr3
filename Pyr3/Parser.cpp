@@ -1,5 +1,6 @@
 #include "Parser.h"
-#include "AsmEncoder.h"
+#include "Arm64Encoder.h"
+#include "Target.h"
 
 Parser::Parser(Interpret* interpret, Lexer* lexer) {
 	this->interpret = interpret;
@@ -1453,6 +1454,11 @@ int Parser::add_asm_variable(AST_Asm* code, bool is_address) {
 void Parser::parse_asm_operand(AST_Asm* code, AsmInstruction& instruction) {
 	AsmOperand operand;
 	operand.token = token();
+	const bool is_arm_code = is_arm(interpret->target);
+	auto find_register = [&](AsmOperand& found) {
+		auto& name = token()->value;
+		return is(TOKEN_IDENT) && (is_arm_code ? Arm64Encoder::find_register(name, found) : AsmEncoder::find_register(name, found));
+	};
 	auto number = [&]() {
 		if (!is(TOKEN_NUMBER) || !(token()->number_flags & TOKEN_NUMBER_FLAG_INT)) interpret->fail(token(), "Expected register, name or integer in #asm");
 		return eat()->number_value_i;
@@ -1469,7 +1475,7 @@ void Parser::parse_asm_operand(AST_Asm* code, AsmInstruction& instruction) {
 		bool is_minus = eat_if('-');
 		while (true) {
 			AsmOperand part;
-			if (is(TOKEN_IDENT) && AsmEncoder::find_register(token()->value, part)) {
+			if (find_register(part)) {
 				Token* name = eat();
 				if (part.kind != ASM_REGISTER || part.size != 8 || is_minus) interpret->fail(name, "Address can be only from registers with 64 bits");
 				int scale = 1;
@@ -1480,26 +1486,31 @@ void Parser::parse_asm_operand(AST_Asm* code, AsmInstruction& instruction) {
 					scale = (int)value;
 				}
 				if (scale == 1 && operand.base < 0) operand.base = part.reg;
-				else if (operand.index < 0 && part.reg != RSP) { operand.index = part.reg; operand.scale = scale; }
+				else if (operand.index < 0 && (is_arm_code || part.reg != RSP)) { operand.index = part.reg; operand.scale = scale; }
 				else interpret->fail(name, "Address can be only [register + register * number + number]");
 			}
-			else if (is(TOKEN_IDENT)) operand.names.push_back({ add_asm_variable(code, false), is_minus ? -1 : 1 });
+			else if (is(TOKEN_IDENT)) {
+				operand.names.push_back({ add_asm_variable(code, false), is_minus ? -1 : 1 });
+				if (eat_if('*')) { //register of other processor, #if can choose this code only for it
+					number();
+					operand.is_wrong = true;
+				}
+			}
 			else operand.number += is_minus ? -number() : number();
 			if (!is('+') && !is('-')) break;
 			is_minus = eat()->type == '-';
 		}
 		expect(']', "after address");
-		if (operand.base < 0) interpret->fail(operand.token, "Address can be only [register + register * number + number]");
 	}
 	else if (is(TOKEN_IDENT)) {
-		if (AsmEncoder::find_register(token()->value, operand)) eat();
-		else if (instruction.name[0] == 'j') {
+		if (find_register(operand)) eat();
+		else if (is_arm_code ? Arm64Encoder::is_label(instruction.name, instruction.operands.size()) : instruction.name[0] == 'j') {
 			operand.kind = ASM_LABEL;
 			operand.name = eat()->value;
 		}
 		else {
 			operand.kind = ASM_VARIABLE;
-			operand.variable = add_asm_variable(code, instruction.name == "lea");
+			operand.variable = add_asm_variable(code, instruction.name == (is_arm_code ? "adr" : "lea"));
 		}
 	}
 	else {

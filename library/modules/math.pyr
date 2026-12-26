@@ -19,9 +19,18 @@ sqrt :: (x: f64) -> f64 {
 	}
 	else {
 		result: f64;
-		#asm {
-			sqrtsd xmm0, x
-			movsd result, xmm0
+		#if ARCH == ARM64 {
+			#asm {
+				ldr d0, x
+				fsqrt d0, d0
+				str d0, result
+			}
+		}
+		else {
+			#asm {
+				sqrtsd xmm0, x
+				movsd result, xmm0
+			}
 		}
 		return result;
 	}

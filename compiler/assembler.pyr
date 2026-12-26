@@ -1,6 +1,7 @@
-//Writes instructions of x64 processor to the image
+//Writes instructions of x64 processor to the image, for ARM64 it calls procedures from arm64.pyr
 
 #import "bytecode";
+#import "arm64";
 Bytes :: #import "array" (T = u8);
 Relocations :: #import "array" (T = Relocation);
 Functions :: #import "array" (T = *NativeFunction);
@@ -8,7 +9,10 @@ LabelUses :: #import "array" (T = LabelUse);
 
 RAX :: 0; RCX :: 1; RDX :: 2; RBX :: 3; RSP :: 4; RBP :: 5; RSI :: 6; RDI :: 7;
 R8 :: 8; R9 :: 9; R10 :: 10; R11 :: 11; R12 :: 12; R13 :: 13; R14 :: 14; R15 :: 15;
+X6 :: 16; X7 :: 17;		//only ARM64 has these two, it has other registers for these names
 NO_REGISTER :: -1;
+
+is_arm := false;			//for which processor is the code
 
 //Where can symbol be, for IN_IMPORT is offset index of the imported procedure
 IN_CODE :: 0;
@@ -37,7 +41,7 @@ Relocation :: struct {
 	section: s64;
 	offset: s64;
 	target: Symbol;
-	is_absolute: bool;	//64 bit address, otherwise 32 bit distance from the end of the instruction
+	is_absolute: bool;	//64 bit address, otherwise 32 bit distance from the end of the instruction. ARM64 has there instructions adrp and add
 	rest: s64;			//bytes of the instruction behind this place
 }
 
@@ -83,7 +87,7 @@ label_uses: LabelUses.Array;
 ALU_ADD :: 0; ALU_OR :: 1; ALU_AND :: 4; ALU_SUB :: 5; ALU_XOR :: 6; ALU_CMP :: 7;
 
 IF_BELOW :: 2; IF_NOT_BELOW :: 3; IF_EQUAL :: 4; IF_NOT_EQUAL :: 5; IF_NOT_ABOVE :: 6; IF_ABOVE :: 7; IF_SIGN :: 8;
-IF_PARITY :: 10; IF_NOT_PARITY :: 11; IF_LESS :: 12; IF_NOT_GREATER :: 14;
+IF_PARITY :: 10; IF_NOT_PARITY :: 11; IF_LESS :: 12; IF_NOT_LESS :: 13; IF_NOT_GREATER :: 14; IF_GREATER :: 15;
 opposite :: (condition: s64) -> s64 { if condition % 2 == 0 { return condition + 1; } return condition - 1; }
 
 //Flags of instruction
@@ -209,6 +213,7 @@ add_label_distance :: (label: s64) {
 }
 
 finish_labels :: () {
+	if is_arm { arm_finish_labels(); return; }
 	for i: 0..label_uses.count - 1 {
 		use := label_uses[i];
 		set_number(&image_code, use.place, labels[use.label] - use.place - 4, 4);
@@ -216,11 +221,18 @@ finish_labels :: () {
 }
 
 // ---------------------------------------- moving
-move :: (to: s64, from: Operand) { if from.reg != to { instruction(0x8B, to, from, WIDE); } }
-move :: (to: s64, from: s64) { if from != to { instruction(0x8B, to, from, WIDE); } }
+move :: (to: s64, from: Operand) {
+	if is_arm { arm_move(to, from); return; }
+	if from.reg != to { instruction(0x8B, to, from, WIDE); }
+}
+move :: (to: s64, from: s64) {
+	if is_arm { arm_move(to, at_register(from)); return; }
+	if from != to { instruction(0x8B, to, from, WIDE); }
+}
 
 move_to_place :: (to: Operand, from: s64, size: s64) {
 	if is_register(to) { move(to.reg, from); return; }
+	if is_arm { arm_memory(ARM_STORE, size, arm_registers[from], to); return; }
 	flags := 0;
 	opcode := 0x89;
 	switch size {
@@ -233,6 +245,7 @@ move_to_place :: (to: Operand, from: s64, size: s64) {
 move_to_place :: (to: Operand, from: s64) { move_to_place(to, from, 8); }
 
 move_constant_to_place :: (to: Operand, value: s64, size: s64) {
+	if is_arm { arm_store_constant(to, value, size); return; }
 	flags := 0;
 	opcode := 0xC7;
 	switch size {
@@ -244,6 +257,7 @@ move_constant_to_place :: (to: Operand, value: s64, size: s64) {
 }
 
 move_constant :: (to: s64, value: s64) {
+	if is_arm { arm_number(arm_registers[to], value); return; }
 	if value == 0 { clear_register(to); return; }
 	if value < 0 && value >= -2147483648 { instruction(0xC7, 0, at_register(to), WIDE, 4, value); return; }
 	is_big := value < 0 || value > 4294967295;
@@ -256,11 +270,21 @@ move_constant :: (to: s64, value: s64) {
 	add_number(&image_code, value, size);
 }
 
-clear_register :: (reg: s64) { instruction(ALU_XOR * 8 + 3, reg, reg, 0); }
+//The number is written later to the last 8 bytes
+move_big_constant :: (to: s64) { if is_arm { arm_big_constant(to); } else { move_constant(to, 0x7FFFFFFFFFFFFFFF); } }
 
-move_address :: (to: s64, from: Operand) { instruction(0x8D, to, from, WIDE); }
+clear_register :: (reg: s64) {
+	if is_arm { arm_number(arm_registers[reg], 0); return; }
+	instruction(ALU_XOR * 8 + 3, reg, reg, 0);
+}
+
+move_address :: (to: s64, from: Operand) {
+	if is_arm { arm_move_address(to, from); return; }
+	instruction(0x8D, to, from, WIDE);
+}
 move_address :: (to: s64, symbol: Symbol) { move_address(to, at(symbol)); }
 move_address_of_label :: (to: s64, label: s64) {
+	if is_arm { arm_address_of_label(to, label); return; }
 	if to >= 8 { add_byte(0x4C); } else { add_byte(0x48); }
 	add_byte(0x8D);
 	add_byte((to & 7) * 8 + 5);
@@ -269,6 +293,7 @@ move_address_of_label :: (to: s64, label: s64) {
 
 //From this kind to 64 bits
 extend :: (to: s64, from: Operand, kind: Kind) {
+	if is_arm { arm_extend(to, from, kind); return; }
 	switch kind {
 		case Kind.S8 { instruction(0xBE, to, from, WIDE | TWO_BYTES); }
 		case Kind.S16 { instruction(0xBF, to, from, WIDE | TWO_BYTES); }
@@ -282,42 +307,66 @@ extend :: (to: s64, from: Operand, kind: Kind) {
 extend :: (to: s64, from: s64, kind: Kind) { extend(to, at_register(from), kind); }
 
 // ---------------------------------------- counting
-alu :: (operation: s64, to: s64, from: Operand) { instruction(operation * 8 + 3, to, from, WIDE); }
-alu :: (operation: s64, to: s64, from: s64) { instruction(operation * 8 + 3, to, from, WIDE); }
+alu :: (operation: s64, to: s64, from: Operand) {
+	if is_arm { arm_count(operation, to, from); return; }
+	instruction(operation * 8 + 3, to, from, WIDE);
+}
+alu :: (operation: s64, to: s64, from: s64) {
+	if is_arm { arm_count(operation, to, at_register(from)); return; }
+	instruction(operation * 8 + 3, to, from, WIDE);
+}
 
 alu_constant :: (operation: s64, to: Operand, value: s64) {
+	if is_arm { arm_count_constant(operation, to, value); return; }
 	if fits_in_8(value) { instruction(0x83, operation, to, WIDE, 1, value); }
 	else { instruction(0x81, operation, to, WIDE, 4, value); }
 }
 alu_constant :: (operation: s64, to: s64, value: s64) { alu_constant(operation, at_register(to), value); }
 
-multiply :: (to: s64, from: Operand) { instruction(0xAF, to, from, WIDE | TWO_BYTES); }
+multiply :: (to: s64, from: Operand) {
+	if is_arm { arm_multiply(to, from); return; }
+	instruction(0xAF, to, from, WIDE | TWO_BYTES);
+}
 multiply_constant :: (to: s64, from: Operand, value: s64) {
+	if is_arm { arm_multiply_constant(to, from, value); return; }
 	if fits_in_8(value) { instruction(0x6B, to, from, WIDE, 1, value); }
 	else { instruction(0x69, to, from, WIDE, 4, value); }
 }
 //rax * by, upper half is in rdx
 multiply_high :: (by: Operand, with_sign: bool) {
+	if is_arm { arm_multiply_high(by, with_sign); return; }
 	if with_sign { instruction(0xF7, 5, by, WIDE); } else { instruction(0xF7, 4, by, WIDE); }
 }
 
-shift_left :: (reg: s64, count: s64) { instruction(0xC1, 4, at_register(reg), WIDE, 1, count); }
+shift_left :: (reg: s64, count: s64) {
+	if is_arm { arm_shift_left(reg, count); return; }
+	instruction(0xC1, 4, at_register(reg), WIDE, 1, count);
+}
 shift_right :: (reg: s64, count: s64, with_sign: bool) {
+	if is_arm { arm_shift_right(reg, reg, count, with_sign); return; }
 	operation := 5;
 	if with_sign { operation = 7; }
 	instruction(0xC1, operation, at_register(reg), WIDE, 1, count);
 }
 shift_by_cl :: (reg: s64, is_left: bool, with_sign: bool) {
+	if is_arm { arm_shift_by_cl(reg, is_left, with_sign); return; }
 	operation := 5;
 	if is_left { operation = 4; } else if with_sign { operation = 7; }
 	instruction(0xD3, operation, reg, WIDE);
 }
 
-negate :: (reg: s64) { instruction(0xF7, 3, reg, WIDE); }
-sign_to_rdx :: () { add_byte(0x48); add_byte(0x99); }
+negate :: (reg: s64) {
+	if is_arm { arm_negate(reg); return; }
+	instruction(0xF7, 3, reg, WIDE);
+}
+sign_to_rdx :: () {
+	if is_arm { arm_shift_right(RDX, RAX, 63, true); return; }
+	add_byte(0x48); add_byte(0x99);
+}
 
 //rax / by, rest is in rdx
 divide :: (by: s64, with_sign: bool, is_wide: bool) {
+	if is_arm { arm_divide(by, with_sign); return; }
 	if !with_sign { clear_register(RDX); }
 	else if is_wide { sign_to_rdx(); }
 	else { add_byte(0x99); }
@@ -328,23 +377,46 @@ divide :: (by: s64, with_sign: bool, is_wide: bool) {
 	instruction(0xF7, operation, by, flags);
 }
 
-test :: (reg: s64) { instruction(0x85, reg, reg, WIDE); }
+test :: (reg: s64) {
+	if is_arm { arm_count_constant(ALU_CMP, at_register(reg), 0); return; }
+	instruction(0x85, reg, reg, WIDE);
+}
 compare :: (left: Operand, value: s64) {
 	if value == 0 && is_register(left) { test(left.reg); } else { alu_constant(ALU_CMP, left, value); }
 }
 //0 or 1
 set_if :: (condition: s64, to: s64) {
+	if is_arm { arm_set_if(condition, to); return; }
 	instruction(0x90 + condition, 0, to, TWO_BYTES | BYTE_REGISTERS);
 	instruction(0xB6, to, to, TWO_BYTES | BYTE_REGISTERS);
 }
 
 // ---------------------------------------- jumps and others
-jump :: (label: s64) { add_byte(0xE9); add_label_distance(label); }
-jump_if :: (condition: s64, label: s64) { add_byte(0x0F); add_byte(0x80 + condition); add_label_distance(label); }
-call_label :: (label: s64) { add_byte(0xE8); add_label_distance(label); }
+jump :: (label: s64) {
+	if is_arm { arm_jump(0x14000000, label); return; }
+	add_byte(0xE9); add_label_distance(label);
+}
+jump_if :: (condition: s64, label: s64) {
+	if is_arm { arm_jump(0x54000000 | arm_conditions[condition], label); return; }
+	add_byte(0x0F); add_byte(0x80 + condition); add_label_distance(label);
+}
+call_label :: (label: s64) {
+	if is_arm { arm_jump(0x94000000, label); return; }
+	add_byte(0xE8); add_label_distance(label);
+}
 push :: (reg: s64) { if reg >= R8 { add_byte(0x41); } add_byte(0x50 + (reg & 7)); }
 pop :: (reg: s64) { if reg >= R8 { add_byte(0x41); } add_byte(0x58 + (reg & 7)); }
-trap :: () { add_byte(0xCC); }
+call_register :: (reg: s64) { if is_arm { word(0xD63F0000 | arm_registers[reg] << 5); } else { instruction(0xFF, 2, at_register(reg), 0); } }
+call_import :: (index: s64) { if is_arm { arm_call_import(index); } else { instruction(0xFF, 2, at(symbol_in(IN_IMPORT, index)), 0); } }
+call_system :: () { if is_arm { word(0xD4000001); } else { add_byte(0x0F); add_byte(0x05); } }
+return_back :: () { if is_arm { word(0xD65F03C0); } else { add_byte(0xC3); } }
+//On the stack, return address is behind it
+open_frame :: (size: s64) { if is_arm { arm_open_frame(size); } else { alu_constant(ALU_SUB, RSP, size); } }
+close_frame :: (size: s64) { if is_arm { arm_close_frame(size); } else { alu_constant(ALU_ADD, RSP, size); } }
+trap :: () {
+	if is_arm { word(0xD4200000); return; }
+	add_byte(0xCC);
+}
 
 repeat_copy :: (is_backward: bool) {
 	if is_backward { add_byte(0xFD); }
@@ -356,18 +428,35 @@ repeat_copy :: (is_backward: bool) {
 float_flags :: (is_double: bool) -> s64 { if is_double { return PREFIX_F2 | TWO_BYTES; } return PREFIX_F3 | TWO_BYTES; }
 transfer_flags :: (is_double: bool) -> s64 { if is_double { return PREFIX_66 | TWO_BYTES | WIDE; } return PREFIX_66 | TWO_BYTES; }
 
-load_float :: (to: s64, from: Operand, is_double: bool) { instruction(0x6E, to, from, transfer_flags(is_double)); }
-store_float :: (to: s64, from: s64, is_double: bool) { instruction(0x7E, from, to, transfer_flags(is_double)); }
-float_operation :: (opcode: s64, to: s64, from: s64, is_double: bool) { instruction(opcode, to, from, float_flags(is_double)); }
+load_float :: (to: s64, from: Operand, is_double: bool) {
+	if is_arm { arm_load_float(to, from, is_double); return; }
+	instruction(0x6E, to, from, transfer_flags(is_double));
+}
+store_float :: (to: s64, from: s64, is_double: bool) {
+	if is_arm { arm_store_float(to, from, is_double); return; }
+	instruction(0x7E, from, to, transfer_flags(is_double));
+}
+float_operation :: (opcode: s64, to: s64, from: s64, is_double: bool) {
+	if is_arm { arm_float_operation(opcode, to, from, is_double); return; }
+	instruction(opcode, to, from, float_flags(is_double));
+}
 compare_float :: (left: s64, right: s64, is_double: bool) {
+	if is_arm { arm_compare_float(left, right, is_double); return; }
 	flags := TWO_BYTES;
 	if is_double { flags = TWO_BYTES | PREFIX_66; }
 	instruction(0x2E, left, right, flags);
 }
-float_to_int :: (to: s64, from: s64, is_double: bool) { instruction(0x2C, to, from, float_flags(is_double) | WIDE); }
+float_to_int :: (to: s64, from: s64, is_double: bool) {
+	if is_arm { arm_float_to_int(to, from, is_double); return; }
+	instruction(0x2C, to, from, float_flags(is_double) | WIDE);
+}
 int_to_float :: (to: s64, from: s64, is_double: bool) {
+	if is_arm { arm_int_to_float(to, from, is_double); return; }
 	instruction(0x57, to, to, TWO_BYTES);	//without it the processor waits for the old value
 	instruction(0x2A, to, from, float_flags(is_double) | WIDE);
 }
 //To the other size
-change_float :: (to: s64, from: s64, from_double: bool) { instruction(0x5A, to, from, float_flags(from_double)); }
+change_float :: (to: s64, from: s64, from_double: bool) {
+	if is_arm { arm_change_float(to, from, from_double); return; }
+	instruction(0x5A, to, from, float_flags(from_double));
+}

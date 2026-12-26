@@ -63,7 +63,7 @@ print_help :: () {
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
-	println("  --target=name       platform for --build, windows-x64 or linux-x64");
+	println("  --target=name       platform for --build, windows-x64, linux-x64 or linux-arm64");
 	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
 	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
 	println("  --no-console        built exe is without console window");
@@ -124,7 +124,7 @@ main :: () {
 	is_run := false;
 	test_names: Arguments.Array;
 	addresses: Numbers.Array;
-	if OS == Linux { set_target("linux-x64"); }
+	set_target(HOST_TARGET);
 
 	for i: 0..System.count - 1 {
 		argument := System.get(i);
@@ -162,7 +162,7 @@ main :: () {
 	if is_testing {
 		is_build = true;
 		is_debug = true;
-		if OS == Linux { set_target("linux-x64"); } else { set_target("windows-x64"); }
+		set_target(HOST_TARGET);
 	}
 	if source.count == 0 || (without_console && !is_build) { print_help(); }
 	if is_build {
@@ -175,7 +175,7 @@ main :: () {
 	else {
 		is_direct_run = true;
 		is_debug = true;
-		if OS == Linux { set_target("linux-x64"); } else { set_target("windows-x64"); }
+		set_target(HOST_TARGET);
 	}
 
 	if is_debug && is_build && !is_testing { //for debugger
@@ -187,11 +187,11 @@ main :: () {
 	text := File.read(path);
 	compile(path, text, prelude_file);
 	if runs.count > 0 {
-		if target_system == OS.name { evaluate_runs(); }
+		if target_name == HOST_TARGET { evaluate_runs(); }
 		else {
 			//#run is always for this system, so the source code is compiled for it only because of the values and then again for the target
-			target := if OS == Linux then "windows-x64" else "linux-x64";
-			set_target(if OS == Linux then "linux-x64" else "windows-x64");
+			target := target_name;
+			set_target(HOST_TARGET);
 			is_direct_run = true;
 			forget_program();
 			compile(path, text, prelude_file);
@@ -281,7 +281,12 @@ without_extension :: (name: string) -> string {
 	return substring(name, 0, end);
 }
 
+#if OS == Linux { HOST_TARGET :: "linux-x64"; } else { HOST_TARGET :: "windows-x64"; }
+target_name := HOST_TARGET;
+
 set_target :: (name: string) {
+	target_name = name;
+	is_arm = name == "linux-arm64";
 	switch name {
 		case "windows-x64" {
 			target_system = "Windows";
@@ -289,14 +294,14 @@ set_target :: (name: string) {
 			library_name = "user32";
 			library_end = "message_loop";
 		}
-		case "linux-x64" {
+		case "linux-x64", "linux-arm64" {
 			target_system = "Linux";
 			target_runtime = "linux.pyr";
 			library_name = "libc";
 			library_end = "finish_libc";
 		}
 		else {
-			println("Unknown target, possible are:\n  windows-x64\n  linux-x64");
+			println("Unknown target, possible are:\n  windows-x64\n  linux-x64\n  linux-arm64");
 			exit(2);
 		}
 	}

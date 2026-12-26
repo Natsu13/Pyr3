@@ -114,6 +114,7 @@ void AsmEncoder::prepare(AsmOperand& operand) {
 		else operand.size = variable.size;
 	}
 	if (operand.kind == ASM_MEMORY) {
+		if (operand.base < 0 || operand.is_wrong) interpret->fail(operand.token, "Address can be only [register + register * number + number]");
 		for (auto& name : operand.names) operand.number += name.second * variables[name.first].number;
 		if (operand.number != (int)operand.number) interpret->fail(operand.token, "Offset %lld is too big", operand.number);
 		use_register(operand.base);

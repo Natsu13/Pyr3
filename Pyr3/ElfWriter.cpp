@@ -1,6 +1,7 @@
 #include "ElfWriter.h"
 
 static const size_t PAGE = 0x1000;
+static const size_t ARM_PAGE = 0x10000;	//the biggest one which the system can have
 static const size_t BASE = 0x400000;	//program is always at the same address
 
 struct ElfHeader {
@@ -41,7 +42,8 @@ template<class T> static void add_struct(string& text, const T& value) { text.ap
 
 //Tables for system loader: which libraries and procedures are needed. Returns offset of the main table
 size_t ElfWriter::add_dynamic(const NativeImage& image, string& data, size_t data_address, size_t& interpreter, size_t& interpreter_size) {
-	static const string loader = "/lib64/ld-linux-x86-64.so.2";
+	const string loader = image.is_arm ? "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
+	const int slot_type = image.is_arm ? 1025 : 6;	//GLOB_DAT
 	auto start = [&]() {
 		data.resize(align(data.size(), 8));
 		return data.size();
@@ -73,7 +75,7 @@ size_t ElfWriter::add_dynamic(const NativeImage& image, string& data, size_t dat
 
 	size_t relocations = start();
 	for (size_t i = 0; i < image.imports.size(); i++)
-		add_struct(data, ElfRelocation{ data_address + slots + i * 8, (uint64_t)(i + 1) << 32 | 6, 0 }); //GLOB_DAT
+		add_struct(data, ElfRelocation{ data_address + slots + i * 8, (uint64_t)(i + 1) << 32 | slot_type, 0 });
 
 	//Everything is in one list, nobody searches symbols in this file
 	size_t hash = start();
@@ -135,7 +137,18 @@ static void add_sections(string& content, DwarfWriter& dwarf, const size_t* addr
 	for (auto& it : headers) add_struct(content, it);
 }
 
+//Address is divided to page for adrp and place in it for add
+static void set_arm_address(char* place, uint64_t address, uint64_t target) {
+	unsigned code[2];
+	memcpy(code, place, 8);
+	long long pages = (long long)(target >> 12) - (long long)(address >> 12);
+	code[0] |= (unsigned)(pages & 3) << 29 | (unsigned)(pages >> 2 & 0x7FFFF) << 5;
+	code[1] |= (unsigned)(target & 0xFFF) << 10;
+	memcpy(place, code, 8);
+}
+
 bool ElfWriter::write(NativeImage image, const fs::path& file, DwarfWriter* dwarf) {
+	const size_t page = image.is_arm ? ARM_PAGE : PAGE;
 	bool is_dynamic = !image.imports.empty();
 	size_t header_count = is_dynamic ? 5 : 3;
 	size_t code_offset = align(sizeof(ElfHeader) + header_count * sizeof(ElfProgramHeader), 16);
@@ -143,7 +156,7 @@ bool ElfWriter::write(NativeImage image, const fs::path& file, DwarfWriter* dwar
 
 	//The same page of file can be in memory twice, so nothing must be aligned in the file
 	size_t data_offset = align(code_end, 16);
-	size_t data_address = align(BASE + code_end, PAGE) + data_offset % PAGE;
+	size_t data_address = align(BASE + code_end, page) + data_offset % page;
 
 	size_t table = 0, interpreter = 0, interpreter_size = 0;
 	string data = image.data;
@@ -158,6 +171,7 @@ bool ElfWriter::write(NativeImage image, const fs::path& file, DwarfWriter* dwar
 		auto& content = it.section == SECTION_CODE ? image.code : data;
 		uint64_t target = it.target.section == SECTION_IMPORT ? data_address + slots + it.target.offset * 8 : sections[it.target.section] + it.target.offset;
 		if (it.absolute) memcpy(&content[it.offset], &target, 8);
+		else if (image.is_arm) set_arm_address(&content[it.offset], sections[it.section] + it.offset, target);
 		else {
 			int distance = (int)((long long)target - (long long)(sections[it.section] + it.offset + 4 + it.rest));
 			memcpy(&content[it.offset], &distance, 4);
@@ -166,7 +180,7 @@ bool ElfWriter::write(NativeImage image, const fs::path& file, DwarfWriter* dwar
 
 	ElfHeader header = { { 0x7F, 'E', 'L', 'F', 2, 1, 1 } };
 	header.type = 2;		//executable
-	header.machine = 62;	//x64
+	header.machine = image.is_arm ? 183 : 62;	//ARM64 or x64
 	header.version = 1;
 	header.entry = sections[SECTION_CODE] + image.entry;
 	header.program_headers = sizeof(ElfHeader);
@@ -181,8 +195,8 @@ bool ElfWriter::write(NativeImage image, const fs::path& file, DwarfWriter* dwar
 		add_struct(content, ElfProgramHeader{ type, flags, offset, address, address, file_size, memory_size, alignment });
 	};
 	if (is_dynamic) add_header(INTERPRETER, READ, data_offset + interpreter, data_address + interpreter, interpreter_size, interpreter_size, 1);
-	add_header(LOAD, READ | EXECUTE, 0, BASE, code_end, code_end, PAGE);
-	add_header(LOAD, READ | WRITE, data_offset, data_address, data.size(), zero_address + image.zero_size - data_address, PAGE);
+	add_header(LOAD, READ | EXECUTE, 0, BASE, code_end, code_end, page);
+	add_header(LOAD, READ | WRITE, data_offset, data_address, data.size(), zero_address + image.zero_size - data_address, page);
 	if (is_dynamic) add_header(DYNAMIC, READ | WRITE, data_offset + table, data_address + table, data.size() - table, data.size() - table, 8);
 	add_header(GNU_STACK, READ | WRITE, 0, 0, 0, 0, 16);
 

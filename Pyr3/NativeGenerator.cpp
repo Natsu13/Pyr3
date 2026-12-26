@@ -1,4 +1,6 @@
-#include "X64Generator.h"
+#include "NativeGenerator.h"
+#include "X64Assembler.h"
+#include "Arm64Assembler.h"
 #include <algorithm>
 
 //rax, rcx, rdx and r8 - r11 are only for work inside of one instruction, every call can change them
@@ -11,14 +13,24 @@ static const int LINE_START = 2;
 static const int LINE_ERRORS = 4;
 static const int LINE_OUTSIDE = 6;
 
-const X64Platform X64_WINDOWS = { { RCX, RDX, R8, R9 }, 4, 32, false, {}, 40 };
-const X64Platform X64_LINUX = { { RDI, RSI, RDX, RCX, R8, R9 }, 6, 0, true, { RSI, RDI }, 32 };
+const NativePlatform X64_WINDOWS = { { RCX, RDX, R8, R9 }, 4, 32, false, {}, 40, false };
+const NativePlatform X64_LINUX = { { RDI, RSI, RDX, RCX, R8, R9 }, 6, 0, true, { RSI, RDI }, 32, false };
+const NativePlatform ARM64_LINUX = { { RCX, RDX, R8, R9, R10, R11, X6, X7 }, 8, 0, true, {}, 32, true };
 
 //Foreign procedure from library "syscall 1" is directly call of Linux
 static bool is_system_call(const ForeignProcedure& foreign) { return foreign.library.compare(0, 8, "syscall ") == 0; }
 
+static unique_ptr<Assembler> create_assembler(const NativePlatform& platform, NativeImage& image) {
+	if (platform.is_arm) return make_unique<Arm64Assembler>(image);
+	return make_unique<X64Assembler>(image);
+}
 
-NativeImage X64Generator::generate() {
+NativeGenerator::NativeGenerator(const Program& program, const NativePlatform& platform, bool is_direct_run)
+	: program(program), platform(platform), is_direct_run(is_direct_run), with_colors(is_direct_run && use_color_texts()), assembler(create_assembler(platform, image)), code(*assembler) {
+	image.is_arm = platform.is_arm;
+}
+
+NativeImage NativeGenerator::generate() {
 	int count = (int)program.procedures.size();
 	set<int> starts;
 	for (auto& procedure : program.procedures) starts.insert(procedure.address);
@@ -52,7 +64,7 @@ NativeImage X64Generator::generate() {
 }
 
 //Compiler checks all procedures, but the exe needs only some of them
-void X64Generator::find_used(const vector<int>& ends) {
+void NativeGenerator::find_used(const vector<int>& ends) {
 	used.assign(ends.size(), false);
 	imports.assign(program.foreigns.size(), -1);
 	vector<int> waiting = program.startup;
@@ -78,14 +90,14 @@ void X64Generator::find_used(const vector<int>& ends) {
 
 // ---------------------------------------------------------------- data
 
-Symbol X64Generator::zero_memory(size_t size) {
+Symbol NativeGenerator::zero_memory(size_t size) {
 	Symbol symbol = { SECTION_ZERO, image.zero_size };
 	image.zero_size += (size + 15) / 16 * 16;
 	return symbol;
 }
 
 //StringValue with its text
-Symbol X64Generator::add_string(const string& text, size_t size) {
+Symbol NativeGenerator::add_string(const string& text, size_t size) {
 	auto found = strings.find(text);
 	if (found != strings.end()) return found->second;
 
@@ -102,7 +114,7 @@ Symbol X64Generator::add_string(const string& text, size_t size) {
 	return symbol;
 }
 
-Symbol X64Generator::add_block(const DataBlock* block) {
+Symbol NativeGenerator::add_block(const DataBlock* block) {
 	auto found = blocks.find(block);
 	if (found != blocks.end()) return found->second;
 
@@ -133,7 +145,7 @@ Symbol X64Generator::add_block(const DataBlock* block) {
 	return first;
 }
 
-Symbol X64Generator::place_of(Token* token) {
+Symbol NativeGenerator::place_of(Token* token) {
 	if (token == NULL || program.runtime_files.count(token->file_name) != 0) return add_string("");
 	string place = place_text(token);
 	if (!is_direct_run && !program.is_testing) return add_string(place);
@@ -141,19 +153,19 @@ Symbol X64Generator::place_of(Token* token) {
 	return add_string(place + '\0' + (with_colors ? "\x1b[0m" : "") + marked_text(token, with_colors), place.size());	//runtime prints the code with error
 }
 
-void X64Generator::add_line(size_t position, Token* token, bool is_error) {
+void NativeGenerator::add_line(size_t position, Token* token, bool is_error) {
 	image.places.push_back({ position, token, procedure_index, is_error });
 	if (!program.is_debug || is_error) return;
 	if ((lines.back().frame & LINE_OUTSIDE) != LINE_START && place_of(token).offset == lines.back().place.offset) return;
 	lines.push_back({ position, place_of(token), is_library(token) ? frame | LINE_LIBRARY : frame });
 }
 
-bool X64Generator::is_library(Token* token) {
+bool NativeGenerator::is_library(Token* token) {
 	return token != NULL && (program.library_files.count(token->file_name) != 0 || program.runtime_files.count(token->file_name) != 0);
 }
 
 //Values for start in runtime. Table of lines is used when the processor reports an error and for place of allocated memory
-void X64Generator::generate_lines() {
+void NativeGenerator::generate_lines() {
 	size_t start = image.data.size();
 	for (auto& it : lines) {
 		uint32_t values[] = { (uint32_t)it.position, (uint32_t)it.frame };
@@ -164,7 +176,7 @@ void X64Generator::generate_lines() {
 
 	size_t code_size = image.code.size();
 	for (auto& it : native_values) {
-		//instruction is mov rax, number of 64 bits
+		//it's behind Assembler::big_constant
 		auto value = (NativeValue)it.rest;
 		it.rest = 0;
 		long long number = 0;
@@ -184,7 +196,7 @@ void X64Generator::generate_lines() {
 
 // ---------------------------------------------------------------- procedures
 
-void X64Generator::generate_procedure(int index, int end) {
+void NativeGenerator::generate_procedure(int index, int end) {
 	NativeCode native(program, index, end, results);
 	procedure = &native;
 	is_runtime = program.procedures[index].is_runtime;
@@ -215,7 +227,7 @@ void X64Generator::generate_procedure(int index, int end) {
 	int memory = program.procedures[index].memory_size;
 	memory_offset = (stack_size + 15) / 16 * 16;
 	if (memory > 0) stack_size = memory_offset + memory;
-	if (stack_size > 0 || has_calls) { //stack is always aligned to 16
+	if (stack_size > 0 || has_calls || platform.is_arm) { //stack is always aligned to 16
 		int other = 8 + 8 * (int)saved.size();
 		stack_size = (stack_size + other + 15) / 16 * 16 - other;
 	}
@@ -265,7 +277,7 @@ void X64Generator::generate_procedure(int index, int end) {
 }
 
 //The most used values are in registers of processor, two values can share one when they don't exist at the same time
-void X64Generator::choose_homes(bool has_calls, bool has_foreign, int arguments, int asm_registers, int asm_variables) {
+void NativeGenerator::choose_homes(bool has_calls, bool has_foreign, int arguments, int asm_registers, int asm_variables) {
 	auto& ranges = procedure->ranges;
 	stack_size = has_calls ? arguments * 8 : 0;
 	asm_offset = stack_size;
@@ -303,10 +315,10 @@ void X64Generator::choose_homes(bool has_calls, bool has_foreign, int arguments,
 	}
 }
 
-void X64Generator::generate_prologue(NativeFunction& function) {
+void NativeGenerator::generate_prologue(NativeFunction& function) {
 	size_t start = code.position();
-	for (Reg reg : saved) {
-		code.push(reg);
+	if (!platform.is_arm) for (Reg reg : saved) {
+		((X64Assembler&)code).push(reg);
 		function.pushes.push_back({ (int)(code.position() - start), reg });
 	}
 	if (stack_size >= PAGE_SIZE) { //Windows adds memory to the stack only page by page
@@ -317,9 +329,14 @@ void X64Generator::generate_prologue(NativeFunction& function) {
 		code.alu_constant(ALU_SUB, R11, PAGE_SIZE);
 		code.store(Operand(R11, 0), R11);
 		code.alu_constant(ALU_SUB, R10, 1);
+		if (platform.is_arm) code.compare(R10, 0);
 		code.jump_if(IF_NOT_EQUAL, loop);
 	}
-	if (stack_size > 0) code.alu_constant(ALU_SUB, RSP, stack_size);
+	if (platform.is_arm) {
+		code.open_frame(frame);
+		for (size_t i = 0; i < saved.size(); i++) code.store(Operand(RSP, stack_size + 8 * (int)i), saved[i]);
+	}
+	else if (stack_size > 0) code.open_frame(stack_size);
 	function.prologue_size = (int)(code.position() - start);
 	function.stack_size = stack_size;
 
@@ -334,22 +351,28 @@ void X64Generator::generate_prologue(NativeFunction& function) {
 	}
 }
 
-void X64Generator::generate_epilogue(NativeFunction& function) {
+void NativeGenerator::generate_epilogue(NativeFunction& function) {
 	int size = frame + 8;
+	if (platform.is_arm) {
+		for (size_t i = 0; i < saved.size(); i++) code.move(saved[i], Operand(RSP, stack_size + 8 * (int)i));
+		code.close_frame(frame);
+		code.ret();
+		return;
+	}
 	auto change = [&](int next) { function.stack_changes.push_back({ (int)(code.position() - function.start), next }); };
-	if (stack_size > 0) { code.alu_constant(ALU_ADD, RSP, stack_size); change(size - stack_size); }
-	for (size_t i = saved.size(); i > 0; i--) { code.pop(saved[i - 1]); change((int)i * 8); }
+	if (stack_size > 0) { code.close_frame(stack_size); change(size - stack_size); }
+	for (size_t i = saved.size(); i > 0; i--) { ((X64Assembler&)code).pop(saved[i - 1]); change((int)i * 8); }
 	code.ret();
 	if (size > 8) change(size);
 }
 
-int X64Generator::error(const NativeInstruction& it, const string& message) {
+int NativeGenerator::error(const NativeInstruction& it, const string& message) {
 	int label = code.new_label();
 	errors.push_back({ label, it.token, place_of(it.token), message, it.instruction == OP_CHECK_INDEX ? &it : NULL });
 	return label;
 }
 
-void X64Generator::generate_errors() {
+void NativeGenerator::generate_errors() {
 	if (!errors.empty() && program.is_debug) lines.push_back({ code.position(), add_string(""), frame | LINE_ERRORS });
 	for (auto& it : errors) {
 		code.set_label(it.label);
@@ -371,7 +394,7 @@ void X64Generator::generate_errors() {
 }
 
 //System doesn't extend numbers to 64 bits
-void X64Generator::generate_callbacks() {
+void NativeGenerator::generate_callbacks() {
 	for (auto& it : callbacks) {
 		auto& called = program.procedures[it.first];
 		while (code.position() % 16 != 0) code.trap();
@@ -382,7 +405,7 @@ void X64Generator::generate_callbacks() {
 		lines.push_back({ function.start, add_string(""), LINE_OUTSIDE });
 		int size = 56 + (max(results[it.first] - 4, 0) + 1) / 2 * 16;	//other results are there too
 		function.stack_size = size;
-		code.alu_constant(ALU_SUB, RSP, size);
+		code.open_frame(size);
 		function.prologue_size = (int)(code.position() - function.start);
 
 		//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
@@ -400,8 +423,9 @@ void X64Generator::generate_callbacks() {
 		code.move(RCX, Operand(RSP, size - 16));
 		code.store(current_place, RCX);
 		if (!called.callback_returns) code.zero(RAX);
+		if (platform.is_arm) code.move(RCX, RAX);
 
-		code.alu_constant(ALU_ADD, RSP, size);
+		code.close_frame(size);
 		function.stack_changes.push_back({ (int)(code.position() - function.start), 8 });
 		code.ret();
 		function.end = code.position();
@@ -409,7 +433,7 @@ void X64Generator::generate_callbacks() {
 	}
 }
 
-void X64Generator::generate_entry() {
+void NativeGenerator::generate_entry() {
 	while (code.position() % 16 != 0) code.trap();
 	image.entry = code.position();
 	NativeFunction function = {};
@@ -427,20 +451,20 @@ void X64Generator::generate_entry() {
 
 // ---------------------------------------------------------------- instructions
 
-Reg X64Generator::load(int reg, Reg temporary) {
+Reg NativeGenerator::load(int reg, Reg temporary) {
 	if (homes[reg].is_register()) return homes[reg].reg;
 	code.move(temporary, homes[reg]);
 	return temporary;
 }
 
 //Is there any code before the target
-bool X64Generator::is_next(const NativeInstruction& it, int target) {
+bool NativeGenerator::is_next(const NativeInstruction& it, int target) {
 	int next = (int)(&it - procedure->code.data()) + 1;
 	while (next < target && procedure->code[next].removed) next++;
 	return next == target;
 }
 
-void X64Generator::generate_instruction(const NativeInstruction& it) {
+void NativeGenerator::generate_instruction(const NativeInstruction& it) {
 	if (it.typed >= 0) return generate_typed(it);
 	long long imm = it.imm._s64;
 
@@ -574,7 +598,7 @@ void X64Generator::generate_instruction(const NativeInstruction& it) {
 			save(it.r, RAX);
 			break;
 		}
-		code.constant(RAX, LLONG_MAX); //changed at the end
+		code.big_constant(RAX); //changed at the end
 		native_values.push_back({ SECTION_CODE, code.position() - 8, {}, true, (int)imm });
 		save(it.r, RAX);
 		break;
@@ -584,7 +608,7 @@ void X64Generator::generate_instruction(const NativeInstruction& it) {
 	}
 }
 
-void X64Generator::generate_call(const NativeInstruction& it) {
+void NativeGenerator::generate_call(const NativeInstruction& it) {
 	bool is_foreign = it.instruction == OP_CALL_FOREIGN;
 	bool is_value = it.instruction == OP_CALL_VALUE;
 	if (!is_runtime && !is_value && (is_foreign || program.procedures[(size_t)it.imm._s64].is_runtime)) { //error can be there, but the place is here
@@ -604,7 +628,7 @@ void X64Generator::generate_call(const NativeInstruction& it) {
 		code.move(RAX, homes[it.arguments[count]]);
 		code.test(RAX);
 		code.jump_if(IF_EQUAL, error(it, "Called procedure is not set"));
-		code.call(Operand(RAX));
+		code.call(RAX);
 	}
 	else code.call(labels[(size_t)it.imm._s64]);
 	for (int i = 0; i < (int)it.results.size(); i++) {
@@ -616,7 +640,7 @@ void X64Generator::generate_call(const NativeInstruction& it) {
 	}
 }
 
-void X64Generator::generate_foreign_call(const NativeInstruction& it) {
+void NativeGenerator::generate_foreign_call(const NativeInstruction& it) {
 	auto& foreign = program.foreigns[(size_t)it.imm._s64];
 	bool is_system = is_system_call(foreign);
 	int numbers = 0, floats = 0, on_stack = 0;
@@ -629,7 +653,7 @@ void X64Generator::generate_foreign_call(const NativeInstruction& it) {
 			continue;
 		}
 		if (is_float) code.load_float(position, homes[it.arguments[i]], foreign.parameters[i] == KIND_F64);
-		if (is_system && position == 3) code.move(R10, homes[it.arguments[i]]);
+		if (is_system && position == 3 && !platform.is_arm) code.move(R10, homes[it.arguments[i]]);
 		else if (!is_float || !platform.are_floats_separated) code.move(platform.arguments[position], homes[it.arguments[i]]); //procedures with ... want floats also here
 		position++;
 	}
@@ -638,15 +662,16 @@ void X64Generator::generate_foreign_call(const NativeInstruction& it) {
 		code.system_call();
 	}
 	else {
-		code.constant(RAX, floats); //Linux wants it for procedures with ...
+		if (!platform.is_arm) code.constant(RAX, floats); //Linux wants it for procedures with ...
 		code.call(Symbol{ SECTION_IMPORT, (size_t)imports[(size_t)it.imm._s64] });
 	}
+	if (platform.is_arm) code.move(RAX, RCX);
 	if (is_float_kind(foreign.result)) code.store_float(RAX, 0, foreign.result == KIND_F64);
 	save(it.r, RAX);
 }
 
 //Registers used in the code have no values of our procedure, choose_homes knows about them
-void X64Generator::generate_asm(const NativeInstruction& it) {
+void NativeGenerator::generate_asm(const NativeInstruction& it) {
 	auto& source = program.asms[(size_t)it.imm._s64];
 	for (int i = 0; i < it.b; i++) code.store(Operand(RSP, asm_offset + 8 * i), load(it.arguments[i], RAX));
 
@@ -654,6 +679,11 @@ void X64Generator::generate_asm(const NativeInstruction& it) {
 	image.code += source.code;
 	for (auto& place : source.places) {
 		int offset = asm_offset + 8 * place.slot + place.depth;
+		if (platform.is_arm) { //it's in the instruction divided by size of the variable
+			unsigned opcode;
+			memcpy(&opcode, &image.code[start + place.offset], 4);
+			offset = (int)(opcode | (unsigned)offset >> (opcode >> 30) << 10);
+		}
 		memcpy(&image.code[start + place.offset], &offset, 4);
 	}
 	for (auto& line : source.lines) add_line(start + line.first, line.second);
@@ -666,7 +696,7 @@ void X64Generator::generate_asm(const NativeInstruction& it) {
 }
 
 //Struct returned from procedure is still in its memory under the stack, so nothing can be called here
-void X64Generator::generate_copy(const NativeInstruction& it) {
+void NativeGenerator::generate_copy(const NativeInstruction& it) {
 	int size = (int)it.imm._s64;
 	static const Reg temporary[] = { RCX, R8, R9, R10 };
 	vector<int> parts;
@@ -687,9 +717,11 @@ void X64Generator::generate_copy(const NativeInstruction& it) {
 		return;
 	}
 
-	int backward = code.new_label(), end = code.new_label();
 	code.move(R10, from);
 	code.move(R11, to);
+	if (platform.is_arm) return ((Arm64Assembler&)code).copy_block(R10, R11, size);
+	auto& x64 = (X64Assembler&)code;
+	int backward = code.new_label(), end = code.new_label();
 	code.move(R8, RSI);
 	code.move(R9, RDI);
 	code.move(RSI, R10);
@@ -698,18 +730,18 @@ void X64Generator::generate_copy(const NativeInstruction& it) {
 	code.alu(ALU_SUB, R11, R10);
 	code.alu(ALU_CMP, R11, RCX);
 	code.jump_if(IF_BELOW, backward);
-	code.repeat_copy(false);
+	x64.repeat_copy(false);
 	code.jump(end);
 	code.set_label(backward);
 	code.address(RSI, Operand(RSI, size - 1));
 	code.address(RDI, Operand(RDI, size - 1));
-	code.repeat_copy(true);
+	x64.repeat_copy(true);
 	code.set_label(end);
 	code.move(RSI, R8);
 	code.move(RDI, R9);
 }
 
-void X64Generator::generate_zero(const NativeInstruction& it) {
+void NativeGenerator::generate_zero(const NativeInstruction& it) {
 	int size = (int)it.imm._s64;
 	Reg to = load(it.r, RDX);
 	if (size <= 64) {
@@ -721,15 +753,19 @@ void X64Generator::generate_zero(const NativeInstruction& it) {
 		}
 		return;
 	}
+	if (platform.is_arm) {
+		code.move(R10, to);
+		return ((Arm64Assembler&)code).zero_block(R10, size);
+	}
 	code.move(R8, RDI);
 	code.move(RDI, to);
 	code.zero(RAX);
 	code.constant(RCX, size);
-	code.repeat_zero();
+	((X64Assembler&)code).repeat_zero();
 	code.move(RDI, R8);
 }
 
-void X64Generator::generate_typed(const NativeInstruction& it) {
+void NativeGenerator::generate_typed(const NativeInstruction& it) {
 	int offset = (int)it.imm._s64;
 	switch (it.typed) {
 	case TYPED_LOAD: {
@@ -770,7 +806,7 @@ void X64Generator::generate_typed(const NativeInstruction& it) {
 	}
 }
 
-void X64Generator::generate_arithmetic(const NativeInstruction& it) {
+void NativeGenerator::generate_arithmetic(const NativeInstruction& it) {
 	bool is_free = it.constant || !homes[it.b].is(homes[it.r].reg); //b can't be overwritten before it's read
 	Reg reg = is_free ? target(it.r, RAX) : RAX;
 
@@ -788,7 +824,7 @@ void X64Generator::generate_arithmetic(const NativeInstruction& it) {
 	save(it.r, reg);
 }
 
-void X64Generator::generate_shift(const NativeInstruction& it) {
+void NativeGenerator::generate_shift(const NativeInstruction& it) {
 	bool is_left = it.typed == TYPED_SHIFT_LEFT;
 	bool is_signed = is_signed_kind(it.kind);
 	Reg reg = target(it.r, RAX);
@@ -859,7 +895,7 @@ static Magic unsigned_magic(unsigned long long divisor) {
 }
 
 //Multiplying is many times faster. Result is in rax
-void X64Generator::divide_by_constant(const NativeInstruction& it) {
+void NativeGenerator::divide_by_constant(const NativeInstruction& it) {
 	auto& number = homes[it.a];
 	bool is_signed = is_signed_kind(it.kind);
 	if (it.kind == KIND_U64) {
@@ -898,7 +934,7 @@ void X64Generator::divide_by_constant(const NativeInstruction& it) {
 	code.alu(ALU_SUB, RAX, RDX);
 }
 
-void X64Generator::generate_division(const NativeInstruction& it) {
+void NativeGenerator::generate_division(const NativeInstruction& it) {
 	bool is_signed = is_signed_kind(it.kind);
 	bool is_division = it.typed == TYPED_DIV;
 	bool is_wide = kind_size(it.kind) == 8;
@@ -935,7 +971,7 @@ void X64Generator::generate_division(const NativeInstruction& it) {
 	}
 
 	int end = code.new_label();
-	if (is_signed && (!it.constant || it.value == -1)) { //the smallest number / -1 is error for the processor
+	if (is_signed && (!it.constant || it.value == -1) && !platform.is_arm) { //the smallest number / -1 is error for the processor
 		int normal = code.new_label();
 		code.compare(RCX, -1);
 		code.jump_if(IF_NOT_EQUAL, normal);
@@ -944,7 +980,7 @@ void X64Generator::generate_division(const NativeInstruction& it) {
 		code.jump(end);
 		code.set_label(normal);
 	}
-	if (is_wide) { //division of small numbers is much faster
+	if (is_wide && !platform.is_arm) { //division of small numbers is much faster
 		int is_big = code.new_label();
 		code.move(RDX, RAX);
 		code.alu(ALU_OR, RDX, RCX);
@@ -962,14 +998,15 @@ void X64Generator::generate_division(const NativeInstruction& it) {
 	save(it.r, result);
 }
 
-void X64Generator::generate_comparison(const NativeInstruction& it) {
+void NativeGenerator::generate_comparison(const NativeInstruction& it) {
 	if (is_float_kind(it.kind)) {
 		bool is_double = it.kind == KIND_F64;
 		code.load_float(0, homes[it.a], is_double);
 		code.load_float(1, homes[it.b], is_double);
 		if (it.typed == TYPED_LT || it.typed == TYPED_LE) {
 			code.compare_float(1, 0, is_double); //in this order is comparison with NaN false
-			condition = it.typed == TYPED_LT ? IF_ABOVE : IF_NOT_BELOW;
+			if (platform.is_arm) condition = it.typed == TYPED_LT ? IF_GREATER : IF_NOT_LESS;
+			else condition = it.typed == TYPED_LT ? IF_ABOVE : IF_NOT_BELOW;
 		}
 		else {
 			bool is_equal = it.typed == TYPED_EQ;
@@ -994,7 +1031,7 @@ void X64Generator::generate_comparison(const NativeInstruction& it) {
 	save(it.r, RAX);
 }
 
-void X64Generator::generate_float(const NativeInstruction& it) {
+void NativeGenerator::generate_float(const NativeInstruction& it) {
 	bool is_double = it.kind == KIND_F64;
 	if (it.typed == TYPED_FROM_INT) code.int_to_float(0, load(it.a, RAX), is_double);
 	else {
@@ -1008,7 +1045,7 @@ void X64Generator::generate_float(const NativeInstruction& it) {
 	save(it.r, reg);
 }
 
-void X64Generator::generate_from_float(const NativeInstruction& it) {
+void NativeGenerator::generate_from_float(const NativeInstruction& it) {
 	bool is_double = it.typed == TYPED_FROM_F64;
 	code.load_float(0, homes[it.a], is_double);
 	if (is_float_kind(it.kind)) {
@@ -1024,7 +1061,7 @@ void X64Generator::generate_from_float(const NativeInstruction& it) {
 		code.constant(RCX, is_double ? 0x43E0000000000000 : 0x5F000000); //2^63
 		code.load_float(1, RCX, is_double);
 		code.compare_float(0, 1, is_double);
-		code.jump_if(IF_BELOW, end);
+		code.jump_if(platform.is_arm ? IF_LESS : IF_BELOW, end); //also for NaN
 		code.float_operation(0x5C, 0, 1, is_double);
 		code.float_to_int(RAX, 0, is_double);
 		code.constant(RCX, LLONG_MIN);

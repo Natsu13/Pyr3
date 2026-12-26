@@ -1,10 +1,11 @@
 #include "Target.h"
-#include "X64Generator.h"
+#include "NativeGenerator.h"
 #include "PeWriter.h"
 #include "ElfWriter.h"
 
-static NativeImage generate_windows_x64(const Program& program, bool is_direct_run) { return X64Generator(program, X64_WINDOWS, is_direct_run).generate(); }
-static NativeImage generate_linux_x64(const Program& program, bool is_direct_run) { return X64Generator(program, X64_LINUX, is_direct_run).generate(); }
+static NativeImage generate_windows_x64(const Program& program, bool is_direct_run) { return NativeGenerator(program, X64_WINDOWS, is_direct_run).generate(); }
+static NativeImage generate_linux_x64(const Program& program, bool is_direct_run) { return NativeGenerator(program, X64_LINUX, is_direct_run).generate(); }
+static NativeImage generate_linux_arm64(const Program& program, bool is_direct_run) { return NativeGenerator(program, ARM64_LINUX, is_direct_run).generate(); }
 
 static bool build_windows_x64(const Program& program, const fs::path& file, bool without_console) {
 	auto image = generate_windows_x64(program, false);
@@ -20,10 +21,18 @@ static bool build_linux_x64(const Program& program, const fs::path& file, bool) 
 	return ElfWriter().write(image, file, &dwarf);
 }
 
+//DwarfWriter knows only x64
+static bool build_linux_arm64(const Program& program, const fs::path& file, bool) {
+	return ElfWriter().write(generate_linux_arm64(program, false), file, NULL);
+}
+
 static const Target targets[] = {
-	{ "windows-x64", 8, ".exe", "windows.pyr", "Windows", "user32", "message_loop", generate_windows_x64, build_windows_x64 },
-	{ "linux-x64", 8, "", "linux.pyr", "Linux", "libc", "finish_libc", generate_linux_x64, build_linux_x64 },
+	{ "windows-x64", 8, ".exe", "windows.pyr", "Windows", "X64", "user32", "message_loop", generate_windows_x64, build_windows_x64 },
+	{ "linux-x64", 8, "", "linux.pyr", "Linux", "X64", "libc", "finish_libc", generate_linux_x64, build_linux_x64 },
+	{ "linux-arm64", 8, "", "linux.pyr", "Linux", "ARM64", "libc", "finish_libc", generate_linux_arm64, build_linux_arm64 },
 };
+
+bool is_arm(const Target* target) { return target != NULL && target->processor == string("ARM64"); }
 
 const Target* find_target(const string& name) {
 	if (name.empty()) return &targets[0];

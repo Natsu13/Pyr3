@@ -724,14 +724,14 @@ find_asm_variable :: (ident: *Node, is_address: bool, used: *AsmUses.Array) -> A
 		return variable;
 	}
 	if !is_address && is_aggregate(type) {
-		fail(ident.name, "'%' of type '%' is too big for register, use its address: lea rax, %", name, type_to_string(type), name);
+		fail(ident.name, "'%' of type '%' is too big for register, use its address: %", name, type_to_string(type), concat(if is_arm then "adr x0, " else "lea rax, ", name));
 		return variable;
 	}
 
 	for i: 0..used.count - 1 {
 		it := used.data + i;
 		if it.declaration != declaration { continue; }
-		if it.is_address != is_address { fail(ident.name, "'%' is used with lea, so in this #asm work with it only by its address", name); }
+		if it.is_address != is_address { fail(ident.name, "'%' is used with %, so in this #asm work with it only by its address", name, if is_arm then "adr" else "lea"); }
 		variable.slot = i;
 	}
 	if variable.slot < 0 {

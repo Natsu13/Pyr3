@@ -156,6 +156,7 @@ run_body :: (task: *Task) {
 }
 
 #if OS == Linux {
+	#if ARCH == ARM64 { #compile_error("Module thread isn't for ARM64 yet"); }
 	GUARD_SIZE :: 1048576;			//memory which can't be used, so stack overflow is found
 	SIGNAL_STACK_SIZE :: 65536;		//report of stack overflow needs other stack
 	CLONE_FLAGS :: 0x350F00;		//everything is common with this thread, id is changed to 0 at the end

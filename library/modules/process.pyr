@@ -33,6 +33,7 @@ ERRORS :: 2;
 PART_SIZE :: 65536;
 
 #if OS == Linux {
+	#if ARCH == ARM64 { #compile_error("Module process isn't for ARM64 yet"); }
 	sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
 	sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 1";
 	sys_close :: (file: s64) -> s64 #foreign "syscall 3";

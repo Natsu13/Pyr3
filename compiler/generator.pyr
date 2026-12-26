@@ -1,4 +1,4 @@
-//Changes bytecode to machine code for x64. Our procedures are called as in Windows on all platforms:
+//Changes bytecode to machine code, assembler.pyr writes instructions for the right processor and registers have names from x64. Our procedures are called as in Windows on all platforms:
 //arguments are in rcx, rdx, r8, r9 and then on the stack, results are in rax, rdx, r8, r9 and then on the stack behind the arguments
 
 #import "native";
@@ -24,7 +24,7 @@ argument_registers: s64[] = { RCX, RDX, R8, R9 };
 result_registers: s64[] = { RAX, RDX, R8, R9 };
 
 //What is different between systems
-foreign_arguments: s64[] = { RCX, RDX, R8, R9, 0, 0 };	//where foreign procedures want arguments
+foreign_arguments: s64[] = { RCX, RDX, R8, R9, R10, R11, X6, X7 };	//where foreign procedures want arguments
 first_stack_argument := 4;		//from this one they are on the stack
 foreign_stack_offset := 32;		//here
 are_floats_separated := false;	//the first float is always in xmm0, otherwise its position is counted with others
@@ -32,13 +32,15 @@ changes_rsi_and_rdi := false;	//foreign procedures can change them and our proce
 entry_stack := 40;				//stack is aligned to 16 after this
 
 use_linux_calls :: () {
-	registers: s64[6] = { RDI, RSI, RDX, RCX, R8, R9 };
-	foreign_arguments = registers;
-	first_stack_argument = 6;
 	foreign_stack_offset = 0;
 	are_floats_separated = true;
-	changes_rsi_and_rdi = true;
 	entry_stack = 32;
+	first_stack_argument = 8;
+	if is_arm { return; }
+	registers: s64[8] = { RDI, RSI, RDX, RCX, R8, R9, 0, 0 };
+	foreign_arguments = registers;
+	first_stack_argument = 6;
+	changes_rsi_and_rdi = true;
 }
 
 procedure_ends: Numbers.Array;
@@ -238,7 +240,7 @@ generate_lines :: () {
 	}
 
 	for i: 0..native_places.count - 1 {
-		//instruction is mov rax, number of 64 bits
+		//it's behind move_big_constant
 		place := native_places[i];
 		switch #complete cast(NativeValue) native_kinds[i] {
 			case NativeValue.CODE { add_relocation(IN_CODE, place, symbol_in(IN_CODE, 0), true, 0); }
@@ -313,7 +315,7 @@ generate_procedure :: (index: s64) {
 
 	memory_offset = align(stack_size, 16);
 	if info.memory_size > 0 { stack_size = memory_offset + info.memory_size; }
-	if stack_size > 0 || has_calls { //stack is always aligned to 16
+	if stack_size > 0 || has_calls || is_arm { //stack is always aligned to 16
 		other := 8 + 8 * saved.count;
 		stack_size = align(stack_size + other, 16) - other;
 	}
@@ -459,10 +461,12 @@ sort_ranges :: () -> Numbers.Array {
 
 generate_prologue :: (function: *NativeFunction) {
 	start := image_code.count;
-	for i: 0..saved.count - 1 {
-		push(saved[i]);
-		Numbers.add(&function.push_offsets, image_code.count - start);
-		Numbers.add(&function.push_registers, saved[i]);
+	if !is_arm {
+		for i: 0..saved.count - 1 {
+			push(saved[i]);
+			Numbers.add(&function.push_offsets, image_code.count - start);
+			Numbers.add(&function.push_registers, saved[i]);
+		}
 	}
 	if stack_size >= STACK_PAGE { //Windows adds memory to the stack only page by page
 		move_constant(R10, stack_size / STACK_PAGE);
@@ -472,9 +476,14 @@ generate_prologue :: (function: *NativeFunction) {
 		alu_constant(ALU_SUB, R11, STACK_PAGE);
 		move_to_place(at(R11, 0), R11);
 		alu_constant(ALU_SUB, R10, 1);
+		if is_arm { compare(at_register(R10), 0); }
 		jump_if(IF_NOT_EQUAL, loop);
 	}
-	if stack_size > 0 { alu_constant(ALU_SUB, RSP, stack_size); }
+	if is_arm {
+		open_frame(line_frame);
+		for i: 0..saved.count - 1 { move_to_place(at(RSP, stack_size + 8 * i), saved[i]); }
+	}
+	else if stack_size > 0 { open_frame(stack_size); }
 	function.prologue_size = image_code.count - start;
 	function.stack_size = stack_size;
 
@@ -495,11 +504,17 @@ add_stack_change :: (function: *NativeFunction, size: s64) {
 }
 
 generate_epilogue :: () {
+	if is_arm {
+		for i: 0..saved.count - 1 { move(saved[i], at(RSP, stack_size + 8 * i)); }
+		close_frame(line_frame);
+		return_back();
+		return;
+	}
 	size := stack_size + 8 * saved.count + 8;
-	if stack_size > 0 { alu_constant(ALU_ADD, RSP, stack_size); add_stack_change(current_function, size - stack_size); }
+	if stack_size > 0 { close_frame(stack_size); add_stack_change(current_function, size - stack_size); }
 	i := saved.count - 1;
 	while i >= 0 { pop(saved[i]); add_stack_change(current_function, (i + 1) * 8); i--; }
-	add_byte(0xC3);
+	return_back();
 	if size > 8 { add_stack_change(current_function, size); }
 }
 
@@ -551,7 +566,7 @@ generate_callback :: (index: s64, label: s64) {
 	add_line(function.start, add_string(""), LINE_OUTSIDE);
 	size := 56 + (max(result_counts[index] - 4, 0) + 1) / 2 * 16;	//other results are there too
 	function.stack_size = size;
-	alu_constant(ALU_SUB, RSP, size);
+	open_frame(size);
 	function.prologue_size = image_code.count - function.start;
 
 	//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
@@ -572,10 +587,11 @@ generate_callback :: (index: s64, label: s64) {
 	move(RCX, at(RSP, size - 16));
 	move_to_place(place, RCX);
 	if !called.callback_returns { clear_register(RAX); }
+	if is_arm { move(RCX, RAX); }
 
-	alu_constant(ALU_ADD, RSP, size);
+	close_frame(size);
 	add_stack_change(function, 8);
-	add_byte(0xC3);
+	return_back();
 	finish_function(function);
 }
 
@@ -695,7 +711,7 @@ generate_instruction :: (it: *NativeInstruction) {
 				save_result(it.r, RAX);
 				return;
 			}
-			move_constant(RAX, 0x7FFFFFFFFFFFFFFF);		//changed at the end
+			move_big_constant(RAX);		//changed at the end
 			Numbers.add(&native_places, image_code.count - 8);
 			Numbers.add(&native_kinds, it.imm);
 			save_result(it.r, RAX);
@@ -771,7 +787,7 @@ generate_call :: (it: *NativeInstruction) {
 		move(RAX, homes[it.arguments[count]]);
 		test(RAX);
 		jump_if(IF_EQUAL, new_error(it, "Called procedure is not set"));
-		instruction(0xFF, 2, at_register(RAX), 0);
+		call_register(RAX);
 	}
 	else { call_label(procedure_labels[it.imm]); }
 	for i: 0..it.results.count - 1 {
@@ -802,19 +818,19 @@ generate_foreign_call :: (it: *NativeInstruction) {
 			continue;
 		}
 		if is_float_kind(kind) { load_float(position, value, kind == Kind.F64); }
-		if is_system && position == 3 { move(R10, value); }
+		if is_system && position == 3 && !is_arm { move(R10, value); }
 		else if !is_separated { move(foreign_arguments[position], value); }	//procedures with ... want floats also here
 		if is_separated { floats++; } else { numbers++; }
 	}
 	if is_system {
 		move_constant(RAX, to_number(substring(foreign.library, 8, foreign.library.count - 8)));
-		add_byte(0x0F);
-		add_byte(0x05);
+		call_system();
 	}
 	else {
-		move_constant(RAX, floats);		//Linux wants it for procedures with ...
-		instruction(0xFF, 2, at(symbol_in(IN_IMPORT, import_indexes[it.imm])), 0);
+		if !is_arm { move_constant(RAX, floats); }	//Linux wants it for procedures with ...
+		call_import(import_indexes[it.imm]);
 	}
+	if is_arm { move(RAX, RCX); }
 	if is_float_kind(foreign.result) { store_float(RAX, 0, foreign.result == Kind.F64); }
 	save_result(it.r, RAX);
 }
@@ -828,7 +844,12 @@ generate_asm :: (it: *NativeInstruction) {
 	add_bytes(&image_code, source.code);
 	for i: 0..source.places.count - 1 {
 		place := source.places[i];
-		set_number(&image_code, start + place.offset, asm_offset + 8 * place.slot + place.depth, 4);
+		offset := asm_offset + 8 * place.slot + place.depth;
+		if is_arm { //it's in the instruction divided by size of the variable
+			opcode := read_word(start + place.offset);
+			set_bits(start + place.offset, (offset >> (opcode >> 30)) << 10);
+		}
+		else { set_number(&image_code, start + place.offset, offset, 4); }
 	}
 	for i: 0..source.lines.count - 1 {
 		line := source.lines[i];
@@ -879,10 +900,11 @@ generate_copy :: (it: *NativeInstruction) {
 		return;
 	}
 
-	backward := new_label();
-	end := new_label();
 	move(R10, from);
 	move(R11, to);
+	if is_arm { arm_copy_block(R10, R11, size); return; }
+	backward := new_label();
+	end := new_label();
 	move(R8, RSI);
 	move(R9, RDI);
 	move(RSI, R10);
@@ -914,6 +936,7 @@ generate_zero :: (it: *NativeInstruction) {
 		}
 		return;
 	}
+	if is_arm { move(R10, to); arm_zero_block(R10, size); return; }
 	move(R8, RDI);
 	move(RDI, to);
 	clear_register(RAX);
@@ -1123,7 +1146,7 @@ generate_division :: (it: *NativeInstruction) {
 	}
 
 	end := new_label();
-	if with_sign { //the smallest number / -1 is error for the processor
+	if with_sign && !is_arm { //the smallest number / -1 is error for the processor
 		normal := new_label();
 		compare(at_register(RCX), -1);
 		jump_if(IF_NOT_EQUAL, normal);
@@ -1131,7 +1154,7 @@ generate_division :: (it: *NativeInstruction) {
 		jump(end);
 		set_label(normal);
 	}
-	if is_wide { //division of small numbers is much faster
+	if is_wide && !is_arm { //division of small numbers is much faster
 		is_big := new_label();
 		move(RDX, RAX);
 		alu(ALU_OR, RDX, RCX);
@@ -1167,6 +1190,7 @@ generate_comparison :: (it: *NativeInstruction) {
 		compare_float(1, 0, is_double);		//in this order is comparison with NaN false
 		condition = IF_NOT_BELOW;
 		if it.op == Op.LT { condition = IF_ABOVE; }
+		if is_arm { condition = if it.op == Op.LT then IF_GREATER else IF_NOT_LESS; }
 	}
 	else {
 		if it.is_constant { compare(homes[it.a], it.value); } else { alu(ALU_CMP, value_in(it.a, RAX), homes[it.b]); }
@@ -1216,7 +1240,7 @@ generate_from_float :: (it: *NativeInstruction) {
 		if is_double { move_constant(RCX, 0x43E0000000000000); } else { move_constant(RCX, 0x5F000000); }	//2^63
 		load_float(1, at_register(RCX), is_double);
 		compare_float(0, 1, is_double);
-		jump_if(IF_BELOW, end);
+		jump_if(if is_arm then IF_LESS else IF_BELOW, end);		//also for NaN
 		float_operation(0x5C, 0, 1, is_double);
 		float_to_int(RAX, 0, is_double);
 		move_constant(RCX, 1 << 63);

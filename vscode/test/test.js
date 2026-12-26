@@ -86,7 +86,7 @@ function signature(code, label, argument) {
 
 if (part === 0) {
 // ---------------------------------------- names
-complete('main :: () { a := 10; b: s32 = 5; | later := 1; }', 'a: s64', 'b: s32', '!later', 'main: ()', 'print', 'if', 's64', 'PI: float', 'OS');
+complete('main :: () { a := 10; b: s32 = 5; | later := 1; }', 'a: s64', 'b: s32', '!later', 'main: ()', 'print', 'if', 's64', 'PI: float', 'OS', 'ARCH', 'ARM64');
 complete('main :: () { if true { inner := 1; } | }', '!inner');
 complete('main :: () { x, y := 1, "a"; r, ok := parse(); | }\nparse :: () -> f64, bool #must { }', 'x: s64', 'y: string', 'r: f64', 'ok: bool');
 complete('f :: (first: s64, second: *$T) { | }', 'first: s64', 'second: *T', 'T');

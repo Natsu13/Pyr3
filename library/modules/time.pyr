@@ -86,8 +86,14 @@ divide :: (a: s64, b: s64) -> s64 { return if a < 0 then (a + 1) / b - 1 else a 
 
 #if OS == Linux {
 	Moment :: struct { seconds: s64; nanoseconds: s64; }
-	sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
-	sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 228";
+	#if ARCH == ARM64 {
+		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 101";
+		sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 113";
+	}
+	else {
+		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
+		sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 228";
+	}
 
 	system_time :: () -> s64 {
 		moment: Moment;

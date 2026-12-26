@@ -410,6 +410,7 @@ struct AsmOperand {
 	int index = -1;
 	int scale = 1;
 	long long number = 0;
+	bool is_wrong = false;	//this address can't be used, maybe it's for other processor in #if
 	vector<pair<int, int>> names;	//constants in address: position in AST_Asm::variables and 1 or -1
 	int variable = -1;		//the same position
 	string name;			//of label

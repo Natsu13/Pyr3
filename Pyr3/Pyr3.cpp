@@ -20,7 +20,7 @@ static void print_help() {
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
-		"  --target=name       platform for --build, default is windows-x64\n"
+		"  --target=name       platform for --build, windows-x64 (default), linux-x64 or linux-arm64\n"
 		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
 		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
 		"  --no-console        built exe is without console window\n"

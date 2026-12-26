@@ -1,6 +1,7 @@
 //Changes instructions from #asm to machine code. Variables are during it on the stack, their place is known later
 
 #import "assembler";
+#import "arm64_asm";
 AsmRules :: #import "map" (K = string, V = *AsmRule);
 AsmLabels :: #import "map" (K = string, V = s64);
 AsmVariables :: #import "array" (T = AsmVariable);
@@ -65,18 +66,18 @@ asm_operands: AsmOperands.Array;	//of this instruction, prepared
 asm_depth := 0;						//how many bytes are on the stack
 
 // ---------------------------------------- list of instructions
-create_asm_rules :: () {
+create_asm_rules :: (list: string, rules: *AsmRules.Map) {
 	start := 0;
-	for i: 0..ASM_RULES.count {
-		if i < ASM_RULES.count && ASM_RULES[i] != 124 { continue; }
-		words := Texts.split(Texts.trim(substring(ASM_RULES, start, i - start)), " ");
+	for i: 0..list.count {
+		if i < list.count && list[i] != 124 { continue; }
+		words := Texts.split(Texts.trim(substring(list, start, i - start)), " ");
 		rule: *AsmRule = malloc(sizeof(AsmRule));
 		rule.form = words[1];
 		if words.count > 2 { rule.opcode = from_hex(words[2]); }
 		if words.count > 3 { rule.prefix = from_hex(words[3]); }
 		if words.count > 4 { rule.size = from_hex(words[4]); }
 		if words.count > 5 { rule.store = from_hex(words[5]); }
-		AsmRules.set(&asm_rules, words[0], rule);
+		AsmRules.set(rules, words[0], rule);
 		start = i + 1;
 	}
 }
@@ -114,7 +115,7 @@ find_asm_register :: (name: string) -> s64, s64, AsmKind { //number, size and ki
 
 // ---------------------------------------- the whole block
 encode_asm :: (node: *Node, variables: AsmVariables.Array) -> *AsmCode {
-	if asm_rules.count == 0 { create_asm_rules(); }
+	if asm_rules.count == 0 { create_asm_rules(ASM_RULES, &asm_rules); }
 	saved_code := image_code;	//instructions are always written to the image
 	empty: Bytes.Array;
 	image_code = empty;
@@ -153,7 +154,7 @@ encode_instructions :: (node: *Node) {
 		}
 		line: AsmLine = { image_code.count, asm_it.token };
 		AsmLines.add(&asm_result.lines, line);
-		encode_instruction();
+		if is_arm { encode_arm_instruction(); } else { encode_instruction(); }
 		if is_failed { return; }
 	}
 	if asm_depth != 0 { fail(node.token, "Stack must be the same at the end of #asm as at the start"); }
@@ -206,6 +207,7 @@ prepare_operand :: (it: *AsmOperand) {
 		else { it.size = variable.size; }
 	}
 	if it.kind == AsmKind.MEMORY {
+		if it.base < 0 || it.is_wrong { fail(it.token, "Address can be only [register + register * number + number]"); return; }
 		for i: 0..it.names.count - 1 {
 			variable := asm_variables[it.names[i]];
 			it.number += it.signs[i] * variable.number;

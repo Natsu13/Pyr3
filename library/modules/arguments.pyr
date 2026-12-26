@@ -21,6 +21,7 @@ add :: (text: string) {
 }
 
 #if OS == Linux {
+	#if ARCH == ARM64 { #compile_error("Module arguments isn't for ARM64 yet"); }
 	sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
 	sys_open :: (name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 2";
 	sys_close :: (file: s64) -> s64 #foreign "syscall 3";

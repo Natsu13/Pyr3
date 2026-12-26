@@ -56,7 +56,12 @@ next_byte :: () -> s64 {
 }
 
 #if OS == Linux {
-	read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
+	#if ARCH == ARM64 {
+		read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 63";
+	}
+	else {
+		read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
+	}
 	read_input :: (data: ptr, size: s64) -> s64 { return read(0, data, size); }
 }
 else {

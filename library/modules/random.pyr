@@ -64,20 +64,39 @@ move :: (it: *Generator) -> u64 {
 	#if IS_MEMORY_RUN { it.state += STEP; return it.state; }
 	else {
 		result: u64;
-		#asm {
-			mov rdx, it
-			mov rcx, STEP
-			mov rax, rcx
-			lock xadd [rdx], rax
-			add rax, rcx
-			mov result, rax
+		#if ARCH == ARM64 {
+			#asm {
+				ldr x0, it
+				mov x1, STEP
+			again:
+				ldaxr x2, [x0]
+				add x2, x2, x1
+				stlxr w3, x2, [x0]
+				cbnz w3, again
+				str x2, result
+			}
+		}
+		else {
+			#asm {
+				mov rdx, it
+				mov rcx, STEP
+				mov rax, rcx
+				lock xadd [rdx], rax
+				add rax, rcx
+				mov result, rax
+			}
 		}
 		return result;
 	}
 }
 
 #if OS == Linux {
-	sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 318";
+	#if ARCH == ARM64 {
+		sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 278";
+	}
+	else {
+		sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 318";
+	}
 	start_seed :: () -> u64 { value: u64 = 0; sys_getrandom(cast(ptr) &value, 8, 0); return value; }
 }
 else {

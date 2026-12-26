@@ -1478,6 +1478,12 @@ parse_asm_number :: () -> s64 {
 	return eat().integer;
 }
 
+register_of :: (name: string) -> s64, s64, AsmKind {
+	reg, size, kind := find_asm_register(name);
+	if is_arm { reg, size, kind = find_arm_register(name); }
+	return reg, size, kind;
+}
+
 // rax, 5, name, [rax + rcx * 8 - 16], dword [rax]
 parse_asm_operand :: (node: *Node, instruction: *AsmInstruction) {
 	operand: AsmOperand;
@@ -1500,20 +1506,20 @@ parse_asm_operand :: (node: *Node, instruction: *AsmInstruction) {
 	}
 	if eat_if(TokenType.LEFT_BRACKET) { parse_asm_address(node, &operand); }
 	else if is(TokenType.IDENT) {
-		reg, size, kind := find_asm_register(token().value);
+		reg, size, kind := register_of(token().value);
 		if kind != AsmKind.NUMBER {
 			operand.reg = reg;
 			operand.size = size;
 			operand.kind = kind;
 			eat();
 		}
-		else if instruction.name[0] == 106 { //j
+		else if (if is_arm then is_arm_label(instruction.name, instruction.operands.count) else instruction.name[0] == 106) { //j
 			operand.kind = AsmKind.LABEL;
 			operand.name = eat().value;
 		}
 		else {
 			operand.kind = AsmKind.VARIABLE;
-			operand.variable = add_asm_variable(node, instruction.name == "lea");
+			operand.variable = add_asm_variable(node, instruction.name == (if is_arm then "adr" else "lea"));
 		}
 	}
 	else {
@@ -1529,7 +1535,7 @@ parse_asm_address :: (node: *Node, operand: *AsmOperand) {
 	sign := 1;
 	if eat_if(TokenType.MINUS) { sign = -1; }
 	while true {
-		reg, size, kind := find_asm_register(token().value);
+		reg, size, kind := register_of(token().value);
 		if is(TokenType.IDENT) && kind != AsmKind.NUMBER {
 			name := eat();
 			if kind != AsmKind.REGISTER || size != 8 || sign < 0 { fail(name, "Address can be only from registers with 64 bits"); }
@@ -1540,12 +1546,16 @@ parse_asm_address :: (node: *Node, operand: *AsmOperand) {
 				if scale != 1 && scale != 2 && scale != 4 && scale != 8 { fail(place, "Register in address can be multiplied only by 1, 2, 4 or 8"); }
 			}
 			if scale == 1 && operand.base < 0 { operand.base = reg; }
-			else if operand.index < 0 && reg != RSP { operand.index = reg; operand.scale = scale; }
+			else if operand.index < 0 && (is_arm || reg != RSP) { operand.index = reg; operand.scale = scale; }
 			else { fail(name, "Address can be only [register + register * number + number]"); }
 		}
 		else if is(TokenType.IDENT) {
 			Numbers.add(&operand.names, add_asm_variable(node, false));
 			Numbers.add(&operand.signs, sign);
+			if eat_if(TokenType.MUL) { //register of other processor, #if can choose this code only for it
+				parse_asm_number();
+				operand.is_wrong = true;
+			}
 		}
 		else { operand.number += sign * parse_asm_number(); }
 		if !is(TokenType.PLUS) && !is(TokenType.MINUS) { break; }
@@ -1553,7 +1563,6 @@ parse_asm_address :: (node: *Node, operand: *AsmOperand) {
 		if eat().type == TokenType.MINUS { sign = -1; }
 	}
 	expect(TokenType.RIGHT_BRACKET, "after address");
-	if operand.base < 0 { fail(operand.token, "Address can be only [register + register * number + number]"); }
 }
 
 // "file.pyr" (name = value, name = value)

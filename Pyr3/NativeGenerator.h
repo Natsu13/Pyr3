@@ -1,22 +1,24 @@
 #pragma once
 #include "NativeCode.h"
-#include "X64Assembler.h"
+#include "Assembler.h"
 
-//What is different between systems
-struct X64Platform {
+//What is different between systems and processors
+struct NativePlatform {
 	vector<Reg> arguments;		//where foreign procedures want arguments
 	int first_stack_argument;	//from this one they are on the stack
 	int stack_offset;			//here
 	bool are_floats_separated;	//the first float is always in xmm0, otherwise its position is counted with others
 	vector<Reg> changed;		//registers which foreign procedures can change and our procedures can't
 	int entry_stack;			//stack is aligned to 16 after this
+	bool is_arm;
 };
-extern const X64Platform X64_WINDOWS;
-extern const X64Platform X64_LINUX;
+extern const NativePlatform X64_WINDOWS;
+extern const NativePlatform X64_LINUX;
+extern const NativePlatform ARM64_LINUX;
 
-//Changes bytecode to machine code for x64. Our procedures are called as in Windows on all platforms:
+//Changes bytecode to machine code, Assembler writes instructions for the right processor and registers have names from x64. Our procedures are called as in Windows on all platforms:
 //arguments are in rcx, rdx, r8, r9 and then on the stack, results are in rax, rdx, r8, r9 and then on the stack behind the arguments
-class X64Generator {
+class NativeGenerator {
 private:
 	struct Error { //rare code, it's behind the procedure
 		int label;
@@ -27,12 +29,13 @@ private:
 	};
 
 	const Program& program;
-	const X64Platform& platform;
+	const NativePlatform& platform;
 	const bool is_direct_run;
 	int procedure_index = -1;
 	const bool with_colors;
 	NativeImage image;
-	X64Assembler code;
+	unique_ptr<Assembler> assembler;
+	Assembler& code;
 	vector<int> labels;				//of procedures
 	vector<int> results;			//counts of returned values
 	vector<bool> used;				//procedures which can be really called
@@ -102,7 +105,6 @@ private:
 	void save(int reg, Reg from) { code.store(homes[reg], from); }
 	int error(const NativeInstruction& it, const string& message);
 public:
-	X64Generator(const Program& program, const X64Platform& platform, bool is_direct_run = false)
-		: program(program), platform(platform), is_direct_run(is_direct_run), with_colors(is_direct_run && use_color_texts()), code(image) {}
+	NativeGenerator(const Program& program, const NativePlatform& platform, bool is_direct_run = false);
 	NativeImage generate();
 };

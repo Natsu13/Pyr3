@@ -63,6 +63,10 @@ format :: (text: string, args: $T...) -> string #caller {
 System :: enum { Windows; Linux; }
 Windows :: System.Windows;
 Linux :: System.Linux;
+//The same way is ARCH the processor: #if ARCH == ARM64 { }
+Processor :: enum { X64; ARM64; }
+X64 :: Processor.X64;
+ARM64 :: Processor.ARM64;
 
 // ---------------------------------------- numbers
 PI :: 3.14159265358979324;	//it has full precision for f64 too

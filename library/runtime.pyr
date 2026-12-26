@@ -547,7 +547,10 @@ lock :: (word: *s64) {
 	while swap(word, 1) != 0 {
 		while load(word) != 0 {
 			tries++;
-			if tries % 256 == 0 { wait_a_bit(); } else { #asm { pause } }
+			if tries % 256 == 0 { wait_a_bit(); }
+			else {
+				#if ARCH == ARM64 { #asm { yield } } else { #asm { pause } }
+			}
 		}
 	}
 }
@@ -555,46 +558,98 @@ unlock :: (word: *s64) { swap(word, 0); }
 //Names used in #asm are copied everywhere, so these ones are used only here
 swap :: (lock_word: *s64, lock_value: s64) -> s64 {
 	old: s64;
-	#asm {
-		mov rcx, lock_word
-		mov rax, lock_value
-		xchg [rcx], rax
-		mov old, rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, lock_word
+			ldr x1, lock_value
+		again:
+			ldaxr x2, [x0]
+			stlxr w3, x1, [x0]
+			cbnz w3, again
+			dmb
+			str x2, old
+		}
+	}
+	else {
+		#asm {
+			mov rcx, lock_word
+			mov rax, lock_value
+			xchg [rcx], rax
+			mov old, rax
+		}
 	}
 	return old;
 }
 
 change_number :: (lock_word: *s64, lock_value: s64) {
-	#asm {
-		mov rcx, lock_word
-		mov rax, lock_value
-		lock xadd [rcx], rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, lock_word
+			ldr x1, lock_value
+		again:
+			ldaxr x2, [x0]
+			add x2, x2, x1
+			stlxr w3, x2, [x0]
+			cbnz w3, again
+			dmb
+		}
+	}
+	else {
+		#asm {
+			mov rcx, lock_word
+			mov rax, lock_value
+			lock xadd [rcx], rax
+		}
 	}
 }
 
 //The value is really read from the memory, other thread can change it
 load :: (lock_word: *s64) -> s64 {
 	old: s64;
-	#asm {
-		mov rcx, lock_word
-		mov rax, [rcx]
-		mov old, rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, lock_word
+			ldar x1, [x0]
+			str x1, old
+		}
+	}
+	else {
+		#asm {
+			mov rcx, lock_word
+			mov rax, [rcx]
+			mov old, rax
+		}
 	}
 	return old;
 }
 
 //Registers which stay the same after a call, 8 of them. GarbageCollector searches addresses there
 save_registers :: (saved_registers: *s64) {
-	#asm {
-		mov rax, saved_registers
-		mov [rax], rbx
-		mov [rax + 8], rsi
-		mov [rax + 16], rdi
-		mov [rax + 24], rbp
-		mov [rax + 32], r12
-		mov [rax + 40], r13
-		mov [rax + 48], r14
-		mov [rax + 56], r15
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, saved_registers
+			str x19, [x0]
+			str x20, [x0 + 8]
+			str x21, [x0 + 16]
+			str x22, [x0 + 24]
+			str x23, [x0 + 32]
+			str x24, [x0 + 40]
+			str x25, [x0 + 48]
+			str x26, [x0 + 56]
+		}
+	}
+	else {
+		#asm {
+			mov rax, saved_registers
+			mov [rax], rbx
+			mov [rax + 8], rsi
+			mov [rax + 16], rdi
+			mov [rax + 24], rbp
+			mov [rax + 32], r12
+			mov [rax + 40], r13
+			mov [rax + 48], r14
+			mov [rax + 56], r15
+		}
 	}
 }
 
@@ -798,34 +853,57 @@ find_line :: (position: s64) -> s64 {
 	return from;
 }
 
-//At the start of procedure are instructions push and then sub rsp. Result is how many bytes from the frame aren't on the stack yet
-not_pushed :: (start: s64, position: s64, frame: s64) -> s64 {
-	code: *u8 = cast(ptr) start;
-	rest := frame;
-	i := 0;
-	while rest > 0 {
-		if start + i >= position { return rest; }
-		next := if code[i] == 0x41 then i + 1 else i;		//registers r8 to r15
-		if code[next] < 0x50 || code[next] > 0x57 { break; }
-		i = next + 1;
-		rest -= 8;
-	}
-	if rest == 0 { return 0; }
-	while code[i] != 0x48 || (code[i + 1] != 0x81 && code[i + 1] != 0x83) || code[i + 2] != 0xEC { i++; }	//big frame has loop before it
-	return if position <= start + i then rest else 0;
-}
+#if ARCH == ARM64 {
+	error_link := 0;		//where should the procedure with the error return, set before fail_in_code
 
-//At the end is add rsp, then pop and ret. The time limit can stop the program also there. Result is how many bytes of the frame are gone
-already_popped :: (position: s64, frame: s64) -> s64 {
-	code: *u8 = cast(ptr) position;
-	rest := 0;
-	i := 0;
-	while true {
-		if code[i] == 0xC3 { return frame - rest; }
-		if code[i] == 0x41 { i++; }		//registers r8 to r15
-		if code[i] < 0x58 || code[i] > 0x5F { return 0; }
-		i++;
-		rest += 8;
+	//At the start is address of return and 8 empty bytes put on the stack and then sub sp. Before it is the address only in the register
+	not_pushed :: (start: s64, position: s64, frame: s64) -> s64 {
+		code: *u32 = cast(ptr) start;
+		i := 0;
+		while code[i] != 0xA9BF7BFF { i++; }
+		if position <= start + i * 4 { failed.link = error_link; return frame + 8; }
+		if frame == 8 { return 0; }
+		while code[i] & 0xFF0003FF != 0xD10003FF && code[i] != 0xCB3063FF { i++; }
+		return if position <= start + i * 4 then frame - 8 else 0;
+	}
+
+	//At the end it's the same in the opposite order
+	already_popped :: (position: s64, frame: s64) -> s64 {
+		code: *u32 = cast(ptr) position;
+		if *code == 0xD65F03C0 { failed.link = error_link; return frame + 8; }
+		return if *code == 0xA8C17BFF then frame - 8 else 0;
+	}
+}
+else {
+	//At the start of procedure are instructions push and then sub rsp. Result is how many bytes from the frame aren't on the stack yet
+	not_pushed :: (start: s64, position: s64, frame: s64) -> s64 {
+		code: *u8 = cast(ptr) start;
+		rest := frame;
+		i := 0;
+		while rest > 0 {
+			if start + i >= position { return rest; }
+			next := if code[i] == 0x41 then i + 1 else i;		//registers r8 to r15
+			if code[next] < 0x50 || code[next] > 0x57 { break; }
+			i = next + 1;
+			rest -= 8;
+		}
+		if rest == 0 { return 0; }
+		while code[i] != 0x48 || (code[i + 1] != 0x81 && code[i + 1] != 0x83) || code[i + 2] != 0xEC { i++; }	//big frame has loop before it
+		return if position <= start + i then rest else 0;
+	}
+
+	//At the end is add rsp, then pop and ret. The time limit can stop the program also there. Result is how many bytes of the frame are gone
+	already_popped :: (position: s64, frame: s64) -> s64 {
+		code: *u8 = cast(ptr) position;
+		rest := 0;
+		i := 0;
+		while true {
+			if code[i] == 0xC3 { return frame - rest; }
+			if code[i] == 0x41 { i++; }		//registers r8 to r15
+			if code[i] < 0x58 || code[i] > 0x5F { return 0; }
+			i++;
+			rest += 8;
+		}
 	}
 }
 
@@ -834,6 +912,7 @@ Walk :: struct {
 	position: s64;		//in code, it's return address
 	address: s64;		//of the found call from the start of code
 	stack: s64;
+	link: s64;			//address of return when it isn't on the stack, only on ARM64
 	place: string;		//line of the program which was found, empty when it isn't known
 	name: string;		//of the procedure
 }
@@ -856,7 +935,12 @@ next_call :: (walk: *Walk) -> bool {
 		is_ours := false;
 		#if !IS_DEBUG { is_ours = lines[i].frame & LINE_LIBRARY == 0; }
 		address: *s64 = cast(ptr) (walk.stack + frame / 8 * 8);
-		walk.position = *address;
+		#if ARCH == ARM64 {
+			if walk.link != 0 { address = &walk.link; }
+			walk.position = *address;
+			walk.link = 0;
+		}
+		else { walk.position = *address; }
 		walk.stack += frame / 8 * 8 + 8;
 		if walk.place.count > 0 || walk.name.count > 0 || is_ours { return true; }
 	}
@@ -869,7 +953,7 @@ user_place :: () -> string {
 	if code_size == 0 { return allocated_at; }
 	walk: Walk;
 	place_stack := 0;
-	#asm { mov place_stack, rsp }
+	#if ARCH == ARM64 { #asm { mov x0, sp; str x0, place_stack } } else { #asm { mov place_stack, rsp } }
 	this := user_place;			//it starts in this procedure
 	address: *s64 = cast(ptr) &this;
 	walk.position = *address + 1;
@@ -885,7 +969,7 @@ print_calls :: (place: string) {
 	walk := failed;
 	if walk.position == 0 {
 		calls_stack := 0;
-		#asm { mov calls_stack, rsp }
+		#if ARCH == ARM64 { #asm { mov x0, sp; str x0, calls_stack } } else { #asm { mov calls_stack, rsp } }
 		this := print_calls;
 		address: *s64 = cast(ptr) &this;
 		walk.position = *address + 1;

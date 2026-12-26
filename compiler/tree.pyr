@@ -147,6 +147,7 @@ AsmOperand :: struct {
 	index: s64;
 	scale: s64;
 	number: s64;
+	is_wrong: bool;			//this address can't be used, maybe it's for other processor in #if
 	names: Numbers.Array;	//constants in address, it's index in items of the node
 	signs: Numbers.Array;	//1 or -1 for them
 	variable: s64;			//the same index

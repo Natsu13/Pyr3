@@ -1,39 +1,95 @@
 //Runtime of built program for Linux. It doesn't need any library, it calls directly the system
 #import "runtime.pyr";
 
+//Numbers of system calls and places of registers in context for signal handler
+#if ARCH == ARM64 {
+	SYS_WRITE :: 64;
+	SYS_MMAP :: 222;
+	SYS_MUNMAP :: 215;
+	SYS_SIGACTION :: 134;
+	SYS_IOCTL :: 29;
+	SYS_SCHED_YIELD :: 124;
+	SYS_SETITIMER :: 103;
+	SYS_GETPID :: 172;
+	SYS_GETRLIMIT :: 163;
+	SYS_SIGALTSTACK :: 132;
+	SYS_SETRLIMIT :: 164;
+	SYS_GETTID :: 178;
+	SYS_FUTEX :: 98;
+	SYS_EXIT_GROUP :: 94;
+	SYS_TGKILL :: 131;
+	CONTEXT_POSITION :: 55;
+	CONTEXT_STACK :: 54;
+	CONTEXT_LINK :: 53;
+}
+else {
+	SYS_WRITE :: 1;
+	SYS_MMAP :: 9;
+	SYS_MUNMAP :: 11;
+	SYS_SIGACTION :: 13;
+	SYS_IOCTL :: 16;
+	SYS_SCHED_YIELD :: 24;
+	SYS_SETITIMER :: 38;
+	SYS_GETPID :: 39;
+	SYS_GETRLIMIT :: 97;
+	SYS_SIGALTSTACK :: 131;
+	SYS_SETRLIMIT :: 160;
+	SYS_GETTID :: 186;
+	SYS_FUTEX :: 202;
+	SYS_EXIT_GROUP :: 231;
+	SYS_TGKILL :: 234;
+	CONTEXT_POSITION :: 21;		//rip
+	CONTEXT_STACK :: 20;		//rsp
+}
+
 system_call :: (number: s64, a: ptr, b: ptr, c: s64, d: s64, e: s64, f: s64) -> s64 {
 	result: s64;
-	#asm {
-		mov rax, number
-		mov rdi, a
-		mov rsi, b
-		mov rdx, c
-		mov r10, d
-		mov r8, e
-		mov r9, f
-		syscall			//it changes also rcx and r11
-		mov result, rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x8, number
+			ldr x0, a
+			ldr x1, b
+			ldr x2, c
+			ldr x3, d
+			ldr x4, e
+			ldr x5, f
+			svc 0
+			str x0, result
+		}
+	}
+	else {
+		#asm {
+			mov rax, number
+			mov rdi, a
+			mov rsi, b
+			mov rdx, c
+			mov r10, d
+			mov r8, e
+			mov r9, f
+			syscall			//it changes also rcx and r11
+			mov result, rax
+		}
 	}
 	return result;
 }
 system_call :: (number: s64, a: s64, b: ptr, c: s64) -> s64 { return system_call(number, cast(ptr) a, b, c, 0, 0, 0); }
 
-sys_write :: (file: s64, data: ptr, size: s64) -> s64 { return system_call(1, file, data, size); }
+sys_write :: (file: s64, data: ptr, size: s64) -> s64 { return system_call(SYS_WRITE, file, data, size); }
 sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 {
-	return system_call(9, address, cast(ptr) size, protection, flags, file, offset);
+	return system_call(SYS_MMAP, address, cast(ptr) size, protection, flags, file, offset);
 }
-sys_munmap :: (address: ptr, size: s64) -> s64 { return system_call(11, address, cast(ptr) size, 0, 0, 0, 0); }
-sys_sigaction :: (signal: s64, action: *Action, old: s64, mask_size: s64) -> s64 { return system_call(13, cast(ptr) signal, action, old, mask_size, 0, 0); }
-sys_ioctl :: (file: s64, request: s64, data: ptr) -> s64 { return system_call(16, file, cast(ptr) request, cast(s64) data); }
-sys_getrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(97, resource, limit, 0); }
-sys_setrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(160, resource, limit, 0); }
-sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 { return system_call(131, stack, old, 0, 0, 0, 0); }
-sys_yield :: () -> s64 { return system_call(24, 0, 0, 0); }
-sys_gettid :: () -> s64 { return system_call(186, 0, 0, 0); }
-sys_getpid :: () -> s64 { return system_call(39, 0, 0, 0); }
-sys_futex :: (word: *s64, operation: s64, value: s64) -> s64 { return system_call(202, word, cast(ptr) operation, value, 0, 0, 0); }
-sys_tgkill :: (process: s64, thread: s64, signal: s64) -> s64 { return system_call(234, process, cast(ptr) thread, signal); }
-sys_exit_group :: (code: s64) { system_call(231, code, 0, 0); }
+sys_munmap :: (address: ptr, size: s64) -> s64 { return system_call(SYS_MUNMAP, address, cast(ptr) size, 0, 0, 0, 0); }
+sys_sigaction :: (signal: s64, action: *Action, old: s64, mask_size: s64) -> s64 { return system_call(SYS_SIGACTION, cast(ptr) signal, action, old, mask_size, 0, 0); }
+sys_ioctl :: (file: s64, request: s64, data: ptr) -> s64 { return system_call(SYS_IOCTL, file, cast(ptr) request, cast(s64) data); }
+sys_getrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(SYS_GETRLIMIT, resource, limit, 0); }
+sys_setrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(SYS_SETRLIMIT, resource, limit, 0); }
+sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 { return system_call(SYS_SIGALTSTACK, stack, old, 0, 0, 0, 0); }
+sys_yield :: () -> s64 { return system_call(SYS_SCHED_YIELD, 0, 0, 0); }
+sys_gettid :: () -> s64 { return system_call(SYS_GETTID, 0, 0, 0); }
+sys_getpid :: () -> s64 { return system_call(SYS_GETPID, 0, 0, 0); }
+sys_futex :: (word: *s64, operation: s64, value: s64) -> s64 { return system_call(SYS_FUTEX, word, cast(ptr) operation, value, 0, 0, 0); }
+sys_tgkill :: (process: s64, thread: s64, signal: s64) -> s64 { return system_call(SYS_TGKILL, process, cast(ptr) thread, signal); }
+sys_exit_group :: (code: s64) { system_call(SYS_EXIT_GROUP, code, 0, 0); }
 
 Action :: struct { handler: ptr; flags: s64; restorer: ptr; mask: u64; }
 Limit :: struct { now: u64; most: u64; }
@@ -148,8 +204,9 @@ on_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
 	address := info[2];
 	message := "Access to invalid memory";
 	if address < stack_start && address > stack_start - STACK_SIZE * 2 { message = "Stack overflow"; }
-	if is_threaded && address > context[20] - 1048576 && address < context[20] + 1048576 { message = "Stack overflow"; }	//rsp, stack of other thread
-	fail_in_code(context[21], context[20], message);	//rip, rsp
+	if is_threaded && address > context[CONTEXT_STACK] - 1048576 && address < context[CONTEXT_STACK] + 1048576 { message = "Stack overflow"; }	//stack of other thread
+	#if ARCH == ARM64 { error_link = context[CONTEXT_LINK]; }
+	fail_in_code(context[CONTEXT_POSITION], context[CONTEXT_STACK], message);
 }
 
 // ---------------------------------------- threads
@@ -213,13 +270,16 @@ is_stop_ready := false;
 prepare_stop :: () {
 	if is_stop_ready { return; }
 	is_stop_ready = true;
-	//System wants address of code which ends the handler: mov eax, 15; syscall
-	code: *u64 = cast(ptr) sys_mmap(0, 4096, 7, 0x22, -1, 0);
-	*code = 0x050F0000000FB8;
 	action: Action;
 	action.handler = on_stop;
-	action.flags = 0x14000004;	//SA_SIGINFO, SA_RESTORER, SA_RESTART
-	action.restorer = code;
+	action.flags = 0x10000004;	//SA_SIGINFO, SA_RESTART
+	#if ARCH == X64 {
+		//System wants address of code which ends the handler: mov eax, 15; syscall
+		code: *u64 = cast(ptr) sys_mmap(0, 4096, 7, 0x22, -1, 0);
+		*code = 0x050F0000000FB8;
+		action.flags = 0x14000004;	//and SA_RESTORER
+		action.restorer = code;
+	}
 	action.mask = 0xFFFFFFFFFFFFFFFF;
 	sys_sigaction(STOP_SIGNAL, &action, 0, 8);
 }
@@ -267,8 +327,11 @@ exit :: (code: s32) #foreign "libc.so.6";
 		time: s64[4];					//only once, seconds and microseconds
 		time[2] = milliseconds / 1000;
 		time[3] = milliseconds % 1000 * 1000;
-		system_call(38, 0, time.data, 0);
+		system_call(SYS_SETITIMER, 0, time.data, 0);
 	}
-	on_alarm :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call { on_late(context[21], context[20]); }	//rip, rsp
+	on_alarm :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
+		#if ARCH == ARM64 { error_link = context[CONTEXT_LINK]; }
+		on_late(context[CONTEXT_POSITION], context[CONTEXT_STACK]);
+	}
 	end_now :: (code: s32) { exit_program(code); }
 }

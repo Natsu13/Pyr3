@@ -1,38 +1,9 @@
 #pragma once
-#include "NativeImage.h"
-
-enum Reg { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15, NO_REG = -1 };
-
-//Register or place in memory
-struct Operand {
-	Reg reg = NO_REG;		//value is in the register
-	Reg base = NO_REG;		//otherwise [base + index * scale + offset]
-	Reg index = NO_REG;
-	int scale = 1;
-	int offset = 0;
-	bool is_symbol = false;	//or address of symbol
-	Symbol symbol = {};
-
-	Operand(Reg reg) : reg(reg) {}
-	Operand(Reg base, int offset) : base(base), offset(offset) {}
-	Operand(Reg base, Reg index, int scale, int offset = 0) : base(base), index(index), scale(scale), offset(offset) {}
-	Operand(Symbol symbol) : is_symbol(true), symbol(symbol) {}
-	bool is(Reg other) const { return reg == other && reg != NO_REG; }
-	bool is_register() const { return reg != NO_REG; }
-};
-
-enum AluOperation { ALU_ADD, ALU_OR, ALU_AND = 4, ALU_SUB, ALU_XOR, ALU_CMP };
-//The opposite condition has the lowest bit changed
-enum Condition { IF_BELOW = 2, IF_NOT_BELOW, IF_EQUAL, IF_NOT_EQUAL, IF_NOT_ABOVE, IF_ABOVE, IF_SIGN, IF_NOT_SIGN,
-	IF_PARITY, IF_NOT_PARITY, IF_LESS, IF_NOT_LESS, IF_NOT_GREATER, IF_GREATER };
+#include "Assembler.h"
 
 //Writes instructions of x64 processor
-class X64Assembler {
+class X64Assembler : public Assembler {
 private:
-	NativeImage& image;
-	vector<long long> labels;
-	vector<pair<size_t, int>> label_uses;
-
 	void byte(int value) { image.code += (char)value; }
 	void number(long long value, int size) { image.code.append((const char*)&value, size); }
 	void label_distance(int label);
@@ -41,14 +12,8 @@ public:
 	enum Flags { WIDE = 1, PREFIX_66 = 2, PREFIX_F3 = 4, TWO_BYTES = 8, BYTE_REGISTERS = 16, PREFIX_F2 = 32 };
 	void instruction(int opcode, int reg, const Operand& operand, int flags = WIDE, int immediate_size = 0, long long immediate = 0);
 
-	X64Assembler(NativeImage& image) : image(image) {}
-	size_t position() { return image.code.size(); }
-
-	int new_label();
-	void set_label(int label);
-	bool is_label_set(int label) { return labels[label] >= 0; }
+	X64Assembler(NativeImage& image) : Assembler(image) {}
 	void finish_labels();
-	size_t label_position(int label) { return (size_t)labels[label]; }
 
 	void move(Reg to, const Operand& from) { if (!from.is(to)) instruction(0x8B, to, from); }
 	void move32(Reg to, const Operand& from) { instruction(0x8B, to, from, 0); }
@@ -56,13 +21,14 @@ public:
 	void store_constant(const Operand& to, long long value, int size = 8);
 	void constant(Reg to, long long value);
 	void instruction_constant(Reg to, long long value) { if (value == 0) instruction(0xC7, 0, to, WIDE, 4, 0); else constant(to, value); }	//it doesn't change flags
+	void big_constant(Reg to) { constant(to, LLONG_MAX); }
 	void address(Reg to, const Operand& from) { instruction(0x8D, to, from); }
 	void address_of_label(Reg to, int label);
 	void extend(Reg to, const Operand& from, ValueKind kind);	//from this kind to 64 bits
 
-	void alu(AluOperation operation, Reg to, const Operand& from, bool wide = true) { instruction(operation * 8 + 3, to, from, wide ? WIDE : 0); }
+	void alu(AluOperation operation, Reg to, const Operand& from) { instruction(operation * 8 + 3, to, from); }
 	void alu_constant(AluOperation operation, const Operand& to, int value);
-	void zero(Reg reg) { alu(ALU_XOR, reg, reg, false); }
+	void zero(Reg reg) { instruction(ALU_XOR * 8 + 3, reg, reg, 0); }
 	void multiply(Reg to, const Operand& from) { instruction(0xAF, to, from, WIDE | TWO_BYTES); }
 	void multiply(Reg to, const Operand& from, int value);
 	void shift_left(Reg reg, int count) { instruction(0xC1, 4, reg, WIDE, 1, count); }
@@ -79,10 +45,12 @@ public:
 	void jump(int label) { byte(0xE9); label_distance(label); }
 	void jump_if(Condition condition, int label) { byte(0x0F); byte(0x80 + condition); label_distance(label); }
 	void call(int label) { byte(0xE8); label_distance(label); }
-	void call(Operand address) { instruction(0xFF, 2, address, 0); }
+	void call(Reg address) { instruction(0xFF, 2, address, 0); }
 	void call(Symbol import) { instruction(0xFF, 2, import, 0); }
 	void push(Reg reg) { if (reg >= R8) byte(0x41); byte(0x50 + (reg & 7)); }
 	void pop(Reg reg) { if (reg >= R8) byte(0x41); byte(0x58 + (reg & 7)); }
+	void open_frame(int size) { alu_constant(ALU_SUB, RSP, size); }
+	void close_frame(int size) { alu_constant(ALU_ADD, RSP, size); }
 	void ret() { byte(0xC3); }
 	void system_call() { byte(0x0F); byte(0x05); }
 	void trap() { byte(0xCC); }

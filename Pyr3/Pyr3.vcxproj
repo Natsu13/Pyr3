@@ -99,8 +99,10 @@
     <ClCompile Include="BytecodeOptimizer.cpp" />
     <ClCompile Include="NativeCode.cpp" />
     <ClCompile Include="X64Assembler.cpp" />
+    <ClCompile Include="Arm64Encoder.cpp" />
+    <ClCompile Include="Arm64Assembler.cpp" />
     <ClCompile Include="AsmEncoder.cpp" />
-    <ClCompile Include="X64Generator.cpp" />
+    <ClCompile Include="NativeGenerator.cpp" />
     <ClCompile Include="PeWriter.cpp" />
     <ClCompile Include="DebugWriter.cpp" />
     <ClCompile Include="DwarfWriter.cpp" />
@@ -131,8 +133,11 @@
     <ClInclude Include="BytecodeOptimizer.h" />
     <ClInclude Include="NativeCode.h" />
     <ClInclude Include="X64Assembler.h" />
+    <ClInclude Include="Assembler.h" />
+    <ClInclude Include="Arm64Encoder.h" />
+    <ClInclude Include="Arm64Assembler.h" />
     <ClInclude Include="AsmEncoder.h" />
-    <ClInclude Include="X64Generator.h" />
+    <ClInclude Include="NativeGenerator.h" />
     <ClInclude Include="PeWriter.h" />
     <ClInclude Include="DebugWriter.h" />
     <ClInclude Include="DwarfWriter.h" />

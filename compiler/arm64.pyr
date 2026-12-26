@@ -1,0 +1,354 @@
+//Writes instructions of ARM64 processor to the image, every one has 4 bytes. Procedures from assembler.pyr call it, so the generator is the same
+
+#import "assembler";
+
+//Arguments of our procedures are the same as for C, rax is the register with number of system call. Registers which stay the same after a call are from x19
+//                            rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 X6 X7
+arm_registers: s64[] = { 8, 0, 1, 19, 31, 26, 20, 21, 2, 3, 4, 5, 22, 23, 24, 25, 6, 7 };
+arm_conditions: s64[] = { -1, -1, 3, 2, 0, 1, 9, 8, 4, 5, 6, 7, 11, 10, 13, 12 };
+arm_alu: s64[] = { 0x8B000000, 0xAA000000, 0, 0, 0x8A000000, 0xCB000000, 0xCA000000, 0xEB000000 };
+
+ARM_ADDRESS :: 16;		//these two are only for work inside of one instruction
+ARM_VALUE :: 17;
+ARM_STACK :: 31;
+ARM_ZERO :: 31;
+
+word :: (value: s64) { add_number(&image_code, value, 4); }
+three :: (opcode: s64, to: s64, a: s64, b: s64) { word(opcode | b << 16 | a << 5 | to); }
+set_bits :: (place: s64, value: s64) { set_number(&image_code, place, read_word(place) | value, 4); }
+read_word :: (place: s64) -> s64 {
+	data: *u32 = cast(ptr) (image_code.data + place);
+	return *data;
+}
+
+//It's composed from parts with 16 bits
+arm_number :: (to: s64, value: s64) {
+	zeros := 0;
+	ones := 0;
+	for i: 0..3 {
+		part := (value >> (i * 16)) & 0xFFFF;
+		if part == 0 { zeros++; }
+		if part == 0xFFFF { ones++; }
+	}
+	is_negative := ones > zeros;
+	skipped := if is_negative then 0xFFFF else 0;
+	start := if is_negative then 0x92800000 else 0xD2800000;
+	is_first := true;
+	for i: 0..3 {
+		part := (value >> (i * 16)) & 0xFFFF;
+		if part == skipped { continue; }
+		if !is_first { word(0xF2800000 | i << 21 | part << 5 | to); }
+		else { word(start | i << 21 | (part ^ skipped) << 5 | to); }
+		is_first = false;
+	}
+	if is_first { word(start | to); }
+}
+
+arm_add_number :: (to: s64, from: s64, value: s64) {
+	opcode := if value < 0 then 0xD1000000 else 0x91000000;
+	size := if value < 0 then -value else value;
+	if size < 4096 { word(opcode | size << 10 | from << 5 | to); }
+	else if size < 1 << 24 && size % 4096 == 0 { word(opcode | 1 << 22 | (size / 4096) << 10 | from << 5 | to); }
+	else {
+		arm_number(ARM_ADDRESS, size);
+		three(if value < 0 then 0xCB206000 else 0x8B206000, to, from, ARM_ADDRESS);		//this form can work also with the stack
+	}
+}
+
+//Address is divided to page for adrp and place in it for add
+arm_address_of_symbol :: (to: s64, symbol: Symbol) {
+	add_relocation(IN_CODE, image_code.count, symbol, false, 0);
+	word(0x90000000 | to);
+	word(0x91000000 | to << 5 | to);
+}
+set_arm_address :: (content: *Bytes.Array, place: s64, address: s64, target: s64) {
+	pages := (target >> 12) - (address >> 12);
+	code: *u32 = cast(ptr) (content.data + place);
+	first := cast(s64) code[0];
+	second := cast(s64) code[1];
+	set_number(content, place, first | (pages & 3) << 29 | ((pages >> 2) & 0x7FFFF) << 5, 4);
+	set_number(content, place + 4, second | (target & 0xFFF) << 10, 4);
+}
+
+//Opcode is for offset from register without the size
+arm_place :: (opcode: s64, size: s64, reg: s64, base: s64, offset: s64) {
+	bits := 0;
+	if size == 8 { bits = 3; } else if size == 4 { bits = 2; } else if size == 2 { bits = 1; }
+	start := opcode | bits << 30 | base << 5 | reg;
+	if offset >= 0 && offset % size == 0 && offset / size < 4096 { word(start | 0x01000000 | (offset / size) << 10); }
+	else if offset >= -256 && offset < 256 { word(start | (offset & 0x1FF) << 12); }
+	else {
+		arm_number(ARM_ADDRESS, offset);
+		word(start | 0x00206800 | ARM_ADDRESS << 16);
+	}
+}
+
+ARM_STORE :: 0x38000000;
+ARM_LOAD :: 0x38400000;
+ARM_LOAD_SIGNED :: 0x38800000;
+ARM_FLOAT :: 0x04000000;
+arm_memory :: (opcode: s64, size: s64, reg: s64, operand: Operand) {
+	if operand.is_symbol {
+		arm_address_of_symbol(ARM_ADDRESS, operand.symbol);
+		arm_place(opcode, size, reg, ARM_ADDRESS, 0);
+	}
+	else { arm_place(opcode, size, reg, arm_registers[operand.base], operand.offset); }
+}
+
+//Register with the value, it can be in memory
+arm_value_of :: (operand: Operand) -> s64 {
+	if is_register(operand) { return arm_registers[operand.reg]; }
+	arm_memory(ARM_LOAD, 8, ARM_VALUE, operand);
+	return ARM_VALUE;
+}
+
+// ---------------------------------------- labels
+arm_jump :: (opcode: s64, label: s64) {
+	use: LabelUse = { image_code.count, label };
+	LabelUses.add(&label_uses, use);
+	word(opcode);
+}
+
+arm_finish_labels :: () {
+	for i: 0..label_uses.count - 1 {
+		use := label_uses[i];
+		opcode := read_word(use.place);
+		target := labels[use.label];
+		if (opcode & 0x9F000000) == 0x90000000 { //address
+			add_relocation(IN_CODE, use.place, symbol_in(IN_CODE, target), false, 0);
+			continue;
+		}
+		distance := (target - use.place) / 4;
+		if (opcode & 0x7C000000) == 0x14000000 { set_bits(use.place, distance & 0x3FFFFFF); }
+		else {
+			if distance < -262144 || distance >= 262144 { println("Procedure is too big for ARM64"); exit(2); }
+			set_bits(use.place, (distance & 0x7FFFF) << 5);
+		}
+	}
+}
+
+arm_address_of_label :: (to: s64, label: s64) {
+	reg := arm_registers[to];
+	arm_jump(0x90000000 | reg, label);
+	word(0x91000000 | reg << 5 | reg);
+}
+
+// ---------------------------------------- moving
+arm_move :: (to: s64, from: Operand) {
+	if from.reg == to { return; }
+	reg := arm_registers[to];
+	if !is_register(from) { arm_memory(ARM_LOAD, 8, reg, from); }
+	else if from.reg == RSP || to == RSP { arm_add_number(reg, arm_registers[from.reg], 0); }
+	else { three(0xAA000000, reg, ARM_ZERO, arm_registers[from.reg]); }
+}
+
+arm_store_constant :: (to: Operand, value: s64, size: s64) {
+	if value != 0 { arm_number(ARM_VALUE, value); }
+	arm_memory(ARM_STORE, size, if value != 0 then ARM_VALUE else ARM_ZERO, to);
+}
+
+arm_big_constant :: (to: s64) {
+	word(0x58000040 | arm_registers[to]);	//from the place behind the next instruction
+	word(0x14000003);
+	add_number(&image_code, 0, 8);
+}
+
+arm_move_address :: (to: s64, from: Operand) {
+	reg := arm_registers[to];
+	if from.is_symbol { arm_address_of_symbol(reg, from.symbol); return; }
+	base := arm_registers[from.base];
+	if from.index != NO_REGISTER {
+		shift := 0;
+		if from.scale == 8 { shift = 3; } else if from.scale == 4 { shift = 2; } else if from.scale == 2 { shift = 1; }
+		three(0x8B000000 | shift << 10, reg, base, arm_registers[from.index]);
+		return;
+	}
+	arm_add_number(reg, base, from.offset);
+}
+
+arm_extend :: (to: s64, from: Operand, kind: Kind) {
+	size := kind_size(kind);
+	reg := arm_registers[to];
+	if !is_register(from) {
+		arm_memory(if size < 8 && is_signed_kind(kind) then ARM_LOAD_SIGNED else ARM_LOAD, size, reg, from);
+		return;
+	}
+	other := arm_registers[from.reg];
+	switch kind {
+		case Kind.S8 { word(0x93401C00 | other << 5 | reg); }
+		case Kind.S16 { word(0x93403C00 | other << 5 | reg); }
+		case Kind.S32 { word(0x93407C00 | other << 5 | reg); }
+		case Kind.U8 { word(0x53001C00 | other << 5 | reg); }
+		case Kind.U16 { word(0x53003C00 | other << 5 | reg); }
+		case Kind.U32, Kind.F32 { three(0x2A000000, reg, ARM_ZERO, other); }
+		else { arm_move(to, from); }
+	}
+}
+
+//Address on the stack where is the procedure called from is always 8 bytes under the end of the frame. The stack is changed twice, runtime.pyr knows about it
+arm_open_frame :: (size: s64) {
+	word(0xA9BF7BFF);	//stp xzr, x30, [sp, -16]!
+	if size > 8 { arm_add_number(ARM_STACK, ARM_STACK, 8 - size); }
+}
+arm_close_frame :: (size: s64) {
+	if size > 8 { arm_add_number(ARM_STACK, ARM_STACK, size - 8); }
+	word(0xA8C17BFF);	//ldp xzr, x30, [sp], 16
+}
+
+arm_call_import :: (index: s64) {
+	arm_memory(ARM_LOAD, 8, ARM_ADDRESS, at(symbol_in(IN_IMPORT, index)));
+	word(0xD63F0000 | ARM_ADDRESS << 5);
+}
+
+//They can overlap, these registers are changed and also rcx
+arm_copy_block :: (from: s64, to: s64, size: s64) {
+	source := arm_registers[from];
+	target := arm_registers[to];
+	count := arm_registers[RCX];
+	backward := new_label();
+	end := new_label();
+	arm_number(count, size);
+	three(0xCB000000, ARM_VALUE, target, source);
+	three(0xEB000000, ARM_ZERO, ARM_VALUE, count);
+	jump_if(IF_BELOW, backward);
+	arm_copy_parts(source, target, count, size, false);
+	jump(end);
+	set_label(backward);
+	arm_copy_parts(source, target, count, size, true);
+	set_label(end);
+}
+
+arm_copy_parts :: (source: s64, target: s64, count: s64, size: s64, is_backward: bool) {
+	if is_backward {
+		arm_add_number(source, source, size);
+		arm_add_number(target, target, size);
+	}
+	arm_number(count, size / 16);
+	loop := new_label();
+	set_label(loop);
+	pair := if is_backward then 0xA9BF0000 else 0xA8810000;
+	word(pair | 1 << 22 | ARM_VALUE << 10 | source << 5 | ARM_ADDRESS);
+	word(pair | ARM_VALUE << 10 | target << 5 | ARM_ADDRESS);
+	word(0xF1000400 | count << 5 | count);
+	jump_if(IF_NOT_EQUAL, loop);
+
+	bits := 3;
+	while bits >= 0 {
+		part := 1 << bits;
+		if (size % 16 & part) != 0 {
+			offset := if is_backward then -part & 0x1FF else part;
+			opcode := bits << 30 | 0x38000000 | offset << 12 | (if is_backward then 0xC00 else 0x400) | ARM_VALUE;
+			word(opcode | 1 << 22 | source << 5);
+			word(opcode | target << 5);
+		}
+		bits--;
+	}
+}
+
+arm_zero_block :: (to: s64, size: s64) {
+	target := arm_registers[to];
+	count := arm_registers[RCX];
+	arm_number(count, size / 16);
+	loop := new_label();
+	set_label(loop);
+	word(0xA8810000 | ARM_ZERO << 10 | target << 5 | ARM_ZERO);
+	word(0xF1000400 | count << 5 | count);
+	jump_if(IF_NOT_EQUAL, loop);
+	offset := 0;
+	part := 8;
+	while part > 0 {
+		if (size % 16 & part) != 0 { arm_store_constant(at(to, offset), 0, part); offset += part; }
+		part /= 2;
+	}
+}
+
+// ---------------------------------------- counting
+arm_count :: (operation: s64, to: s64, from: Operand) {
+	value := arm_value_of(from);
+	reg := arm_registers[to];
+	three(arm_alu[operation], if operation == ALU_CMP then ARM_ZERO else reg, reg, value);
+}
+
+arm_count_constant :: (operation: s64, to: Operand, value: s64) {
+	reg := arm_value_of(to);
+	if operation == ALU_ADD { arm_add_number(reg, reg, value); return; }
+	if operation == ALU_SUB { arm_add_number(reg, reg, -value); return; }
+	if operation == ALU_CMP && value > -4096 && value < 4096 {
+		if value < 0 { word(0xB100001F | -value << 10 | reg << 5); } else { word(0xF100001F | value << 10 | reg << 5); }
+		return;
+	}
+	arm_number(ARM_ADDRESS, value);
+	three(arm_alu[operation], if operation == ALU_CMP then ARM_ZERO else reg, reg, ARM_ADDRESS);
+}
+
+arm_multiply :: (to: s64, from: Operand) {
+	value := arm_value_of(from);
+	three(0x9B007C00, arm_registers[to], arm_registers[to], value);
+}
+arm_multiply_constant :: (to: s64, from: Operand, value: s64) {
+	reg := arm_value_of(from);
+	arm_number(ARM_ADDRESS, value);
+	three(0x9B007C00, arm_registers[to], reg, ARM_ADDRESS);
+}
+arm_multiply_high :: (by: Operand, with_sign: bool) {
+	other := arm_value_of(by);
+	three(if with_sign then 0x9B407C00 else 0x9BC07C00, arm_registers[RDX], arm_registers[RAX], other);
+}
+
+arm_shift_left :: (reg: s64, count: s64) {
+	number := arm_registers[reg];
+	word(0xD3400000 | ((64 - count) & 63) << 16 | (63 - count) << 10 | number << 5 | number);
+}
+arm_shift_right :: (to: s64, reg: s64, count: s64, with_sign: bool) {
+	word((if with_sign then 0x9340FC00 else 0xD340FC00) | count << 16 | arm_registers[reg] << 5 | arm_registers[to]);
+}
+arm_shift_by_cl :: (reg: s64, is_left: bool, with_sign: bool) {
+	opcode := 0x9AC02400;
+	if is_left { opcode = 0x9AC02000; } else if with_sign { opcode = 0x9AC02800; }
+	three(opcode, arm_registers[reg], arm_registers[reg], arm_registers[RCX]);
+}
+arm_negate :: (reg: s64) { three(0xCB000000, arm_registers[reg], ARM_ZERO, arm_registers[reg]); }
+
+//Smaller numbers are already extended, so it's always for 64 bits. Nothing is error for the processor
+arm_divide :: (by: s64, with_sign: bool) {
+	number := arm_registers[RAX];
+	three(if with_sign then 0x9AC00C00 else 0x9AC00800, ARM_VALUE, number, arm_registers[by]);
+	word(0x9B008000 | arm_registers[by] << 16 | number << 10 | ARM_VALUE << 5 | arm_registers[RDX]);
+	three(0xAA000000, number, ARM_ZERO, ARM_VALUE);
+}
+
+arm_set_if :: (condition: s64, to: s64) { word(0x9A9F07E0 | (arm_conditions[condition] ^ 1) << 12 | arm_registers[to]); }
+
+// ---------------------------------------- float and f64
+arm_load_float :: (to: s64, from: Operand, is_double: bool) {
+	if is_register(from) { word((if is_double then 0x9E670000 else 0x1E270000) | arm_registers[from.reg] << 5 | to); }
+	else { arm_memory(ARM_LOAD | ARM_FLOAT, if is_double then 8 else 4, to, from); }
+}
+arm_store_float :: (to: s64, from: s64, is_double: bool) { word((if is_double then 0x9E660000 else 0x1E260000) | from << 5 | arm_registers[to]); }
+
+//Opcode is from x64
+arm_float_operation :: (opcode: s64, to: s64, from: s64, is_double: bool) {
+	operation := 0x1E201800;
+	if opcode == 0x58 { operation = 0x1E202800; }
+	if opcode == 0x5C { operation = 0x1E203800; }
+	if opcode == 0x59 { operation = 0x1E200800; }
+	if is_double { operation = operation | 1 << 22; }
+	three(operation, to, to, from);
+}
+arm_compare_float :: (left: s64, right: s64, is_double: bool) {
+	word((if is_double then 0x1E602000 else 0x1E202000) | right << 16 | left << 5);
+}
+
+//The instruction gives the nearest number when it doesn't fit, the result must be the same as on x64
+ARM_LIMIT :: 31;
+arm_float_to_int :: (to: s64, from: s64, is_double: bool) {
+	reg := arm_registers[to];
+	arm_number(ARM_ADDRESS, if is_double then 0x43E0000000000000 else 0x5F000000);	//2^63
+	word((if is_double then 0x9E670000 else 0x1E270000) | ARM_ADDRESS << 5 | ARM_LIMIT);
+	arm_number(ARM_VALUE, 1 << 63);
+	word((if is_double then 0x9E780000 else 0x9E380000) | from << 5 | reg);
+	arm_compare_float(from, ARM_LIMIT, is_double);
+	word(0x9A804000 | ARM_VALUE << 16 | reg << 5 | reg);
+}
+arm_int_to_float :: (to: s64, from: s64, is_double: bool) { word((if is_double then 0x9E620000 else 0x9E220000) | arm_registers[from] << 5 | to); }
+arm_change_float :: (to: s64, from: s64, from_double: bool) { word((if from_double then 0x1E624000 else 0x1E22C000) | from << 5 | to); }

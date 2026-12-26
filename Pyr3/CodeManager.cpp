@@ -13,6 +13,9 @@ static const pair<const char*, const char*> builtins[] = {
 	{ "System", "System :: enum { Windows; Linux; }" },
 	{ "Windows", "Windows :: System.Windows;" },
 	{ "Linux", "Linux :: System.Linux;" },
+	{ "Processor", "Processor :: enum { X64; ARM64; }" },
+	{ "X64", "X64 :: Processor.X64;" },
+	{ "ARM64", "ARM64 :: Processor.ARM64;" },
 };
 
 const char* CodeManager::default_prelude() {
@@ -58,6 +61,7 @@ void CodeManager::add_builtins(AST_Block* block) {
 	for (auto& it : builtins) if (!declared.count(it.first)) code += it.second;
 	//Only compiler knows this value
 	if (!declared.count("OS")) code += string("OS :: System.") + (interpret->target != NULL ? interpret->target->system : "Windows") + ";";
+	if (!declared.count("ARCH")) code += string("ARCH :: Processor.") + (interpret->target != NULL ? interpret->target->processor : "X64") + ";";
 	if (!declared.count("FIRST_ARGUMENT")) code += "FIRST_ARGUMENT :: " + to_string(interpret->first_argument) + ";";
 	if (!declared.count("IS_DIRECT_RUN")) code += string("IS_DIRECT_RUN :: ") + (interpret->is_direct_run ? "true;" : "false;");
 	if (!declared.count("IS_TEST")) code += string("IS_TEST :: ") + (interpret->is_testing ? "true;" : "false;");

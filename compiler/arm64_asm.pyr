@@ -1,0 +1,249 @@
+//Changes instructions from #asm to machine code of ARM64, as asm.pyr for x64. The stack can't be changed there
+
+#import "asm";
+#import "arm64";
+
+//name, form, opcode, opcode with number or kind of reading. The same text is in Pyr3/Arm64Encoder.cpp
+ARM_RULES :: "
+add three 8B000000 91000000|sub three CB000000 D1000000|and three 8A000000|orr three AA000000|eor three CA000000|
+mul three 9B007C00|sdiv three 9AC00C00|udiv three 9AC00800|smulh wide 9B407C00|umulh wide 9BC07C00|
+lsl shift 9AC02000|lsr shift 9AC02400|asr shift 9AC02800|cmp compare EB00001F F100001F|mov mov|adr address|
+ldr memory 0 1|str memory 0 0|ldrb memory 1 1|strb memory 1 0|ldrh memory 2 1|strh memory 2 0|
+ldrsb memory 1 2|ldrsh memory 2 2|ldrsw memory 4 2|
+ldar ordered C8DFFC00|stlr ordered C89FFC00|ldxr ordered C85F7C00|ldaxr ordered C85FFC00|stxr exclusive C8007C00|stlxr exclusive C800FC00|
+fadd floats 1E602800|fsub floats 1E603800|fmul floats 1E600800|fdiv floats 1E601800|
+fsqrt float 1E61C000|fneg float 1E614000|fabs float 1E60C000|fmov float 1E604000|
+b jump 14000000|cbz zero B4000000|cbnz zero B5000000|
+nop plain D503201F|yield plain D503203F|dmb plain D5033BBF|isb plain D5033FDF|svc number D4000001|brk number D4200000|
+beq jump 54000000|bne jump 54000001|bhs jump 54000002|blo jump 54000003|bmi jump 54000004|bpl jump 54000005|bvs jump 54000006|bvc jump 54000007|
+bhi jump 54000008|bls jump 54000009|bge jump 5400000A|blt jump 5400000B|bgt jump 5400000C|ble jump 5400000D";
+arm_rules: AsmRules.Map;
+
+//x18 and from x27 to x30 belong to the system and to the compiler, so they aren't here
+find_arm_register :: (name: string) -> s64, s64, AsmKind { //number, size and kind, NUMBER when it isn't register
+	if name == "sp" { return ARM_STACK, 8, AsmKind.REGISTER; }
+	if name == "xzr" { return ARM_ZERO, 8, AsmKind.REGISTER; }
+	if name == "wzr" { return ARM_ZERO, 4, AsmKind.REGISTER; }
+	for i: 0..26 {
+		number := to_string(i);
+		if i != 18 && name == "x" + number { return i, 8, AsmKind.REGISTER; }
+		if i != 18 && name == "w" + number { return i, 4, AsmKind.REGISTER; }
+		if i < 8 && name == "d" + number { return i, 8, AsmKind.FLOAT_REGISTER; }
+		if i < 8 && name == "s" + number { return i, 4, AsmKind.FLOAT_REGISTER; }
+	}
+	return -1, 0, AsmKind.NUMBER;
+}
+
+//Name on this place is label
+is_arm_label :: (instruction: string, operand: s64) -> bool {
+	return instruction[0] == 98 || ((instruction == "cbz" || instruction == "cbnz") && operand == 1);	//b
+}
+
+is_stack :: (it: *AsmOperand) -> bool { return is_reg(it) && it.reg == ARM_STACK && it.token.value == "sp"; }
+is_zero :: (it: *AsmOperand) -> bool { return it.token.value == "xzr" || it.token.value == "wzr"; }
+wrong_number :: (it: *AsmOperand) { fail(it.token, "Number % is too big for this instruction", to_string(it.number)); }
+
+use_arm_register :: (reg: s64) { for i: 0..R15 { if arm_registers[i] == reg { use_register(i); } } }
+
+//Names of constants are changed to numbers
+prepare_arm_operand :: (it: *AsmOperand) {
+	if it.kind == AsmKind.VARIABLE {
+		variable := asm_variables[it.variable];
+		if variable.is_number {
+			it.kind = AsmKind.NUMBER;
+			it.number = variable.number;
+		}
+		else { it.size = variable.size; }
+	}
+	if it.kind == AsmKind.MEMORY {
+		if it.base < 0 || it.index >= 0 || it.is_wrong { fail(it.token, "Address can be only [register + number]"); return; }
+		for i: 0..it.names.count - 1 {
+			variable := asm_variables[it.names[i]];
+			it.number += it.signs[i] * variable.number;
+		}
+		use_arm_register(it.base);
+	}
+	if is_reg(it) { use_arm_register(it.reg); }
+}
+
+//The instruction changes this operand
+write_arm_operand :: (it: *AsmOperand) {
+	if is_stack(it) { fail(asm_it.token, "Stack can't be changed in #asm for ARM64"); return; }
+	if it.kind == AsmKind.VARIABLE {
+		variable := asm_variables[it.variable];
+		asm_result.written.data[variable.slot] = 1;
+	}
+}
+
+encode_arm_instruction :: () {
+	if arm_rules.count == 0 { create_asm_rules(ARM_RULES, &arm_rules); }
+	name := if asm_it.prefixes.count == 0 then asm_it.name else asm_it.prefixes[0].value;
+	rule, is_known := AsmRules.get(&arm_rules, name);
+	if !is_known { fail(asm_it.token, "Unknown instruction '%'", name); return; }
+	AsmOperands.clear(&asm_operands);
+	for i: 0..asm_it.operands.count - 1 {
+		AsmOperands.add(&asm_operands, asm_it.operands[i]);
+		prepare_arm_operand(asm_operands.data + i);
+		if is_failed { return; }
+	}
+	encode_arm_rule(rule);
+}
+
+//Opcode is as for arm_place
+encode_arm_memory :: (opcode: s64, size: s64, reg: s64, it: *AsmOperand) {
+	if is_failed { return; }
+	if it.kind == AsmKind.MEMORY {
+		if it.number < -256 || it.number >= 4096 * size || (it.number >= 256 && it.number % size != 0) { fail(it.token, "Offset % is too big", to_string(it.number)); return; }
+		arm_place(opcode, size, reg, it.base, it.number);
+	}
+	else if it.kind == AsmKind.VARIABLE {
+		if it.size != size { fail_sizes(size, it.size); return; }
+		variable := asm_variables[it.variable];
+		place: AsmPlace = { image_code.count, variable.slot, 0 };
+		AsmPlaces.add(&asm_result.places, place);
+		arm_place(opcode, size, reg, ARM_STACK, 0);
+	}
+	else { wrong_operands(); }
+}
+
+encode_arm_jump :: (opcode: s64, it: *AsmOperand) {
+	if it.kind != AsmKind.LABEL { wrong_operands(); return; }
+	label, is_known := label_of(it);
+	if is_known { arm_jump(opcode, label); }
+}
+
+SMALL :: 0x80000000;	//without this bit works the instruction with 32 bits
+
+encode_arm_rule :: (rule: *AsmRule) {
+	count := asm_operands.count;
+	unused: AsmOperand;		//it's never read, only its kind
+	unused.kind = AsmKind.LABEL;
+	a := if count > 0 then asm_operands.data else &unused;
+	b := if count > 1 then asm_operands.data + 1 else &unused;
+	c := if count > 2 then asm_operands.data + 2 else &unused;
+	opcode := rule.opcode;
+	is_small := a.size == 4;
+
+	switch rule.form {
+		case "plain" { if count != 0 { wrong_operands(); } else { word(opcode); } }
+		case "number" {
+			if count != 1 || !is_number(a) { wrong_operands(); }
+			else if a.number < 0 || a.number > 65535 { wrong_number(a); }
+			else { word(opcode | a.number << 5); }
+		}
+		case "jump" { if count != 1 { wrong_operands(); } else { encode_arm_jump(opcode, a); } }
+		case "zero" {
+			if count != 2 || !is_plain_reg(a) { wrong_operands(); return; }
+			if is_small { opcode = opcode ^ SMALL; }
+			encode_arm_jump(opcode | a.reg, b);
+		}
+		case "three", "wide", "shift" { encode_arm_three(rule, a, b, c); }
+		case "compare" {
+			if count != 2 || !is_plain_reg(a) || !(is_plain_reg(b) || is_number(b)) { wrong_operands(); return; }
+			size := if is_small then SMALL else 0;
+			if is_number(b) {
+				if b.number < 0 || b.number > 4095 { wrong_number(b); return; }
+				word(rule.prefix ^ size | b.number << 10 | a.reg << 5);
+				return;
+			}
+			if a.size != b.size { fail_sizes(a.size, b.size); return; }
+			word(opcode ^ size | b.reg << 16 | a.reg << 5);
+		}
+		case "mov" {
+			if count != 2 || !is_reg(a) || !(is_reg(b) || is_number(b)) { wrong_operands(); return; }
+			write_arm_operand(a);
+			if is_failed { return; }
+			if is_number(b) {
+				number := b.number;
+				if is_small {
+					if number < -2147483648 || number > 4294967295 { wrong_number(b); return; }
+					number = number & 0xFFFFFFFF;
+				}
+				arm_number(a.reg, number);
+				return;
+			}
+			if a.size != b.size { fail_sizes(a.size, b.size); return; }
+			if is_stack(b) { word(0x91000000 | b.reg << 5 | a.reg); }
+			else { word((if is_small then 0x2A0003E0 else 0xAA0003E0) | b.reg << 16 | a.reg); }
+		}
+		case "address" { //it's already prepared in the variable
+			if count != 2 || !is_plain_reg(a) || a.size != 8 || b.kind != AsmKind.VARIABLE { wrong_operands(); return; }
+			encode_arm_memory(ARM_LOAD, 8, a.reg, b);
+		}
+		case "memory" {
+			if count != 2 || !(is_plain_reg(a) || (is_float_reg(a) && opcode == 0)) { wrong_operands(); return; }
+			size := if opcode != 0 then opcode else a.size;
+			needed := if rule.prefix == 2 then 8 else 4;
+			if opcode != 0 && a.size != needed { wrong_operands(); return; }
+			if rule.prefix == 0 { write_arm_operand(b); }
+			start := ARM_STORE | rule.prefix << 22;
+			if is_float_reg(a) { start = start | ARM_FLOAT; }
+			encode_arm_memory(start, size, a.reg, b);
+		}
+		case "ordered" {
+			if count != 2 || !is_plain_reg(a) || b.kind != AsmKind.MEMORY { wrong_operands(); return; }
+			encode_arm_ordered(opcode, a, b);
+		}
+		case "exclusive" {
+			if count != 3 || !is_plain_reg(a) || !is_plain_reg(b) || c.kind != AsmKind.MEMORY { wrong_operands(); return; }
+			if c.number == 0 && (a.size != 4 || a.reg == b.reg || a.reg == c.base) { wrong_operands(); return; }
+			encode_arm_ordered(opcode | a.reg << 16, b, c);
+		}
+		case "floats" {
+			if count != 3 || !is_float_reg(a) || !is_float_reg(b) || !is_float_reg(c) { wrong_operands(); return; }
+			if a.size != b.size { fail_sizes(a.size, b.size); return; }
+			if b.size != c.size { fail_sizes(b.size, c.size); return; }
+			if is_small { opcode = opcode ^ 1 << 22; }
+			word(opcode | c.reg << 16 | b.reg << 5 | a.reg);
+		}
+		else { //float
+			if count != 2 { wrong_operands(); return; }
+			is_mov := asm_it.name == "fmov";
+			if !(is_float_reg(a) || (is_mov && is_plain_reg(a))) || !(is_float_reg(b) || (is_mov && is_plain_reg(b))) || (is_reg(a) && is_reg(b)) { wrong_operands(); return; }
+			if a.size != b.size { fail_sizes(a.size, b.size); return; }
+			if is_reg(a) { opcode = if is_small then 0x1E260000 else 0x9E660000; }
+			else if is_reg(b) { opcode = if is_small then 0x1E270000 else 0x9E670000; }
+			else if is_small { opcode = opcode ^ 1 << 22; }
+			word(opcode | b.reg << 5 | a.reg);
+		}
+	}
+}
+
+is_plain_reg :: (it: *AsmOperand) -> bool { return is_reg(it) && !is_stack(it); }
+
+encode_arm_ordered :: (opcode: s64, value: *AsmOperand, place: *AsmOperand) {
+	if place.number != 0 { fail(place.token, "Offset % is too big", to_string(place.number)); return; }
+	used := opcode;
+	if value.size == 4 { used = used ^ 1 << 30; }
+	word(used | place.base << 5 | value.reg);
+}
+
+encode_arm_three :: (rule: *AsmRule, a: *AsmOperand, b: *AsmOperand, c: *AsmOperand) {
+	if asm_operands.count != 3 || !is_reg(a) || !is_reg(b) { wrong_operands(); return; }
+	if a.size != b.size { fail_sizes(a.size, b.size); return; }
+	write_arm_operand(a);
+	if is_failed { return; }
+	is_small := a.size == 4;
+	small := if is_small then SMALL else 0;
+	if is_small && rule.form == "wide" { wrong_operands(); return; }
+	if is_number(c) {
+		if rule.form == "shift" {
+			bits := if is_small then 32 else 64;
+			if is_stack(b) { wrong_operands(); return; }
+			if c.number < 0 || c.number >= bits { wrong_number(c); return; }
+			start := if asm_it.name == "asr" then 0x93400000 else 0xD3400000;
+			if is_small { start = start ^ 0x80400000; }
+			if asm_it.name == "lsl" { start = start | (bits - c.number) % bits << 16 | (bits - 1 - c.number) << 10; }
+			else { start = start | c.number << 16 | (bits - 1) << 10; }
+			word(start | b.reg << 5 | a.reg);
+			return;
+		}
+		if rule.prefix == 0 || is_zero(a) || is_zero(b) { wrong_operands(); return; }
+		if c.number < 0 || c.number > 4095 { wrong_number(c); return; }
+		word(rule.prefix ^ small | c.number << 10 | b.reg << 5 | a.reg);
+		return;
+	}
+	if !is_plain_reg(b) || !is_plain_reg(c) { wrong_operands(); return; }
+	if b.size != c.size { fail_sizes(b.size, c.size); return; }
+	word(rule.opcode ^ small | c.reg << 16 | b.reg << 5 | a.reg);
+}

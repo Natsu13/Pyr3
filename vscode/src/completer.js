@@ -214,7 +214,8 @@ class Completer {
 		const prelude = this.prelude(ctx.doc);
 		if (!prelude) return;
 		const os = { kind: 'constant', name: 'OS', type: { k: 'name', name: 'System' }, help: 'System for which is the program built' };
-		yield [...this.once('prelude ' + prelude.path, () => [...this.root_symbols(prelude, EMPTY)]), { symbol: os, ctx: { doc: prelude, pos: 0, subst: EMPTY } }];
+		const arch = { kind: 'constant', name: 'ARCH', type: { k: 'name', name: 'Processor' }, help: 'Processor for which is the program built' };
+		yield [...this.once('prelude ' + prelude.path, () => [...this.root_symbols(prelude, EMPTY)]), ...[os, arch].map((symbol) => ({ symbol, ctx: { doc: prelude, pos: 0, subst: EMPTY } }))];
 	}
 
 	lookup(name, ctx) {
