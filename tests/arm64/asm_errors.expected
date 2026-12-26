@@ -1,0 +1,32 @@
+asm_errors.pyr:3,11
+Unknown instruction 'mvo'
+asm_errors.pyr:4,11
+Operands have different sizes, 8 and 4 bytes
+asm_errors.pyr:5,11
+Operands have different sizes, 8 and 4 bytes
+asm_errors.pyr:6,20
+Only constant can be in address, load the variable to register first
+asm_errors.pyr:7,19
+'list' of type 's64[4]' is too big for register, use its address: adr x0, list
+asm_errors.pyr:8,19
+Address can be only [register + number]
+asm_errors.pyr:9,13
+Label 'nowhere' not found
+asm_errors.pyr:10,11
+Stack can't be changed in #asm for ARM64
+asm_errors.pyr:11,23
+Number 5000 is too big for this instruction
+asm_errors.pyr:12,19
+Offset 40000 is too big
+asm_errors.pyr:13,19
+Unknown identifier 'x30'
+asm_errors.pyr:14,19
+Label 'a' is already defined
+asm_errors.pyr:15,30
+'x' is used with adr, so in this #asm work with it only by its address
+asm_errors.pyr:16,11
+Instruction 'stlxr' can't have these operands
+asm_errors.pyr:17,11
+Instruction 'str' can't have these operands
+asm_errors.pyr:18,15
+Unknown identifier 'rax'

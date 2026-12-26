@@ -1,0 +1,87 @@
+#import "math";
+OFFSET :: 8;
+
+add :: (a: s64, b: s64) -> s64 {
+	result: s64;
+	#asm {
+		ldr x0, a			//variables are used by name
+		ldr x19, b			//this register belongs to who called us, so it's saved
+		add x0, x0, x19
+		sub x0, x0, 1
+		add x0, x0, 1
+		str x0, result
+	}
+	return result;
+}
+
+sum :: (values: *s32, count: s64) -> s64 {
+	result := 0;
+	#asm {
+		ldr x1, values
+		ldr x2, count
+		mov x0, xzr
+	next:
+		cbz x2, end
+		ldrsw x3, [x1]
+		add x0, x0, x3
+		add x1, x1, 4
+		sub x2, x2, 1
+		b next
+	end:
+		str x0, result
+	}
+	return result;
+}
+
+root :: (x: f64) -> f64 { #asm { ldr d0, x; fsqrt d0, d0; fadd d0, d0, d0; str d0, x } return x; }
+
+count_down :: (from: s64) -> s64 {
+	steps := 0;
+	#asm {
+		ldr x0, from
+		mov x1, 0
+	again:
+		sub x0, x0, 3
+		add x1, x1, 1
+		cmp x0, 0
+		bgt again
+		str x1, steps
+	}
+	return steps;
+}
+
+main :: () {
+	print(add(40, 2)); print("\n");
+	numbers: s32[] = { 1, -5, 10, 100000 };
+	print(sum(numbers.data, numbers.count)); print("\n");
+	print(root(16.0)); print(" "); print(sqrt(2.0)); print("\n");
+	print(count_down(10)); print("\n");
+
+	small: u8 = 200;
+	half: u16 = 60000;
+	number: s32 = -7;
+	list: s64[4];
+	#asm {
+		ldrb w0, small
+		add w0, w0, 100			//only the lowest byte is stored
+		strb w0, small
+		ldrh w1, half
+		lsr w1, w1, 4
+		strh w1, half
+		ldr w2, number
+		mul w2, w2, w2
+		str w2, number
+		adr x3, list
+		mov x4, -1
+		str x4, [x3 + OFFSET]
+		lsl x4, x4, 60
+		asr x4, x4, 56
+		str x4, [x3 + OFFSET + 16 - 8]
+		mov x5, 0x123456789ABCDEF0
+		and x5, x5, x4
+		str x5, [x3 + 24]
+	}
+	print(small); print(" "); print(half); print(" "); print(number); print("\n");
+	for i: 0..3 { print(list[i]); print(" "); }
+	print("\n");
+}

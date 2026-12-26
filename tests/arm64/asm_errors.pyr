@@ -1,0 +1,19 @@
+main :: () {
+	small: s32 = 1; x := 1; list: s64[4];
+	{ #asm { mvo x0, x1 } }
+	{ #asm { add x0, w1, x2 } }
+	{ #asm { ldr x0, small } }
+	{ #asm { ldr x0, [x] } }
+	{ #asm { ldr x0, list } }
+	{ #asm { ldr x0, [x1 + x2] } }
+	{ #asm { b nowhere } }
+	{ #asm { sub sp, sp, 16 } }
+	{ #asm { add x0, x0, 5000 } }
+	{ #asm { ldr x0, [x1 + 40000] } }
+	{ #asm { mov x0, x30 } }
+	{ #asm { a: nop; a: nop } }
+	{ #asm { adr x0, x; ldr x0, x } }
+	{ #asm { stlxr x3, x1, [x0] } }
+	{ #asm { str x0, 5 } }
+	{ #asm { mov rax, 1 } }
+}
