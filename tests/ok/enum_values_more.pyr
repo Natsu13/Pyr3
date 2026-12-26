@@ -1,0 +1,44 @@
+Shape :: enum { Circle: float; Rect: s64[2]; Empty; }
+Holder :: struct { shape: Shape; x: s64; }
+f1 :: (h: Holder) { p := &h.shape; *p = .Empty; }
+f2 :: (h: Holder) { switch h.shape { case .Circle *r { *r = 9.0; } } }
+f3 :: (h: Holder) { h.x = 9; }
+Option :: enum ($T) { Some: T; None; }
+twice :: (x: $T) -> Option(T) #inline { return .Some(x + x); }
+each :: (n: s64, body: #block(o: Option(s64))) { for i: 1..n { if i == 2 { body(.None); } else { body(.Some(i)); } } }
+get :: (o: Option($T)) -> T, bool { switch o { case .Some v { return v, true; } } empty: T; return empty, false; }
+unwrap :: (o: *Option($T)) -> *T { switch o { case .Some *v { return v; } } return cast(ptr) 0; }
+Event :: enum { Key: struct { code: s64; name: string; }; Many: Option(s64)[]; }
+g :: (s: Shape = .Circle(4.0)) { println(s); }
+show :: (args: $T...) { for it: args { println(it); } }
+Neg :: enum s8 { A: s64; B :: -5; C: string; D: u8; }
+operator + :: (a: Shape, b: float) -> Shape { return .Circle(b); }
+Weird :: enum { count: s64; name: string; }
+Un :: union { a: Shape; b: s64; }
+main :: () {
+	h: Holder = { .Circle(1.0), 1 };
+	f1(h); println(h); h = { .Circle(1.0), 1 }; f2(h); println(h); f3(h); println(h);
+	println(twice(4)); println(twice(1.5));
+	each(3) o: { switch o { case .Some v { println(v); } case .None { println("none"); } } }
+	v, ok := get(twice(3)); println(v); println(ok);
+	n: Option(string) = .None; a, b := get(n); println(b);
+	m := twice(8); *unwrap(&m) = 5; println(m);
+	e: Event = .Key({ 5, "five" }); println(e);
+	switch e { case .Key k { println(k.name); } }
+	list: Option(s64)[2] = { .Some(1), .None };
+	e = .Many(list); println(e);
+	switch e { case .Many l { for it: l { println(it); } } }
+	g(); g(.Empty); g(s = .Rect({ 1, 2 }));
+	show(m, h.shape, Shape.Empty);
+	x: Neg = .C("c"); println(x); x = .B; println(x); x = .D(3); println(x); println(x.name);
+	println(h.shape + 3.0);
+	w: Weird = .count(5); println(w); w = .name("n"); println(w);
+	switch w { case .name s { println(s); } }
+	nested: Option(Option(Shape)) = .Some(.Some(.Circle(1.0))); println(nested);
+	switch nested { case .Some *in { switch in { case .Some *s { *s = .Empty; } } } } println(nested);
+	u: Un; u.a = .Circle(3.0); switch u.a { case .Circle r { println(r); } }
+	i := 0; while i < 3 { s: Shape = if i == 1 then .Empty else .Circle(cast(float) i); if s == .Empty || i == 2 { print("%v ", s); } i++; } println("");
+	c :: Option(s64).Some(3); println(c); switch c { case .Some *q { println(*q); } }
+	P :: *Shape; ptrs: P[2] = { &h.shape, &u.a }; for it: ptrs { switch it { case .Circle *r { *r += 1.0; } } } println(h.shape); println(u.a);
+	#if Shape.is_enum { println("is"); } else { println("isn't"); }
+}

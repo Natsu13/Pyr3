@@ -1,0 +1,254 @@
+//Threads, more things run at the same time:
+//  Threads :: #import "thread";
+//  work :: (job: *Job) { job.result = compute(job.input); }
+//  thread := Threads.start(work, &job);
+//  thread.wait();                          it's also done alone at the end of the block, so job exists as long as the thread
+//  Threads.each(images, (image: *Image) { resize(image); });      elements are divided to all cores, it ends with the last one
+//
+//Memory which is changed by one thread and used by other needs Lock or the procedures for one number:
+//  lock: Threads.Lock;
+//  lock.use() { total += part; }           only one thread can be inside
+//  Threads.add(&done, 1);
+//print, format, malloc and free can be used everywhere, every printed text is whole. use_memory is only for its own thread
+//and Arena or MemoryCheck can't be used by more threads at once. On Linux only the first thread can call libraries as libc.
+
+Thread :: struct { task: *Task; }
+
+//Value must exist until the end of the thread
+start :: (body: (value: *$T), value: *T) -> Thread #caller {
+	place := body;
+	address: *ptr = cast(ptr) &place;
+	return start_task(*address, value);
+}
+start :: (body: ()) -> Thread #caller {
+	place := body;
+	address: *ptr = cast(ptr) &place;
+	return start_task(*address, 0);
+}
+
+wait :: (thread: *Thread) {
+	if thread.task == 0 { return; }
+	wait_for_task(thread.task);
+	free(thread.task);
+	thread.task = 0;
+}
+operator free :: (thread: *Thread) { wait(thread); }
+
+is_running :: (thread: *Thread) -> bool { return thread.task != 0 && read(&thread.task.is_done) == 0; }
+
+//How many threads can really run at the same time
+cores :: () -> s64 { return count_cores(); }
+
+each :: (list: $T[], body: (item: *T)) {
+	Work :: struct { data: *T; count: s64; next: s64; body: (item: *T); }
+	work: Work;
+	work.data = list.data;
+	work.count = list.count;
+	work.body = body;
+	run :: (work: *Work) {
+		while true {
+			i := add(&work.next, 1) - 1;	//who is ready takes the next one
+			if i >= work.count { return; }
+			work.body(work.data + i);
+		}
+	}
+	threads: Thread[MAX_CORES];
+	for i: 1..min(min(cores(), MAX_CORES), list.count) - 1 { threads[i] = start(run, &work); }
+	run(&work);
+}
+MAX_CORES :: 64;
+
+// ---------------------------------------- lock
+Lock :: struct { word: s64; }		//zeros are unlocked
+
+//It's unlocked at the end of the block, also after return and break
+use :: (lock: *Lock, body: #block) {
+	enter(lock);
+	defer leave(lock);
+	body();
+}
+
+// ---------------------------------------- one number for more threads
+//Result is the new value
+add :: (number: *s64, value: s64) -> s64 {
+	result: s64;
+	#asm {
+		mov rcx, number
+		mov rdx, value
+		mov rax, rdx
+		lock xadd [rcx], rax
+		add rax, rdx
+		mov result, rax
+	}
+	return result;
+}
+read :: (number: *s64) -> s64 {
+	result: s64;
+	#asm {
+		mov rcx, number
+		mov rax, [rcx]
+		mov result, rax
+	}
+	return result;
+}
+//Result is the old value
+write :: (number: *s64, value: s64) -> s64 {
+	result: s64;
+	#asm {
+		mov rcx, number
+		mov rax, value
+		xchg [rcx], rax
+		mov result, rax
+	}
+	return result;
+}
+//Changes it only when there is still the old value
+replace :: (number: *s64, old: s64, value: s64) -> bool {
+	found: s64;
+	#asm {
+		mov rcx, number
+		mov rax, old
+		mov rdx, value
+		lock cmpxchg [rcx], rdx
+		mov found, rax
+	}
+	return found == old;
+}
+
+// ----------------------------------------
+STACK_SIZE :: 67108864;		//the same as for the first thread
+
+Task :: struct {
+	id: s64;				//on Linux it's 0 after the end
+	handle: ptr;			//stack on Linux
+	is_done: s64;
+	body: (value: ptr);
+	value: ptr;
+}
+
+start_task :: (body: ptr, value: ptr) -> Thread #caller {
+	runtime.start_threads();
+	result: Thread;
+	result.task = malloc(sizeof(Task));
+	address: *ptr = cast(ptr) &result.task.body;
+	*address = body;
+	result.task.value = value;
+	if !run_task(result.task) { runtime.fail_here("Thread can't be started"); }
+	return result;
+}
+
+#if OS == Linux {
+	GUARD_SIZE :: 1048576;			//memory which can't be used, so stack overflow is found
+	SIGNAL_STACK_SIZE :: 65536;		//report of stack overflow needs other stack
+	CLONE_FLAGS :: 0x350F00;		//everything is common with this thread, id is changed to 0 at the end
+
+	Signal_Stack :: struct { address: ptr; flags: s64; size: s64; }
+	sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
+	sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 10";
+	sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
+	sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 #foreign "syscall 131";
+	sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 202";
+	sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 204";
+
+	run_task :: (task: *Task) -> bool {
+		size := GUARD_SIZE + STACK_SIZE + SIGNAL_STACK_SIZE;
+		memory := sys_mmap(0, size, 3, 0x4022, -1, 0);
+		if memory < 0 && memory > -4096 { return false; }
+		task.handle = cast(ptr) memory;
+		sys_mprotect(task.handle, GUARD_SIZE, 0);
+		top := memory + GUARD_SIZE + STACK_SIZE;
+		handler: ptr = on_thread;
+		result: s64;
+		#asm {
+			mov rsi, top
+			mov rdx, task
+			mov r9, handler
+			mov rax, 56
+			mov rdi, CLONE_FLAGS
+			mov r10, rdx
+			xor r8, r8
+			syscall
+			test rax, rax
+			jnz started
+			mov rdi, rdx		//here is already the new thread
+			call r9
+			mov rax, 60
+			xor rdi, rdi
+			syscall
+		started:
+			mov result, rax
+		}
+		if result < 0 { sys_munmap(task.handle, size); return false; }
+		return true;
+	}
+
+	on_thread :: (task: *Task, b: ptr, c: ptr, d: ptr) -> s32 #c_call {
+		stack: Signal_Stack;
+		stack.address = task.handle + GUARD_SIZE + STACK_SIZE;
+		stack.size = SIGNAL_STACK_SIZE;
+		sys_sigaltstack(&stack, 0);
+		task.body(task.value);
+		write(&task.is_done, 1);
+		return 0;
+	}
+
+	wait_for_task :: (task: *Task) {
+		while true {
+			id := read(&task.id);
+			if id == 0 { break; }
+			sys_futex(&task.id, 0, id, 0);
+		}
+		sys_munmap(task.handle, GUARD_SIZE + STACK_SIZE + SIGNAL_STACK_SIZE);
+	}
+
+	count_cores :: () -> s64 {
+		mask: u64[128];
+		count := 0;
+		size := sys_getaffinity(0, 1024, mask.data);
+		for i: 0..size / 8 - 1 {
+			rest := mask[i];
+			while rest != 0 { rest = rest & (rest - 1); count++; }
+		}
+		return max(count, 1);
+	}
+
+	//1 is locked, 2 is locked and somebody waits
+	enter :: (lock: *Lock) {
+		if replace(&lock.word, 0, 1) { return; }
+		while write(&lock.word, 2) != 0 { sys_futex(&lock.word, 128, 2, 0); }
+	}
+	leave :: (lock: *Lock) { if write(&lock.word, 0) == 2 { sys_futex(&lock.word, 129, 1, 0); } }
+}
+else {
+	CreateThread :: (security: ptr, stack: s64, body: ptr, value: ptr, flags: u32, id: ptr) -> ptr #foreign "kernel32.dll";
+	WaitForSingleObject :: (handle: ptr, milliseconds: u32) -> u32 #foreign "kernel32.dll";
+	CloseHandle :: (handle: ptr) -> s32 #foreign "kernel32.dll";
+	SetThreadStackGuarantee :: (size: *u32) -> s32 #foreign "kernel32.dll";
+	GetActiveProcessorCount :: (group: u16) -> u32 #foreign "kernel32.dll";
+	AcquireSRWLockExclusive :: (lock: ptr) #foreign "kernel32.dll";
+	ReleaseSRWLockExclusive :: (lock: ptr) #foreign "kernel32.dll";
+
+	run_task :: (task: *Task) -> bool {
+		handler: ptr = on_thread;
+		task.handle = CreateThread(0, STACK_SIZE, handler, task, 65536, 0);		//memory is given to the stack when it's needed
+		return task.handle != 0;
+	}
+
+	on_thread :: (task: *Task, b: ptr, c: ptr, d: ptr) -> s32 #c_call {
+		reserve: u32 = 65536;	//report of stack overflow needs also some stack
+		SetThreadStackGuarantee(&reserve);
+		task.body(task.value);
+		write(&task.is_done, 1);
+		return 0;
+	}
+
+	wait_for_task :: (task: *Task) {
+		WaitForSingleObject(task.handle, 0xFFFFFFFF);
+		CloseHandle(task.handle);
+	}
+
+	count_cores :: () -> s64 { return max(cast(s64) GetActiveProcessorCount(0xFFFF), 1); }
+
+	enter :: (lock: *Lock) { AcquireSRWLockExclusive(&lock.word); }
+	leave :: (lock: *Lock) { ReleaseSRWLockExclusive(&lock.word); }
+}

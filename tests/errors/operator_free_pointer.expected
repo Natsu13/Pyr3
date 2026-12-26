@@ -1,0 +1,1 @@
+operator_free_pointer.pyr:2,1 error: Operator free must have one parameter with pointer and no return type

@@ -1,0 +1,40 @@
+//break i and continue i for other loop than the nearest one, defers of the inner loops run too
+repeat :: (count: s64, block: #block (index: s64)) { for q: 0..count - 1 { block(q); } }
+find :: (wanted: s64) -> s64, s64 {
+	for row: 0..9 { for column: 0..9 { if row * column == wanted { return row, column; } } }
+	return -1, -1;
+}
+show_all :: (args: $T...) {
+	for i: 0..2 {
+		for it: args { if i == 1 { continue i; } print("%d ", it); }
+		println("| %d", i);
+	}
+}
+main :: () {
+	for i: 0..3 {
+		defer println("end %d", i);
+		for j: 0..3 {
+			defer print("(%d,%d) ", i, j);
+			if j == 2 { continue i; }
+			if i == 2 { break i; }
+		}
+	}
+	names: string[3] = { "a", "b", "c" };
+	for name, index: names {
+		x := 0;
+		while true { x++; if x == 2 { continue name; } if index == 2 { break index; } print(name); }
+	}
+	println();
+	for i: 0..5 { for j: 0..5 { switch j { case 3 { break i; } else { print(j); } } } }
+	println();
+	for k: 0..2 { repeat(3) index: { for z: 0..5 { if z == 1 { break index; } print("%d%d%d ", k, index, z); } } }
+	println();
+	for << i: 0..3 { for *p: names { if i == 1 { break i; } print(*p); continue i; } }
+	println();
+	show_all(1, 2);
+	row, column := find(42);
+	println("%d %d", row, column);
+	for i: 0..2 { while true { break
+		} print(i); }
+	println();
+}

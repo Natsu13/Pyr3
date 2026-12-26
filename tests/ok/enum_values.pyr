@@ -1,0 +1,193 @@
+//Enum whose values carry data
+Size :: struct { width: float; height: float; }
+Circle :: struct { radius: float; }
+Shape :: enum { Circle: float; Rect: Size; Empty; }
+
+area :: (shape: Shape) -> float {
+	switch #complete shape {
+		case .Circle radius { return radius * radius * 3.0; }
+		case .Rect size { return size.width * size.height; }
+		case .Empty { return 0.0; }
+	}
+}
+grow :: (shape: *Shape) {
+	switch shape {
+		case .Circle *radius { *radius = *radius * 2.0; }
+		case .Rect *size { size.width += 1.0; }
+	}
+}
+change_copy :: (shape: Shape) -> Shape {
+	switch shape { case .Circle *radius { *radius = 100.0; } }
+	return shape;
+}
+make :: (kind: s64) -> Shape {
+	if kind == 0 { return .Circle(2.5); }
+	if kind == 1 { return .Rect({ 2.0, 3.0 }); }
+	return .Empty;
+}
+
+//Name of the value can be the same as its type
+Figure :: enum { Circle: Circle; Numbers: s64[3]; Text: string; }
+
+//Tree
+Node :: enum { Number: s64; Add: Pair; Negative: *Node; }
+Pair :: struct { left: *Node; right: *Node; }
+new_node :: (node: Node) -> *Node {
+	result: *Node = malloc(sizeof(Node));
+	*result = node;
+	return result;
+}
+count :: (node: *Node) -> s64 {
+	switch #complete node {
+		case .Number number { return number; }
+		case .Add pair { return count(pair.left) + count(pair.right); }
+		case .Negative inside { return -count(inside); }
+	}
+}
+
+//Result with error
+Result :: enum ($T) { Ok: T; Error: string; }
+divide :: (a: s64, b: s64) -> Result(s64) {
+	if b == 0 { return .Error("division by zero"); }
+	return .Ok(a / b);
+}
+or_default :: (result: Result($T), other: T) -> T {
+	switch result {
+		case .Ok value { return value; }
+	}
+	return other;
+}
+wrap :: (value: $T) -> string {
+	Local :: enum { Value: T; Nothing; }
+	local: Local = .Value(value);
+	print("%v\n", local);
+	return local.name;
+}
+
+Small :: enum u8 { None; Byte: u8; Next :: 200; Word: u16; }
+Message :: enum { Move: Size; Resize: Size; Key: char; Mouse: s64; Wheel: s64; }
+handle :: (message: Message) {
+	switch message {
+		case .Move, .Resize size { print("size %v %v\n", size.width, size.height); }
+		case .Key key { print("key %c\n", key); }
+		else { println("other"); }
+	}
+}
+list_all :: (shapes: Shape[]) {
+	for shape: shapes { print("%v ", shape.area()); }
+	println("");
+}
+Holder :: struct { name: string; shape: Shape = .Circle(7.0); }
+UNIT :: Shape.Circle(1.0);
+NOTHING :: Shape.Empty;
+global : Shape = .Rect({ 4.0, 5.0 });
+from_run :: #run make_messages();
+make_messages :: () -> Result(string)[] {
+	list: *Result(string) = malloc(2 * sizeof(Result(string)));
+	list[0] = .Ok("fine");
+	list[1] = .Error("broken");
+	return list[0..1];
+}
+operator == :: (a: Figure, b: Figure) -> bool { return a.name == b.name; }
+
+main :: () {
+	shape: Shape = .Circle(2.5);
+	println(shape);
+	println(shape.area());
+	println(shape.name);
+	grow(&shape);
+	println(shape);
+	shape.grow();
+	println(shape);
+	println(change_copy(shape));
+	println(shape);
+	shape = .Rect({ 1.0, 2.0 });
+	grow(&shape);
+	println(shape);
+	println(shape == .Rect);
+	println(shape != .Rect);
+	println(shape == Shape.Circle);
+	shape = .Empty;
+	print("%v %s\n", shape, shape.name);
+	for i: 0..2 { println(make(i)); }
+	switch make(0) { case .Circle radius { println(radius); } }
+
+	other := Shape.Rect({ width = 8.0, height = 9.0 });
+	pointer := &other;
+	if pointer == .Rect { println(area(*pointer)); }
+	shapes: Shape[4] = { .Circle(1.0), .Empty, other };
+	list_all(shapes);
+	println(shapes);
+	switch shapes[0] { case .Circle *radius { *radius = 50.0; } }
+	println(shapes[0]);
+
+	figure: Figure = .Circle({ 3.5 });
+	println(figure);
+	println(figure == .Circle);
+	figure = .Numbers({ 1, 2, 3 });
+	println(figure);
+	println(figure == Figure.Numbers({ 4, 5, 6 }));
+	figure = .Text("hello");
+	println(figure);
+
+	tree := new_node(.Add({ new_node(.Number(5)), new_node(.Negative(new_node(.Number(3)))) }));
+	println(count(tree));
+
+	println(divide(10, 2));
+	println(divide(1, 0));
+	println(or_default(divide(10, 5), 7));
+	println(divide(10, 0).or_default(7));
+	text: Result(string) = .Ok("a");
+	println(text.or_default("b"));
+	println(Result(f64).Ok(0.5));
+	typed := Result(s64).Error("x");
+	println(typed);
+	println(wrap(5));
+	println(wrap("text"));
+
+	small: Small = .Byte(255);
+	println(small);
+	small = .Next;
+	println(small);
+	small = .Word(60000);
+	println(small);
+	println(sizeof(Small));
+	println(sizeof(Shape));
+	println(Shape.count);
+	switch small {
+		case .Byte, .None { println("no"); }
+		case .Word word { println(word); }
+	}
+
+	handle(.Move({ 1.0, 2.0 }));
+	handle(.Resize({ 3.0, 4.0 }));
+	handle(.Key('x'));
+	handle(.Mouse(1));
+
+	holder: Holder;
+	println(holder);
+	second: Holder = { "b", .Empty };
+	println(second);
+	holder.shape = .Rect({ 1.0, 1.0 });
+	println(holder.shape.area());
+	switch holder.shape { case .Rect *size { size.height = 10.0; } }
+	println(holder.shape);
+	println(UNIT);
+	println(NOTHING);
+	switch UNIT { case .Circle radius { println(radius); } }
+	println(global);
+	switch global { case .Rect *size { size.width = 0.5; } }
+	println(global);
+	println(if shape == .Empty then "empty" else "full");
+	choice: Shape = if shape == .Empty then .Circle(9.0) else .Empty;
+	println(choice);
+	println(from_run);
+	zero: Shape;
+	println(zero);
+	println(typeof(shape));
+	println(typeof(typed));
+	switch shape {
+		case .Circle radius { println(radius); }
+		else { switch choice { case .Circle inside { println(inside); } } }
+	}
+}

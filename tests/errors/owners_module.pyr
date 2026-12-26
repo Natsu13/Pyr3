@@ -1,0 +1,10 @@
+#import "owners";
+main :: () {
+	a := own(5);
+	b := a;
+	list: List(Owned(s64));
+	list.add(a);
+	c := list;
+	empty: List(s64);
+	println(empty.pop());
+}

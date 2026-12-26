@@ -1,0 +1,7 @@
+Ages :: #import "map" (K = string, V = s64);
+main :: () {
+	a: Ages.Map;
+	a["x"] = 1;
+	println(a["x"]);
+	println(a["y"]);
+}

@@ -1,0 +1,48 @@
+enum_values.pyr:5,9 error: Type 'enum<Loop>' contains itself, use pointer
+enum_values.pyr:6,25 error: Member 'A' is already defined
+enum_values.pyr:7,18 error: Unknown type 'Unknown'
+enum_values.pyr:8,19 error: 'A' can't be void
+enum_values.pyr:11,14 error: 'Circle' has value, write .Circle(value)
+enum_values.pyr:12,14 error: 'Empty' has no value
+enum_values.pyr:13,14 error: 'Triangle' is not value of the enum
+enum_values.pyr:14,14 error: 'Circle' needs one value
+enum_values.pyr:15,14 error: 'Circle' needs one value
+enum_values.pyr:16,21 error: Type 'string' can't be converted to 'float'
+enum_values.pyr:17,7 error: Enum of '.Circle' isn't known here
+enum_values.pyr:18,13 error: 'Circle' has value, write .Circle(value)
+enum_values.pyr:19,14 error: 'Apple' has no value
+enum_values.pyr:20,11 error: '.Circle' can be used only for enum, here is 's64'
+enum_values.pyr:21,13 error: Type 's64' can't be converted to 'enum<Shape>'
+enum_values.pyr:22,13 error: List of values can be used only for array or struct
+enum_values.pyr:24,11 error: Values of 'enum<Shape>' can't be compared, only the name: value == .Name, or it needs own operator ==
+enum_values.pyr:25,11 error: Values of 'enum<Shape>' can't be compared, only the name: value == .Name, or it needs own operator ==
+enum_values.pyr:26,11 error: Values of 'enum<Shape>' can't be compared, only the name: value == .Name, or it needs own operator ==
+enum_values.pyr:27,14 error: 'Circle' has value, write .Circle(value)
+enum_values.pyr:28,16 error: 'Circle' can be read only in switch: case .Circle value { }
+enum_values.pyr:29,8 error: 'Circle' can be read only in switch: case .Circle value { }
+enum_values.pyr:30,16 error: Type 'enum<Shape>' has no member 'radius'
+enum_values.pyr:31,12 error: Type 'enum<Shape>' can't be converted to 's64'
+enum_values.pyr:32,2 error: No procedure 'f' matches arguments (.Triangle)
+enum_values.pyr:9,6 info: f :: (shape: Shape)
+enum_values.pyr:33,12 error: Type 'string' can't be converted to 'float'
+enum_values.pyr:34,2 error: No procedure 'f' matches arguments (s64, .Circle(...))
+enum_values.pyr:9,6 info: f :: (shape: Shape)
+enum_values.pyr:35,10 error: Can't iterate through 'type'
+enum_values.pyr:36,23 error: 'Empty' has no value
+enum_values.pyr:37,23 error: 'Triangle' is not value of the enum
+enum_values.pyr:38,31 error: 'Circle' and 'Rect' have different types of value, so they can't have one variable
+enum_values.pyr:39,31 error: 'Circle' and 'Empty' have different types of value, so they can't have one variable
+enum_values.pyr:40,39 error: This value is already in the switch
+enum_values.pyr:41,2 error: Switch doesn't have all values of the enum, missing: Rect, Empty, Square
+enum_values.pyr:42,22 error: Only name of the value can be in this case, for example .Circle
+enum_values.pyr:43,22 error: Only name of the value can be in this case, for example .Circle
+enum_values.pyr:44,48 error: Type 'string' can't be converted to 'float'
+enum_values.pyr:46,23 error: Only enum with values can have variable in case, here is 'enum'
+enum_values.pyr:47,5 error: Enum 'Option($T)' needs types
+enum_values.pyr:48,5 error: Enum 'Option($T)' needs 1 types
+enum_values.pyr:49,28 error: Type 's64' can't be converted to 'string'
+enum_values.pyr:50,7 error: Enum 'Option($T)' needs types
+enum_values.pyr:55,14 error: Value for '%d' is 'enum<Shape>'
+enum_values.pyr:56,8 error: Types 'enum<Shape>' and 's64' can't be used together
+enum_values.pyr:57,26 error: Types 'enum<Shape>' and 'enum<Shape>' can't be used together
+enum_values.pyr:58,16 error: 'Circle' has value, write .Circle(value)

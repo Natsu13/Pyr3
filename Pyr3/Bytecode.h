@@ -57,6 +57,7 @@ inline bool is_signed_kind(ValueKind kind) { return kind <= KIND_S64; }
 	X(CALLBACK)			/* r = address of native function calling procedure imm, with CALLBACK_VALUE (index b) address of the procedure */ \
 	X(NATIVE)			/* r = NativeValue imm, only in exe */ \
 	X(MEMORY)			/* print memory, only for --memory */ \
+	X(CATCH_TEXT)		/* r = size of the text for format, a is -1 start, 0 only size, address end */ \
 	X(MALLOC)			/* r = malloc(a) */ \
 	X(FREE)				/* free(a) */ \
 	X(CHECK_INDEX)		/* error when a is not 0..count - 1, count is in b (imm is 0 for string and 1 for array) or in imm */ \

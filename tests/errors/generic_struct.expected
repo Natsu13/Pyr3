@@ -1,0 +1,13 @@
+generic_struct.pyr:9,5 error: Struct 'Pair($A, $B)' needs types
+generic_struct.pyr:10,5 error: Struct 'Pair($A, $B)' needs 2 types
+generic_struct.pyr:11,5 error: Struct 'Pair($A, $B)' can't be used with void
+generic_struct.pyr:2,31 error: Unknown type 'Unknown'
+generic_struct.pyr:3,9 error: Type 'struct<Self(s64)>' contains itself, use pointer
+generic_struct.pyr:4,27 error: Too many copies of struct 'More($T)'
+generic_struct.pyr:15,7 error: Struct 'Pair($A, $B)' needs types
+generic_struct.pyr:17,27 error: Type 'string' can't be converted to 's64'
+generic_struct.pyr:18,7 error: No procedure 'swap' matches arguments (s64)
+generic_struct.pyr:5,9 info: swap :: (it: Pair($A, $B))
+generic_struct.pyr:19,5 error: Too many copies of struct 'Pair($A, $B)'
+generic_struct.pyr:23,5 error: Type 'struct<Point>' has no generic types
+generic_struct.pyr:24,5 error: Unknown type 'Unknown'

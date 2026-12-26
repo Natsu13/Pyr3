@@ -127,9 +127,9 @@ Everything from prelude can be used in all files without import. It's normal Pyr
 in `library/prelude.pyr`, the build copies it next to the exe. When the program defines the same name, its definition is used.
 Procedures from prelude are compiled only when they are used.
 
-- output: `print`, `println`, also with values in the text, see below
+- output: `print`, `println`, also with values in the text, `format` gives it as new string, see below
 - numbers: `PI`, `min`, `max`, `abs`, `clamp`
-- memory: `malloc`, `free`, `copy_memory`, `assert`
+- memory: `malloc`, `free`, `copy_memory`, `take`, `use_memory`, `assert`
 - strings: `+`, `concat`, `join`, `new_text`, `substring`, `find`, `contains`, `starts_with`, `ends_with`, `is_digit`, `to_string`, `to_number`
 
 ### Print with values
@@ -150,6 +150,7 @@ println("%-10s|%05d|%x", name, number, 255);
 `%8d` has at least 8 characters, `%-8d` is on the left, `%08d` has zeros and `%+d` always has sign. `l`, `h` and `z` as in `%lld` aren't needed and do nothing.
 Different type, missing value or value without place is error already in compilation when the text is written directly in the call or it is a constant.
 Text known only when the program runs is checked too, there it ends the program with error on the line of `print`.
+`label := format("%d apples", count);` is the same but the result is new string, `free(label.data)` frees it.
 Text alone is printed as it is, `print("100%")`. It's normal Pyr3 code in `library/modules/format.pyr`.
 
 ## Assembler
@@ -188,15 +189,39 @@ sum :: (data: *s64, count: s64) -> s64 {
 ## Modules
 Files for import in folder `library/modules`, the build copies them to `modules` next to the exe. They are written in Pyr3 and work on Windows and Linux.
 
-- `array` is growing array, every type needs its own import: `Array`, `add`, `insert`, `set`, `remove`, `pop`, `clear`, `reserve`, `free`, `list` and `a[index]` for reading
+- `arrays` is growing array of any type: `#import "arrays"; numbers: Array(s64); numbers.add(5);`. It has `add`, `insert`, `set`, `remove`, `pop`, `clear`, `reserve`, `free`, `list` and `a[index]`,
+  `for value, index: numbers { }` works also with `*`, `<<` and `<< *`. Elements can't be added or removed inside of the loop
 - `string` has bigger operations with strings, the basic ones are in prelude. `Builder` is text which grows by `add` (string, number, char, bool),
   so it's fast also in loops: `add`, `add_line`, `remove_last`, `to_string`, `clear`, `reserve`, `free`.
   Others: `split`, `join`, `replace`, `repeat`, `trim`, `trim_start`, `trim_end`, `to_upper`, `to_lower`, `pad_left`, `pad_right`,
   `find_from`, `find_last`, `count_of`, `compare`, `is_space`
 - `input` reads from keyboard: `read_line`, `ask`, `read_number`
 - `file` works with whole files: `read`, `write`, `append`, `exists`, `delete`
-- `map` is dictionary, every pair of types needs its own import: `Map`, `set`, `get`, `find`, `contains`, `remove`, `each`, `clear`, `free`.
-  `Ages :: #import "map" (K = string, V = s64);`, key can be string, number, char, bool, enum or pointer
+- `maps` is dictionary for any types: `#import "maps"; ages: Map(string, s64); ages["Eva"] = 5;`. It has `set`, `get`, `find`, `contains`, `remove`, `each`, `clear`, `free`,
+  `ages["Eva"]` (error when the key isn't there), `ages["Eva"] = 5;` and `for key, value: ages { }`.
+  Key can be string, number, char, bool, enum or pointer
+- `array` and `map` are the same with types given in the import, so they have own name: `Ages :: #import "map" (K = string, V = s64); ages: Ages.Map;`.
+  `Ages.Map` and `Map(string, s64)` are the same type
+- `memory` has allocators for `use_memory`: `Arena` returns all memory at once, `MemoryCheck` finds what wasn't freed, what was changed after `free`
+  and what was written behind the end. `arena: Arena; arena.use() { } arena.free();`, `check: MemoryCheck; check.use() { } check.report();`
+- `owners` has types which free their memory alone: `List(T)` is array which is copied whole, `Owned(T)` is one value which can be only moved
+  and `Shared(T)` is one value for more owners, the last one frees it
+- `sort` sorts arrays: `sort(numbers)` or `sort(people, (a: Person, b: Person) -> bool { return a.age < b.age; })`. The same elements stay in the original order.
+  Others: `reverse`, `is_sorted` and `search`, which is fast for sorted array. `Array` from `arrays` is sorted by `sort(numbers.list())`
+- `math` for `f64` and `float`: `sqrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `radians`, `degrees`,
+  `floor`, `ceil`, `round`, `trunc`, `sign`, `lerp`, `length`, `mod`, `gcd`, `lcm`, `is_nan`, `is_infinite`. It works also in `#run`
+- `random`: `between(1, 6)`, `fraction()`, `chance(0.25)`, `pick(list)`, `shuffle(list)`, `next()`. `seed(5)` or own generator `dice := Random.create(5);`
+  gives always the same numbers. It isn't for passwords
+- `time`: `now()` and `utc()` give `Date`, `timestamp()` seconds from year 1970, `local` and `to_date` change it to `Date` and `to_timestamp` back,
+  `to_text`, `days_in_month`, `is_leap`, `clock()` is for measuring and `sleep(milliseconds)` waits
+- `folder`: `list(path)` gives names, sizes and times, `create`, `rename`, `delete` (only empty), `delete_all`, `exists`, `current`, `change`
+  and for paths `join`, `name_of`, `folder_of`, `extension`
+- `thread` runs more things at once: `thread := Threads.start(work, &job);`. It's awaited by `thread.wait()` or alone at the end of the block.
+  - `Threads.each(images, resize);` divides array to all cores, `cores()` is how many of them there are.
+  - Memory changed by more threads needs `lock: Threads.Lock;` and `lock.use() { }`. For one number is enough `add`, `read`, `write` and `replace`.
+  - `print`, `format`, `malloc` and `free` work everywhere and printed texts aren't mixed. `use_memory` is only for its own thread,
+    one `Arena` or `MemoryCheck` can't be used by more threads at once.
+  - It can't be used in `#run` and with `--memory`. On Linux only the first thread can call libraries as libc.
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```
@@ -252,6 +277,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `lexer.pyr` makes tokens from `token.pyr`, `parser.pyr` makes tree from `tree.pyr`, `report.pyr` prints errors with colors from `colors.pyr` and in its beginning is how the code continues after them
 - `modules.pyr` loads imported files, `types.pyr` finds types and procedures, `copier.pyr` makes copies of generic procedures
 - `builder.pyr` and `expressions.pyr` make instructions from `bytecode.pyr`, `listing.pyr` prints them
+- `owners.pyr` calls `operator free` and `operator =`
 - `stored.pyr` prepares values of `#run` and `#embed`, `runner.pyr` runs the bytecode for them as `BytecodeRunner` in C++
 - `optimizer.pyr` makes them shorter, it's the same as `BytecodeOptimizer` in C++
 - `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code, `asm.pyr` is for `#asm`, `files.pyr` writes the exe and `run.pyr` runs it without file
@@ -267,6 +293,13 @@ pyr --build=pyr2 compiler/pyr3.pyr
   long ones only make the program bigger. Call of itself inside of the body is normal call.
 - `#caller` is `#inline` whose errors are reported on the line where it was called, so it's good for own checks:
   `check :: (value: s64) #caller { assert(value >= 0); }`.
+- `#expand` is `#inline` which can also use names from the place where it's called, they are written as `@name`:
+  `log :: (text: string) #expand { println("%s: %d", text, @count); }`. So it's clear what is from outside and names can't be mixed.
+  - `@count = 5`, `&@count`, `@show()` and `@point.x` work too. It can be variable, procedure, type or constant.
+    When the name isn't there, it's error on the line of the call. Every call can have other type of `@count`.
+  - `return` ends only the expanded procedure. When it calls other procedure with `#expand`, `@` there is this one.
+  - The body is checked only where it's called. It can't call itself, be saved to variable, have `#block` or be operator.
+    Procedure written inside of the body can't use `@`.
 - Parameter can have default value: `show :: (text: string, count: s64 = 1, end := "\n") { }`. It's used when the argument is missing, `show("a")`,
   and it's computed again in every call. Parameters without it must be first. It sees names around the procedure, but not other parameters.
   - Arguments can have names, `show("a", end = "")` or `show(count = 2, text = "a")`. The ones without name are first.
@@ -293,12 +326,30 @@ pyr --build=pyr2 compiler/pyr3.pyr
   `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
 - `T.is_enum`, `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
   as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
-- `break` and `continue` work in the nearest `for` or `while`.
+- `break` and `continue` work in the nearest `for` or `while`. `break i;` and `continue i;` are for the loop with this variable:
+  `for i: 0..9 { for j: 0..9 { if i * j == 42 { break i; } } }`. The name must be on the same line.
+- Procedure with result must have `return` on every way, otherwise it's error. `while true { }` without `break`, `exit`, `assert(false)`
+  and `switch #complete` with `return` in every case are enough too.
+- Statement which does nothing is error, for example `a == 5;` or `a + 1;`. Code behind `return`, `break` and `continue` is only warning.
+- `.Pear` is short for `Fruit.Pear` where the enum is known: `fruit: Fruit = .Pear;`, `fruit == .Pear`, `case .Pear, .Apple { }`, `peel(.Pear)`,
+  `return .Pear;`, also in list of values and `.Read | .Write`. When more procedures match, the whole name is needed.
 - `switch` runs only the first right `case`, there is no `break` at the end of it and `break` inside belongs to the loop around:
   `switch x { case 1, 2 { } case 5..9 { } else { } }`. It works for everything what has `==`, also for strings.
   `case` can contain variables. Constants are checked, the same one can't be there twice.
   `switch #complete color { }` is for enum, it's error when some of its values has no `case`. `else` can be there for numbers without name.
-  Number which isn't in the enum is error in `case`, when it's really needed it can be written as `case cast(Color) 10`.
+  Number which isn't in the enum is error in `case` and `color == 10`, when it's really needed it can be written as `case cast(Color) 10`.
+  `color == 0` is always allowed.
+- Values of enum can carry data: `Shape :: enum { Circle: float; Rect: Size; Empty; }`. It's good for errors, messages and trees.
+  In memory it's number of the value and behind it place for the biggest of them.
+  - `shape: Shape = .Circle(2.5);`, `shape = .Rect({ 10, 20 });`, `return .Empty;`. Where the enum isn't known, it's `Shape.Circle(2.5)`.
+  - The data can be read only in `switch`, so the wrong one is never used: `switch shape { case .Circle radius { println(radius); } case .Rect size { } else { } }`.
+    `radius` is copy, with `case .Circle *radius { *radius = 5; }` it's address of the original. `case .Move, .Resize size { }` is possible when both have the same type.
+    The name can be omitted and `#complete` checks that no value is missing. It works also for pointer: `switch node { }` for `node: *Node`.
+  - `shape == .Circle` only asks which value is there. To compare also the data add own `operator ==`.
+  - `Result :: enum ($T) { Ok: T; Error: string; }` is generic as struct: `load :: (name: string) -> Result(s64) { return .Error("not found"); }`.
+  - `print` writes `Circle(2.5)` and `shape.name` is `Circle`. Variable without value has the first one with zeros.
+  - Types with `operator free` and `operator =` can be there too, only the value which is there is freed and copied.
+  - `T.is_enum` is false for it, it isn't number, so it also can't be in `cast` and `for`. `Shape.count` is count of the values.
 - `for << it: list { }` goes from the end, also `for << it, index: list`, `for << *it: list` and `for << i: 0..5`, which is 5, 4, 3, 2, 1, 0. Index is always the real one.
 - `Point :: struct #compare { x: s64; y: s64; }` allows `p == q` and `p != q`, all members must be the same. Struct inside must have it too, or own `operator ==`,
   which is always used first. Members can't be unions and `s64[]`.
@@ -315,7 +366,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - Procedures are searched first in the file or module where is the type declared and then as for normal call. So `numbers.add(5)` is enough for `Numbers.add(&numbers, 5)`.
     Strings and numbers have no module, for them must be the procedure visible: `#import "string";`.
 - `TABLE :: #run make_table();` runs everything behind `#run` in compilation, also reading of files, and only the result is in the exe.
-  The result can be number, `bool`, `char`, enum, `string`, struct, `s64[3]` and also `s64[]` with all elements (it's then `s64[..]`), but not procedure or `ptr`.
+  The result can be number, `bool`, `char`, enum (also with values), `string`, struct, `s64[3]` and also `s64[]` with all elements (it's then `s64[..]`), but not procedure or `ptr`.
   It can't be changed, only its copy: `table := TABLE;`.
   - Bytecode of the program runs directly in the compiler (`BytecodeRunner`), no other process is started. Globals are initialized first but `main` isn't called.
     What it prints is visible in compilation and its error ends the compilation. It's slower than the finished program.
@@ -333,10 +384,18 @@ pyr --build=pyr2 compiler/pyr3.pyr
     After `break` and `return` the rest of the procedure with `#block` doesn't run, so put for example closing of file to `defer`.
   - The call must be a statement, so not in condition of `if`. The procedure can't return value and can't call itself.
     The block can't be stored, only called or used inside of block for other procedure.
+- When only conversion like `ptr` to `*List` matches in the nearest scope, procedure with exactly the same types from the next one is better,
+  so `free(address)` works also next to own `free :: (list: *List)`.
 - `defer` runs at the end of the block where it is, also after `break`, `continue` and `return`. The last one runs first:
   `data := malloc(8); defer free(data);`. Value of `return` is computed before it. `return` can't be used in `defer`.
 - Generic type can be also inside of pointer or array: `swap :: (a: *$T, b: *T)`, `last :: (list: $T[]) -> T { return list[list.count - 1]; }`.
   Array can be given to `*$T` and `$T[]`, for `s64[3]` is `$T[]` better than `$T`. When more procedures match, `*s64` is better than `*$T` and that is better than `$T`.
+- `Pair :: struct ($A, $B) { first: A; second: B; }` is struct for any types, they are given where it's used: `item: Pair(s64, string) = { 1, "one" };`.
+  Every combination has own copy made in compilation and the same types are always the same struct, so nothing is slower. It works also for `union`.
+  - It can have own name `Names :: Pair(string, string);` and pointer to itself `next: *Node(T)`.
+  - Types in procedure are found from the argument: `swap :: (it: Pair($A, $B)) -> Pair(B, A)`, `add :: (array: *Array($T), value: T)`.
+    `Pair(s64, $T)` is better than `Pair($A, $B)` and that is better than `$T`.
+  - Operators can have them too: `operator + :: (a: Vector($T), b: Vector(T)) -> Vector(T)`, also `[]`, `[]=`, `for` and `cast`. `$T` must be inside of struct there.
 - `s64[3]` is array with its own memory. `s64[]` is address of elements which are somewhere else and their `count`, so it always knows its end:
   `sum :: (list: s64[]) -> s64 { result := 0; for it: list { result += it; } return result; }`. It can be parameter, returned value, variable
   and member of struct. Only `name: s64[] = { 1, 2, 3 };` is array with size from the list.
@@ -344,7 +403,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - From pointer it must be made by hand: `list: s64[]; list.data = address; list.count = 10;`. `s64[]` can be given to `*s64`.
   - It doesn't own the memory, so it can't be used longer than the original array. Returning of local array as `s64[]` is error,
     but only when it's written directly in `return`.
-  - `Array` from module `array` changes to `T[]` and `T[..]` alone, for generic procedures and `for` there is `Numbers.list(numbers)`.
+  - `Array` from module `arrays` changes to `T[]` and `T[..]` alone, for generic procedures there is `numbers.list()`.
     It's valid until the next change of the count.
 - `s64[..]` is `s64[]` only for reading: `sum :: (list: s64[..]) -> s64`. `list[0] = 5`, `list[0].x = 5`, `&list[0]` and `for *it: list` are errors in compilation, in the program it costs nothing.
   - `s64[3]` and `s64[]` change to it alone and nothing is copied, but it never changes back, also not by `cast`. `list[1..3]` of it is `s64[..]` too.
@@ -371,9 +430,33 @@ pyr --build=pyr2 compiler/pyr3.pyr
   then in the current folder, next to the exe and in its folder `modules`. Every file is imported only once and only one of them can have `main`.
 - `name :: #import "file.pyr";` keeps the file in its own namespace, everything is used as `name.something`. The file doesn't see
   the program which imports it and its `main` is ignored. Operators work everywhere.
+- `operator for :: (range: Range, body: #block (value: s64, index: s64)) { }` is loop through own type: `for value, index: range { }`.
+  It calls `body(5, 0);` for every value, everything is placed directly to the program as with other `#block`, so it's as fast as normal loop.
+  - The block can have any count and types of values, for example key and value in `Map`. `break`, `continue`, `return` and `break value` work.
+    Code behind the loop in the operator doesn't run after `break`, put it to `defer`.
+  - `operator for *`, `operator for <<` and `operator for << *` are for `for *value: range`, `for << value: range` and `for << *value: range`.
+  - The parameter can be `Range` (copy) or `*Range` (the original one), the loop is written the same way for both.
+- `operator []= :: (list: *List, index: s64, value: T) { }` is `list[0] = 5;`. With `operator []` it's also for `list[0] += 5;`, `list[0]++;`
+  and `a[0], a[1] = a[1], a[0];`. The assigment has no value.
 - `operator + :: (a: Vector, b: Vector) -> Vector { }` defines operator, at least one side must be struct, union, array or string.
   Exact types are used first. Strings can be joined with `+` from prelude. `a + b + c` is one `join` with one block of memory
   and texts written next to each other (`"a" + "b"`) are joined already in compilation. `free(text.data)` frees the result. `+=` can't be defined.
+- `operator free :: (list: *List) { }` is called for every local variable of this type at the end of its block, also after `break`, `continue` and `return`,
+  and before the variable gets other value. Types without it don't change and nothing is slower.
+  - Value from call and local variable in `return` are only moved, so nothing is copied.
+    `take(&list)` moves the value from any place and leaves zeros there, so `operator free` must do nothing for zeros.
+  - `operator = :: (to: *List, from: *List) { }` makes copy in `b := a`, `b = a`, parameter `f(a)` and in `for it: lists`. Memory in `to` has only zeros.
+    It can copy everything, count owners or anything else. Without it copying of the type with `operator free` is error, then use `*List` or `take`.
+  - Struct with such member (or `List[3]`) has both alone, but members of `union` aren't freed. The parameter is freed by the called procedure.
+  - Global variables and memory behind pointers aren't freed: `*T` is still only address, so it can be used after its memory was freed.
+    `MemoryCheck` from module `memory` helps to find that.
+- `use_memory(&memory) { }` changes `malloc`, `free` and `copy_memory` in the block and in everything called from it. `use_memory(&memory) #below;`
+  is for the rest of the current block. `Memory` is struct with procedures, `0` means the normal way:
+  `allocate: (state: ptr, size: s64) -> ptr`, `release: (state: ptr, address: ptr, size: s64)`, `copy: (to: ptr, from: ptr, size: s64)` and `state: ptr`.
+  - `free` always returns memory to the allocator from which it is, so it works also behind the block. `Memory` must exist as long as its memory.
+  - Inside of these procedures is the normal `malloc`. With `--memory` is used only `copy`, other memory is watched by the compiler.
+- `#below` can be used for every procedure with `#block`: the block is everything to the end of the current one. `break`, `continue` and `return` there
+  work as without it.
 - `operator cast :: (v: Vector3) -> Vector4 { }` defines own conversion for `cast(Vector4) v`. With `#implicit` after the return type it's used
   also alone: in assigment, arguments, `return` and for sides of operators. Normal conversions are used first, they can't be changed,
   and only one own conversion is used for one value. Number can be smaller than the parameter, so `s64` is enough also for `s32`.
@@ -389,7 +472,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 
 - `01_variables`, `02_conditions_and_loops`, `03_procedures`, `04_arrays`, `05_strings`, `06_structs`, `07_enums`, `08_pointers_and_memory`
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
-  `17_map`, `18_arguments`, `19_assembler`
+  `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
   `window` opens window (only Windows)
 

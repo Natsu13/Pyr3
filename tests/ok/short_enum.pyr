@@ -1,0 +1,60 @@
+//.Pear is Fruit.Pear when the enum is known
+Fruit :: enum { Apple; Pear; Plum; }
+Flags :: enum { Read :: 1; Write :: 2; Run :: 4; }
+Color :: enum { Red; Pear; }
+Box :: struct { fruit: Fruit = .Plum; count: s64; }
+BEST : Fruit : .Pear;
+global: Fruit = .Pear;
+peel :: (fruit: Fruit) -> string { return fruit.name; }
+peel :: (count: s64) -> string { return "number"; }
+paint :: (color: Color, size := 1) -> string { return color.name + " color"; }
+paint :: (fruit: Fruit) -> string { return fruit.name + " fruit"; }
+eat :: (fruit: Fruit = .Plum, many := 1) { println("%s %d", fruit.name, many); }
+next :: (fruit: Fruit) -> Fruit {
+	switch #complete fruit {
+		case .Apple { return .Pear; }
+		case .Pear { return .Plum; }
+		case .Plum { return .Apple; }
+	}
+}
+both :: () -> Fruit, s64 { return .Plum, 5; }
+same :: (a: $T, b: T) -> bool { return a == b; }
+fast :: (fruit: Fruit) -> s64 #inline { return if fruit == .Pear then 1 else 2; }
+main :: () {
+	f: Fruit = .Pear;
+	println(f == .Pear);
+	println(.Plum != f);
+	f = .Plum;
+	println(f);
+	println(peel(.Apple) + " " + paint(.Red) + " " + paint(.Plum) + " " + f.peel());
+	eat(); eat(.Apple); eat(many = 3, fruit = .Pear);
+	println(next(.Plum));
+	box: Box;
+	println(box.fruit);
+	box = { .Apple, 2 };
+	box.fruit = if box.count == 2 then .Pear else .Plum;
+	println(box.fruit);
+	list: Fruit[] = { .Pear, Fruit.Plum, .Apple };
+	for it: list { print(it); print(" "); }
+	println();
+	flags: Flags = .Read | .Write;
+	println(flags & .Write == .Write);
+	flags |= .Run;
+	println(cast(s64) flags);
+	a, b := both();
+	a, f = .Apple, .Pear;
+	println("%s %s %d", a, f, b);
+	println(BEST); println(global);
+	println(same(f, .Pear));
+	println(fast(.Pear) + fast(.Apple));
+	choose: (Fruit) -> string = peel;
+	println(choose(.Plum));
+	g := if b == 5 then f else .Apple;
+	println(g);
+	switch f { case .Apple.. .Pear { println("range"); } else { println("no"); } }
+	switch f { case .Apple, .Pear { println("two"); } }
+	println(f == 1);
+	println(f == 0);
+	println((flags & Flags.Run) == 4);
+	println(.Pear == Fruit.Pear);
+}

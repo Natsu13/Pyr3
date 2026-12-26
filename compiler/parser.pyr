@@ -19,7 +19,10 @@ generic_found := false;
 
 changed_names: Names.Map;	//variables with these names are somewhere changed
 address_taken: Names.Map;	//files and names used there with & operator, these can't be only in register
-is_address_taken :: (name: *Token) -> bool { return Names.contains(&address_taken, name.code.name + "|" + name.value); }
+is_address_taken :: (name: *Token) -> bool {
+	return Names.contains(&address_taken, name.code.name + "|" + name.value) || (outer_address_taken && Names.contains(&address_taken, "|" + name.value));
+}
+outer_address_taken := false;	//is there any &@name, its file isn't known, so it's saved without it
 
 //Adds to the main block or creates new one
 parse :: (all: Tokens.Array, main_block: *Node) -> *Node {
@@ -86,13 +89,27 @@ make_binary :: (operation: s64, token: *Token, left: *Node) -> *Node {
 parse_statements :: (block: *Node) {
 	saved := current_scope;
 	current_scope = block;
+	jump: *Node = 0;	//nothing behind it can run
 	while !is(TokenType.END_OF_FILE) && !is(TokenType.RIGHT_BLOCK) {
 		if eat_if(TokenType.SEMICOLON) { continue; }
+		start := token();
 		statement := parse_statement();
+		if jump != 0 && is_code(statement) {
+			name := "return";
+			if jump.kind == NodeKind.JUMP { name = if jump.is_break then "break" else "continue"; }
+			report_warning(start, "Code after '" + name + "' never runs");
+			jump = 0;
+		}
+		if statement.kind == NodeKind.RETURN || statement.kind == NodeKind.JUMP { jump = statement; }
 		if statement.kind == NodeKind.OPERATOR { Nodes.add(&main_scope.items, statement); }
 		else if !is_old_intrinsic(statement) { Nodes.add(&block.items, statement); }
 	}
 	current_scope = saved;
+}
+
+//Constants, procedures and types can be also behind return
+is_code :: (node: *Node) -> bool {
+	return node.kind != NodeKind.OPERATOR && node.kind != NodeKind.DIRECTIVE && !(node.kind == NodeKind.DECLARATION && has(node, IS_CONSTANT));
 }
 
 //print :: (value: $T) #intrinsic;   was needed in old programs, now it's normal procedure in prelude
@@ -143,6 +160,7 @@ parse_statement :: () -> *Node {
 		case TokenType.KEYWORD_BREAK, TokenType.KEYWORD_CONTINUE {
 			jump := make(NodeKind.JUMP, token());
 			jump.is_break = eat().type == TokenType.KEYWORD_BREAK;
+			if is(TokenType.IDENT) && token().row == jump.token.row { jump.name = eat(); }	//break i
 			return jump;
 		}
 	}
@@ -173,7 +191,7 @@ end_of_names :: () -> s64 {
 
 // { or row, column: {
 is_block_call :: () -> bool {
-	if is(TokenType.LEFT_BLOCK) { return true; }
+	if is(TokenType.LEFT_BLOCK) || is_directive("below") { return true; }
 	i := end_of_names();
 	return is_next(i, TokenType.IDENT) && is_next(i + 1, TokenType.COLON) && is_next(i + 2, TokenType.LEFT_BLOCK);
 }
@@ -182,6 +200,14 @@ parse_block_call :: (call: *Node) -> *Node {
 	block_call := make(NodeKind.BLOCK_CALL, call.token);
 	block_call.left = call;
 	call.flags = call.flags | WITH_BLOCK;
+	if is_directive("below") {	//use_memory(&arena) #below;   block is everything to the end of this one
+		block_call.body = make(NodeKind.BLOCK, eat());
+		eat();
+		expect(TokenType.SEMICOLON, "after #below");
+		block_call.body.flags = IS_BELOW;
+		parse_statements(block_call.body);
+		return block_call;
+	}
 	if !is(TokenType.LEFT_BLOCK) {
 		TokenList.add(&block_call.names, eat());
 		while eat_if(TokenType.COMMA) { TokenList.add(&block_call.names, eat()); }
@@ -402,7 +428,11 @@ parse_prefix :: () -> *Node {
 	unary.operation = operation;
 	unary.left = parse_prefix();
 	if operation == INCREMENT || operation == DECREMENT { mark_changed(unary.left); }
-	if operation == REFERENCE && unary.left.kind == NodeKind.IDENT { Names.set(&address_taken, unary.left.name.code.name + "|" + unary.left.name.value, true); }
+	if operation == REFERENCE && unary.left.kind == NodeKind.IDENT && has(unary.left, IS_OUTER) {
+		outer_address_taken = true;
+		Names.set(&address_taken, "|" + unary.left.name.value, true);
+	}
+	else if operation == REFERENCE && unary.left.kind == NodeKind.IDENT { Names.set(&address_taken, unary.left.name.code.name + "|" + unary.left.name.value, true); }
 	return unary;
 }
 
@@ -483,7 +513,14 @@ parse_operand :: () -> *Node {
 	start := token();
 	switch start.type {
 		case TokenType.IDENT { return parse_ident(); }
+		case TokenType.AT { return parse_outer(); }
 		case TokenType.NUMBER { return parse_number(); }
+		case TokenType.DOT {	//.Pear, the enum is known from the place where it's used
+			short := make(NodeKind.SHORT, eat());
+			short.operation = MEMBER;
+			short.right = parse_ident();
+			return short;
+		}
 		case TokenType.STRING {
 			literal := make_literal(eat(), Literal.TEXT);
 			literal.text = start.value;
@@ -547,6 +584,7 @@ parse_operand :: () -> *Node {
 	}
 	if basic_type(start.type) != 0 { return parse_type(); }
 	fail(start, "Unexpected token '%'", token_to_string(start.type));
+	return 0;
 }
 
 make_literal :: (token: *Token, kind: Literal) -> *Node {
@@ -625,6 +663,16 @@ basic_type :: (type: TokenType) -> *Node {
 }
 
 // s64, *s64, Name, s64[10], s64[], struct { }
+//@count is count from the place where is the procedure called
+parse_outer :: () -> *Node {
+	start := eat();
+	if !is_in_expand { fail(start, "'@' can be used only in procedure with #expand"); }
+	ident := parse_ident();
+	ident.flags = ident.flags | IS_OUTER;
+	return ident;
+}
+is_in_expand := false;
+
 parse_type :: () -> *Node {
 	start := token();
 	if eat_if(TokenType.MUL) {
@@ -641,11 +689,23 @@ parse_type :: () -> *Node {
 		type = parse_ident();
 		type.flags = type.flags | IS_GENERIC_NAME;
 	}
-	else if is(TokenType.IDENT) {
-		type = parse_ident();
+	else if is(TokenType.IDENT) || is(TokenType.AT) {
+		type = if is(TokenType.AT) then parse_outer() else parse_ident();
 		while is(TokenType.DOT) { //type from module: math.Vector
 			type = make_binary(MEMBER, eat(), type);
 			type.right = parse_ident();
+		}
+		if is(TokenType.LEFT_PARENTHESE) {	//Pair(s64, string)
+			call := make(NodeKind.UNARY, type.token);
+			call.operation = CALL;
+			call.left = type;
+			call.arguments = make(NodeKind.BLOCK, eat());
+			while !is(TokenType.RIGHT_PARENTHESE) {
+				Nodes.add(&call.arguments.items, parse_type());
+				if !eat_if(TokenType.COMMA) { break; }
+			}
+			expect(TokenType.RIGHT_PARENTHESE, "after types of struct");
+			type = call;
 		}
 	}
 	else if is(TokenType.KEYWORD_STRUCT) { return parse_struct(TypeKind.STRUCT); }
@@ -745,8 +805,23 @@ parse_procedure_type :: () -> *Node {
 	return type;
 }
 
+//struct ($A, $B)
+parse_generic_types :: (type: *Node) {
+	if !eat_if(TokenType.LEFT_PARENTHESE) { return; }
+	type.flags = type.flags | IS_GENERIC_STRUCT;
+	while true {
+		if !eat_if(TokenType.DOLAR) { fail(token(), "Expected generic type, for example struct ($T)"); }
+		name := parse_name();
+		for it: TokenList.list(type.names) { if it.value == name.value { fail(name, "Generic type '%' is already there", name.value); } }
+		TokenList.add(&type.names, name);
+		if !eat_if(TokenType.COMMA) { break; }
+	}
+	expect(TokenType.RIGHT_PARENTHESE, "after generic types");
+}
+
 parse_struct :: (kind: TypeKind) -> *Node {
 	type := make_type(kind, eat());
+	parse_generic_types(type);
 	saved_c_struct := in_c_struct;
 	while eat_if(TokenType.DIRECTIVE) {
 		directive := expect(TokenType.IDENT, "after '#'");
@@ -776,6 +851,9 @@ parse_struct :: (kind: TypeKind) -> *Node {
 
 parse_enum :: () -> *Node {
 	type := make_type(TypeKind.ENUM, eat());
+	variant := make_type(TypeKind.VARIANT, type.token);	//used when some member has type
+	parse_generic_types(variant);
+	has_values := has(variant, IS_GENERIC_STRUCT);
 	if !is(TokenType.LEFT_BLOCK) { type.type = parse_type(); }
 	type.members = make(NodeKind.BLOCK, token());
 	expect(TokenType.LEFT_BLOCK, "before enum members");
@@ -787,13 +865,23 @@ parse_enum :: () -> *Node {
 		member.name = parse_name();
 		member.flags = member.flags | IS_CONSTANT;
 		if eat_if(TokenType.COLON) {
-			expect(TokenType.COLON, "in value of enum");
-			member.value = parse_expression();
+			if eat_if(TokenType.COLON) { member.value = parse_expression(); }
+			else {
+				current_scope = saved;		//Circle: Circle is type around the enum
+				member.type = parse_type();
+				current_scope = type.members;
+				has_values = true;
+			}
 		}
 		Nodes.add(&type.members.items, member);
 	}
 	current_scope = saved;
 	eat();
+	if has_values {
+		variant.tag = type;
+		variant.members = type.members;
+		return variant;
+	}
 	return type;
 }
 
@@ -863,6 +951,7 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 			case "c_call" { flag = IS_C_CALL; }
 			case "intrinsic" { flag = IS_INTRINSIC; }
 			case "inline" { flag = IS_INLINE; }
+			case "expand" { flag = IS_INLINE | IS_EXPAND; }
 			case "caller" { flag = IS_INLINE | IS_CALLER; }
 			case "foreign" { flag = IS_FOREIGN; procedure.library = parse_operand(); }
 			else {
@@ -874,11 +963,15 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 	}
 
 	if is(TokenType.LEFT_BLOCK) {
+		saved_expand := is_in_expand;
+		is_in_expand = has(procedure, IS_EXPAND);
 		procedure.body = parse_block();
+		is_in_expand = saved_expand;
 		procedure.body.of_procedure = procedure;
 	}
 	other_flags := procedure.flags & (IS_COMPILER | IS_INTERNAL | IS_INTRINSIC | IS_FOREIGN | IS_C_CALL);
 	if has(procedure, IS_INLINE) && (procedure.body == 0 || other_flags != 0 || has(procedure, HAS_BLOCK)) {
+		if has(procedure, IS_EXPAND) { fail(procedure.token, "Procedure with #expand must be normal procedure with body"); }
 		if has(procedure, IS_CALLER) { fail(procedure.token, "Procedure with #caller must be normal procedure with body"); }
 		fail(procedure.token, "Procedure with #inline must be normal procedure with body");
 	}
@@ -925,14 +1018,36 @@ parse_block_parameter :: () -> *Node {
 	return declaration;
 }
 
+//operator + :: (a: Vector($T), b: Vector($T)) -> Vector(T). Alone $T would change also operators of basic types
+has_pointers :: (procedure: *Node) -> bool {
+	for it: Nodes.list(procedure.header.items) { if it.type == 0 || it.type.kind != NodeKind.TYPE || it.type.type_kind != TypeKind.POINTER { return false; } }
+	return true;
+}
+is_generic_operator :: (node: *Node) -> bool {
+	for it, i: Nodes.list(node.procedure.header.items) {
+		if !has(it, IS_GENERIC) { continue; }
+		type := it.type;
+		while type.kind == NodeKind.TYPE && type.type_kind == TypeKind.POINTER { type = type.type; }
+		if !is_unary(type, CALL) || i > 1 || has(it, IS_MANY) { fail(it.token, "Generic type in operator must be in struct, for example Array($T)"); }
+	}
+	return has(node.procedure, HAS_MANY);
+}
+
 parse_operator :: () -> *Node {
 	node := make(NodeKind.OPERATOR, eat());
 	name := eat();
 	if name.type == TokenType.LEFT_BRACKET {
 		expect(TokenType.RIGHT_BRACKET, "in operator []");
-		node.operation = INDEX;
+		node.operation = if eat_if(TokenType.ASSIGN) then INDEX_SET else INDEX;
+	}
+	else if name.type == TokenType.KEYWORD_FOR {	//operator for, for *, for << and for << *
+		node.operation = FOR_LOOP;
+		if eat_if(TokenType.SHIFT_LEFT) { node.operation += IS_REVERSED; }
+		if eat_if(TokenType.MUL) { node.operation += IS_ADDRESS; }
 	}
 	else if name.type == TokenType.KEYWORD_CAST { node.operation = CONVERSION; }
+	else if name.type == TokenType.ASSIGN { node.operation = COPY; }
+	else if name.type == TokenType.IDENT && name.value == "free" { node.operation = FREE; }
 	else {
 		node.operation = binary_operator(name.type);
 		if node.operation == 0 || node.operation == LOGIC_AND || node.operation == LOGIC_OR {
@@ -946,16 +1061,39 @@ parse_operator :: () -> *Node {
 	declared_name = "operator";
 	procedure := parse_procedure(is_conversion);
 	node.procedure = procedure;
+	if has(procedure, IS_EXPAND) { fail(node.token, "Operator can't have #expand"); }
 	for it: Nodes.list(procedure.header.items) { if it.default_value != 0 { fail(it.token, "Parameter of operator can't have default value"); } }
+	is_wrong := is_generic_operator(node);
 	if is_conversion {
 		if procedure.header.items.count != 1 || procedure.body == 0 || procedure.type == 0 || procedure.type.kind == NodeKind.LIST
-			|| has(procedure, IS_GENERIC_PROCEDURE | HAS_BLOCK) {
-			fail(node.token, "Operator cast must have one parameter without generic types, one return type and body");
+			|| is_wrong || has(procedure, HAS_BLOCK) {
+			fail(node.token, "Operator cast must have one parameter, one return type and body");
 		}
 		return node;
 	}
-	if procedure.header.items.count != 2 || procedure.body == 0 || procedure.type == 0 || has(procedure, IS_GENERIC_PROCEDURE) {
-		fail(node.token, "Operator must have two parameters without generic types, return type and body");
+	if node.operation >= FOR_LOOP && node.operation < INDEX_SET {
+		if procedure.header.items.count != 2 || has(procedure.header.items[0], IS_BLOCK_PARAMETER) || !has(procedure, HAS_BLOCK)
+			|| procedure.body == 0 || procedure.type != 0 || is_wrong {
+			fail(node.token, "Operator for must have one parameter, then #block and no return type");
+		}
+		return node;
+	}
+	if node.operation == INDEX_SET {
+		if procedure.header.items.count != 3 || procedure.body == 0 || procedure.type != 0 || is_wrong || has(procedure, HAS_BLOCK) {
+			fail(node.token, "Operator []= must have three parameters and no return type");
+		}
+		return node;
+	}
+	if node.operation == FREE || node.operation == COPY {
+		count := if node.operation == FREE then 1 else 2;
+		if procedure.header.items.count != count || procedure.body == 0 || procedure.type != 0 || is_wrong || has(procedure, HAS_BLOCK) || !has_pointers(procedure) {
+			if count == 1 { fail(node.token, "Operator free must have one parameter with pointer and no return type"); }
+			else { fail(node.token, "Operator = must have two parameters with pointer, where and what is copied, and no return type"); }
+		}
+		return node;
+	}
+	if procedure.header.items.count != 2 || procedure.body == 0 || procedure.type == 0 || is_wrong {
+		fail(node.token, "Operator must have two parameters, return type and body");
 	}
 	return node;
 }
@@ -1044,7 +1182,7 @@ parse_switch :: () -> *Node {
 			node.condition = make_binary(LOGIC_OR, token(), node.condition);
 			node.condition.right = parse_case(start);
 		}
-		node.pass = parse_block();
+		node.pass = parse_case_body(node.condition, start, declaration.value);
 		if last == 0 { Nodes.add(&block.items, node); } else { last.failed = node; }
 		last = node;
 	}
@@ -1063,11 +1201,52 @@ parse_switch :: () -> *Node {
 
 //One value or range
 parse_case :: (name: *Token) -> *Node {
+	if is(TokenType.DOT) && is_next(1, TokenType.IDENT) && is_next(2, TokenType.MUL) && is_next(3, TokenType.IDENT) && is_next(4, TokenType.LEFT_BLOCK) {	//case .Circle *radius { }
+		return compare_case(IS_EQUAL, name, parse_operand());
+	}
 	from := parse_binary(0);
 	if !is(TokenType.RANGE) { return compare_case(IS_EQUAL, name, from); }
 	range := make_binary(LOGIC_AND, eat(), compare_case(IS_MORE_EQUAL, name, from));
 	range.right = compare_case(IS_LESS_EQUAL, name, parse_binary(0));
 	return range;
+}
+
+//case .Circle radius { } starts with radius := value of the enum, for *radius it's its address
+parse_case_body :: (condition: *Node, name: *Token, value: *Node) -> *Node {
+	first := condition;
+	while first.operation == LOGIC_OR { first = first.left; }
+	variant := first.right;
+	is_name := first.operation == IS_EQUAL && (variant.kind == NodeKind.SHORT || (variant.kind == NodeKind.BINARY && variant.operation == MEMBER && variant.right.kind == NodeKind.IDENT));
+	is_address := is(TokenType.MUL) && is_next(1, TokenType.IDENT);
+	if !is_name || (!is(TokenType.IDENT) && !is_address) { return parse_block(); }
+	if is_address {
+		eat();
+		mark_changed(value);
+	}
+
+	block := make(NodeKind.BLOCK, token());
+	saved := current_scope;
+	current_scope = block;
+	declaration := make(NodeKind.DECLARATION, token());
+	declaration.name = parse_name();
+	ident := make(NodeKind.IDENT, declaration.name);
+	ident.name = name;
+	declaration.value = make_binary(MEMBER, declaration.name, ident);
+	declaration.value.flags = IS_PAYLOAD;
+	declaration.value.right = variant.right;
+	if is_address {
+		address := make(NodeKind.UNARY, declaration.name);
+		address.operation = REFERENCE;
+		address.left = declaration.value;
+		declaration.value = address;
+	}
+	current_scope = saved;
+	Nodes.add(&block.items, declaration);
+
+	expect(TokenType.LEFT_BLOCK, "at the start of block");
+	parse_statements(block);
+	expect(TokenType.RIGHT_BLOCK, "at the end of block");
+	return block;
 }
 
 compare_case :: (operation: s64, name: *Token, value: *Node) -> *Node {

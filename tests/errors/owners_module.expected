@@ -1,0 +1,3 @@
+owners_module.pyr:4,7 error: 'struct<Owned(s64)>' can't be copied, use its address, take(&value) or add operator =
+owners_module.pyr:6,11 error: 'struct<Owned(s64)>' can't be copied, use its address, take(&value) or add operator =
+owners.pyr:71,51 error: 'struct<Owned(s64)>' can't be copied, use its address, take(&value) or add operator =

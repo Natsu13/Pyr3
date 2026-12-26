@@ -1,0 +1,8 @@
+break_name.pyr:7,23 warning: Code after 'break' never runs
+break_name.pyr:7,2 warning: Code after 'break' never runs
+break_name.pyr:8,28 warning: Code after 'continue' never runs
+break_name.pyr:10,2 warning: Code after 'return' never runs
+break_name.pyr:3,36 error: 'k' is not variable of any loop around
+break_name.pyr:4,33 error: 'j' is not variable of any loop around
+break_name.pyr:5,21 error: 'a' is not variable of any loop around
+break_name.pyr:6,2 error: 'break' can be used only in loop

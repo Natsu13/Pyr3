@@ -1,0 +1,10 @@
+Threads :: #import "thread";
+deep :: (n: s64) -> s64 {
+	place: s64[100];
+	place[n % 100] = n;
+	return deep(n + 1) + place[5];
+}
+main :: () {
+	thread := Threads.start(() { println(deep(1)); });
+	thread.wait();
+}

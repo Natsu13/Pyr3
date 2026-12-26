@@ -1,0 +1,4 @@
+memory_check.pyr:7,16 16 bytes were changed after free
+memory_check.pyr:7,16 something was written behind the end of 16 bytes
+memory_check.pyr:6,11 5 bytes weren't freed
+3

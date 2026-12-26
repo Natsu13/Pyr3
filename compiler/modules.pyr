@@ -103,6 +103,7 @@ load_prelude :: (path: string) -> *Node {
 	code = add_builtin(code, "OS", format("OS :: System.%;", target_system, "", ""));
 	code = add_builtin(code, "FIRST_ARGUMENT", format("FIRST_ARGUMENT :: %;", to_string(first_argument), "", ""));
 	code = add_builtin(code, "IS_DIRECT_RUN", format("IS_DIRECT_RUN :: %;", to_string(is_direct_run), "", ""));
+	code = add_builtin(code, "IS_MEMORY_RUN", "IS_MEMORY_RUN :: false;");	//--memory is only in the compiler in C++
 	parse_code("builtins", code, prelude);
 	return prelude;
 }
@@ -230,6 +231,7 @@ find_import :: (directive: *Node) -> string, string {
 		}
 	}
 	fail(directive.value.token, "File '%' for import not found", name);
+	return "", "";
 }
 
 //Changes params in just parsed file to constants. Returns text which is same for same arguments
@@ -339,6 +341,7 @@ resolve :: (node: *Node) -> *Node {
 			node.count_value = resolve(node.count_value);
 			node.type = resolve(node.type);
 			resolve_items(node.members);
+			if node.tag != 0 { node.tag.type = resolve(node.tag.type); }
 			resolve(node.shape);
 		}
 		case NodeKind.OPERATOR { resolve(node.procedure); }
@@ -397,7 +400,7 @@ resolve :: (node: *Node) -> *Node {
 }
 
 resolve_dot :: (binary: *Node) -> *Node {
-	if binary.left.kind != NodeKind.IDENT || binary.right.kind != NodeKind.IDENT { return binary; }
+	if binary.left.kind != NodeKind.IDENT || binary.right.kind != NodeKind.IDENT || has(binary.left, IS_OUTER) { return binary; }
 	name := binary.left.name;
 	declaration := find_declaration(name.value, binary.left.scope);
 	if declaration == 0 || declaration.value == 0 || declaration.value.kind != NodeKind.DIRECTIVE { return binary; }

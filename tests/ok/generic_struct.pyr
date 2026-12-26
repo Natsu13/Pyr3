@@ -1,0 +1,89 @@
+//struct ($T), the types are given where the struct is used
+Pair :: struct ($A, $B) { first: A; second: B; }
+Point :: struct { x: s64; y: s64; }
+Node :: struct ($T) { value: T; next: *Node(T); }
+Box :: struct ($T) #compare { value: T; count: s64 = 1; }
+Either :: union ($A, $B) { a: A; b: B; }
+Tree :: struct ($K, $V) { pairs: Pair(K, V)[2]; left: *Tree(K, V); change: (V) -> V; }
+Names :: Pair(string, string);
+Both :: Pair;
+Vector :: struct ($T) { x: T; y: T; }
+
+operator + :: (a: Vector($T), b: Vector(T)) -> Vector(T) { return vector(a.x + b.x, a.y + b.y); }
+operator * :: (a: Vector($T), b: T) -> Vector(T) { return vector(a.x * b, a.y * b); }
+operator == :: (a: Vector($T), b: Vector(T)) -> bool { return a.x == b.x; }
+operator [] :: (a: Vector($T), i: s64) -> T { return if i == 0 then a.x else a.y; }
+operator []= :: (a: *Vector($T), i: s64, value: T) { if i == 0 { a.x = value; } else { a.y = value; } }
+operator for :: (a: Vector($T), body: #block (value: T)) { body(a.x); body(a.y); }
+operator for * :: (a: *Vector($T), body: #block (value: *T)) { body(&a.x); body(&a.y); }
+operator cast :: (a: Vector($T)) -> string #implicit { return format("<%v|%v>", a.x, a.y); }
+
+vector :: (x: $T, y: T) -> Vector(T) { result: Vector(T) = { x, y }; return result; }
+pair :: (first: $A, second: $B) -> Pair(A, B) { result: Pair(A, B) = { first, second }; return result; }
+swap :: (it: Pair($A, $B)) -> Pair(B, A) { return pair(it.second, it.first); }
+set :: (it: *Pair($A, $B), first: A) { it.first = first; }
+kind :: (it: $T) -> string { return "any"; }
+kind :: (it: Pair($A, $B)) -> string { return "pair"; }
+kind :: (it: Pair(s64, $B)) -> string { return "pair with s64"; }
+sum :: (node: *Node($T)) -> T { total: T; it := node; while it != 0 { total += it.value; it = it.next; } return total; }
+size :: (it: $T) -> s64 { local: Box(T); return sizeof(local) + sizeof(Box(T)); }
+take :: (it: Pair(s64, string)) -> string { return it.second; }
+double :: (x: s64) -> s64 { return x * 2; }
+show :: (text: string) { println(text); }
+
+main :: () {
+	a: Pair(s64, string) = { 1, "one" };
+	b: Both(string, Point);
+	b.first = "point";
+	b.second = { 3, 4 };
+	println("%v %v", a, b);
+	println("%v", swap(a));
+	names: Names = { second = "Eva", first = "Adam" };
+	println("%s %s", names.first, names.second);
+	println(typeof(a) == Pair(s64, string));
+	println(typeof(a) == typeof(swap(a)));
+	println(typeof(b).name);
+	println(typeof(swap(swap(a))) == typeof(a));
+	set(&a, 5);
+	a.set(6);
+	println(a.first);
+	println("%s, %s, %s", kind(5), kind(a), kind(names));
+	println(take(a));
+	println(take({ 1, "list" }));
+
+	last: Node(s64) = { 10 };
+	first: Node(s64) = { 5, &last };
+	println(sum(&first));
+	small: Node(u8) = { 7 };
+	println(small.sum());
+	println("%d %d", sizeof(Pair(u8, u8)), size(b));
+	one: Box(string) = { "a" };
+	two: Box(string) = { "a" };
+	println("%v %d", one == two, one.count);
+	other: Either(s64, float);
+	other.b = 1.0;
+	println(other.a & 0xFFFFFFFF);
+	tree: Tree(string, s64);
+	tree.pairs[1] = { "x", 4 };
+	tree.change = double;
+	println(tree.change(tree.pairs[1].second));
+	list: Pair(s64, s64)[3];
+	for *it, i: list { it.first = i; it.second = i * i; }
+	for it: list { print("%d-%d ", it.first, it.second); }
+	inside: Pair(Pair(s64, s64), *Pair(s64, s64)) = { list[2], &list[1] };
+	println("%d %d", inside.first.second, inside.second.first);
+	println(typeof(inside).name);
+
+	v := vector(1, 2) + vector(10, 20) * 2;
+	v[0] += 1;
+	v[1]--;
+	for *it: v { *it *= 10; }
+	for it: v { print("%d ", it); }
+	println("%d %v", v[1], v == vector(220, 5));
+	show(vector(1.5, 2.5));
+	copy := cast(*Vector(s64)) &v;
+	println(copy.x);
+	Local :: struct ($T) { x: T[2]; }
+	local: Local(char);
+	println(sizeof(local));
+}

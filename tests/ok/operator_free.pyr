@@ -1,0 +1,85 @@
+//Operator free and operator =, everything is freed exactly once
+#import "memory";
+count := 0;
+Text :: struct { data: *s64; name: string; }
+make :: (number: s64, name: string) -> Text {
+	result: Text = { malloc(8), name };
+	*result.data = number;
+	count++;
+	return result;
+}
+operator free :: (it: *Text) { if it.data != 0 { print("-%s%d ", it.name, *it.data); free(it.data); it.data = 0; count--; } }
+operator = :: (to: *Text, from: *Text) {
+	if from.data == 0 { return; }
+	to.data = malloc(8);
+	*to.data = *from.data;
+	to.name = from.name;
+	print("+%s%d ", to.name, *to.data);
+	count++;
+}
+operator + :: (a: Text, b: Text) -> Text { return make(*a.data + *b.data, "sum"); }
+Only :: struct { data: *s64; }		//can't be copied
+operator free :: (it: *Only) { if it.data != 0 { print("-only%d ", *it.data); free(it.data); count--; } }
+only :: (number: s64) -> Only { it: Only; it.data = malloc(8); *it.data = number; count++; return it; }
+Both :: struct { first: Text; numbers: s64[3]; only: Only; }
+Many :: struct { items: Text[3]; }
+
+value :: (it: Text) -> s64 { return *it.data; }
+two :: (stop: bool) -> Text, Only {
+	a := make(1, "two");
+	b := only(2);
+	defer print("defer ");
+	if stop { return a, b; }
+	c := a;
+	return c, b;
+}
+same :: (it: Text) -> Text { return it; }
+small :: (it: Text) -> Text #inline { if *it.data > 5 { return it; } return make(0, "small"); }
+early :: (n: s64) -> s64 {
+	a := make(n, "early");
+	for i: 0..3 {
+		b := make(i, "loop");
+		if i == 1 { continue; }
+		if i == n { return *a.data * 10; }
+		if i == 3 { break; }
+	}
+	return 0;
+}
+line :: (text: string) { println("| %s %d", text, count); }
+with :: (it: Text, body: #block (value: Text)) { body(it); }
+pick :: (c: bool, a: Text) -> Text { return if c then a else make(9, "else"); }
+
+main :: () {
+	{ a := make(1, "a"); b := a; }
+	line("copy");
+	{ a := make(1, "a"); a = make(2, "b"); a = a; }
+	line("assign");
+	{ a := make(3, "a"); println(value(a)); println(value(make(4, "t"))); }
+	line("parameter");
+	{ a, b := two(true); c, d := two(false); print("%d %d ", *b.data, *c.data); }
+	line("more values");
+	{ a := two(true); }
+	line("unused value");
+	{ two(true); make(5, "nobody"); }
+	line("nobody");
+	{ a := same(make(6, "same")); b := small(a); c := small(make(1, "x")); }
+	line("inline");
+	print("%d ", early(2)); print("%d ", early(7));
+	line("loop");
+	{ a := make(1, "a"); b := make(2, "b"); a, b = b, a; print("%d ", *a.data); c := a + b; c = c + a; }
+	line("operators");
+	{ both: Both; both.first = make(7, "in"); both.only = only(8); moved := take(&both); print("%d ", *moved.first.data); }
+	line("members");
+	{ many: Many; many.items[1] = make(1, "m"); many.items[2] = make(2, "m"); other := many; for it: many.items { if it.data != 0 { print("%d ", *it.data); } } }
+	line("array");
+	{ list: Text[] = { make(1, "x"), make(2, "x") }; for *it: list { *it = make(5, "new"); } }
+	line("list");
+	with(make(1, "block")) it: { print("in "); if *it.data == 1 { break; } }
+	line("block");
+	{ a := make(1, "a"); b := pick(true, a); c := pick(false, a); d := if count > 100 then a else b; }
+	line("choice");
+	{ f := make; a := f(1, "value"); g := same; b := g(a); }
+	line("procedure in variable");
+	{ place: *Text = malloc(sizeof(Text)); *place = make(1, "heap"); *place = {}; free(place); }
+	line("pointer");
+}

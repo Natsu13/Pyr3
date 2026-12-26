@@ -13,6 +13,9 @@ main :: () {
 	println(contains(text, "cat"));
 	println(starts_with(text, "Hello") && ends_with(text, "world"));
 	println(to_number("42") + 1);
+	label := format("%d apples for %.2f", 3, 1.5);	//the same as print but the result is new string
+	println(label);
+	free(label.data);
 
 	if text == "Hello world" { println("strings are compared by content"); }
 

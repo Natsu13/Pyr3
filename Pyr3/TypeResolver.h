@@ -52,6 +52,9 @@ private:
 	AST_Procedure* instantiate(AST_Procedure* generic, const vector<Binding>& bindings);
 	bool infer_generic(AST_Expression* pattern, AST_Type* type, vector<Binding>& bindings);	//finds what is T in *$T
 	AST_Type* bound_type(AST_Expression* pattern, const vector<Binding>& bindings);		//the same with types instead of T
+	AST_Type* struct_with_types(AST_Struct* generic, const vector<AST_Type*>& types, Token* token);	//Pair(s64, string)
+	AST_Operator* operator_for(AST_Operator* op, AST_Type* first, AST_Type* second);	//with known types when it's generic, NULL when they don't match
+	map<AST_Procedure*, AST_Operator*> made_operators;
 	string pattern_to_string(AST_Expression* pattern);
 	string procedure_to_string(AST_Procedure* procedure);
 
@@ -73,6 +76,7 @@ public:
 	AST_Type* type_of(AST_Expression* expression);				//type of value, void for nothing
 	AST_Type* type_of_declaration(AST_Declaration* declaration);
 	AST_Type* resolve_type(AST_Expression* expression);			//expression must be name of type or type
+	AST_Struct* generic_struct(AST_Expression* expression);		//struct ($T) behind the name, NULL when it's anything else
 	AST_Type* static_type(AST_Expression* expression);			//type known in compilation or NULL when it's not type
 	bool const_int(AST_Expression* expression, long long* result, int depth = 0);
 	bool const_float(AST_Expression* expression, double* result);	//in the full precision for f64
@@ -85,6 +89,14 @@ public:
 	AST_Declaration* find_block(AST_Expression* expression);	//parameter with #block when it's call of block, otherwise NULL
 	AST_Declaration* find_member(AST_Type* type, const string& name);
 	AST_Declaration* find_enum_member(AST_Binary* binary);
+	static bool is_enum(AST_Type* type) { return type->kind == AST_TYPE_ENUM || type->kind == AST_TYPE_VARIANT; }
+	AST_Struct* variant_type(AST_Type* type);				//enum with values, also when it's pointer to it, otherwise NULL
+	AST_Declaration* find_variant(AST_Expression* expression);	//Shape.Circle of enum with values, otherwise NULL
+	AST_Type* resolve_variant(AST_Unary* call);				//Shape.Circle(2.5), returns its type or NULL when it's normal call
+	AST_Declaration* tested_variant(AST_Binary* binary);	//shape == .Circle only asks which value is there, NULL for other comparing
+	AST_Type* payload_type(AST_Binary* binary);				//type of the variable in case .Circle radius
+	bool is_variable(AST_Expression* expression);			//it stays in memory, so switch doesn't need its copy
+	static bool has_value(AST_Declaration* member, AST_Type* type) { return type->kind != AST_TYPE_VARIANT || member->assigmet_type != NULL; } //values of enum can be without type
 	bool is_enum_count(AST_Binary* binary, long long* count);
 	bool is_type_question(AST_Binary* binary, long long* answer);	//T.is_enum, T.is_integer, T.is_signed, T.is_type	//Color.count, when the enum has no own value with this name
 	AST_Enum* enum_in_for(AST_Expression* each);				//for color: Color, otherwise NULL
@@ -99,6 +111,20 @@ public:
 
 	AST_Type* make_pointer(AST_Type* type);
 	AST_Array* make_array(AST_Type* element, long long count);	//count -1 is s64[], READ_ONLY_VIEW is s64[..]
+	bool is_short(AST_Expression* expression);			//.Pear, its enum must be known from the place around
+	void set_short(AST_Expression* expression, AST_Type* type);	//changes .Pear to Fruit.Pear
+	void set_short_side(AST_Expression* left, AST_Expression* right);
+	bool short_matches(AST_Expression* expression, AST_Type* type);
+	void check_enum_number(AST_Expression* value, AST_Expression* number);
+	AST_Procedure* find_own_for(AST_For* ast_for, AST_Type* type);	//operator for
+	AST_Type* own_for_type(AST_For* ast_for, AST_Type* type, int index);
+	bool has_address(AST_Expression* expression);		//variable, member or element
+	AST_Procedure* find_owner(AST_Type* type, int operation);	//operator free or = for this struct
+	bool is_owner(AST_Type* type, int operation);		//it's enough when one member has the operator
+	bool needs_free(AST_Type* type) { return is_owner(type, OPERATOR_FREE); }
+	bool needs_copy(AST_Type* type) { return is_owner(type, OPERATOR_COPY) || is_owner(type, OPERATOR_FREE); }
+	bool has_owners = false;							//some type has operator free or =
+	AST_Procedure* find_setter(AST_Expression* index);	//operator []= for numbers[0] = 5, NULL for normal arrays
 	bool is_list(AST_Expression* expression);			//{ 1, 2 }, its type is known only from the place where it's used
 	bool arrange_list(AST_Block* list, AST_Struct* type, vector<AST_Expression*>& values, bool with_error);	//to order of members, NULL is missing one
 	Conversion list_matches(AST_Block* list, AST_Type* type);

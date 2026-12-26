@@ -1,1 +1,1 @@
-ended without return
+missing_return.pyr:2,1 error: Procedure 'call' can end without return

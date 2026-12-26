@@ -1,0 +1,1 @@
+operator_set.pyr:2,1 error: Operator []= must have three parameters and no return type

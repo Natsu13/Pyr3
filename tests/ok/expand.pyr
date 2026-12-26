@@ -1,0 +1,121 @@
+//Procedures with #expand see names from the place where they are called as @name
+
+Point :: struct { x: s64; y: s64; }
+length :: (point: Point) -> s64 { return point.x + point.y; }
+
+log :: (text: string) #expand { println("%s: %d", text, @count); }
+add :: (value: s64) #expand { @count += value; }
+
+//Name of the parameter is the same as the name outside
+count :: (count: s64) -> s64 #expand {
+	@count = 100;
+	return count + @count;
+}
+
+swap :: () #expand {
+	saved := @a;
+	@a = @b;
+	@b = saved;
+}
+
+//Any type which has these operations
+double :: (times: $T) -> T #expand {
+	@value = @value * 2;
+	return times * cast(T) 2;
+}
+
+all :: (args: $T...) #expand { for it, i: args { println("%s %d %v", @name, i, it); } }
+
+//return, defer and break belong to the expanded procedure
+find :: (wanted: s64) -> bool #expand {
+	defer { @checks++; }
+	for it: @numbers { if it == wanted { return true; } }
+	return false;
+}
+
+change :: () #expand {
+	address := &@number;
+	*address = 42;
+	@point.x = 7;
+	println(@point.length());
+	@show("called");
+}
+
+inner :: () #expand { @level++; println("inner %d", @level); }
+middle :: () #expand {
+	level := 10;
+	inner();
+	inner();
+	@level += level;
+}
+
+total := 5;
+global :: () -> s64 #expand { return @total; }
+
+each :: (amount: s64, body: #block (index: s64)) {
+	number := 1000;
+	for i: 0..amount - 1 { body(i); }
+}
+
+type_of_outer :: () #expand { copy: @Item; copy.x = 3; println(copy); }
+
+line :: () -> s64 #expand #caller { return #line + @offset; }
+
+make :: (size: s64) -> string #expand { return @prefix + to_string(size); }
+
+main :: () {
+	count := 1;
+	log("start");
+	add(4);
+	log("added");
+	println(count(count));
+	{
+		count := 50;
+		add(1);
+		log("inside");
+	}
+	log("outside");
+	for i: 0..2 { add(i); }
+	log("loop");
+
+	a := 1; b := 2;
+	swap();
+	println("%d %d", a, b);
+
+	{ value := 3; println(double(5)); println(value); }
+	{ value := 1.5; println(double(2.5)); println(value); }
+
+	name := "arg";
+	all(1, "two", 3.5);
+
+	numbers: s64[3] = { 4, 5, 6 };
+	checks := 0;
+	println(find(5));
+	println(find(9));
+	if find(4) && !find(7) { println("found"); }
+	println(checks);
+
+	number := 1;
+	point: Point = { 1, 2 };
+	show :: (text: string) { println(text); }
+	change();
+	println("%d %d", number, point.x);
+
+	level := 1;
+	middle();
+	println(level);
+
+	println(global());
+	{ total := 6; println(global()); }
+
+	each(3) index: { count := index * 10; add(1); log("block"); }
+
+	Item :: struct { x: s64; }
+	type_of_outer();
+
+	offset := 1000;
+	println(line());
+
+	prefix := "size ";
+	println(make(5) + make(6));
+}

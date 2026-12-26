@@ -1,0 +1,12 @@
+[-3, 0, 1, 5, 5, 9]
+3 5 -1
+[9, 5, 5, 1, 0, -3]
+false
+["", "app", "apple", "fig", "pear", "čaj"]
+[{ name = "Adam", age = 25 }, { name = "Jan", age = 25 }, { name = "Eva", age = 30 }, { name = "Ota", age = 30 }]
+-1.5 0.25 2.5 
+[Red, Green, Blue]
+[{ a = 1, b = 2, c = 3 }, { a = 3, b = 1, c = 2 }]
+1 2 3 
+true 0
+-1

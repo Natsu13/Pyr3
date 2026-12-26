@@ -1,0 +1,2 @@
+below.pyr:2,1 error: Procedure 'f' can end without return
+below.pyr:3,29 error: 'break' can be used only in loop

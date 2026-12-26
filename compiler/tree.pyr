@@ -82,7 +82,7 @@ Node :: struct {
 	each: *Node;			//FOR
 	key: *Node;
 	item: *Node;
-	is_break: bool;			//JUMP
+	is_break: bool;			//JUMP, name is variable of the loop for break i
 	module: *Node;			//content of file for name :: #import
 	asm: AsmInstructions.Array;	//ASM, used names are in items as IDENT
 	addresses: Numbers.Array;	//1 for every name which is used with lea
@@ -110,6 +110,7 @@ Node :: struct {
 	stored_index: s64;		//in stored.pyr, 0 when it wasn't used yet
 	own_type: *Node;		//PROCEDURE, its type when it is used as value
 	name_procedure: *Node;	//enum, returns name of the value
+	tag: *Node;				//VARIANT, enum with the same members. Its number is at the start and the value is behind it
 	is_built: bool;			//module
 }
 
@@ -123,9 +124,9 @@ Location :: enum { NONE; FILE; LINE; COLUMN; PROCEDURE; }
 //Numbers are the same as in Interpret.h
 NodeKind :: enum {
 	EXPRESSION; IDENT; BLOCK; DECLARATION; BINARY; PROCEDURE; LIST; UNARY; DIRECTIVE; CONDITION; LITERAL;
-	RETURN; TYPE; CAST; WHILE; OPERATOR; FOR; RANGE; SIZEOF; JUMP; BLOCK_CALL; DEFER; ASM; STORED;
+	RETURN; TYPE; CAST; WHILE; OPERATOR; FOR; RANGE; SIZEOF; JUMP; BLOCK_CALL; DEFER; ASM; STORED; SHORT;
 }
-TypeKind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; }
+TypeKind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }	//VARIANT is enum with values: enum { Circle: float; Empty; }
 Basic :: enum { S8; S16; S32; S64; U8; U16; U32; U64; CHAR; BOOL; FLOAT; F64; VOID; STRING; POINTER; TYPE; }
 Literal :: enum { NONE; NUMBER; TEXT; REAL :: 4; BOOL :: 8; CHAR :: 16; }
 StoredKind :: enum { RUN; FILE; TEXT; }		// #run expression, #embed "file", #embed_text "file"
@@ -165,15 +166,20 @@ IS_VALUES :: 2;			//{ 1, 2, 3 } as value of array or struct
 HAS_NO_SCOPE :: 4;		//body of #if, content belongs to the block around
 IS_SWITCH :: 8;
 IS_COMPLETE :: 16;
+IS_BELOW :: 32;			//rest of the block given by #below, break and continue belong to the loop around
 
 IS_C_STRUCT :: 0x100;	//TYPE
 IS_COMPARED :: 0x200;	//struct #compare
+IS_GENERIC_STRUCT :: 0x400;	//struct ($T), names of the types are in names and its copies in items.
+						//Copy has types in items and the original struct in left
 HAS_NO_COUNT :: 2;		//s64[]
 READ_ONLY_VIEW :: -2;	//count of s64[..], it's s64[] whose elements can't be changed
 IS_INDEX :: 4;			//x[0], it's not type but value from the array
 
 IS_FROM_MODULE :: 1;	//IDENT, it was module.name and scope is block of the module
 IS_GENERIC_NAME :: 2;	//$T
+IS_OUTER :: 8;			//@name in procedure with #expand, it's searched in the place of the call
+IS_NEW_VALUE :: 4;		//hidden variable with result of call, it isn't copied
 
 IS_CONSTANT :: 1;		//DECLARATION
 IS_BOUND_TYPE :: 2;		//T in header of copy of generic procedure
@@ -189,6 +195,10 @@ IS_CHOICE :: 2;			//if a then b else c
 IS_ADDRESS :: 1;		//FOR, for *it: array, item is address of the element
 IS_REVERSED :: 2;		//for << it: array, from the last one
 
+IS_SHORT :: 2;			//BINARY, it was .Pear (SHORT) and left is the enum. 1 is a?.b
+
+IS_PAYLOAD :: 4;		//BINARY, value for case .Circle radius, left is the hidden variable of switch
+
 IS_IMPORT :: 3;			//DIRECTIVE, this is not flag but value of operation
 IS_PROGRAM :: 2;
 IS_RUNTIME :: 1;
@@ -203,6 +213,7 @@ HAS_BLOCK :: 64;
 IS_INLINE :: 128;
 IS_CALLER :: 512;		//errors in the body are on the line of the call, it's also inline
 HAS_MANY :: 1024;		//last parameter is args: $T..., every count of arguments has its own copy. It's also generic
+IS_EXPAND :: 2048;		//@name in the body is name from the place of the call, it's also inline
 IS_IMPLICIT :: 256;		//only for operator cast, it's used also without cast
 
 //Operations of UNARY
@@ -215,6 +226,7 @@ CALL :: 3;
 INCREMENT :: 4;
 DECREMENT :: 5;
 MANY :: 6;				//args... in arguments of call
+VARIANT :: 7;			//it was CALL but it's .Circle(2.5), left is name of the value (MEMBER)
 
 //Operations of BINARY, usually it's the character
 ASSIGN :: 61;
@@ -248,6 +260,10 @@ LEFT_ASSIGN :: 23;
 RIGHT_ASSIGN :: 24;
 MEMBER :: 46;
 INDEX :: 111;			//only for operator []
+FOR_LOOP :: 112;		//only for operator for, IS_ADDRESS and IS_REVERSED are added to it
+INDEX_SET :: 116;		//only for operator []=
+FREE :: 117;			//only for operator free
+COPY :: 118;			//only for operator =
 //s64[] in memory is address of the first element and count
 VIEW_COUNT :: 8;		//offset
 VIEW_SIZE :: 16;

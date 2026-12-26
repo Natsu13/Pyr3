@@ -1,0 +1,13 @@
+does_nothing.pyr:6,2 error: This does nothing, its value isn't used
+does_nothing.pyr:6,4 error: This does nothing, its value isn't used
+does_nothing.pyr:6,6 error: This does nothing, its value isn't used
+does_nothing.pyr:7,4 error: This does nothing, its value isn't used
+does_nothing.pyr:8,4 error: This does nothing, its value isn't used
+does_nothing.pyr:9,3 error: This does nothing, its value isn't used
+does_nothing.pyr:10,2 error: This does nothing, its value isn't used
+does_nothing.pyr:11,2 error: This does nothing, its value isn't used
+does_nothing.pyr:12,2 error: This does nothing, its value isn't used
+does_nothing.pyr:13,2 error: Unknown identifier 'unknown'
+does_nothing.pyr:15,15 error: '1' is not value of the enum
+does_nothing.pyr:16,10 error: '3' is not value of the enum
+does_nothing.pyr:19,18 error: '7' is not value of the enum

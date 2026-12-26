@@ -6,6 +6,8 @@
 Keys :: #import "array" (T = Key);
 
 call_place: CallPlace;		//#line and others are changed to it when it's set
+call_scope: *Node = 0;		//block with the call of procedure with #expand, @name is searched there
+outer_names: Nodes.Array;	//all of them in the last copy
 outer_scope: *Node = 0;		//around the procedure, default values of its parameters are there
 copy_scope: *Node = 0;		//new block instead of the old one, 0 when the scope doesn't change
 
@@ -35,8 +37,16 @@ copy :: (old: *Node) -> *Node {
 	if old.kind == NodeKind.PROCEDURE { return copy_procedure(old); }
 	if old.kind == NodeKind.TYPE { return copy_type(old); }
 	if old.kind == NodeKind.FOR && is_many(old.each) { return copy_many_for(old); }
-	if old.kind == NodeKind.BINARY && old.operation == MEMBER && is_many(old.left) && old.right.kind == NodeKind.IDENT && old.right.name.value == "count" {
+	if old.kind == NodeKind.BINARY && old.operation == MEMBER && !has(old, IS_SHORT) && is_many(old.left) && old.right.kind == NodeKind.IDENT && old.right.name.value == "count" {
 		return many_number(old, many.count);
+	}
+
+	if call_scope != 0 && old.kind == NodeKind.IDENT && has(old, IS_OUTER) {
+		ident := create(NodeKind.IDENT, old.token, call_scope);
+		ident.name = old.name;
+		ident.flags = IS_FROM_MODULE;
+		Nodes.add(&outer_names, ident);
+		return ident;
 	}
 
 	node := copy_node(old);
@@ -86,8 +96,18 @@ copy :: (old: *Node) -> *Node {
 			if node.value != 0 && node.value.kind == NodeKind.PROCEDURE { node.value.name = node.name; }
 		}
 		case NodeKind.LIST { copy_items(node, old); }
+		case NodeKind.SHORT {
+			node.operation = old.operation;
+			node.right = old.right;
+		}
 		case NodeKind.BINARY {
 			node.operation = old.operation;
+			if has(old, IS_SHORT) {		//enum can be other in the copy
+				node.kind = NodeKind.SHORT;
+				node.flags = node.flags - IS_SHORT;
+				node.right = old.right;
+				return node;
+			}
 			node.left = copy(old.left);
 			if old.operation == MEMBER && old.right.kind == NodeKind.IDENT {	//name of member isn't the parameter
 				saved := many.name;
@@ -99,7 +119,7 @@ copy :: (old: *Node) -> *Node {
 			if old.operation == ASSIGN || assigned_operation(old.operation) != 0 { mark_many(old.left, node.left, false); }
 		}
 		case NodeKind.UNARY {
-			node.operation = old.operation;
+			node.operation = if old.operation == VARIANT then CALL else old.operation;	//enum can be other in the copy
 			node.is_prefix = old.is_prefix;
 			node.names = old.names;
 			node.called_from = old.called_from;
@@ -137,12 +157,13 @@ copy :: (old: *Node) -> *Node {
 		}
 		case NodeKind.DEFER { node.body = copy(old.body); }
 		case NodeKind.JUMP {
-			if many.is_in_for {
+			if many.is_in_for && old.name == 0 {
 				name := "continue";
 				if old.is_break { name = "break"; }
 				fail(old.token, "'%' can't be used directly in 'for' over '%', it isn't a loop but copies of the body", name, many.name);
 			}
 			node.is_break = old.is_break;
+			node.name = old.name;
 		}
 		case NodeKind.ASM {
 			node.asm = old.asm;
@@ -180,7 +201,7 @@ copy_items :: (node: *Node, old: *Node) {
 	}
 }
 
-is_many :: (node: *Node) -> bool { return many.name.count > 0 && node.kind == NodeKind.IDENT && node.name.value == many.name; }
+is_many :: (node: *Node) -> bool { return many.name.count > 0 && node.kind == NodeKind.IDENT && node.name.value == many.name && !has(node, IS_OUTER); }
 
 //Nobody else can use name args[0], because it isn't one word
 many_name :: (token: *Token, name: string, index: s64) -> *Token {
@@ -320,12 +341,44 @@ copy_type :: (old: *Node) -> *Node {
 	if old.type_kind == TypeKind.PROCEDURE { node.shape = copy_procedure(old.shape); return node; }
 	if old.type_kind == TypeKind.STRUCT || old.type_kind == TypeKind.UNION {
 		node.name = old.name;
+		node.names = old.names;
 		node.members = copy_block(old.members);
+		return node;
+	}
+	if old.type_kind == TypeKind.VARIANT {
+		node.name = old.name;
+		node.names = old.names;
+		node.tag = copy_node(old.tag);
+		node.tag.type_kind = TypeKind.ENUM;
+		node.tag.type = copy(old.tag.type);
+		node.members = copy_node(old.members);
+		node.tag.members = node.members;
+		for it: Nodes.list(old.members.items) {
+			member := copy_node(it);
+			member.scope = node.members;
+			member.name = it.name;
+			member.type = copy(it.type);	//names of the values aren't visible in it
+			saved := copy_scope;
+			copy_scope = node.members;
+			member.value = copy(it.value);
+			copy_scope = saved;
+			Nodes.add(&node.members.items, member);
+		}
 		return node;
 	}
 	if old.count_value == 0 { node.count = old.count; }	//s64[] or s64[..]
 	node.count_value = copy(old.count_value);
 	node.type = copy(old.type);
+	return node;
+}
+
+//Struct with types which are declared in the scope
+copy_struct :: (old: *Node, scope: *Node) -> *Node {
+	saved := copy_scope;
+	copy_scope = scope;
+	node := copy_type(old);
+	copy_scope = saved;
+	node.flags = node.flags - IS_GENERIC_STRUCT;
 	return node;
 }
 
@@ -338,7 +391,8 @@ copy_procedure :: (old: *Node) -> *Node {
 		return inside;
 	}
 	saved_place := call_place;
-	if copy_scope != 0 { call_place.token = 0; }	//procedure inside is called from other places
+	saved_call_scope := call_scope;
+	if copy_scope != 0 { call_place.token = 0; call_scope = 0; }	//procedure inside is called from other places
 	node := copy_node(old);
 	node.name = old.name;
 	node.musts = old.musts;
@@ -358,6 +412,7 @@ copy_procedure :: (old: *Node) -> *Node {
 		node.body.of_procedure = node;
 	}
 	node.library = copy(old.library);
+	call_scope = saved_call_scope;
 	call_place = saved_place;
 	return node;
 }

@@ -1,0 +1,1 @@
+generic_operator.pyr:1,16 error: Generic type in operator must be in struct, for example Array($T)

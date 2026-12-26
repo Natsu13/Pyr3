@@ -1,0 +1,258 @@
+//Date, time and waiting:
+//  Time :: #import "time";
+//  now := Time.now();  println("%d:%02d", now.hour, now.minute);  println(Time.to_text(now));
+//  start := Time.clock();  work();  println("%.3f s", Time.clock() - start);
+//  Time.sleep(500);
+//  tomorrow := Time.local(Time.timestamp() + 24 * 3600);
+
+Files :: #import "file";
+
+Weekday :: enum { Monday; Tuesday; Wednesday; Thursday; Friday; Saturday; Sunday; }
+Date :: struct {
+	year: s64;
+	month: s64;		//from 1
+	day: s64;
+	hour: s64;
+	minute: s64;
+	second: s64;
+	weekday: Weekday;
+}
+
+//Date by the clock of this computer and in UTC
+now :: () -> Date { return local(timestamp()); }
+utc :: () -> Date { return to_date(timestamp()); }
+
+//Seconds from the start of year 1970 in UTC, the same number everywhere on the world. Other dates are made from it: + 3600 is one hour later
+timestamp :: () -> s64 { return divide(system_time(), 1000000000); }
+
+//Seconds which only grow, it's for measuring. Only difference of two of them has meaning
+clock :: () -> f64 { return system_clock(); }
+
+//Waits at least so many thousandths of second
+sleep :: (milliseconds: s64) { if milliseconds > 0 { system_sleep(milliseconds); } }
+
+//Date in UTC from timestamp and back, wrong values move to the next ones: day 32 is the first in the next month
+to_date :: (timestamp: s64) -> Date {
+	days := divide(timestamp, 86400);
+	rest := timestamp - days * 86400;
+	result: Date;
+	result.hour = rest / 3600;
+	result.minute = rest / 60 % 60;
+	result.second = rest % 60;
+	result.weekday = cast(Weekday) (days + 3 - divide(days + 3, 7) * 7);	//1.1.1970 was Thursday
+
+	//Year starts there in March, so the 29th of February is its last day. 400 years are always the same
+	moved := days + 719468;
+	era := divide(moved, 146097);
+	day := moved - era * 146097;
+	year := (day - day / 1460 + day / 36524 - day / 146096) / 365;
+	day -= 365 * year + year / 4 - year / 100;
+	month := (5 * day + 2) / 153;
+	result.day = day - (153 * month + 2) / 5 + 1;
+	result.month = if month < 10 then month + 3 else month - 9;
+	result.year = year + era * 400 + (if result.month <= 2 then 1 else 0);
+	return result;
+}
+
+to_timestamp :: (date: Date) -> s64 {
+	months := date.year * 12 + date.month - 1;
+	year := divide(months, 12);
+	month := months - year * 12 + 1;
+	return days_before(year, month) * 86400 + (date.day - 1) * 86400 + date.hour * 3600 + date.minute * 60 + date.second;
+}
+
+//2026-12-24 18:05:09
+to_text :: (date: Date) -> string {
+	return format("%04d-%02d-%02d %02d:%02d:%02d", date.year, date.month, date.day, date.hour, date.minute, date.second);
+}
+
+is_leap :: (year: s64) -> bool { return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0); }
+days_in_month :: (year: s64, month: s64) -> s64 {
+	return if month == 12 then 31 else days_before(year, month + 1) - days_before(year, month);
+}
+
+// ----------------------------------------
+//Days from 1.1.1970 to the first day of the month
+days_before :: (year: s64, month: s64) -> s64 {
+	moved := if month <= 2 then year - 1 else year;
+	era := divide(moved, 400);
+	rest := moved - era * 400;
+	day := (153 * (if month > 2 then month - 3 else month + 9) + 2) / 5;
+	return era * 146097 + rest * 365 + rest / 4 - rest / 100 + day - 719468;
+}
+
+//Rounded down also for negative numbers
+divide :: (a: s64, b: s64) -> s64 { return if a < 0 then (a + 1) / b - 1 else a / b; }
+
+#if OS == Linux {
+	Moment :: struct { seconds: s64; nanoseconds: s64; }
+	sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
+	sys_clock_gettime :: (kind: s64, moment: *Moment) -> s64 #foreign "syscall 228";
+
+	system_time :: () -> s64 {
+		moment: Moment;
+		sys_clock_gettime(0, &moment);
+		return moment.seconds * 1000000000 + moment.nanoseconds;
+	}
+	system_clock :: () -> f64 {
+		moment: Moment;
+		sys_clock_gettime(1, &moment);
+		return cast(f64) moment.seconds + cast(f64) moment.nanoseconds / 1000000000.0;
+	}
+	system_sleep :: (milliseconds: s64) {
+		moment: Moment = { milliseconds / 1000, milliseconds % 1000 * 1000000 };
+		while sys_nanosleep(&moment, &moment) == -4 { }		//interrupted by signal, there is the rest
+	}
+
+	//Date by the clock of this computer, also with summer time in that day
+	local :: (timestamp: s64) -> Date { return to_date(timestamp + offset_at(timestamp)); }
+
+	//Zone of this computer is described by file from the system. There is list of all changes and behind it rule for the next years
+	zone := "";
+	is_zone_loaded := false;
+
+	offset_at :: (timestamp: s64) -> s64 {
+		if !is_zone_loaded {
+			text, ok := Files.read("/etc/localtime");
+			if ok && text.count > 44 && starts_with(text, "TZif") && text[4] >= '2' { zone = text; }
+			is_zone_loaded = true;
+		}
+		if zone.count == 0 { return 0; }
+
+		//The first part has only small numbers, the second one is the same with bigger
+		start := 44 + number_at(32, 4) * 5 + number_at(36, 4) * 6 + number_at(40, 4) + number_at(28, 4) * 8 + number_at(24, 4) + number_at(20, 4);
+		if start + 44 > zone.count { return 0; }
+		changes := number_at(start + 32, 4);
+		kinds := number_at(start + 36, 4);
+		times := start + 44;
+		names := times + changes * 9 + kinds * 6;
+		rule := names + number_at(start + 40, 4) + number_at(start + 28, 4) * 12 + number_at(start + 24, 4) + number_at(start + 20, 4) + 1;
+
+		found := -1;
+		for i: 0..changes - 1 { if number_at(times + i * 8, 8) <= timestamp { found = i; } }
+		if found == changes - 1 && rule < zone.count - 1 {
+			offset, ok := offset_from_rule(substring(zone, rule, zone.count - rule - 1), timestamp);
+			if ok { return offset; }
+		}
+		kind := if found < 0 then 0 else number_at(times + changes * 8 + found, 1);
+		return cast(s64) cast(s32) number_at(times + changes * 9 + kind * 6, 4);
+	}
+
+	number_at :: (position: s64, size: s64) -> s64 {
+		result := 0;
+		if position + size > zone.count { return 0; }
+		for i: position..position + size - 1 { result = result * 256 + cast(s64) cast(u8) zone.data[i]; }
+		return result;
+	}
+
+	//CET-1CEST,M3.5.0,M10.5.0/3 is +1 hour, in summer +2 from the last Sunday in March to the last one in October
+	offset_from_rule :: (rule: string, timestamp: s64) -> s64, bool {
+		position := skip_name(rule, 0);
+		if position == 0 { return 0, false; }
+		winter := 0;
+		winter, position = read_time(rule, position);
+		winter = -winter;
+		if position >= rule.count { return winter, true; }
+
+		position = skip_name(rule, position);
+		summer := winter + 3600;
+		if position < rule.count && rule[position] != ',' {
+			summer, position = read_time(rule, position);
+			summer = -summer;
+		}
+		year := to_date(timestamp + winter).year;
+		first, next, ok := read_change(rule, position, year);
+		last, end, ok_last := read_change(rule, next, year);
+		if !ok || !ok_last { return winter, true; }
+		start := first - winter;
+		finish := last - summer;
+		is_summer := if start < finish then timestamp >= start && timestamp < finish else timestamp >= start || timestamp < finish;
+		return if is_summer then summer else winter, true;
+	}
+	skip_name :: (rule: string, start: s64) -> s64 {
+		i := start;
+		if i < rule.count && rule[i] == '<' {
+			while i < rule.count && rule[i] != '>' { i++; }
+			return i + 1;
+		}
+		while i < rule.count && ((rule[i] >= 'a' && rule[i] <= 'z') || (rule[i] >= 'A' && rule[i] <= 'Z')) { i++; }
+		return i;
+	}
+	read_digits :: (rule: string, start: s64) -> s64, s64 {
+		i := start;
+		number := 0;
+		while i < rule.count && is_digit(rule[i]) { number = number * 10 + cast(s64) rule[i] - 48; i++; }
+		return number, i;
+	}
+	//-1:30 in seconds and position behind it
+	read_time :: (rule: string, start: s64) -> s64, s64 {
+		position := start;
+		is_negative := position < rule.count && rule[position] == '-';
+		if is_negative || (position < rule.count && rule[position] == '+') { position++; }
+		result := 0;
+		unit := 3600;
+		while unit > 0 {
+			number, next := read_digits(rule, position);
+			result += number * unit;
+			unit /= 60;
+			position = next;
+			if position >= rule.count || rule[position] != ':' { break; }
+			position++;
+		}
+		return if is_negative then -result else result, position;
+	}
+	//,M10.5.0/3 is month, week (5 is the last one), day from Sunday and hour. Result is in time of the zone
+	read_change :: (rule: string, start: s64, year: s64) -> s64, s64, bool {
+		if start + 1 >= rule.count || rule[start] != ',' || rule[start + 1] != 'M' { return 0, start, false; }
+		month, behind_month := read_digits(rule, start + 2);
+		week, behind_week := read_digits(rule, behind_month + 1);
+		weekday, position := read_digits(rule, behind_week + 1);
+		time := 7200;
+		if position < rule.count && rule[position] == '/' { time, position = read_time(rule, position + 1); }
+
+		first := days_before(year, month);
+		first_weekday := (first + 4) % 7;		//0 is Sunday
+		if first_weekday < 0 { first_weekday += 7; }
+		day := (weekday - first_weekday + 7) % 7 + (week - 1) * 7;
+		while day >= days_in_month(year, month) { day -= 7; }
+		return (first + day) * 86400 + time, position, true;
+	}
+}
+else {
+	Sleep :: (milliseconds: u32) #foreign "kernel32.dll";
+	QueryPerformanceCounter :: (count: *s64) -> s32 #foreign "kernel32.dll";
+	QueryPerformanceFrequency :: (count: *s64) -> s32 #foreign "kernel32.dll";
+	GetSystemTimeAsFileTime :: (time: *s64) #foreign "kernel32.dll";
+	SystemTimeToTzSpecificLocalTime :: (zone: ptr, from: *u16, to: *u16) -> s32 #foreign "kernel32.dll";
+
+	system_time :: () -> s64 {
+		time := 0;
+		GetSystemTimeAsFileTime(&time);		//tenths of microsecond from year 1601
+		return (time - 116444736000000000) * 100;
+	}
+	system_clock :: () -> f64 {
+		count := 0;
+		frequency := 0;
+		QueryPerformanceCounter(&count);
+		QueryPerformanceFrequency(&frequency);
+		return cast(f64) count / cast(f64) frequency;
+	}
+	system_sleep :: (milliseconds: s64) {
+		rest := milliseconds;
+		while rest > 0 { part := min(rest, 1000000000); Sleep(cast(u32) part); rest -= part; }
+	}
+
+	//Date by the clock of this computer, also with summer time in that day
+	local :: (timestamp: s64) -> Date {
+		date := to_date(timestamp);
+		from: u16[8];		//year, month, day of the week, day, hour, minute, second and milliseconds
+		to: u16[8];
+		if date.year < 1601 || date.year > 30000 { return date; }
+		from[0] = cast(u16) date.year; from[1] = cast(u16) date.month; from[3] = cast(u16) date.day;
+		from[4] = cast(u16) date.hour; from[5] = cast(u16) date.minute; from[6] = cast(u16) date.second;
+		if SystemTimeToTzSpecificLocalTime(0, from.data, to.data) == 0 { return date; }
+		result: Date = { to[0], to[1], to[3], to[4], to[5], to[6] };
+		result.weekday = to_date(to_timestamp(result)).weekday;
+		return result;
+	}
+}

@@ -1,0 +1,45 @@
+//More things run at the same time, everything is in module thread
+Threads :: #import "thread";
+Time :: #import "time";
+
+Job :: struct { from: s64; to: s64; primes: s64; }
+
+is_prime :: (number: s64) -> bool {
+	if number < 2 { return false; }
+	i := 2;
+	while i * i <= number { if number % i == 0 { return false; } i++; }
+	return true;
+}
+count_primes :: (job: *Job) { for i: job.from..job.to { if is_prime(i) { job.primes++; } } }
+
+lock: Threads.Lock;
+total := 0;
+
+main :: () {
+	//Thread gets address of its data. It's awaited by wait() or alone at the end of the block
+	first: Job = { 1, 50000 };
+	second: Job = { 50001, 100000 };
+	{
+		a := Threads.start(count_primes, &first);
+		b := Threads.start(count_primes, &second);
+	}
+	println("%d primes", first.primes + second.primes);
+
+	//Array divided to all cores
+	jobs: Job[20];
+	for i: 0..19 { jobs[i] = { i * 50000 + 1, (i + 1) * 50000 }; }
+	start := Time.clock();
+	for *it: jobs { count_primes(it); }
+	alone := Time.clock() - start;
+	for *it: jobs { it.primes = 0; }
+	start = Time.clock();
+	Threads.each(jobs, count_primes);
+	together := Time.clock() - start;
+	sum := 0;
+	for it: jobs { sum += it.primes; }
+	println("%d primes, one thread %.3f s, %d cores %.3f s", sum, alone, Threads.cores(), together);
+
+	//What is changed by more threads needs lock, otherwise some changes are lost
+	Threads.each(jobs, (job: *Job) { lock.use() { total += job.primes; } });
+	println(total);
+}

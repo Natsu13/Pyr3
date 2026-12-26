@@ -1,0 +1,5 @@
+expand.pyr:6,17 error: 'log' needs 'count' in the place where it's called
+expand.pyr:2,48 error: Procedure 'again' with #expand can't call itself
+expand.pyr:3,31 error: Type 's64' can't be converted to 'string'
+expand.pyr:4,1 error: Procedure 'returns' can end without return
+expand.pyr:13,12 error: Procedure 'log' can't be used as value, it must be normal procedure with body

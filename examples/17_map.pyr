@@ -17,6 +17,9 @@ main :: () {
 	println(Counts.contains(&ages, "Petr"));
 	Counts.remove(&ages, "Adam");
 	println(ages.count);
+	ages["Petr"] = 40;									//the same as set, reading of key which isn't there is error
+	ages["Petr"] += 1;
+	for name, years: ages { println("%s is %d", name, years); }
 
 	//how many times is every word in the text
 	words := count_words("the cat and the dog and the bird");

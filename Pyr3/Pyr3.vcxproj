@@ -155,6 +155,14 @@
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\arrays.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\dynamic_array.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\modules\input.pyr">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
@@ -167,6 +175,22 @@
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\maps.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\memory.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\owners.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\hash_map.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\modules\arguments.pyr">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
@@ -176,6 +200,30 @@
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\modules\format.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\sort.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\math.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\random.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\time.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\folder.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\thread.pyr">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>

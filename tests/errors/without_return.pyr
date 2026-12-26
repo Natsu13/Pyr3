@@ -1,0 +1,13 @@
+Fruit :: enum { Apple; Pear; }
+a :: (x: s64) -> s64 { if x > 1 { return 1; } }
+b :: (x: s64) -> s64 { while true { if x == 1 { break; } } }
+c :: (x: $T) -> s64 { for i: 0..3 { return i; } }
+d :: (f: Fruit) -> s64 { switch f { case .Apple { return 1; } case .Pear { return 2; } } }
+e :: () -> s64, bool { }
+g :: (x: s64) -> s64 #inline { if x == 1 { return 1; } }
+h :: (x: s64) -> s64 { while x > 1 { return 1; } }
+main :: () {
+	a(1); b(1); c(1); c("a"); d(Fruit.Apple); e(); g(1); g(2); h(1);
+	f := (x: s64) -> s64 { if x == 1 { return 2; } };
+	f(1);
+}

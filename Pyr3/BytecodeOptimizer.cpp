@@ -58,7 +58,7 @@ void BytecodeOptimizer::visit_results(ByteCode& it, F visit) {
 	}
 	switch (it.instruction) {
 	case OP_CONST: case OP_MOVE: case OP_U64_TO_F32: case OP_U64_TO_F64: case OP_NOT: case OP_STRING_EQ: case OP_STRING_FROM_C:
-	case OP_LOCAL_ADDRESS: case OP_GLOBAL_ADDRESS: case OP_OFFSET: case OP_CALLBACK: case OP_NATIVE: case OP_MALLOC:
+	case OP_LOCAL_ADDRESS: case OP_GLOBAL_ADDRESS: case OP_OFFSET: case OP_CALLBACK: case OP_NATIVE: case OP_MALLOC: case OP_CATCH_TEXT:
 		visit(it.r);
 		break;
 	case OP_CALL_FOREIGN:

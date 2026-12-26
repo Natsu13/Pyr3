@@ -1,0 +1,16 @@
+short_enum.pyr:7,16 error: '.Pear' can be used only for enum, here is 's64'
+short_enum.pyr:9,7 error: Enum of '.Pear' isn't known here
+short_enum.pyr:10,14 error: 'Plum' is not value of the enum
+short_enum.pyr:11,11 error: '.Pear' can be used only for enum, here is 's64'
+short_enum.pyr:12,2 error: More procedures 'f' match arguments (.Pear)
+short_enum.pyr:14,2 error: No procedure 'g' matches arguments (.Red)
+short_enum.pyr:15,2 error: No procedure 'h' matches arguments (.Pear)
+short_enum.pyr:16,2 error: No procedure 'println' matches arguments (.Pear)
+short_enum.pyr:17,5 error: Enum of '.Pear' isn't known here
+short_enum.pyr:19,10 error: '.Pear' can be used only for enum, here is 's64'
+short_enum.pyr:20,22 error: 'Plum' is not value of the enum
+short_enum.pyr:21,2 error: Enum of '.Pear' isn't known here
+short_enum.pyr:22,40 error: 'Red' is not value of the enum
+short_enum.pyr:23,9 error: '.Apple' can be used only for enum, here is 's64'
+short_enum.pyr:24,14 error: 'count' is not value of the enum
+short_enum.pyr:25,14 error: '.Pear' can be used only for enum, here is 'string'

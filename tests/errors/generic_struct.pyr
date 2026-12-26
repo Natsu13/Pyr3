@@ -1,0 +1,26 @@
+Pair :: struct ($A, $B) { first: A; second: B; }
+Bad :: struct ($T) { x: T; y: Unknown; }
+Self :: struct ($T) { x: Self(T); }
+More :: struct ($T) { x: *More(*T); y: Pair(T, More(*T)); }
+swap :: (it: Pair($A, $B)) -> Pair(B, A) { result: Pair(B, A); return result; }
+operator + :: (a: Pair($A, $B), b: s64) -> s64 { return a.first + b; }
+Point :: struct { x: s64; }
+main :: () {
+	a: Pair;
+	b: Pair(s64);
+	c: Pair(s64, void);
+	d: Bad(s64);
+	e: Self(s64);
+	f: More(s64);
+	h := Pair;
+	i := Pair(s64, s64);
+	j: Pair(s64, s64) = { 1, "a" };
+	k := swap(5);
+	l: Pair(string, s64) = { "a", 1 };
+	m := l + 5;
+	n := l + l;
+	o: Pair(s64, s64) = l;
+	p: Point(s64);
+	q: Unknown(s64);
+	r := l.third;
+}

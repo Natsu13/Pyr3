@@ -1,0 +1,94 @@
+//Random numbers, they aren't for passwords:
+//  Random :: #import "random";
+//  Random.between(1, 6);  Random.fraction();  Random.chance(0.25);  Random.pick(names);  Random.shuffle(cards);
+//They are different in every run. After Random.seed(5) or from own generator they are always the same:
+//  dice := Random.create(5);  dice.between(1, 6);
+
+Generator :: struct { state: u64; }
+
+create :: (seed: s64) -> Generator { result: Generator; result.state = cast(u64) seed; return result; }
+
+next     :: (it: *Generator) -> u64 {	//SplitMix64
+	x := move(it);
+	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9;
+	x = (x ^ (x >> 27)) * 0x94D049BB133111EB;
+	return x ^ (x >> 31);
+}
+//Both ends are possible
+between  :: (it: *Generator, low: s64, high: s64) -> s64 #caller {
+	assert(low <= high);
+	return part_of(it, low, high);
+}
+part_of  :: (it: *Generator, low: s64, high: s64) -> s64 {
+	size := cast(u64) high - cast(u64) low + 1;
+	if size == 0 { return cast(s64) next(it); }		//all numbers
+	limit := 0xFFFFFFFFFFFFFFFF - 0xFFFFFFFFFFFFFFFF % size;	//the rest would make some numbers more often
+	value := next(it);
+	while value >= limit { value = next(it); }
+	return cast(s64) (cast(u64) low + value % size);
+}
+//From 0 to 1, but never 1
+fraction :: (it: *Generator) -> f64 { return cast(f64) cast(s64) (next(it) >> 11) / 9007199254740992.0; }
+//true with this probability, 0.25 is one of four
+chance   :: (it: *Generator, probability: f64) -> bool { return fraction(it) < probability; }
+pick     :: (it: *Generator, list: $T[]) -> T #caller {
+	assert(list.count > 0);
+	return list.data[part_of(it, 0, list.count - 1)];
+}
+shuffle  :: (it: *Generator, list: $T[]) {
+	for << i: 1..list.count - 1 {
+		other := part_of(it, 0, i);
+		if other == i { continue; }
+		saved := take(&list.data[i]);
+		list.data[i] = take(&list.data[other]);
+		list.data[other] = take(&saved);
+	}
+}
+
+// ---------------------------------------- common generator
+common: Generator = { start_seed() };
+
+seed     :: (seed: s64) { common.state = cast(u64) seed; }
+next     :: () -> u64 { return next(&common); }
+between  :: (low: s64, high: s64) -> s64 #caller { assert(low <= high); return part_of(&common, low, high); }
+fraction :: () -> f64 { return fraction(&common); }
+chance   :: (probability: f64) -> bool { return chance(&common, probability); }
+pick     :: (list: $T[]) -> T #caller { assert(list.count > 0); return list.data[part_of(&common, 0, list.count - 1)]; }
+shuffle  :: (list: $T[]) { shuffle(&common, list); }
+
+// ----------------------------------------
+STEP :: 0x9E3779B97F4A7C15;
+
+//More threads can use one generator, every number is used only once
+move :: (it: *Generator) -> u64 {
+	#if IS_MEMORY_RUN { it.state += STEP; return it.state; }
+	else {
+		result: u64;
+		#asm {
+			mov rdx, it
+			mov rcx, STEP
+			mov rax, rcx
+			lock xadd [rdx], rax
+			add rax, rcx
+			mov result, rax
+		}
+		return result;
+	}
+}
+
+#if OS == Linux {
+	sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 318";
+	start_seed :: () -> u64 { value: u64 = 0; sys_getrandom(cast(ptr) &value, 8, 0); return value; }
+}
+else {
+	QueryPerformanceCounter :: (count: *s64) -> s32 #foreign "kernel32.dll";
+	GetSystemTimeAsFileTime :: (time: *s64) #foreign "kernel32.dll";
+	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
+	start_seed :: () -> u64 {
+		count := 0;
+		time := 0;
+		QueryPerformanceCounter(&count);
+		GetSystemTimeAsFileTime(&time);
+		return cast(u64) count * STEP ^ cast(u64) time ^ (cast(u64) GetCurrentProcessId() << 40);
+	}
+}

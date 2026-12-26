@@ -292,7 +292,7 @@ lex_symbol :: (lexer: *Lexer, token: *Token) -> TokenType {
 		}
 		case TokenType.DIRECTIVE, TokenType.BIT_NOT, TokenType.COMMA, TokenType.LEFT_PARENTHESE, TokenType.RIGHT_PARENTHESE,
 			TokenType.LEFT_BRACKET, TokenType.RIGHT_BRACKET, TokenType.LEFT_BLOCK, TokenType.RIGHT_BLOCK,
-			TokenType.SEMICOLON, TokenType.COLON, TokenType.QUESTION_MARK, TokenType.DOLAR { return symbol; }
+			TokenType.SEMICOLON, TokenType.COLON, TokenType.QUESTION_MARK, TokenType.DOLAR, TokenType.AT { return symbol; }
 	}
 
 	//in UTF-8 it can have more bytes

@@ -1,0 +1,7 @@
+main :: () {
+	print("before ");
+	print(format("%d", runs(3)));
+	print(format("%v", broken()));
+}
+runs :: (n: s64) -> s64 { return n; }
+broken :: () -> s64 { a := format("%s", "lost"); list: s64[3]; i := a.count; return list[i]; }

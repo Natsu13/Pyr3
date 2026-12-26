@@ -1,0 +1,2 @@
+log :: (body: #block) #expand { body(); }
+main :: () { }

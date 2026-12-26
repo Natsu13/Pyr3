@@ -1,0 +1,59 @@
+Size :: struct { width: float; height: float; }
+Shape :: enum { Circle: float; Rect: Size; Empty; Square: float; }
+Fruit :: enum { Apple; Pear; }
+Option :: enum ($T) { Some: T; None; }
+Loop :: enum { Inside: Loop; End; }
+Twice :: enum { A: s64; A; }
+Bad :: enum { A: Unknown; B; }
+Nothing :: enum { A: void; }
+f :: (shape: Shape) { }
+main :: () {
+	a: Shape = .Circle;
+	b: Shape = .Empty(5);
+	c: Shape = .Triangle(5.0);
+	d: Shape = .Circle();
+	e: Shape = .Circle(1.0, 2.0);
+	g: Shape = .Circle("text");
+	h := .Circle(1.0);
+	i := Shape.Circle;
+	j: Fruit = .Apple(1);
+	k: s64 = .Circle(1.0);
+	l: Shape = 5;
+	m: Shape = { 1.0 };
+	shape: Shape = .Circle(1.0);
+	if shape == shape { }
+	if shape == .Circle(1.0) { }
+	if shape == 1 { }
+	if shape > .Circle { }
+	println(shape.Circle);
+	shape.Circle = 5.0;
+	println(shape.radius);
+	number := cast(s64) shape;
+	f(.Triangle);
+	f(.Circle("text"));
+	f(5, .Circle(1.0));
+	for it: Shape { }
+	switch shape { case .Empty value { } }
+	switch shape { case .Triangle value { } }
+	switch shape { case .Circle, .Rect value { } }
+	switch shape { case .Circle, .Empty value { } }
+	switch shape { case .Circle { } case .Circle radius { } }
+	switch #complete shape { case .Circle radius { } }
+	switch shape { case 1 { } }
+	switch shape { case 1..2 { } }
+	switch shape { case .Circle radius { radius = "text"; } }
+	fruit: Fruit = .Pear;
+	switch fruit { case .Pear value { } }
+	n: Option = .None;
+	o: Option(s64, s64) = .None;
+	p: Option(string) = .Some(5);
+	q := Option.Some(5);
+	loop: Loop;
+	twice: Twice;
+	bad: Bad;
+	nothing: Nothing;
+	print("%d", shape);
+	shape + 1;
+	s: Shape = .Circle(1.0) | .Empty;
+	r, t := Shape.Circle(1.0);
+}

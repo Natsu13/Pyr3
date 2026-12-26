@@ -1,0 +1,40 @@
+{ shape = Circle(1), x = 1 }
+{ shape = Circle(1), x = 1 }
+{ shape = Circle(1), x = 1 }
+Some(8)
+Some(3)
+1
+none
+3
+6
+true
+false
+Some(5)
+Key({ code = 5, name = "five" })
+five
+Many([Some(1), None])
+Some(1)
+None
+Circle(4)
+Empty
+Rect([1, 2])
+Some(5)
+Circle(1)
+Empty
+C("c")
+B
+D(3)
+D
+Circle(3)
+count(5)
+name("n")
+n
+Some(Some(Circle(1)))
+Some(Some(Empty))
+3
+Empty Circle(2) 
+Some(3)
+3
+Circle(2)
+Circle(4)
+isn't

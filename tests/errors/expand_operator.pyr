@@ -1,0 +1,2 @@
+operator + :: (a: string, b: s64) -> string #expand { return a; }
+main :: () { }

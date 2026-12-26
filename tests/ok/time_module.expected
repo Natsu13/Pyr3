@@ -1,0 +1,10 @@
+{ year = 1970, month = 1, day = 1, hour = 0, minute = 0, second = 0, weekday = Thursday }
+1969-12-31 23:59:59
+2099-12-31 23:59:59
+{ year = 2024, month = 3, day = 1, hour = 0, minute = 0, second = 0, weekday = Friday }
+2026-02-01 00:00:00
+true
+28 29 31 false true
+true
+true
+true

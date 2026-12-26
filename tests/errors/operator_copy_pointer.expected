@@ -1,0 +1,1 @@
+operator_copy_pointer.pyr:2,1 error: Operator = must have two parameters with pointer, where and what is copied, and no return type

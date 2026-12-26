@@ -1,0 +1,22 @@
+Only :: struct { data: *s64; }
+operator free :: (it: *Only) { free(it.data); }
+make :: () -> Only { it: Only; return it; }
+Inside :: struct { a: s64; only: Only[2]; }
+f :: (it: Only) { }
+g :: (it: *Only) -> Only { return *it; }
+VALUE :: #run make();
+main :: () {
+	a := make();
+	b := a;
+	f(a);
+	c: Inside;
+	d := c;
+	c = d;
+	println(make().data == 0);
+	list: Only[2];
+	for it: list { }
+	x := VALUE;
+	e: Only[] = { a };
+	println("%v", a);
+	h, i := a, a;
+}

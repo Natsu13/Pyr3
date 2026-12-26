@@ -124,6 +124,10 @@ void ModuleResolver::resolve_type(AST_Type* type) {
 	case AST_TYPE_UNION:
 		resolve_block(((AST_Struct*)type)->members);
 		break;
+	case AST_TYPE_VARIANT:
+		resolve(((AST_Struct*)type)->tag->enum_type);
+		resolve_block(((AST_Struct*)type)->members);
+		break;
 	case AST_TYPE_PROCEDURE:
 		resolve(((AST_ProcedureType*)type)->shape);
 		break;
@@ -135,7 +139,7 @@ void ModuleResolver::resolve_type(AST_Type* type) {
 }
 
 AST_Expression* ModuleResolver::resolve_dot(AST_Binary* binary) {
-	if (binary->left->type != AST_IDENT || binary->right->type != AST_IDENT) return binary;
+	if (binary->left->type != AST_IDENT || binary->right->type != AST_IDENT || (binary->left->flags & AST_IDENT_FLAG_OUTER)) return binary;
 
 	auto module_name = ((AST_Ident*)binary->left)->name;
 	auto declaration = types->find_declaration(module_name->value, binary->left->scope);

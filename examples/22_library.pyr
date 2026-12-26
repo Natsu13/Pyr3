@@ -1,0 +1,55 @@
+//Small examples of modules from the library: sort, math, random, time and folder
+#import "sort";
+Math :: #import "math";
+Random :: #import "random";
+Time :: #import "time";
+Folder :: #import "folder";
+
+Person :: struct { name: string; age: s64; }
+
+//Table of sines is computed already in compilation
+SINES :: #run make_table();
+make_table :: () -> f64[91] {
+	table: f64[91];
+	for i: 0..90 { table[i] = Math.sin(Math.radians(cast(f64) i)); }
+	return table;
+}
+
+main :: () {
+	//---------------------------------------- sort
+	numbers: s64[] = { 5, 2, 8, 1 };
+	sort(numbers);
+	println(numbers);
+	println("8 is on index %d", search(numbers, 8));
+
+	people: Person[] = { { "Eva", 30 }, { "Adam", 25 }, { "Ota", 41 } };
+	sort(people, (a: Person, b: Person) -> bool { return a.age < b.age; });
+	for it: people { println("%-6s %d", it.name, it.age); }
+
+	//---------------------------------------- math
+	println("%.4f %.4f %v", Math.sqrt(2.0), Math.pow(2.0, 0.25), Math.round(2.5));
+	println("sin 30 = %.3f", SINES[30]);
+	println("greatest common divisor %d, 2^20 = %d", Math.gcd(24, 36), Math.pow(2, 20));
+
+	//---------------------------------------- random
+	dice := Random.create(42);			//always the same numbers
+	for 1..5 { print("%d ", dice.between(1, 6)); }
+	println();
+	Random.shuffle(numbers);			//every time different
+	println("shuffled: %v, picked: %s", numbers, Random.pick(people).name);
+
+	//---------------------------------------- time
+	start := Time.clock();
+	now := Time.now();
+	println("today is %s %d.%d.%d", now.weekday.name, now.day, now.month, now.year);
+	tomorrow := Time.local(Time.timestamp() + 24 * 3600);
+	println("tomorrow: %s", Time.to_text(tomorrow));
+	Time.sleep(20);
+	println("it took %.3f s", Time.clock() - start);
+
+	//---------------------------------------- folder
+	files, ok := Folder.list(".");
+	if ok { println("%d things in %s", files.count, Folder.current()); }
+	Folder.free_list(files);
+	println("%s has extension %s", Folder.name_of("notes/text.txt"), Folder.extension("notes/text.txt"));
+}

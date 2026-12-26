@@ -142,7 +142,12 @@ class Analyzer {
 		if (v === '(' && this.is_anonymous(i)) return this.walk_procedure(i, scope).next;
 		if (v === 'operator') {
 			const at = this.find(i, end, ['::', ';', '{']);
-			return this.v(at) === '::' && this.v(at + 1) === '(' ? this.walk_procedure(at + 1, scope).next : i + 1;
+			if (this.v(i + 1) === 'for' && this.v(at) === '::') this.add_own_for(i, at + 1);
+			const is_index = this.v(at) === '::' && this.tokens.slice(i + 1, at).map((it) => it.v).join('') === '[]';
+			if (this.v(at) !== '::' || this.v(at + 1) !== '(') return i + 1;
+			const { next, info } = this.walk_procedure(at + 1, scope);
+			if (is_index && info.params[0]) (this.own_fors = this.own_fors || []).push({ kind: '[]', type: info.params[0].type, values: info.results, s: info.scope.s });
+			return next;
 		}
 		if (!this.is_name(i)) return i + 1;
 
@@ -158,7 +163,7 @@ class Analyzer {
 		let at = i + 1;
 		while (this.v(at) === ',' && this.is_name(at + 1)) { names.push(at + 1); at += 2; }
 
-		if ((before === 'for' || is_reversed || is_address) && this.v(at) === ':') return this.walk_for(names, at + 1, end, scope, is_address);
+		if ((before === 'for' || is_reversed || is_address) && this.v(at) === ':') return this.walk_for(names, at + 1, end, scope, is_address, is_reversed || (is_address && this.v(i - 2) === '<<'));
 		if (is_address || is_reversed) return i + 1;
 		if (this.v(at) === ':=') {
 			const stop = this.find(at + 1, end, [';']);
@@ -202,8 +207,20 @@ class Analyzer {
 		}
 		const child = this.make_scope(scope, this.tokens[i].e, this.start(close));
 		child.call = this.find_block_call(i);
+		this.add_case_variable(i, child);
 		this.walk(i + 1, close, child);
 		return close + 1;
+	}
+
+	// case .Circle radius { }  or  case .Circle *radius { }
+	add_case_variable(open, scope) {
+		if (!this.is_name(open - 1)) return;
+		const is_address = this.v(open - 2) === '*';
+		const name = open - (is_address ? 3 : 2);
+		if (!this.is_name(name) || this.v(name - 1) !== '.') return;
+		let start = name - 2;
+		while (start > 0 && ![';', '{', '}', 'case'].includes(this.v(start))) start--;
+		if (this.v(start) === 'case') this.add(scope, 'variable', open - 1, { payload: name, is_address });
 	}
 
 	// repeat(5) { }  or  repeat(5) name, other: { }
@@ -222,11 +239,21 @@ class Analyzer {
 		return this.is_name(open - 1) ? { open, names: names.map((it) => this.tokens[it]) } : null;
 	}
 
-	walk_for(names, at, end, scope, is_address) {
+	// operator for * :: (array: *Array, body: #block (value: *T, index: s64))
+	add_own_for(i, open) {
+		const kind = this.tokens.slice(i + 2, open - 1).map((it) => it.v).join('');
+		const [first, block] = this.v(open) === '(' && this.close.has(open) ? this.split(open + 1, this.close.get(open)) : [];
+		if (!block || this.v(block[0] + 3) !== 'block' || !this.close.has(block[0] + 4)) return;
+		const type_at = ([start]) => this.v(start + 1) === ':' ? this.parse_type(start + 2).type : undefined;
+		this.own_fors = this.own_fors || [];
+		this.own_fors.push({ kind, type: type_at(first), values: this.split(block[0] + 5, this.close.get(block[0] + 4)).map(type_at), s: this.start(open) });
+	}
+
+	walk_for(names, at, end, scope, is_address, is_reversed) {
 		const block = this.find(at, end, ['{', ';']);
 		const close = this.v(block) === '{' ? this.close.get(block) : block;
 		const child = this.make_scope(scope, this.tokens[names[0]].s, this.start(close));
-		names.forEach((name, k) => this.add(child, 'variable', name, k > 0 ? { type: { k: 'name', name: 's64' } } : { loop: [at, block], is_address }));
+		names.forEach((name, k) => this.add(child, 'variable', name, { loop: [at, block], loop_index: k, is_address, is_reversed }));
 		this.walk(block + 1, close, child);
 		return close + 1;
 	}
@@ -255,6 +282,10 @@ class Analyzer {
 			const { value: module, next } = this.parse_import(value + 2);
 			this.add(scope, 'module', i, { module });
 			return next;
+		}
+		if (v === '#' && this.v(value + 1) === 'runtime') {	// runtime.pyr is next to prelude.pyr
+			this.add(scope, 'module', i, { module: { path: 'runtime', args: [] } });
+			return value + 2;
 		}
 		if (v === '#' && this.v(value + 1) === 'program') {
 			this.add(scope, 'program', i);
@@ -322,7 +353,9 @@ class Analyzer {
 		let results = [];
 		if (this.v(next) === '->') ({ results, next } = this.parse_results(next));
 		const signature_end = next;
+		let is_expand = false;
 		while (this.v(next) === '#') {
+			if (this.v(next + 1) === 'expand') is_expand = true;
 			next += 2;
 			if (this.tokens[next] && this.tokens[next].kind === 'str') next++;
 		}
@@ -330,6 +363,7 @@ class Analyzer {
 		const has_body = this.v(next) === '{';
 		const body_close = has_body ? this.close.get(next) : next;
 		const child = this.make_scope(scope, this.tokens[open].e, this.start(body_close));
+		child.results = results;
 		for (const [index, param] of symbols) {
 			this.add(child, 'variable', index, { type: param.type, value: param.value, is_parameter: true });
 			for (const generic of generics_of(param.type)) this.add(child, 'generic', generic);
@@ -338,7 +372,7 @@ class Analyzer {
 
 		const last = this.tokens[Math.min(signature_end, this.tokens.length) - 1];
 		const signature = this.text.slice(this.tokens[open].s, last.e).replace(/\s+/g, ' ');
-		return { next: has_body ? body_close + 1 : next, info: { params, results, signature, scope: child } };
+		return { next: has_body ? body_close + 1 : next, info: { params, results, signature, scope: child, is_expand } };
 	}
 
 	parse_import(i) {
@@ -389,6 +423,11 @@ class Analyzer {
 				type = { k: 'dot', left: type, name: this.tokens[next + 1].v };
 				next += 2;
 			}
+			if (this.v(next) === '(' && this.close.has(next) && !BASIC_TYPES.includes(v)) {	// Pair(s64, string)
+				const close = this.close.get(next);
+				type.args = this.split(next + 1, close).map(([start]) => this.parse_type(start).type);
+				next = close + 1;
+			}
 		}
 		else return { type: undefined, next: i };
 
@@ -422,8 +461,13 @@ class Analyzer {
 	}
 
 	parse_struct(i) {
-		const type = { k: 'struct', is_union: this.v(i) === 'union', members: [] };
+		const type = { k: 'struct', is_union: this.v(i) === 'union', members: [], names: [] };
 		let open = i + 1;
+		if (this.v(open) === '(' && this.close.has(open)) {	// struct ($A, $B)
+			const close = this.close.get(open);
+			for (let at = open + 1; at < close; at++) if (this.v(at) === '$' && this.is_name(at + 1)) type.names.push(this.tokens[at + 1].v);
+			open = close + 1;
+		}
 		while (this.v(open) === '#') open += 2;
 		if (this.v(open) !== '{') return { type, next: open };
 		const close = this.close.get(open);
@@ -446,14 +490,27 @@ class Analyzer {
 	}
 
 	parse_enum(i) {
-		const type = { k: 'enum', members: [] };
+		const type = { k: 'enum', members: [], names: [] };
 		let open = i + 1;
+		if (this.v(open) === '(' && this.close.has(open)) {	// enum ($T)
+			const close = this.close.get(open);
+			for (let at = open + 1; at < close; at++) if (this.v(at) === '$' && this.is_name(at + 1)) type.names.push(this.tokens[at + 1].v);
+			open = close + 1;
+		}
 		if (this.v(open) !== '{') open = this.parse_type(open).next;
 		if (this.v(open) !== '{') return { type, next: open };
 		const close = this.close.get(open);
 		let is_start = true;
 		for (let at = open + 1; at < close; at++) {
-			if (is_start && this.is_name(at)) type.members.push({ kind: 'enum_member', name: this.tokens[at].v, s: this.tokens[at].s, doc: this });
+			if (is_start && this.is_name(at)) {
+				const member = { kind: 'enum_member', name: this.tokens[at].v, s: this.tokens[at].s, doc: this };
+				type.members.push(member);
+				if (this.v(at + 1) === ':') {	// Circle: float
+					const parsed = this.parse_type(at + 2);
+					member.type = parsed.type;
+					at = Math.max(parsed.next, at + 2);
+				}
+			}
 			is_start = this.v(at) === ';' || this.v(at) === ',';
 		}
 		return { type, next: close + 1 };
@@ -531,6 +588,7 @@ function generics_of(type) {
 	if (!type) return [];
 	if (type.generic !== undefined) return [type.generic];
 	if (type.k === 'procedure') return [...type.params.map((it) => it.type), ...type.results].flatMap(generics_of);
+	if (type.args) return type.args.flatMap(generics_of);
 	return generics_of(type.to || type.of);
 }
 

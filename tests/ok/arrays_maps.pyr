@@ -1,0 +1,55 @@
+//Array(T) and Map(K, V) with more types in one program
+#import "arrays";
+#import "maps";
+Numbers :: #import "array" (T = s64);
+Ages :: #import "map" (K = string, V = s64);
+Point :: struct { x: s64; y: s64; }
+total :: (list: s64[..]) -> s64 { result := 0; for it: list { result += it; } return result; }
+main :: () {
+	numbers: Array(s64);
+	for i: 1..20 { numbers.add(i); }
+	numbers[0] = 100;
+	numbers.insert(1, 50);
+	println("%d %d %d %d", numbers.count, numbers[1], numbers.remove(1), numbers.pop());
+	println(total(numbers));
+	same: Numbers.Array = numbers;
+	Numbers.add(&same, 7);
+	println("%v %d", typeof(same) == Array(s64), same[same.count - 1]);
+	words: Array(string);
+	words.add("a");
+	words[0] += "b";
+	for word, i: words { println("%d %s", i, word); }
+	points: Array(Point);
+	points.add({ 1, 2 });
+	for *it: points { it.x = 5; }
+	println("%v", points[0]);
+	grid: Array(Array(s64));
+	for y: 0..2 {
+		row: Array(s64);
+		for x: 0..2 { row.add(x * y); }
+		grid.add(row);
+	}
+	for row: grid { for it: row { print("%d ", it); } }
+	println(grid[2][2]);
+	for *row: grid { row.free(); }
+	grid.free();
+	println(grid.count);
+
+	ages: Map(string, s64);
+	ages["Eva"] = 30;
+	ages["Petr"] = 20;
+	ages["Eva"] += 1;
+	for name, age: ages { print("%s %d ", name, age); }
+	old: Ages.Map = ages;
+	println(Ages.contains(&old, "Eva"));
+	lists: Map(s64, Array(string));
+	lists[5] = words;
+	list, ok := lists.get(5);
+	println("%s %v %d", list[0], ok, lists.count);
+	Maps.each(&ages) key, value: { print("%s ", key); }
+	ages.remove("Eva");
+	println(ages.count);
+	numbers.free();
+	Arrays.free(&words);
+	ages.free();
+}

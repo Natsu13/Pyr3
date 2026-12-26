@@ -1,0 +1,18 @@
++a1 -a1 -a1 | copy 0
+-a1 +b2 -b2 -b2 | assign 0
++a3 -a3 3
+-t4 4
+-a3 | parameter 0
+defer +two1 defer -two1 2 1 -only2 -two1 -only2 -two1 | more values 0
+defer -only2 -two1 | unused value 0
+defer -two1 -only2 -nobody5 | nobody 0
++same6 -x1 -small0 -same6 -same6 | inline 0
+-loop0 -loop1 -loop2 -early2 20 -loop0 -loop1 -loop2 -loop3 -early7 0 | loop 0
++b2 +a1 -a1 -b2 2 +b2 +a1 -a1 -b2 +sum3 +b2 -b2 -sum3 -sum3 -sum5 -a1 -b2 | operators 0
+7 -only8 -in7 | members 0
++m2 +m1 +m1 1 -m1 +m2 2 -m2 -m2 -m1 -m2 -m1 | array 0
+-x1 -x2 -new5 -new5 | list 0
++block1 in -block1 -block1 | block 0
++a1 +a1 -a1 +a1 -a1 +a1 -a1 -else9 -a1 -a1 | choice 0
++value1 -value1 -value1 | procedure in variable 0
+-heap1 | pointer 0

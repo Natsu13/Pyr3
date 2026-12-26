@@ -132,6 +132,8 @@ compile :: (path: string, text: string, prelude_file: string) {
 forget_program :: () {
 	Names.clear(&changed_names);
 	Names.clear(&address_taken);
+	outer_address_taken = false;
+	is_in_expand = false;
 	Names.clear(&runtime_files);
 	Modules.clear(&loaded);
 	ImportedFiles.clear(&imported);

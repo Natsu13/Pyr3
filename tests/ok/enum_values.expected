@@ -1,0 +1,64 @@
+Circle(2.5)
+18.75
+Circle
+Circle(5)
+Circle(10)
+Circle(100)
+Circle(10)
+Rect({ width = 2, height = 2 })
+true
+false
+false
+Empty Empty
+Circle(2.5)
+Rect({ width = 2, height = 3 })
+Empty
+2.5
+72
+3 0 72 0 
+[Circle(1), Empty, Rect({ width = 8, height = 9 }), Circle(0)]
+Circle(50)
+Circle({ radius = 3.5 })
+true
+Numbers([1, 2, 3])
+true
+Text("hello")
+2
+Ok(5)
+Error("division by zero")
+2
+7
+a
+Ok(0.5)
+Error("x")
+Value(5)
+Value
+Value("text")
+Value
+Byte(255)
+Next
+Word(60000)
+3
+12
+3
+60000
+size 1 2
+size 3 4
+key x
+other
+{ name = "", shape = Circle(7) }
+{ name = "b", shape = Empty }
+1
+Rect({ width = 1, height = 10 })
+Circle(1)
+Empty
+1
+Rect({ width = 4, height = 5 })
+Rect({ width = 0.5, height = 5 })
+empty
+Circle(9)
+[Ok("fine"), Error("broken")]
+Circle(0)
+enum<Shape>
+enum<Result(s64)>
+9

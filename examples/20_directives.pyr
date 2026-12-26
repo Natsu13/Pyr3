@@ -3,7 +3,7 @@
 //  Files         #import  #param  #program  #runtime
 //  Compilation   #if  #run  #embed  #embed_text
 //  Place         #file  #line  #column  #procedure
-//  Procedures    #inline  #caller  #block  #must  #implicit
+//  Procedures    #inline  #caller  #expand  #block  #must  #implicit
 //  Switch        #complete
 //  Struct        #compare
 //  System        #foreign  #c_call  #c_struct  #asm
@@ -99,6 +99,12 @@ check :: (value: bool, text: string) #caller {
 	if !value { log(text); }
 }
 
+//#expand is #inline which can use names from the place of the call, they are written as @name
+add_points :: (points: s64) #expand {
+	@score += points;
+	print("%s has %d points\n", @player, @score);
+}
+
 //#block is parameter with code, it's written behind the call. It can have own parameters and it must be the last one
 repeat :: (count: s64, block: #block (index: s64)) {
 	for i: 1..count { block(i); }
@@ -120,9 +126,14 @@ operator cast :: (number: s64) -> Meters #implicit {
 show_length :: (length: Meters) { print("%d m\n", length.value); }
 
 procedures :: () {
-	title("#inline, #caller, #block, #must, #implicit");
+	title("#inline, #caller, #expand, #block, #must, #implicit");
 	print("square %d\n", square(5));
 	check(1 > 2, "one isn't bigger");
+
+	player := "Eva";
+	score := 10;
+	add_points(5);			//it sees player and score
+	add_points(20);
 
 	repeat(3) { print("%d ", index); }		//name of the parameter is from the procedure
 	repeat(3) i: { print("%d ", i * 10); }		//or own one

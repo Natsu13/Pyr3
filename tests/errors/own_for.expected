@@ -1,0 +1,18 @@
+own_for.pyr:11,10 error: Can't iterate through 'struct<Point>'
+own_for.pyr:12,10 error: Can't iterate through 's64'
+own_for.pyr:13,10 error: Can't iterate through 'string'
+own_for.pyr:14,11 error: Can't iterate through 'struct<Range>' by 'for *'
+own_for.pyr:15,13 error: Can't iterate through 'struct<Map(string, s64)>' by 'for <<'
+own_for.pyr:16,10 error: Operator for of 'struct<Range>' has only 1 values
+own_for.pyr:7,60 error: Operator for can't use itself
+own_for.pyr:18,3 error: Type 'struct<Point>' can't be indexed
+own_for.pyr:19,9 error: Type 'string' can't be converted to 's64'
+own_for.pyr:20,3 error: Type 'struct<Array(s64)>' can't be indexed
+own_for.pyr:21,2 error: Value for 'x' is void
+own_for.pyr:22,3 error: Type 'struct<Array(s64)>' can't be divided to parts
+own_for.pyr:23,3 error: Type 'struct<Map(string, s64)>' can't be indexed
+own_for.pyr:24,7 error: Types 's64' and 'string' can't be used together
+own_for.pyr:25,10 error: Unknown identifier 'unknown'
+own_for.pyr:26,17 error: Type 's64' has no member 'x'
+own_for.pyr:26,24 error: Procedure returns 0 values but return has 1
+own_for.pyr:27,2 error: This is not variable

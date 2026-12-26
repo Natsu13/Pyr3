@@ -1,0 +1,145 @@
+//Allocators for use_memory, everything inside of the block (also in called procedures) takes memory from them
+//
+//Arena returns all memory at once, so single things don't have to be freed:
+//  arena: Arena;
+//  arena.use() { words := split(text); }      or arena.use() #below; for the rest of this block
+//  arena.free();
+//
+//MemoryCheck finds mistakes, it's only for testing because it keeps all the memory:
+//  check: MemoryCheck;
+//  check.use() { program(); }
+//  check.report();              prints what wasn't freed, what was changed after free and what was written behind the end
+
+// ---------------------------------------- arena
+ARENA_BLOCK :: 65536;
+
+Arena :: struct {
+	memory: Memory;
+	last: *ArenaBlock;
+	size: s64;				//all blocks together
+}
+ArenaBlock :: struct {		//the memory is behind it
+	previous: *ArenaBlock;
+	size: s64;
+	used: s64;
+	unused: s64;			//size must be divisible by 16
+}
+
+use :: (arena: *Arena, body: #block) {
+	arena.memory.allocate = allocate_in_arena;
+	arena.memory.state = arena;
+	use_memory(&arena.memory) { body(); }
+}
+
+allocate_in_arena :: (state: ptr, size: s64) -> ptr {
+	arena: *Arena = state;
+	needed := (size + 15) / 16 * 16;
+	if arena.last == 0 || arena.last.used + needed > arena.last.size {
+		block_size := max(needed, ARENA_BLOCK);
+		block: *ArenaBlock = malloc(sizeof(ArenaBlock) + block_size);
+		block.previous = arena.last;
+		block.size = block_size;
+		arena.last = block;
+		arena.size += block_size;
+	}
+	block := arena.last;
+	address: ptr = cast(ptr) (cast(s64) block + sizeof(ArenaBlock) + block.used);
+	block.used += needed;
+	return address;
+}
+
+//Nothing from the arena can be used after it. The arena can be used again
+free :: (arena: *Arena) {
+	block := arena.last;
+	while block != 0 {
+		previous := block.previous;
+		free(cast(ptr) block);
+		block = previous;
+	}
+	arena.last = 0;
+	arena.size = 0;
+}
+
+// ---------------------------------------- check
+FREED :: 0xDD;				//freed memory is filled with it
+BEHIND :: 0xFD;				//and this is behind the end of every block
+BEHIND_SIZE :: 16;
+
+MemoryCheck :: struct {
+	memory: Memory;
+	last: *CheckedBlock;
+	count: s64;				//how many blocks aren't freed
+	bytes: s64;
+}
+CheckedBlock :: struct {	//the memory is behind it
+	previous: *CheckedBlock;
+	size: s64;				//without the space behind it
+	place: string;			//where was malloc called
+	is_free: s64;
+}
+
+use :: (check: *MemoryCheck, body: #block) {
+	check.memory.allocate = allocate_checked;
+	check.memory.release = release_checked;
+	check.memory.state = check;
+	use_memory(&check.memory) { body(); }
+}
+
+allocate_checked :: (state: ptr, size: s64) -> ptr {
+	check: *MemoryCheck = state;
+	block: *CheckedBlock = malloc(sizeof(CheckedBlock) + size + BEHIND_SIZE);
+	block.previous = check.last;
+	block.size = size;
+	block.place = runtime.allocated_at;
+	check.last = block;
+	check.count++;
+	check.bytes += size - runtime.OWN_HEADER_SIZE;
+	data := data_of(block);
+	for i: size..size + BEHIND_SIZE - 1 { data[i] = BEHIND; }
+	return data;
+}
+
+release_checked :: (state: ptr, address: ptr, size: s64) {
+	check: *MemoryCheck = state;
+	block: *CheckedBlock = address - sizeof(CheckedBlock);
+	block.is_free = 1;
+	check.count--;
+	check.bytes -= size - runtime.OWN_HEADER_SIZE;
+	data := data_of(block);
+	for i: runtime.OWN_HEADER_SIZE..size - 1 { data[i] = FREED; }
+}
+
+data_of :: (block: *CheckedBlock) -> *u8 { return cast(ptr) (cast(s64) block + sizeof(CheckedBlock)); }
+
+//Prints all mistakes and returns how many of them is there. The place is where was the memory allocated
+report :: (check: *MemoryCheck) -> s64 {
+	mistakes := 0;
+	block := check.last;
+	while block != 0 {
+		size := block.size - runtime.OWN_HEADER_SIZE;
+		data := data_of(block);
+		is_changed := false;
+		if block.is_free != 0 { for i: runtime.OWN_HEADER_SIZE..block.size - 1 { if data[i] != FREED { is_changed = true; } } }
+		is_behind := false;
+		for i: block.size..block.size + BEHIND_SIZE - 1 { if data[i] != BEHIND { is_behind = true; } }
+
+		if block.is_free == 0 { println("%s%d bytes weren't freed", block.place, size); mistakes++; }
+		if is_changed { println("%s%d bytes were changed after free", block.place, size); mistakes++; }
+		if is_behind { println("%ssomething was written behind the end of %d bytes", block.place, size); mistakes++; }
+		block = block.previous;
+	}
+	return mistakes;
+}
+
+//Returns all the memory, also the one which wasn't freed
+free :: (check: *MemoryCheck) {
+	block := check.last;
+	while block != 0 {
+		previous := block.previous;
+		free(cast(ptr) block);
+		block = previous;
+	}
+	check.last = 0;
+	check.count = 0;
+	check.bytes = 0;
+}

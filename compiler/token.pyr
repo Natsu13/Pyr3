@@ -29,6 +29,7 @@ TokenType :: enum s32 {
 	EXCLAMATION :: 33;
 	DIRECTIVE :: 35;
 	DOLAR :: 36;
+	AT :: 64;
 	MOD :: 37;
 	BIT_AND :: 38;
 	LEFT_PARENTHESE :: 40;

@@ -27,7 +27,8 @@ enum AST_Types {
 	AST_BLOCK_CALL,
 	AST_DEFER,
 	AST_ASM,
-	AST_STORED
+	AST_STORED,
+	AST_SHORT		//.Pear, it's AST_Binary without the left side
 };
 
 struct AST_Declaration;
@@ -67,6 +68,7 @@ const int AST_BLOCK_FLAG_MAIN_BLOCK = 0x1;
 const int AST_BLOCK_FLAG_NO_SCOPE = 0x4; // body of #if, content belongs to the block around
 const int AST_BLOCK_FLAG_SWITCH = 0x8; // switch changed to conditions
 const int AST_BLOCK_FLAG_COMPLETE = 0x10; // switch #complete must have all values of the enum
+const int AST_BLOCK_FLAG_BELOW = 0x20; // rest of the block given by #below, break and continue belong to the loop around
 const int AST_BLOCK_FLAG_LIST = 0x2; // { 1, 2, 3 } as value of array or struct
 
 //Declarations of bigger block by name, so they aren't searched one by one
@@ -114,7 +116,8 @@ enum AST_Type_Types {
 	AST_TYPE_ARRAY,
 	AST_TYPE_ENUM,
 	AST_TYPE_UNION,
-	AST_TYPE_PROCEDURE
+	AST_TYPE_PROCEDURE,
+	AST_TYPE_VARIANT		//enum with values: enum { Circle: float; Empty; }
 };
 
 struct AST_Type : public AST_Expression {
@@ -138,8 +141,11 @@ const int LAYOUT_FAILED = 3;
 
 const int AST_STRUCT_FLAG_C = 0x100;	// struct #c_struct { }, members are aligned as in C
 const int AST_STRUCT_FLAG_COMPARE = 0x200;	// struct #compare { }, == compares all members
+const int AST_STRUCT_FLAG_GENERIC = 0x400;	// struct ($T) { }
 
-//struct and union
+struct AST_Enum;
+
+//struct, union and enum with values
 struct AST_Struct : public AST_Type {
 	AST_Struct() { kind = AST_TYPE_STRUCT; }
 
@@ -147,6 +153,13 @@ struct AST_Struct : public AST_Type {
 	int size = 0;
 	int alignment = 1;
 	int layout = LAYOUT_NONE;
+
+	vector<Token*> names;			//struct ($A, $B)
+	vector<AST_Struct*> copies;		//of the generic struct for used types
+	AST_Struct* generic = NULL;		//this is copy of it
+	vector<AST_Type*> types;		//used in the copy
+
+	AST_Enum* tag = NULL;			//AST_TYPE_VARIANT, enum with the same members. Its number is at the start and the value is behind it
 };
 
 struct AST_Enum : public AST_Type {
@@ -208,6 +221,8 @@ struct AST_Ident : public AST_Expression {
 };
 
 const int AST_IDENT_FLAG_GENERIC = 0x2;					// $T in type of parameter
+const int AST_IDENT_FLAG_NEW_VALUE = 0x4;				// hidden variable with result of call, it isn't copied
+const int AST_IDENT_FLAG_OUTER = 0x8;					// @name in procedure with #expand, it's searched in the place of the call
 const int AST_IDENT_FLAG_MODULE = 0x1;					// it was module.name, scope is block of the module
 
 const int AST_DECLARATION_FLAG_CONSTANT = 0x1;			// x :: 5
@@ -285,6 +300,7 @@ enum UnaryOp {
 	UNOP_INCREMENT = 4, //++i++
 	UNOP_DECREMENT = 5,	//--i--
 	UNOP_MANY = 6,	//args... in arguments of call
+	UNOP_VARIANT = 7,	//it was UNOP_CALL but it's .Circle(2.5), left is name of the value (BINOP_DOT)
 };
 struct AST_Unary : public AST_Expression {
 	AST_Unary() { type = AST_UNARYOP; }
@@ -347,7 +363,9 @@ enum BinaryOp {
 int assigned_operation(int operation);	//+ for +=, 0 when it isn't assigment with operation
 
 enum BinaryOpFlags {
-	BINOP_FLAG_NOTHARD = 0x01 // x := a?.b
+	BINOP_FLAG_NOTHARD = 0x01, // x := a?.b
+	BINOP_FLAG_SHORT = 0x02, // it was .Pear (AST_SHORT) and left is the enum
+	BINOP_FLAG_PAYLOAD = 0x04 // value for case .Circle radius, left is the hidden variable of switch
 };
 struct AST_Binary : public AST_Expression {
 	AST_Binary() { type = AST_BINARY; }
@@ -434,6 +452,7 @@ struct AST_Jump : public AST_Expression {
 	AST_Jump() { type = AST_JUMP; }
 
 	bool is_break = true;
+	Token* name = NULL;		//break i, variable of the loop
 };
 
 const int AST_DIRECTIVE_TYPE_IMPORT = 0x3;
@@ -465,6 +484,7 @@ const int AST_PROCEDURE_FLAG_IMPLICIT  = 0x100;	//only for operator cast, it's u
 const int AST_PROCEDURE_FLAG_INLINE    = 0x80;	//body is placed directly where it's called
 const int AST_PROCEDURE_FLAG_CALLER    = 0x200;	//errors in the body are on the line of the call, it's also inline
 const int AST_PROCEDURE_FLAG_MANY      = 0x400;	//last parameter is args: $T..., every count of arguments has its own copy. It's also generic
+const int AST_PROCEDURE_FLAG_EXPAND    = 0x800;	//@name in the body is name from the place of the call, it's also inline
 const int AST_PROCEDURE_FLAG_BLOCK     = 0x40;	//last parameter is #block, it's placed directly where it's called
 struct AST_Procedure : public AST_Expression {
 	AST_Procedure() { type = AST_PROCEDURE; }
@@ -592,5 +612,8 @@ public:
 	set<string> changed_names;		//variables with these names are somewhere changed
 	//Files and names used there with & operator, these variables can't be only in register
 	set<pair<string, string>> address_taken;
-	bool is_address_taken(Token* name) { return address_taken.count({ name->file_name, name->value }) != 0; }
+	bool outer_address_taken = false; //is there any &@name, its file isn't known, so it's saved without it
+	bool is_address_taken(Token* name) {
+		return address_taken.count({ name->file_name, name->value }) != 0 || (outer_address_taken && address_taken.count({ "", name->value }) != 0);
+	}
 };

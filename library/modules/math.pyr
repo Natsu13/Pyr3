@@ -1,0 +1,269 @@
+//Mathematics for f64 and float, angles are in radians:
+//  Math :: #import "math";
+//  println(Math.sqrt(2.0));  println(Math.sin(Math.radians(30.0)));  println(Math.pow(2, 10));
+//PI, min, max, abs and clamp are in prelude. All of it works also in #run, so tables can be computed in compilation
+
+TAU :: 6.28318530717958648;
+E   :: 2.71828182845904524;
+
+// ---------------------------------------- roots and powers
+//For negative number it's nan
+sqrt :: (x: f64) -> f64 {
+	#if IS_MEMORY_RUN {		//there can't be #asm
+		if x == 0.0 || !(x < 1.0 / 0.0) { return x; }
+		if x < 0.0 { return (x - x) / (x - x); }
+		if is_tiny(x) { return sqrt(x * 18014398509481984.0) / 134217728.0; }
+		result := from_bits(to_bits(x) / 2 + 0x1FF8000000000000);
+		for 1..6 { result = (result + x / result) / 2.0; }
+		return result;
+	}
+	else {
+		result: f64;
+		#asm {
+			sqrtsd xmm0, x
+			movsd result, xmm0
+		}
+		return result;
+	}
+}
+
+//Root of a * a + b * b, length of the vector
+length :: (a: f64, b: f64) -> f64 { return sqrt(a * a + b * b); }
+length :: (a: float, b: float) -> float { return cast(float) length(cast(f64) a, cast(f64) b); }
+
+pow :: (x: f64, power: f64) -> f64 {
+	whole := trunc(power);
+	if !(abs(power) < 1000000000.0) {
+		if power != power || x != x { return x + power; }
+		return exp(power * log(abs(x)));
+	}
+	result := pow_whole(x, cast(s64) whole);
+	rest := power - whole;
+	if rest == 0.0 { return result; }
+	if x == 0.0 { return if power > 0.0 then 0.0 else 1.0 / 0.0; }
+	if rest == 0.5 { return result * sqrt(x); }
+	if rest == -0.5 { return result / sqrt(x); }
+	return result * exp(rest * log(x));
+}
+pow :: (x: float, power: float) -> float { return cast(float) pow(cast(f64) x, cast(f64) power); }
+//Whole numbers, power can't be negative
+pow :: (x: s64, power: s64) -> s64 #caller {
+	assert(power >= 0);
+	result := 1;
+	base := x;
+	rest := power;
+	while rest > 0 {
+		if rest % 2 == 1 { result *= base; }
+		base *= base;
+		rest /= 2;
+	}
+	return result;
+}
+pow_whole :: (x: f64, power: s64) -> f64 {
+	result: f64 = 1.0;
+	base := x;
+	rest := abs(power);
+	while rest > 0 {
+		if rest % 2 == 1 { result *= base; }
+		base *= base;
+		rest /= 2;
+	}
+	return if power < 0 then 1.0 / result else result;
+}
+
+exp :: (x: f64) -> f64 {
+	if x != x { return x; }
+	if x > 709.782712893384 { return 1.0 / 0.0; }
+	if x < -745.2 { return 0.0; }
+	k := round(x * 1.44269504088896338700);
+	high := x - k * 0.693147180369123816490;		//ln 2 in two parts, so nothing is lost
+	low := k * 0.000000000190821492927058770002;
+	r := high - low;
+	t := r * r;
+	c := r - t * (0.166666666666666019037 + t * (-0.00277777777770155933842 + t * (0.0000661375632143793436117
+		+ t * (-0.00000165339022054652515390 + t * 0.0000000413813679705723846039))));
+	return scale(1.0 - ((low - (r * c) / (2.0 - c)) - high), cast(s64) k);
+}
+
+//Natural logarithm, for 0 it's -inf and for negative number nan
+log :: (x: f64) -> f64 {
+	if x == 0.0 { return -1.0 / 0.0; }
+	if x < 0.0 { return (x - x) / (x - x); }
+	if !(x < 1.0 / 0.0) { return x; }
+	mantissa, power := split(x);
+	k := cast(f64) power;
+	return k * 0.693147180369123816490 + (log_part(mantissa) + k * 0.000000000190821492927058770002);
+}
+log2 :: (x: f64) -> f64 {
+	if !(x > 0.0) || !(x < 1.0 / 0.0) { return log(x); }
+	mantissa, power := split(x);
+	return cast(f64) power + log_part(mantissa) * 1.44269504088896338700;
+}
+log10 :: (x: f64) -> f64 {
+	result := log(x) * 0.434294481903251827651;
+	whole := round(result);
+	if abs(whole) < 300.0 && abs(result - whole) < 0.0000000010 && pow_whole(10.0, cast(s64) whole) == x { return whole; }	//1000 is exactly 3
+	return result;
+}
+
+//x = mantissa * 2^power, mantissa is around 1
+split :: (x: f64) -> f64, s64 {
+	power := 0;
+	value := x;
+	if is_tiny(value) { value *= 18014398509481984.0; power = -54; }
+	bits := to_bits(value);
+	power += cast(s64) (bits >> 52) - 1023;
+	mantissa := from_bits((bits & 0xFFFFFFFFFFFFF) | 0x3FF0000000000000);
+	if mantissa > 1.41421356237309505 { mantissa /= 2.0; power++; }
+	return mantissa, power;
+}
+log_part :: (mantissa: f64) -> f64 {
+	f := mantissa - 1.0;
+	s := f / (2.0 + f);
+	z := s * s;
+	half := 0.5 * f * f;
+	r := z * (0.6666666666666735130 + z * (0.3999999999940941908 + z * (0.2857142874366239149 + z * (0.2222219843214978396
+		+ z * (0.1818357216161805012 + z * (0.1531383769920937332 + z * 0.1479819860511658591))))));
+	return f - (half - s * (half + r));
+}
+scale :: (x: f64, power: s64) -> f64 {
+	if power > 1023 { return x * 2.0 * from_bits(cast(u64) (power + 1022) << 52); }
+	if power < -1022 { return x * from_bits(cast(u64) (power + 1123) << 52) * 0.0000000000000000000000000000007888609052210118; }	//2^-100
+	return x * from_bits(cast(u64) (power + 1023) << 52);
+}
+//It has less digits than others
+is_tiny :: (x: f64) -> bool { return to_bits(x) < 0x10000000000000; }
+to_bits :: (x: f64) -> u64 { copy := x; bits: *u64 = cast(ptr) &copy; return *bits; }
+from_bits :: (bits: u64) -> f64 { copy := bits; x: *f64 = cast(ptr) &copy; return *x; }
+
+// ---------------------------------------- angles
+radians :: (degrees: f64) -> f64 { return degrees * 0.0174532925199432958; }
+degrees :: (radians: f64) -> f64 { return radians * 57.2957795130823209; }
+radians :: (degrees: float) -> float { return cast(float) radians(cast(f64) degrees); }
+degrees :: (radians: float) -> float { return cast(float) degrees(cast(f64) radians); }
+
+sin :: (x: f64) -> f64 { rest, quarter := reduce(x); return sin_of(rest, quarter); }
+cos :: (x: f64) -> f64 { rest, quarter := reduce(x); return sin_of(rest, quarter + 1); }
+tan :: (x: f64) -> f64 { rest, quarter := reduce(x); return sin_of(rest, quarter) / sin_of(rest, quarter + 1); }
+
+//The angle from -45 to 45 degrees and which quarter of the circle it is
+reduce :: (x: f64) -> f64, s64 {
+	if !(abs(x) < 1000000000000000.0) { return x - x, 0; }		//such number has no exact angle
+	k := round(x * 0.636619772367581343);
+	rest := x - k * 1.57079632673412561417;			//PI / 2 in parts, so nothing is lost
+	rest -= k * 0.0000000000607710050630396597660;
+	rest -= k * 0.00000000000000000000202226624879595063154;
+	return rest, cast(s64) k;
+}
+sin_of :: (x: f64, quarter: s64) -> f64 {
+	z := x * x;
+	result: f64 = 0.0;
+	if quarter & 1 == 0 {
+		result = x + x * z * (-0.166666666666666324348 + z * (0.00833333333332248946124 + z * (-0.000198412698298579493134
+			+ z * (0.00000275573137070700676789 + z * (-0.0000000250507602534068634195 + z * 0.000000000158969099521155010221)))));
+	}
+	else {
+		half := 0.5 * z;
+		one := 1.0 - half;
+		result = one + (((1.0 - one) - half) + z * z * (0.0416666666666666019037 + z * (-0.00138888888888741095749
+			+ z * (0.0000248015872894767294178 + z * (-0.000000275573143513906633035 + z * (0.00000000208757232129817482790 + z * -0.0000000000113596475577881948265))))));
+	}
+	return if quarter & 2 == 0 then result else -result;
+}
+
+asin :: (x: f64) -> f64 { return atan2(x, sqrt((1.0 - x) * (1.0 + x))); }
+acos :: (x: f64) -> f64 { return atan2(sqrt((1.0 - x) * (1.0 + x)), x); }
+atan :: (x: f64) -> f64 {
+	if x != x { return x; }
+	if x < 0.0 { return -atan(-x); }
+	if x > 100000000000000000.0 { return 1.57079632679489662; }
+	if x < 0.4375 { return x - atan_part(x); }
+	if x < 0.6875 { t := (2.0 * x - 1.0) / (2.0 + x); return 0.463647609000806093515 - ((atan_part(t) - 0.0000000000000000226987774529616870924) - t); }
+	if x < 1.1875 { t := (x - 1.0) / (x + 1.0); return 0.785398163397448278999 - ((atan_part(t) - 0.0000000000000000306161699786838301793) - t); }
+	if x < 2.4375 { t := (x - 1.5) / (1.0 + 1.5 * x); return 0.982793723247329054082 - ((atan_part(t) - 0.0000000000000000139033110312309984516) - t); }
+	t := -1.0 / x;
+	return 1.57079632679489655800 - ((atan_part(t) - 0.0000000000000000612323399573676603587) - t);
+}
+atan_part :: (x: f64) -> f64 {
+	z := x * x;
+	w := z * z;
+	odd := z * (0.333333333333329318027 + w * (0.142857142725034663711 + w * (0.0909088713343650656196 + w * (0.0666107313738753120669
+		+ w * (0.0497687799461593236017 + w * 0.0162858201153657823623)))));
+	even := w * (-0.199999999998764832476 + w * (-0.111111104054623557880 + w * (-0.0769187620504482999495
+		+ w * (-0.0583357013379057348645 + w * -0.0365315727442169155270))));
+	return x * (odd + even);
+}
+//Angle of the point x, y from the center: atan2(1.0, 1.0) is 45 degrees
+atan2 :: (y: f64, x: f64) -> f64 {
+	if x != x || y != y { return x + y; }
+	if y == 0.0 {
+		if x < 0.0 { return PI; }
+		return 0.0;
+	}
+	if x == 0.0 {
+		if y < 0.0 { return -1.57079632679489662; }
+		return 1.57079632679489662;
+	}
+	angle := atan(abs(y / x));
+	if x < 0.0 { angle = PI - (angle - 0.00000000000000012246467991473532); }
+	return if y < 0.0 then -angle else angle;
+}
+atan2 :: (y: float, x: float) -> float { return cast(float) atan2(cast(f64) y, cast(f64) x); }
+
+// ---------------------------------------- rounding
+//Result is the same type, cast(s64) Math.round(x) is integer
+trunc :: (x: f64) -> f64 { return if abs(x) < 4503599627370496.0 then cast(f64) cast(s64) x else x; }	//bigger numbers have no decimals
+floor :: (x: f64) -> f64 { whole := trunc(x); return if whole > x then whole - 1.0 else whole; }
+ceil  :: (x: f64) -> f64 { whole := trunc(x); return if whole < x then whole + 1.0 else whole; }
+round :: (x: f64) -> f64 {	//half goes away from zero
+	whole := trunc(x);
+	rest := x - whole;
+	if rest >= 0.5 { return whole + 1.0; }
+	if rest <= -0.5 { return whole - 1.0; }
+	return whole;
+}
+
+// ---------------------------------------- others
+sign :: (x: $T) -> T #inline { if x > 0 { return cast(T) 1; } if x < 0 { return cast(T) -1; } return cast(T) 0; }
+//Between a and b, 0.5 is in the middle
+lerp :: (a: f64, b: f64, part: f64) -> f64 #inline { return a + (b - a) * part; }
+lerp :: (a: float, b: float, part: float) -> float #inline { return a + (b - a) * part; }
+//Rest after division which is never negative for positive b: mod(-1, 5) is 4
+mod :: (a: s64, b: s64) -> s64 { rest := a % b; return if rest != 0 && (rest < 0) != (b < 0) then rest + b else rest; }
+mod :: (a: f64, b: f64) -> f64 { return a - floor(a / b) * b; }
+mod :: (a: float, b: float) -> float { return cast(float) mod(cast(f64) a, cast(f64) b); }
+//The biggest common divisor and the smallest common multiple
+gcd :: (a: s64, b: s64) -> s64 {
+	x := abs(a);
+	y := abs(b);
+	while y != 0 { rest := x % y; x = y; y = rest; }
+	return x;
+}
+lcm :: (a: s64, b: s64) -> s64 { return if a == 0 || b == 0 then 0 else abs(a / gcd(a, b) * b); }
+is_nan :: (x: f64) -> bool { return x != x; }
+is_infinite :: (x: f64) -> bool { return x == x && x - x != 0.0; }
+
+// ---------------------------------------- the same for float and integer
+sin   :: (x: float) -> float { return cast(float) sin(cast(f64) x); }
+cos   :: (x: float) -> float { return cast(float) cos(cast(f64) x); }
+tan   :: (x: float) -> float { return cast(float) tan(cast(f64) x); }
+asin  :: (x: float) -> float { return cast(float) asin(cast(f64) x); }
+acos  :: (x: float) -> float { return cast(float) acos(cast(f64) x); }
+atan  :: (x: float) -> float { return cast(float) atan(cast(f64) x); }
+exp   :: (x: float) -> float { return cast(float) exp(cast(f64) x); }
+log   :: (x: float) -> float { return cast(float) log(cast(f64) x); }
+log2  :: (x: float) -> float { return cast(float) log2(cast(f64) x); }
+log10 :: (x: float) -> float { return cast(float) log10(cast(f64) x); }
+sqrt  :: (x: float) -> float { return cast(float) sqrt(cast(f64) x); }
+floor :: (x: float) -> float { return cast(float) floor(cast(f64) x); }
+ceil  :: (x: float) -> float { return cast(float) ceil(cast(f64) x); }
+trunc :: (x: float) -> float { return cast(float) trunc(cast(f64) x); }
+round :: (x: float) -> float { return cast(float) round(cast(f64) x); }
+sqrt  :: (x: s64) -> f64 { return sqrt(cast(f64) x); }
+sin   :: (x: s64) -> f64 { return sin(cast(f64) x); }
+cos   :: (x: s64) -> f64 { return cos(cast(f64) x); }
+tan   :: (x: s64) -> f64 { return tan(cast(f64) x); }
+exp   :: (x: s64) -> f64 { return exp(cast(f64) x); }
+log   :: (x: s64) -> f64 { return log(cast(f64) x); }
+log2  :: (x: s64) -> f64 { return log2(cast(f64) x); }
+log10 :: (x: s64) -> f64 { return log10(cast(f64) x); }

@@ -51,6 +51,22 @@ void BytecodeRunner::error(const char* message, ...) {
 	_exit(1);
 }
 
+//Output of the program, between start_text and end_text it's caught for format
+void BytecodeRunner::write(const char* format, ...) {
+	va_list args;
+	va_start(args, format);
+	if (is_catching) {
+		va_list copy;
+		va_copy(copy, args);
+		string text((size_t)vsnprintf(NULL, 0, format, copy) + 1, 0);
+		va_end(copy);
+		vsnprintf(&text[0], text.size(), format, args);
+		caught.append(text.data(), text.size() - 1); //without zero at the end, it can be also character of the text
+	}
+	else vprintf(format, args);
+	va_end(args);
+}
+
 void BytecodeRunner::print_memory() {
 	if (!frames.empty() && current != NULL) frames.back().address = (int)(current - program.code.data()) + 1;
 	MemoryDebuger(program, types, (const char*)globals.data(), frames, allocated).print(current != NULL ? current->token : NULL);
@@ -474,17 +490,27 @@ void BytecodeRunner::execute(size_t until) {
 			break;
 		}
 		case OP_FAIL:			error("%s", ((const StringValue*)to_address(A))->data); break;
-		case OP_PRINT_BOOL:		fputs(A._u64 != 0 ? "true" : "false", stdout); break;
-		case OP_PRINT_CHAR:		putchar((int)A._u64); break;
-		case OP_PRINT_POINTER:	printf("%p", to_address(A)); break;
+		case OP_PRINT_BOOL:		write(A._u64 != 0 ? "true" : "false"); break;
+		case OP_PRINT_CHAR:		write("%c", (int)A._u64); break;
+		case OP_PRINT_POINTER:	write("%p", to_address(A)); break;
 		case OP_PRINT_TYPE: {
 			auto type = (const StringValue*)to_address(A);
-			fputs(type != NULL ? type->data : "void", stdout);
+			write("%s", type != NULL ? type->data : "void");
 			break;
 		}
 		case OP_PRINT_STRING: {
 			auto text = (const StringValue*)to_address(A);
-			if (text != NULL && text->count > 0) fwrite(text->data, 1, (size_t)text->count, stdout);
+			if (text == NULL || text->count <= 0) break;
+			if (is_catching) caught.append(text->data, (size_t)text->count);
+			else fwrite(text->data, 1, (size_t)text->count, stdout);
+			break;
+		}
+		case OP_CATCH_TEXT: { //-1 starts it, 0 is size of the text, address ends it and copies the text there
+			long long size = (long long)caught.size();
+			is_catching = A._s64 == -1 || A._s64 == 0;
+			if (A._s64 == -1) caught.clear();
+			else if (A._s64 != 0) memcpy(to_address(A), caught.data(), caught.size());
+			R._s64 = size;
 			break;
 		}
 
@@ -525,7 +551,7 @@ void BytecodeRunner::execute(size_t until) {
 		case OP_FROM_INT_##KIND:	R.FIELD = (T)A._u64; break; \
 		case OP_FROM_F32_##KIND:	R.FIELD = from_float<T>(A._float); break; \
 		case OP_FROM_F64_##KIND:	R.FIELD = from_float<T>(A._double); break; \
-		case OP_PRINT_##KIND:		printf(FORMAT, A.FIELD); break;
+		case OP_PRINT_##KIND:		write(FORMAT, A.FIELD); break;
 
 		INTEGER_INSTRUCTIONS(S8,  int8_t,   _s64, "%lld")
 		INTEGER_INSTRUCTIONS(S16, int16_t,  _s64, "%lld")
@@ -554,7 +580,7 @@ void BytecodeRunner::execute(size_t until) {
 			SET_FLOAT(value)
 		}
 		case OP_STORE_F32:		memcpy(to_address(R) + IMM, &A._float, sizeof(float)); break;
-		case OP_PRINT_F32:		printf("%.7g", A._float); break;
+		case OP_PRINT_F32:		write("%.7g", A._float); break;
 
 		case OP_ADD_F64:		R._double = A._double + B._double; break;
 		case OP_SUB_F64:		R._double = A._double - B._double; break;
@@ -568,7 +594,7 @@ void BytecodeRunner::execute(size_t until) {
 		case OP_LE_F64:			R._u64 = A._double <= B._double; break;
 		case OP_LOAD_F64:		memcpy(&R._double, to_address(A) + IMM, sizeof(double)); break;
 		case OP_STORE_F64:		memcpy(to_address(R) + IMM, &A._double, sizeof(double)); break;
-		case OP_PRINT_F64:		printf("%.15g", A._double); break;
+		case OP_PRINT_F64:		write("%.15g", A._double); break;
 
 		default: error("Unknown instruction %s", InstructionNames[bc->instruction]);
 		}

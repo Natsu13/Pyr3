@@ -1,6 +1,11 @@
-//One procedure for more types. $T is found from the argument
+//One procedure or struct for more types. $T is found from the argument
+#import "arrays";
 
 Point :: struct { x: s64; y: s64; }
+
+//Types of struct are given where it's used
+Pair :: struct ($A, $B) { first: A; second: B; }
+Prices :: Array(Pair(string, float));		//own name for longer type
 
 main :: () {
 	println(biggest(3, 8));
@@ -30,9 +35,23 @@ main :: () {
 	//more exact procedure is used first
 	println(kind(1));
 	println(kind(&numbers[0]));
+
+	item: Pair(s64, string) = { 1, "one" };
+	other := reversed(item);				//Pair(string, s64)
+	println("%s = %d", other.first, other.second);
+	prices: Prices;
+	prices.add({ "apple", 2.5 });
+	prices.add({ "pear", 3 });
+	for it: prices { println("%s costs %.2f", it.first, it.second); }
+	prices.free();
 }
 
 biggest :: (a: $T, b: T) -> T { if a > b { return a; } return b; }
+
+reversed :: (it: Pair($A, $B)) -> Pair(B, A) {
+	result: Pair(B, A) = { it.second, it.first };
+	return result;
+}
 
 create :: (target: **$T) { *target = malloc(sizeof(T)); }
 

@@ -1,0 +1,4 @@
+once :: (body: #block) { body(); }
+f :: () -> s64 { once() #below; println("a"); }
+main :: () { once() #below; break; }
+g :: () -> s64 { once() #below; return 1; }

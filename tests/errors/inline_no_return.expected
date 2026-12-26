@@ -1,2 +1,1 @@
-5
-Procedure 'positive' ended without return
+inline_no_return.pyr:1,1 error: Procedure 'positive' can end without return

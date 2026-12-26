@@ -1,0 +1,12 @@
+//Dictionary, finds value by key:
+//  #import "maps";
+//  ages: Map(string, s64);
+//  ages["Eva"] = 30;  ages["Eva"] += 1;  println(ages["Eva"]);   reading of key which isn't there ends the program
+//  age, ok := ages.get("Eva");
+//  for name, age: ages { println("%s %d", name, age); }
+//Key can be string, number, char, bool, enum or pointer. Strings are compared by content, but the map doesn't copy them.
+//Memory is returned by ages.free()
+//Procedures are in hash_map.pyr: set, get, find, contains, remove, each, clear, free. Also Maps.set(&ages, "Eva", 5) can be written
+
+Maps :: #import "hash_map";
+Map :: Maps.Map;

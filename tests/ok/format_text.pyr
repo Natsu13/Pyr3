@@ -1,0 +1,25 @@
+//format is the same as print but the result is text
+Point :: struct { x: s64; name: string; }
+Color :: enum { Red; Blue; }
+label :: (count: s64) -> string { return if count == 1 then "1 apple" else format("%d apples", count); }
+LINE :: #run format("%d-%s", 5, "run");
+main :: () {
+	text := format("%d ks", 5);
+	println(text + "|");
+	println(text.count);
+	print("before ");
+	println(format("[%5d|%-5s|%05.1f|%x|%c|%%]", 42, "ab", 3.14159, 255, 'z'));
+	point: Point = { 1, "Eva" };
+	println(format("%v %s %s", point, Color.Blue, true) + format("") + format("plain"));
+	println(format("%s and %s", format("%d", 1), format("<%s>", label(3))));
+	many := "";
+	for i: 1..3000 { many = many + "x"; }
+	print("start ");
+	big := format("%s%s%s%d", many, many, many, 7);
+	println("%d %c %c", big.count, big[8999], big[9000]);
+	sum := 0;
+	for i: 0..9999 { part := format("%d", i); sum += part.count; free(part.data); }
+	println(sum);
+	println(LINE);
+	free(text.data);
+}

@@ -1,0 +1,10 @@
++1 copy1 -1 1 -1 | block
++2 +3 -2 -3 5 | assigment
++4 copy4 -4 -4 | copy
++5 +6 copy6 copy5 -6 -5 11 -6 -5 | pair
++7 copy7 7 -7 -7 | switch
++8 copy9 -9 9 -9 | address
+1 text close1 | moved
++10 copy10 -10 -10 | value
++11 +12 -12 -11 | array
++13 -13 13 | argument

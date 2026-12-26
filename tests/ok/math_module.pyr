@@ -1,0 +1,29 @@
+Math :: #import "math";
+
+//Also in compilation
+SINES :: #run make_sines();
+make_sines :: () -> f64[3] {
+	result: f64[3];
+	for i: 0..2 { result[i] = Math.sin(Math.radians(cast(f64) (i * 30))); }
+	return result;
+}
+
+main :: () {
+	for it: SINES { println("%.12f", it); }
+	two: f64 = 2.0;
+	println("%.15f %.15f", Math.sqrt(two), Math.exp(two / 2.0));
+	println("%.12f %.12f %.12f", Math.cos(two), Math.tan(two), Math.log(two));
+	println("%.12f %.12f %.12f %.12f", Math.asin(two / 4.0), Math.acos(two / 4.0), Math.atan(two), Math.atan2(two, -two));
+	println("%v %v %v", Math.log10(1000), Math.log2(8), Math.sqrt(144));
+	println("%d %v %v %v", Math.pow(2, 10), Math.pow(two, -2.0), Math.pow(9.0, 0.5), Math.pow(-2.0, 3.0));
+	for it: 0..3 {
+		x := cast(f64) it - 1.5;
+		println("%v: %v %v %v %v", x, Math.floor(x), Math.ceil(x), Math.trunc(x), Math.round(x));
+	}
+	println("%v %v %v", Math.sign(-5), Math.sign(2.5), Math.sign(0));
+	println("%v %v %v", Math.lerp(10.0, 20.0, 0.25), Math.length(3.0, 4.0), Math.degrees(PI));
+	println("%d %d %v", Math.mod(-1, 5), Math.mod(7, 5), Math.mod(-1.5, 5.0));
+	println("%d %d", Math.gcd(12, -18), Math.lcm(4, 6));
+	println("%v %v %v", Math.is_nan(Math.sqrt(-1.0)), Math.log(0.0), Math.is_infinite(Math.exp(1000.0)));
+	println("%.10f", Math.sin(two * 500000.0));
+}

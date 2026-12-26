@@ -19,18 +19,44 @@ assert :: (condition: $T) #caller { if !condition { runtime.fail_here("Assert fa
 malloc :: (size: s64) -> ptr #caller { return runtime.allocate(size); }	//memory is filled with zeros
 free   :: (address: ptr) #caller { runtime.release(address); }	//only for address from malloc or 0
 
-println :: (value: $T) { print(value); print("\n"); }
+println :: (value: $T) {
+	runtime.start_print();	//texts from more threads can't be mixed in one line
+	print(value);
+	print("\n");
+	runtime.end_print();
+}
 println :: () { print("\n"); }
 
 //Text with values: print("%d apples for %.2f\n", count, price);  %d number, %x hexadecimal, %b binary, %c char, %s text, %f float,
 //%p address, %v anything as print(value) does it, %% is %. "%5d" has at least 5 characters, "%-5d" is on the left and "%05d" has zeros
 print :: (format: string, args: $T...) #caller {
+	runtime.start_print();
 	position := 0;
 	for it: args { position = formatted.show_value(format, position, it); }
 	position = formatted.show_end(format, position);
 	if position < 0 { runtime.fail_here(formatted.error_text(format, position)); }
+	runtime.end_print();
 }
-println :: (format: string, args: $T...) #caller { print(format, args...); print("\n"); }
+println :: (format: string, args: $T...) #caller {
+	runtime.start_print();
+	print(format, args...);
+	print("\n");
+	runtime.end_print();
+}
+
+//The same but as new text: label := format("%d apples", count);  free(label.data) frees it
+format :: (text: string, args: $T...) -> string #caller {
+	runtime.start_print();
+	runtime.start_text();
+	position := 0;
+	for it: args { position = formatted.show_value(text, position, it); }
+	position = formatted.show_end(text, position);
+	if position < 0 { runtime.fail_here(formatted.error_text(text, position)); }
+	result := new_text(runtime.text_size());
+	runtime.end_text(cast(ptr) result.data);
+	runtime.end_print();
+	return result;
+}
 
 // ---------------------------------------- system
 //Compiler adds constant OS with the system for which is the program built: #if OS == Linux { }
@@ -51,7 +77,29 @@ clamp :: (x: $T, low: T, high: T) -> T #inline {
 }
 
 // ---------------------------------------- memory
+//Own allocator for malloc, free and copy_memory in the block and in everything what is called from it:
+//  use_memory(&memory) { }      or use_memory(&memory) #below; for the rest of this block
+//Memory has allocate, release, copy and state which they get, any of them can be missing. New memory is always filled with zeros.
+//Block is always released by the allocator from which it is, so free works also behind the block. Ready ones are in module memory
+Memory :: runtime.Memory;
+use_memory :: (memory: *Memory, body: #block) {
+	own: runtime.Own_Memory;
+	runtime.start_memory(&own, memory);
+	defer runtime.end_memory(&own);
+	body();
+}
+
+//Moves the value out, zeros stay there: numbers := take(&other); Types with operator free aren't copied by it
+take :: (from: *$T) -> T {
+	result: T;
+	target: *u8 = cast(ptr) &result;
+	source: *u8 = cast(ptr) from;
+	for i: 0..sizeof(T) - 1 { target[i] = source[i]; source[i] = 0; }
+	return result;
+}
+
 copy_memory :: (to: ptr, from: ptr, size: s64) {
+	if (runtime.current_memory != 0 || runtime.own_memories != 0) && runtime.copy_own(to, from, size) { return; }
 	target: *u8 = to;
 	source: *u8 = from;
 	i := 0;

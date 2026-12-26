@@ -1,0 +1,79 @@
+//Memory is normally returned by free, but structs and allocators can do it alone
+#import "memory";
+#import "owners";
+#import "arrays";
+
+//Struct with own memory. Operator free is called at the end of the block, also after return and break
+Buffer :: struct { data: *u8; size: s64; }
+
+create :: (size: s64) -> Buffer {
+	result: Buffer = { malloc(size), size };
+	return result;							//it's moved to the caller, so it isn't freed here
+}
+operator free :: (buffer: *Buffer) {
+	if buffer.data == 0 { return; }			//after take(&buffer) there are only zeros
+	println("free %d bytes", buffer.size);
+	free(buffer.data);
+	buffer.data = 0;
+}
+//Without it can't be the struct copied, it can be only moved. Memory in to has only zeros
+operator = :: (to: *Buffer, from: *Buffer) {
+	to.data = malloc(from.size);
+	to.size = from.size;
+	copy_memory(to.data, from.data, from.size);
+}
+
+numbers :: (count: s64) -> Array(s64) {
+	result: Array(s64);
+	for i: 1..count { result.add(i); }
+	return result;
+}
+
+main :: () {
+	{
+		first := create(10);
+		second := first;					//operator =, both have own memory
+		second = create(20);				//the old one is freed before it
+		moved := take(&first);				//nothing is copied, first is empty now
+	}
+
+	//Everything from the arena is freed at once, also memory from called procedures
+	arena: Arena;
+	arena.use() {
+		for i: 1..100 { numbers(i); }		//nobody frees them
+	}
+	println("arena has %d bytes", arena.size);
+	arena.free();
+
+	//#below is block to the end of this one, so without next { }
+	{
+		arena.use() #below;
+		list := numbers(5);
+		println("%d numbers", list.count);
+	}
+	arena.free();
+
+	//Finds what wasn't freed
+	check: MemoryCheck;
+	check.use() {
+		lost := numbers(3);
+		right := numbers(3);
+		right.free();
+	}
+	println("%d mistakes", check.report());
+	check.free();
+
+	//Ready types: List is freed and copied alone, Owned has one owner, Shared more of them
+	names: List(string);
+	names.add("Eva");
+	other := names;
+	other.add("Petr");
+	println("%d %d", names.count, other.count);
+	shared := share(5);
+	{
+		same := shared;
+		*same.data = 6;
+		println("%d owners", shared.owners());
+	}
+	println("%d, %d owner", *shared.data, shared.owners());
+}

@@ -32,6 +32,9 @@ main :: () {
 	}
 	println();
 
+	//break with name ends the outer loop
+	for a: 2..9 { for b: 2..9 { if a * b == 42 { println("%d * %d = 42", a, b); break a; } } }
+
 	//<< goes from the end
 	for << i: 1..5 { print(i); print(" "); }
 	println();

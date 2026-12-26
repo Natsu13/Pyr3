@@ -1,0 +1,9 @@
+Color :: enum { Red; Blue; }
+code :: (color: Color) -> s64 {
+	switch #complete color { case .Red { return 1; } case .Blue { return 2; } }
+}
+fast :: (color: Color) -> s64 #inline { switch #complete color { case .Red { return 1; } case .Blue { return 2; } } }
+main :: () {
+	println(code(.Blue) + fast(.Red));
+	println(fast(cast(Color) 5));
+}

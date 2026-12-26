@@ -1,0 +1,8 @@
+without_return.pyr:2,1 error: Procedure 'a' can end without return
+without_return.pyr:3,1 error: Procedure 'b' can end without return
+without_return.pyr:5,1 error: Procedure 'd' can end without return
+without_return.pyr:6,1 error: Procedure 'e' can end without return
+without_return.pyr:7,1 error: Procedure 'g' can end without return
+without_return.pyr:8,1 error: Procedure 'h' can end without return
+without_return.pyr:4,1 error: Procedure 'c' can end without return
+without_return.pyr:11,2 error: Procedure 'f' can end without return

@@ -1,0 +1,32 @@
+start: 1
+added: 5
+105
+inside: 51
+outside: 100
+loop: 103
+2 1
+10
+6
+5
+3
+arg 0 1
+arg 1 two
+arg 2 3.5
+true
+false
+found
+4
+9
+called
+42 7
+inner 11
+inner 12
+13
+5
+6
+block: 1
+block: 11
+block: 21
+{ x = 3 }
+1117
+size 5size 6

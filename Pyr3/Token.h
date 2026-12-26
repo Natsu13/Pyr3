@@ -96,6 +96,10 @@ const int TOKEN_RANGE				= 108;	//..
 const int TOKEN_MOREEQUAL			= 109;	//>=
 const int TOKEN_LESSEQUAL			= 110;	//<=
 const int TOKEN_EMPTY_INDEX			= 111;	//[]
+const int OPERATOR_FOR				= 112;	//only for operator for, AST_FOR_FLAG_ADDRESS and AST_FOR_FLAG_REVERSED are added to it
+const int OPERATOR_INDEX_SET		= 116;	//only for operator []=
+const int OPERATOR_FREE				= 117;	//only for operator free
+const int OPERATOR_COPY				= 118;	//only for operator =
 const int TOKEN_SHIFT_LEFT			= 112;	//<<
 const int TOKEN_SHIFT_RIGHT			= 113;	//>>
 const int TOKEN_MANY				= 114;	//...

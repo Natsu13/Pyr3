@@ -1,0 +1,13 @@
+#import "memory";
+main :: () {
+	check: MemoryCheck;
+	{
+		check.use() #below;
+		lost := malloc(5);
+		used: *s64 = malloc(16);
+		used[2] = 5;
+		free(used);
+		*used = 5;
+	}
+	println(check.report());
+}

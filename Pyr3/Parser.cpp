@@ -37,6 +37,11 @@ AST_Block* Parser::parse(AST_Block* main_block) {
 	return main_scope;
 }
 
+//Constants, procedures and types can be also behind return
+static bool is_code(AST_Expression* expression) {
+	return expression->type != AST_OPERATOR && expression->type != AST_DIRECTIVE && !(expression->type == AST_DECLARATION && (expression->flags & AST_DECLARATION_FLAG_CONSTANT));
+}
+
 //print :: (value: $T) #intrinsic;   was needed in old programs, now it's normal procedure in prelude
 static bool is_old_intrinsic(AST_Expression* expression) {
 	if (expression->type != AST_DECLARATION || strcmp(expression->token->file_name, "builtins") == 0) return false;
@@ -47,11 +52,18 @@ static bool is_old_intrinsic(AST_Expression* expression) {
 void Parser::parse_statements(AST_Block* block) {
 	AST_Block* saved = current_scope;
 	current_scope = block;
+	AST_Expression* jump = NULL;	//nothing behind it can run
 
 	while (!is(TOKEN_EOF) && !is('}')) {
 		if (eat_if(';')) continue;
 
+		Token* start = token();
 		AST_Expression* expression = parse_statement();
+		if (jump != NULL && is_code(expression)) {
+			interpret->report_warning(start, "Code after '%s' never runs", jump->type == AST_RETURN ? "return" : ((AST_Jump*)jump)->is_break ? "break" : "continue");
+			jump = NULL;
+		}
+		if (expression->type == AST_RETURN || expression->type == AST_JUMP) jump = expression;
 		if (expression->type == AST_OPERATOR)
 			main_scope->expressions.push_back(expression); //all operators go to main scope!
 		else if (!is_old_intrinsic(expression))
@@ -105,6 +117,7 @@ AST_Expression* Parser::parse_statement() {
 	case TOKEN_KEYWORD_CONTINUE: {
 		auto jump = make<AST_Jump>(token());
 		jump->is_break = eat()->type == TOKEN_KEYWORD_BREAK;
+		if (is(TOKEN_IDENT) && token()->row == jump->token->row) jump->name = eat(); //break i
 		return jump;
 	}
 	}
@@ -129,8 +142,9 @@ AST_Expression* Parser::parse_statement() {
 }
 
 // { or row, column: {
+static const char* BELOW = "below";
 bool Parser::is_block_call() {
-	if (is('{')) return true;
+	if (is('{') || (is(TOKEN_DIRECTIVE) && lexer->peek_token(1)->value == BELOW)) return true;
 	int i = 0;
 	while (lexer->peek_token(i)->type == TOKEN_IDENT && lexer->peek_token(i + 1)->type == ',') i += 2;
 	return lexer->peek_token(i)->type == TOKEN_IDENT && lexer->peek_token(i + 1)->type == ':' && lexer->peek_token(i + 2)->type == '{';
@@ -140,6 +154,14 @@ AST_Expression* Parser::parse_block_call(AST_Unary* call) {
 	auto block_call = make<AST_BlockCall>(call->token);
 	block_call->call = call;
 	call->flags |= UNOP_FLAG_WITH_BLOCK;
+	if (is(TOKEN_DIRECTIVE) && lexer->peek_token(1)->value == BELOW) { //use_memory(&arena) #below;   block is everything to the end of this one
+		block_call->body = make<AST_Block>(eat());
+		eat();
+		expect(';', "after #below");
+		block_call->body->flags |= AST_BLOCK_FLAG_BELOW;
+		parse_statements(block_call->body);
+		return block_call;
+	}
 	if (!is('{')) {
 		do block_call->names.push_back(eat()); while (eat_if(','));
 		expect(':', "before block");
@@ -403,7 +425,11 @@ AST_Expression* Parser::parse_prefix() {
 	unary->left = parse_prefix();
 
 	if (operation == UNOP_INCREMENT || operation == UNOP_DECREMENT) mark_changed(unary->left);
-	if (operation == UNOP_REF && unary->left->type == AST_IDENT)
+	if (operation == UNOP_REF && unary->left->type == AST_IDENT && (unary->left->flags & AST_IDENT_FLAG_OUTER)) {
+		interpret->outer_address_taken = true;
+		interpret->address_taken.insert({ "", ((AST_Ident*)unary->left)->name->value });
+	}
+	else if (operation == UNOP_REF && unary->left->type == AST_IDENT)
 		interpret->address_taken.insert({ ((AST_Ident*)unary->left)->name->file_name, ((AST_Ident*)unary->left)->name->value });
 
 	return unary;
@@ -485,7 +511,15 @@ AST_Expression* Parser::parse_operand() {
 
 	switch (start->type) {
 	case TOKEN_IDENT:	return parse_ident();
+	case '@':			return parse_outer();
 	case TOKEN_NUMBER:	return parse_number();
+	case '.': { //.Pear, the enum is known from the place where it's used
+		auto value = make<AST_Binary>(eat());
+		value->type = AST_SHORT;
+		value->operation = BINOP_DOT;
+		value->right = parse_ident();
+		return value;
+	}
 	case TOKEN_STRING: {
 		auto literal = make<AST_Literal>(eat());
 		literal->value_type = LITERAL_STRING;
@@ -604,6 +638,15 @@ bool Parser::is_type_keyword() {
 }
 
 // s64, *s64, Name, s64[10], s64[], struct { }
+//@count is count from the place where is the procedure called
+AST_Expression* Parser::parse_outer() {
+	Token* start = eat();
+	if (!is_in_expand) interpret->fail(start, "'@' can be used only in procedure with #expand");
+	auto ident = parse_ident();
+	ident->flags |= AST_IDENT_FLAG_OUTER;
+	return ident;
+}
+
 AST_Expression* Parser::parse_type() {
 	Token* start = token();
 	AST_Expression* type = NULL;
@@ -621,14 +664,26 @@ AST_Expression* Parser::parse_type() {
 		type = parse_ident();
 		type->flags |= AST_IDENT_FLAG_GENERIC;
 	}
-	else if (is(TOKEN_IDENT)) {
-		type = parse_ident();
+	else if (is(TOKEN_IDENT) || is('@')) {
+		type = is('@') ? parse_outer() : parse_ident();
 		while (is('.')) { //type from module: math.Vector
 			auto dot = make<AST_Binary>(eat());
 			dot->operation = BINOP_DOT;
 			dot->left = type;
 			dot->right = parse_ident();
 			type = dot;
+		}
+		if (is('(')) { //Pair(s64, string)
+			auto call = make<AST_Unary>(type->token);
+			call->operation = UNOP_CALL;
+			call->left = type;
+			call->arguments = make<AST_Block>(eat());
+			while (!is(')')) {
+				call->arguments->expressions.push_back(parse_type());
+				if (!eat_if(',')) break;
+			}
+			expect(')', "after types of struct");
+			type = call;
 		}
 	}
 	else if (is(TOKEN_KEYWORD_STRUCT)) return parse_struct(AST_TYPE_STRUCT);
@@ -720,9 +775,22 @@ AST_Type* Parser::parse_procedure_type() {
 	return type;
 }
 
+void Parser::parse_generic_types(AST_Struct* type) {
+	if (!eat_if('(')) return;
+	type->flags |= AST_STRUCT_FLAG_GENERIC;
+	do {
+		if (!eat_if('$')) interpret->fail(token(), "Expected generic type, for example struct ($T)");
+		Token* name = expect(TOKEN_IDENT, "as name");
+		for (auto it : type->names) if (it->value == name->value) interpret->fail(name, "Generic type '%s' is already there", name->value.c_str());
+		type->names.push_back(name);
+	} while (eat_if(','));
+	expect(')', "after generic types");
+}
+
 AST_Struct* Parser::parse_struct(int kind) {
 	auto type = make<AST_Struct>(eat());
 	type->kind = kind;
+	parse_generic_types(type);
 
 	bool saved_c_struct = in_c_struct;
 	while (eat_if(TOKEN_DIRECTIVE)) {
@@ -750,8 +818,12 @@ AST_Struct* Parser::parse_struct(int kind) {
 	return type;
 }
 
-AST_Enum* Parser::parse_enum() {
+AST_Type* Parser::parse_enum() {
 	auto type = make<AST_Enum>(eat());
+	auto variant = make<AST_Struct>(type->token); //used when some member has type
+	variant->kind = AST_TYPE_VARIANT;
+	parse_generic_types(variant);
+	bool has_values = variant->flags & AST_STRUCT_FLAG_GENERIC;
 	if (!is('{')) type->enum_type = parse_type();
 	type->members = make<AST_Block>(token());
 	expect('{', "before enum members");
@@ -765,15 +837,23 @@ AST_Enum* Parser::parse_enum() {
 		member->ident = parse_ident();
 		member->flags |= AST_DECLARATION_FLAG_CONSTANT;
 		if (eat_if(':')) {
-			expect(':', "in value of enum");
-			member->value = parse_expression();
+			if (eat_if(':')) member->value = parse_expression();
+			else {
+				current_scope = saved; //Circle: Circle is type around the enum
+				member->assigmet_type = parse_type();
+				current_scope = type->members;
+				has_values = true;
+			}
 		}
 		type->members->expressions.push_back(member);
 	}
 	current_scope = saved;
 
 	eat();
-	return type;
+	if (!has_values) return type;
+	variant->tag = type;
+	variant->members = type->members;
+	return variant;
 }
 
 void Parser::mark_changed(AST_Expression* expression) {
@@ -842,6 +922,7 @@ AST_Procedure* Parser::parse_procedure(bool is_conversion) {
 		else if (directive->value == "intrinsic") procedure->flags |= AST_PROCEDURE_FLAG_INTRINSIC;
 		else if (directive->value == "c_call") procedure->flags |= AST_PROCEDURE_FLAG_C_CALL;
 		else if (directive->value == "inline") procedure->flags |= AST_PROCEDURE_FLAG_INLINE;
+		else if (directive->value == "expand") procedure->flags |= AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_EXPAND;
 		else if (directive->value == "caller") procedure->flags |= AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER;
 		else if (directive->value == "implicit" && is_conversion) procedure->flags |= AST_PROCEDURE_FLAG_IMPLICIT;
 		else if (directive->value == "foreign") {
@@ -852,11 +933,14 @@ AST_Procedure* Parser::parse_procedure(bool is_conversion) {
 	}
 
 	if (is('{')) {
+		bool saved_expand = is_in_expand;
+		is_in_expand = procedure->flags & AST_PROCEDURE_FLAG_EXPAND;
 		procedure->body = parse_block();
+		is_in_expand = saved_expand;
 		procedure->body->belongs_to_procedure = procedure;
 	}
-	if ((procedure->flags & AST_PROCEDURE_FLAG_INLINE) && (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_IMPLICIT))))
-		interpret->fail(procedure->token, "Procedure with #%s must be normal procedure with body", procedure->flags & AST_PROCEDURE_FLAG_CALLER ? "caller" : "inline");
+	if ((procedure->flags & AST_PROCEDURE_FLAG_INLINE) && (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER | AST_PROCEDURE_FLAG_EXPAND | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_IMPLICIT))))
+		interpret->fail(procedure->token, "Procedure with #%s must be normal procedure with body", procedure->flags & AST_PROCEDURE_FLAG_EXPAND ? "expand" : procedure->flags & AST_PROCEDURE_FLAG_CALLER ? "caller" : "inline");
 	if (procedure->flags & AST_PROCEDURE_FLAG_BLOCK) {
 		if (procedure->returnType != NULL) interpret->fail(procedure->token, "Procedure with #block can't return value");
 		if (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY)))
@@ -952,7 +1036,7 @@ AST_Expression* Parser::parse_switch() {
 			either->right = parse_case(start);
 			condition->condition = either;
 		}
-		condition->body_pass = parse_block();
+		condition->body_pass = parse_case_body(condition->condition, start, declaration->value);
 		if (last == NULL) block->expressions.push_back(condition);
 		else last->body_fail = condition;
 		last = condition;
@@ -969,6 +1053,48 @@ AST_Expression* Parser::parse_switch() {
 }
 
 //One value or range
+//case .Circle radius { } starts with radius := value of the enum, for *radius it's its address
+AST_Block* Parser::parse_case_body(AST_Expression* condition, Token* name, AST_Expression* value) {
+	auto first = (AST_Binary*)condition;
+	while (first->operation == BINOP_LOGIC_OR) first = (AST_Binary*)first->left;
+	auto variant = (AST_Binary*)first->right;
+	bool is_name = first->operation == BINOP_ISEQUAL && (variant->type == AST_SHORT || (variant->type == AST_BINARY && variant->operation == BINOP_DOT && variant->right->type == AST_IDENT));
+	bool is_address = is('*') && lexer->peek_token(1)->type == TOKEN_IDENT;
+	if (!is_name || (!is(TOKEN_IDENT) && !is_address)) return parse_block();
+	if (is_address) {
+		eat();
+		mark_changed(value);
+	}
+
+	auto block = make<AST_Block>(token());
+	AST_Block* saved = current_scope;
+	current_scope = block;
+	auto declaration = make<AST_Declaration>(token());
+	declaration->ident = parse_ident();
+	Token* own_name = declaration->ident->name;
+	auto ident = make<AST_Ident>(own_name);
+	ident->name = name;
+	auto payload = make<AST_Binary>(own_name);
+	payload->operation = BINOP_DOT;
+	payload->flags = BINOP_FLAG_PAYLOAD;
+	payload->left = ident;
+	payload->right = variant->right;
+	declaration->value = payload;
+	if (is_address) {
+		auto address = make<AST_Unary>(own_name);
+		address->operation = UNOP_REF;
+		address->left = payload;
+		declaration->value = address;
+	}
+	current_scope = saved;
+	block->expressions.push_back(declaration);
+
+	expect('{', "at the start of block");
+	parse_statements(block);
+	expect('}', "at the end of block");
+	return block;
+}
+
 AST_Expression* Parser::parse_case(Token* name) {
 	auto compare = [&](int operation, AST_Expression* value) {
 		auto binary = make<AST_Binary>(value->token != NULL ? value->token : name);
@@ -979,6 +1105,9 @@ AST_Expression* Parser::parse_case(Token* name) {
 		binary->right = value;
 		return binary;
 	};
+
+	if (is('.') && lexer->peek_token(1)->type == TOKEN_IDENT && lexer->peek_token(2)->type == '*' && lexer->peek_token(3)->type == TOKEN_IDENT && lexer->peek_token(4)->type == '{') //case .Circle *radius { }
+		return compare(BINOP_ISEQUAL, parse_operand());
 
 	AST_Expression* from = parse_binary(0);
 	if (!is(TOKEN_RANGE)) return compare(BINOP_ISEQUAL, from);
@@ -1073,15 +1202,35 @@ AST_Expression* Parser::parse_typesizeof() {
 	return ast;
 }
 
+//operator + :: (a: Vector($T), b: Vector($T)) -> Vector(T). Alone $T would change also operators of basic types
+static bool check_generic_operator(Interpret* interpret, AST_Procedure* procedure) {
+	auto& params = procedure->header->expressions;
+	for (size_t i = 0; i < params.size(); i++) {
+		if (!(params[i]->flags & TYPE_DEFINITION_GENERIC)) continue;
+		auto type = ((AST_Declaration*)params[i])->assigmet_type;
+		while (type->type == AST_TYPE && ((AST_Type*)type)->kind == AST_TYPE_POINTER) type = ((AST_Pointer*)type)->point_to;
+		if (type->type != AST_UNARYOP || i > 1 || (params[i]->flags & DECLARATION_IS_MANY))
+			interpret->fail(params[i]->token, "Generic type in operator must be in struct, for example Array($T)");
+	}
+	return (procedure->flags & AST_PROCEDURE_FLAG_MANY) != 0;
+}
+
 AST_Expression* Parser::parse_operator() {
 	auto op = make<AST_Operator>(eat());
 
 	Token* name = eat();
 	if (name->type == '[') { //handle [] operator
 		expect(']', "in operator []");
-		op->operation = TOKEN_EMPTY_INDEX;
+		op->operation = eat_if('=') ? OPERATOR_INDEX_SET : TOKEN_EMPTY_INDEX;
+	}
+	else if (name->type == TOKEN_KEYWORD_FOR) { //operator for, for *, for << and for << *
+		op->operation = OPERATOR_FOR;
+		if (eat_if(TOKEN_SHIFT_LEFT)) op->operation += AST_FOR_FLAG_REVERSED;
+		if (eat_if('*')) op->operation += AST_FOR_FLAG_ADDRESS;
 	}
 	else if (name->type == TOKEN_KEYWORD_CAST) op->operation = TOKEN_KEYWORD_CAST;
+	else if (name->type == '=') op->operation = OPERATOR_COPY;
+	else if (name->type == TOKEN_IDENT && name->value == "free") op->operation = OPERATOR_FREE;
 	else {
 		op->operation = get_binary_operator(name->type).operation;
 		if (op->operation == 0 || op->operation == BINOP_LOGIC_AND || op->operation == BINOP_LOGIC_OR)
@@ -1093,18 +1242,46 @@ AST_Expression* Parser::parse_operator() {
 	bool is_conversion = op->operation == TOKEN_KEYWORD_CAST;
 	declared_name = "operator";
 	op->procedure = parse_procedure(is_conversion);
+	if (op->procedure->flags & AST_PROCEDURE_FLAG_EXPAND) interpret->fail(op->token, "Operator can't have #expand");
 	for (auto it : op->procedure->header->expressions)
 		if (((AST_Declaration*)it)->default_value != NULL) interpret->fail(it->token, "Parameter of operator can't have default value");
 
+	bool is_wrong = check_generic_operator(interpret, op->procedure);
 	if (is_conversion) {
 		if (op->procedure->header->expressions.size() != 1 || op->procedure->body == NULL || op->procedure->returnType == NULL
-			|| op->procedure->returnType->type == AST_PARAMLIST || (op->procedure->flags & (AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_BLOCK)))
-			interpret->fail(op->token, "Operator cast must have one parameter without generic types, one return type and body");
+			|| op->procedure->returnType->type == AST_PARAMLIST || is_wrong || (op->procedure->flags & AST_PROCEDURE_FLAG_BLOCK))
+			interpret->fail(op->token, "Operator cast must have one parameter, one return type and body");
+		return op;
+	}
+	auto& header = op->procedure->header->expressions;
+	if (op->operation >= OPERATOR_FOR && op->operation < OPERATOR_INDEX_SET) {
+		if (header.size() != 2 || (header[0]->flags & AST_DECLARATION_FLAG_BLOCK) || !(op->procedure->flags & AST_PROCEDURE_FLAG_BLOCK)
+			|| op->procedure->body == NULL || op->procedure->returnType != NULL || is_wrong)
+			interpret->fail(op->token, "Operator for must have one parameter, then #block and no return type");
+		return op;
+	}
+	if (op->operation == OPERATOR_INDEX_SET) {
+		if (header.size() != 3 || op->procedure->body == NULL || op->procedure->returnType != NULL
+			|| is_wrong || (op->procedure->flags & AST_PROCEDURE_FLAG_BLOCK))
+			interpret->fail(op->token, "Operator []= must have three parameters and no return type");
+		return op;
+	}
+	if (op->operation == OPERATOR_FREE || op->operation == OPERATOR_COPY) {
+		bool is_free = op->operation == OPERATOR_FREE;
+		bool has_pointers = true;
+		for (auto it : header) {
+			auto type = ((AST_Declaration*)it)->assigmet_type;
+			if (type == NULL || type->type != AST_TYPE || ((AST_Type*)type)->kind != AST_TYPE_POINTER) has_pointers = false;
+		}
+		if (header.size() != (is_free ? 1 : 2) || op->procedure->body == NULL || op->procedure->returnType != NULL
+			|| is_wrong || (op->procedure->flags & AST_PROCEDURE_FLAG_BLOCK) || !has_pointers)
+			interpret->fail(op->token, is_free ? "Operator free must have one parameter with pointer and no return type"
+				: "Operator = must have two parameters with pointer, where and what is copied, and no return type");
 		return op;
 	}
 	if (op->procedure->header->expressions.size() != 2 || op->procedure->body == NULL || op->procedure->returnType == NULL
-		|| (op->procedure->flags & AST_PROCEDURE_FLAG_GENERIC))
-		interpret->fail(op->token, "Operator must have two parameters without generic types, return type and body");
+		|| is_wrong)
+		interpret->fail(op->token, "Operator must have two parameters, return type and body");
 
 	return op;
 }

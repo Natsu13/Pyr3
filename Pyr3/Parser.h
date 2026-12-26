@@ -9,6 +9,8 @@ private:
 	Interpret* interpret;
 	bool generic_allowed = false;	//$T can be only in type of declaration
 	bool generic_found = false;
+	bool is_in_expand = false;	//body of procedure with #expand
+	AST_Expression* parse_outer();
 	bool in_c_struct = false;	//types written inside of #c_struct are the same
 	Lexer* lexer;
 	AST_Block* current_scope = NULL;
@@ -52,7 +54,8 @@ private:
 	bool is_procedure_type();		//otherwise it is procedure with body
 	AST_Type* parse_procedure_type();
 	AST_Struct* parse_struct(int kind);
-	AST_Enum* parse_enum();
+	void parse_generic_types(AST_Struct* type);	//struct ($A, $B)
+	AST_Type* parse_enum();
 
 	void mark_changed(AST_Expression* expression);
 	AST_Procedure* parse_procedure(bool is_conversion = false);
@@ -63,6 +66,7 @@ private:
 	AST_Expression* parse_while();
 	AST_Expression* parse_switch();
 	AST_Expression* parse_case(Token* name);
+	AST_Block* parse_case_body(AST_Expression* condition, Token* name, AST_Expression* value);
 	AST_Expression* parse_for();
 	AST_Expression* parse_return();
 	AST_Expression* parse_cast();

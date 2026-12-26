@@ -1,0 +1,2 @@
+Pair :: struct ($A, $A) { first: A; }
+main :: () { }

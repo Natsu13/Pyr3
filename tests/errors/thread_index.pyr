@@ -1,0 +1,11 @@
+Threads :: #import "thread";
+work :: (index: *s64) {
+	list: s64[] = { 1, 2 };
+	println(list[*index]);
+}
+main :: () {
+	index := 5;
+	thread := Threads.start(work, &index);
+	thread.wait();
+	println("never");
+}

@@ -97,7 +97,7 @@ place_of_member :: (binary: *Node) -> Place {
 		if name == "count" { offset = VIEW_COUNT; }
 		return in_memory(result, build_expression(binary.left), offset);
 	}
-	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.UNION { fail(binary.token, "Member '%' can't be changed", name); return no_place(); }
+	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.UNION && !has(binary, IS_PAYLOAD) { fail(binary.token, "Member '%' can't be changed", name); return no_place(); }
 
 	address := build_expression(binary.left);	//pointer or address of struct
 	return in_memory(result, address, find_member(type, name).offset);
@@ -241,6 +241,8 @@ build_expression :: (node: *Node) -> s64 {
 		value := static_type(node);
 		if value != 0 { return constant_text(type_to_string(value), CONSTANT_TYPE); }
 	}
+	check_owner(node, type);
+	if is_failed { return 0; }
 
 	switch node.kind {
 		case NodeKind.LITERAL {
@@ -281,11 +283,42 @@ build_expression :: (node: *Node) -> s64 {
 				place := place_of_index(node);
 				return load(&place);
 			}
-			return build_operator(find_operator(INDEX, node.type, node.count_value, node.token), node.type, node.count_value);
+			found := find_operator(INDEX, node.type, node.count_value, node.token);
+			if is_failed { return 0; }
+			object := node.type;
+			if !is_pointer(left) && is_pointer(type_of_declaration(parameters(found.procedure)[0])) { object = make_unary(REFERENCE, object, node.token); }
+			where = node.token;
+			return build_operator(found, object, node.count_value);
 		}
 	}
 	fail(node.token, "This can't be used as value");
 	return 0;
+}
+
+//.Circle(2.5) in temporary memory, value is 0 for the ones without it
+build_variant :: (type: *Node, member: *Node, value: *Node) -> s64 {
+	size := size_of(type);
+	if is_failed { return 0; }
+	address := new_register();
+	emit(Op.LOCAL_ADDRESS, address, -1, -1, new_memory(size));
+	emit(Op.ZERO, address, -1, -1, size);
+	place := in_memory(type.tag, address, 0);
+	store(&place, constant(member.enum_value));
+	if value != 0 { build_struct_member(type_of_declaration(member), address, member.offset, value); }
+	return address;
+}
+
+//Number of the value which is in the enum, -1 for other types
+load_tag :: (address: s64, type: *Node) -> s64 {
+	if type.type_kind != TypeKind.VARIANT { return -1; }
+	size_of(type);			//values must be ready
+	place := in_memory(type.tag, address, 0);
+	return load(&place);
+}
+//Jump for enum with other value, -1 for other types
+jump_if_other :: (tag: s64, member: *Node, type: *Node) -> s64 {
+	if type.type_kind != TypeKind.VARIANT { return -1; }
+	return emit(Op.JUMP_IF_NOT, -1, build_operation(IS_EQUAL, tag, constant(member.enum_value), type.tag));
 }
 
 //{ 1, 2 } in temporary memory
@@ -293,7 +326,7 @@ build_list_value :: (list: *Node, type: *Node) -> s64 {
 	where = list.token;
 	memory := type;
 	if is_view(type) && list.items.count > 0 { memory = make_array(type.element, list.items.count); }
-	if !is_aggregate(memory) || memory.type_kind == TypeKind.UNION { fail(list.token, "List of values can be used only for array or struct"); }
+	if !is_aggregate(memory) || memory.type_kind == TypeKind.UNION || memory.type_kind == TypeKind.VARIANT { fail(list.token, "List of values can be used only for array or struct"); }
 	size := size_of(memory);
 	if is_failed { return 0; }
 
@@ -427,6 +460,8 @@ build_conversion :: (operator_node: *Node, value: *Node) -> s64 {
 build_value :: (node: *Node, type: *Node, is_foreign: bool) -> s64 {
 	if is_failed { return 0; }
 	if is_list(node) { return build_list_value(node, type); }
+	set_short(node, type);
+	if is_failed { return 0; }
 	if node.kind == NodeKind.CONDITION {
 		type_of(node);		//reports different types of branches
 		where = node.token;
@@ -451,9 +486,15 @@ build_value :: (node: *Node, type: *Node, is_foreign: bool) -> s64 {
 		}
 	}
 
+	is_same := same_type(from, type);
+	if is_same { stored_value = node; }
 	value := build_expression(node);
 	if is_basic(from, Basic.VOID) { fail(node.token, "This has no value"); return 0; }
-	if same_type(from, type) { return value; }
+	if is_same {
+		if is_foreign || is_new_value(node) { return value; }
+		if node.token != 0 { where = node.token; }
+		return copy_owned(value, type);
+	}
 
 	if can_convert_alone(from, type, node, is_foreign) == NO_CONVERSION {
 		if from.type_kind == TypeKind.ARRAY && (is_view(type) || is_pointer(type)) && can_cast_alone(make_array(from.element, 1), type) {
@@ -586,7 +627,10 @@ build_member :: (binary: *Node) -> s64 {
 	answer, is_question := type_question(binary);
 	if is_question { return constant(cast(s64) answer); }
 	member := find_enum_member(binary);
-	if member != 0 { return constant(member.enum_value); }
+	if member != 0 {
+		type := static_type(binary.left);
+		return if type.type_kind == TypeKind.VARIANT then build_variant(type, member, 0) else constant(member.enum_value);
+	}
 
 	type := type_of(binary.left);
 	name := binary.right.name.value;
@@ -600,6 +644,7 @@ build_member :: (binary: *Node) -> s64 {
 		}
 		return build_enum_name(type, build_expression(binary.left));
 	}
+	if type.type_kind == TypeKind.VARIANT && name == "name" && !has(binary, IS_PAYLOAD) { return build_enum_name(type.tag, load_tag(build_expression(binary.left), type)); }
 	if is_basic(type, Basic.TYPE) { return build_expression(binary.left); }	//name of the type is its value
 	if is_basic(type, Basic.STRING) {
 		text := build_expression(binary.left);
@@ -731,6 +776,14 @@ build_binary :: (binary: *Node) -> s64 {
 	switch operation {
 		case LOGIC_AND, LOGIC_OR { return build_logic(binary); }
 		case MEMBER { return build_member(binary); }
+	}
+
+	variant := tested_variant(binary);
+	if variant != 0 {
+		type := variant_type(type_of(binary.left));
+		tag := load_tag(build_expression(binary.left), type);
+		where = binary.token;
+		return build_operation(operation, tag, constant(variant.enum_value), type.tag);
 	}
 
 	found := find_operator(operation, binary.left, binary.right, binary.token);
@@ -913,6 +966,7 @@ build_list_assigment :: (binary: *Node) -> s64 {
 			return 0;
 		}
 		value.used_values = targets.count;
+		stored_value = value;
 		first = build_expression(value);
 		for i: 0..targets.count - 1 {
 			type := type_of(targets[i]);
@@ -935,7 +989,15 @@ build_list_assigment :: (binary: *Node) -> s64 {
 	}
 
 	for i: 0..targets.count - 1 {
+		setter := find_setter(targets[i]);
+		if setter != 0 {
+			hidden := hidden_variable(type_of(targets[i]), first + i, targets[i].token, binary.scope);
+			hidden.flags = hidden.flags | IS_NEW_VALUE;
+			build_own_set(targets[i], setter, hidden);
+			continue;
+		}
 		place := place_of(targets[i]);
+		if needs_free(place.type) { build_free(load(&place), place.type); }
 		store(&place, first + i);
 	}
 	return first;
@@ -949,19 +1011,93 @@ copy_struct :: (value: s64, type: *Node) -> s64 {
 	return reg;
 }
 
+//Variable which can't be seen from the program, returns node with its value
+hidden_variable :: (type: *Node, reg: s64, token: *Token, scope: *Node) -> *Node {
+	block := create(NodeKind.BLOCK, token, scope);
+	declaration := create(NodeKind.DECLARATION, token, block);
+	declaration.name = malloc(sizeof(Token));
+	*declaration.name = *token;
+	declaration.name.value = " value";
+	declaration.value_type = type;
+	Nodes.add(&block.items, declaration);
+	if is_aggregate(type) {
+		place := new_variable(declaration, type);
+		store(&place, reg);
+	}
+	else { set_register(declaration, reg); }
+	ident := create(NodeKind.IDENT, token, block);
+	ident.name = declaration.name;
+	return ident;
+}
+
+make_unary :: (operation: s64, left: *Node, token: *Token) -> *Node {
+	unary := create(NodeKind.UNARY, token, left.scope);
+	unary.operation = operation;
+	unary.left = left;
+	return unary;
+}
+
+// numbers[0] = 5; by operator []=
+build_own_set :: (index: *Node, setter: *Node, value: *Node) -> s64 {
+	if is_failed { return 0; }
+	params := parameters(setter);
+	object := index.type;
+	if is_pointer(type_of_declaration(params[0])) { object = make_unary(REFERENCE, object, index.token); }
+	check_view(value, type_of_declaration(params[2]), false);
+	arguments: Nodes.Array;
+	Nodes.add(&arguments, object);
+	Nodes.add(&arguments, index.count_value);
+	Nodes.add(&arguments, value);
+	where = index.token;
+	return build_call_procedure(setter, arguments);
+}
+
+// numbers[0] += 5; is numbers[0] = numbers[0] + 5; but the array and the index are computed only once
+build_own_change :: (index: *Node, setter: *Node, operation: s64, right: *Node, token: *Token) -> s64 {
+	if is_failed { return 0; }
+	object := index.type;
+	address := new_register();
+	emit(Op.MOVE, address, build_unary(make_unary(REFERENCE, object, index.token)));
+	key_type := type_of_declaration(parameters(setter)[1]);
+	key := build_value(index.count_value, key_type, false);
+	if is_failed { return 0; }
+	if !is_aggregate(key_type) {
+		kept := new_register();
+		emit(Op.MOVE, kept, key);
+		key = kept;
+	}
+
+	element := create_type(TypeKind.ARRAY, index.token, index.scope);
+	element.flags = element.flags | IS_INDEX;
+	element.type = make_unary(DEREFERENCE, hidden_variable(make_pointer(type_of(object)), address, index.token, index.scope), index.token);
+	element.count_value = hidden_variable(key_type, key, index.token, index.scope);
+	value := create(NodeKind.BINARY, token, index.scope);
+	value.operation = operation;
+	value.left = element;
+	value.right = right;
+	return build_own_set(element, setter, value);
+}
+
 build_assigment :: (binary: *Node) -> s64 {
 	if binary.left.kind == NodeKind.LIST { return build_list_assigment(binary); }
+	setter := find_setter(binary.left);
+	if setter != 0 {
+		if binary.operation == ASSIGN { return build_own_set(binary.left, setter, binary.right); }
+		return build_own_change(binary.left, setter, assigned_operation(binary.operation), binary.right, binary.token);
+	}
 	type := type_of(binary.left);
 
 	if binary.operation == ASSIGN {
 		check_view(binary.right, type, false);
 		value := keep_value(build_value(binary.right, type, false), binary.left);
 		place := place_of(binary.left);
+		if needs_free(type) { build_free(load(&place), type); }
 		store(&place, value);
 		return value;
 	}
 
 	operation := assigned_operation(binary.operation);
+	set_short(binary.right, type);
 	right_type := type_of(binary.right);
 	if is_basic(type, Basic.F64) && can_convert(right_type, type, binary.right, false) != NO_CONVERSION { right_type = type; }
 	right := keep_value(build_value(binary.right, right_type, false), binary.left);
@@ -1026,6 +1162,7 @@ build_unary :: (unary: *Node) -> s64 {
 	type := type_of(unary);
 	switch unary.operation {
 		case CALL { return build_call(unary); }
+		case VARIANT { return build_variant(type, find_variant(unary.left), unary.arguments.items[0]); }
 		case DEREFERENCE {
 			place := place_of(unary);
 			return load(&place);
@@ -1058,6 +1195,13 @@ build_unary :: (unary: *Node) -> s64 {
 	}
 
 	//++ and --
+	setter := find_setter(unary.left);
+	if setter != 0 {
+		one := create(NodeKind.LITERAL, unary.token, unary.scope);
+		one.literal = Literal.NUMBER;
+		one.integer = 1;
+		return build_own_change(unary.left, setter, if unary.operation == INCREMENT then ADD else SUBTRACT, one, unary.token);
+	}
 	place := place_of(unary.left);
 	value := load(&place);
 	old := value;
@@ -1065,11 +1209,11 @@ build_unary :: (unary: *Node) -> s64 {
 		old = new_register();
 		emit(Op.MOVE, old, value);
 	}
-	one := convert(constant(1), type_s64, type, true);
+	unit := convert(constant(1), type_s64, type, true);
 	result := new_register();
 	op := Op.SUB;
 	if unary.operation == INCREMENT { op = Op.ADD; }
-	emit(op, kind_of(type), result, value, one);
+	emit(op, kind_of(type), result, value, unit);
 	store(&place, result);
 	if unary.is_prefix { return result; }
 	return old;
@@ -1093,7 +1237,7 @@ build_call :: (call: *Node) -> s64 {
 		return new_register();
 	}
 	check_format(call);
-	return build_call_procedure(procedure, call.values, call);
+	return free_unused(call, procedure, build_call_procedure(procedure, call.values, call));
 }
 
 //Address of the procedure is behind the arguments
@@ -1109,7 +1253,7 @@ build_value_call :: (call: *Node) -> s64 {
 	if is_failed { return 0; }
 	where = call_token;
 	emit(Op.CALL_VALUE, first, first, params.count + 1, returned.count);
-	return copy_results(first, returned);
+	return free_unused(call, call.procedure, copy_results(first, returned));
 }
 
 // ---------------------------------------- printing of struct and array
@@ -1130,6 +1274,29 @@ print_value :: (value: s64, type: *Node) {
 	if !is_aggregate(type) || type.type_kind == TypeKind.UNION { print_basic(value, type); return; }
 
 	saved_register := next_register;
+	if type.type_kind == TypeKind.VARIANT {	//Circle(2.5)
+		for it: Nodes.list(printed_types) { if it == type { print_text("{...}"); return; } }
+		Nodes.add(&printed_types, type);
+		tag := load_tag(value, type);
+		jumps: Numbers.Array;
+		for member: Nodes.list(type.members.items) {
+			if member.type == 0 { continue; }
+			jump := jump_if_other(tag, member, type);
+			print_text(member.name.value + "(");
+			inside_register := next_register;
+			place := in_memory(type_of_declaration(member), value, member.offset);
+			print_inside(&place);
+			next_register = inside_register;
+			print_text(")");
+			Numbers.add(&jumps, emit_jump());
+			set_jump(jump);
+		}
+		print_basic(tag, type.tag);
+		set_jumps(jumps);
+		Nodes.pop(&printed_types);
+		next_register = saved_register;
+		return;
+	}
 	if type.type_kind == TypeKind.STRUCT {
 		for it: Nodes.list(printed_types) { if it == type { print_text("{...}"); return; } }
 		Nodes.add(&printed_types, type);
@@ -1223,9 +1390,9 @@ skip_letters :: (text: string, start: s64, letters: string) -> s64 {
 //The same rules as in modules/format.pyr, which reads the text when the program runs. Here is only the text written directly in the call
 check_format :: (call: *Node) {
 	name := call.procedure.name;
-	if is_failed || name == 0 || name.code.name != prelude.token.code.name || (name.value != "print" && name.value != "println") { return; }
+	if is_failed || name == 0 || name.code.name != prelude.token.code.name || (name.value != "print" && name.value != "println" && name.value != "format") { return; }
 	if call.values.count == 0 || !is_basic(type_of(call.values[0]), Basic.STRING) { return; }
-	if parameters(call.procedure)[0].name.value != "format" { return; }
+	if parameters(call.procedure)[0].name.value != (if name.value == "format" then "text" else "format") { return; }
 	node := call.values[0];
 	for i: 0..99 {
 		if node.kind != NodeKind.IDENT { break; }
@@ -1280,6 +1447,7 @@ check_format :: (call: *Node) {
 build_call_procedure :: (procedure: *Node, arguments: Nodes.Array, call: *Node = 0) -> s64 {
 	if is_failed { return 0; }
 	if can_be_inlined(procedure) { return build_inline_call(procedure, arguments, call); }
+	if has(procedure, IS_EXPAND) { fail(where, "Procedure '%' with #expand can't call itself", procedure.name.value); return 0; }
 
 	call_token := where;
 	is_foreign := has(procedure, IS_FOREIGN);

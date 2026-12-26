@@ -15,6 +15,15 @@ operator + :: (a: Fraction, b: Fraction) -> Fraction { return fraction(a.top * b
 
 operator [] :: (grid: Grid, place: Vector) -> s64 { return grid.data[cast(s64) place.y * grid.width + cast(s64) place.x]; }
 
+operator []= :: (grid: *Grid, place: Vector, value: s64) { grid.data[cast(s64) place.y * grid.width + cast(s64) place.x] = value; }
+
+//Own loop: for value, place: grid { }   There can be also operator for * (addresses), for << (from the end) and for << *
+operator for :: (grid: Grid, body: #block (value: s64, place: Vector)) {
+	for y: 0..grid.width - 1 {
+		for x: 0..grid.width - 1 { body(grid.data[y * grid.width + x], vector(x, y)); }
+	}
+}
+
 //Own conversions. With #implicit it works also without writing cast
 operator cast :: (number: s64) -> Fraction #implicit { return fraction(number, 1); }
 operator cast :: (number: s64) -> string #implicit { return to_string(number); }
@@ -52,4 +61,7 @@ main :: () {
 	defer free(grid.data);
 	grid.data[5] = 42;
 	println(grid[vector(2, 1)]);
+	grid[vector(0, 2)] = 7;
+	grid[vector(0, 2)] += 1;
+	for value, place: grid { if value != 0 { println("%d at %.0f, %.0f", value, place.x, place.y); } }
 }

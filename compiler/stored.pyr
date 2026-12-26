@@ -240,6 +240,17 @@ copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
 		for it: Nodes.list(type.members.items) { copy_value(from + it.offset, type_of_declaration(it), block, offset + it.offset); }
 		return;
 	}
+	if type.type_kind == TypeKind.VARIANT {	//only the value which is there
+		size := size_of(type.tag);
+		number := 0;
+		copy_memory(cast(ptr) &number, from, size);
+		copy_flat(from, type.tag, block.bytes.data + offset);
+		bits := if size == 8 then -1 else (1 << size * 8) - 1;
+		for it: Nodes.list(type.members.items) {
+			if it.type != 0 && (it.enum_value & bits) == number { copy_value(from + it.offset, type_of_declaration(it), block, offset + it.offset); }
+		}
+		return;
+	}
 	if is_fixed_array(type) {
 		size := size_of(type.element);
 		for i: 0..type.count - 1 { copy_value(from + i * size, type.element, block, offset + i * size); }

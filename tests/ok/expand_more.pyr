@@ -1,0 +1,68 @@
+Tools :: #import "module/expand.pyr";
+
+Owner :: struct { name: string; }
+operator free :: (owner: *Owner) { println("free " + owner.name); }
+operator = :: (to: *Owner, from: *Owner) { to.name = from.name + "'"; println("copy " + from.name); }
+
+give :: () -> Owner #expand { return @owner; }
+own :: () -> Owner #expand { mine: Owner = { "mine" }; return mine; }
+replace :: (text: string) #expand { @owner = { text }; }
+
+Shape :: enum { Circle: float; Empty; }
+grow :: () #expand { switch @shape { case .Circle *radius { *radius *= 2.0; } } }
+
+fact :: (n: s64) -> s64 #expand { result := n * @k; return result; }
+VALUE :: #run compute();
+compute :: () -> s64 { k := 6; return fact(7); }
+
+Counter :: struct { n: s64; }
+up :: (c: *Counter) { c.n++; }
+method :: () #expand { @counter.up(); @list[@i] = @i * 10; }
+
+twice :: (body: #block) { outer_value := 1; body(); body(); }
+in_block :: () #expand { @sum += @step; }
+
+from_module :: () #expand { @Tools.show(@y); }
+
+order :: () -> s64 #expand { @x += 1; return @x; }
+
+main :: () {
+	count := 1;
+	Tools.bump(10);
+	Tools.bump(10);
+	println(count);
+	only_there := 5;
+	Tools.reset();
+	println(only_there);
+
+	{
+		owner: Owner = { "first" };
+		other := give();
+		println(other.name);
+		third := own();
+		replace("second");
+		println(owner.name);
+	}
+	shape: Shape = .Circle(1.5);
+	grow();
+	println(shape);
+	println(VALUE);
+
+	counter: Counter; list: s64[4]; 
+	for i: 0..3 { method(); }
+	println(counter.n);
+	for it: list { print("%d ", it); }
+	println("");
+
+	sum := 0; step := 3;
+	twice() { in_block(); }
+	println(sum);
+
+	x := 1;
+	println(x + order() * 10 + x);
+	y := x;
+	println(order() + y);
+	from_module();
+	while order() < 6 { }
+	println(x);
+}

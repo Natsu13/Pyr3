@@ -1,0 +1,5 @@
+log :: () #expand {
+	inside :: () { println(@text); }
+	inside();
+}
+main :: () { text := "a"; log(); }

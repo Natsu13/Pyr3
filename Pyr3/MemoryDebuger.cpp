@@ -50,6 +50,21 @@ string MemoryDebuger::address_to_string(const char* address) {
 }
 
 string MemoryDebuger::value_to_string(AST_Type* type, const char* address, int depth) {
+	if (type->kind == AST_TYPE_VARIANT) { //Circle(2.5)
+		auto variant = (AST_Struct*)type;
+		int size = types->size_of(variant);
+		size = types->size_of(variant->tag);
+		long long number = 0;
+		if (!read_memory(address, &number, (size_t)size)) return "?";
+		long long bits = size == 8 ? -1 : (1LL << size * 8) - 1;
+		for (auto it : variant->members->expressions) {
+			auto member = (AST_Declaration*)it;
+			if ((member->enum_value & bits) != number) continue;
+			if (member->assigmet_type == NULL) return member->ident->name->value;
+			return member->ident->name->value + "(" + (depth > 4 ? "..." : value_to_string(types->type_of_declaration(member), address + member->offset, depth + 1)) + ")";
+		}
+		return value_to_string(variant->tag, address, depth);
+	}
 	if (types->is_aggregate(type)) {
 		if (depth > 4) return "{ ... }";
 		string text = "{ ";
@@ -193,8 +208,12 @@ void MemoryDebuger::print(Token* where) {
 		}
 	}
 
-	printf("Globals: %d bytes\n", program.globals_size);
-	for (auto& it : program.globals) print_variable(it, "+" + to_string(it.index), globals + it.index);
+	//Variables of the runtime are always the last ones
+	auto is_runtime = [](const VariableInfo& it) { return string(it.name->file_name) == "builtins"; };
+	int size = program.globals_size;
+	for (auto& it : program.globals) if (is_runtime(it)) size = min(size, it.index);
+	printf("Globals: %d bytes\n", size);
+	for (auto& it : program.globals) if (!is_runtime(it)) print_variable(it, "+" + to_string(it.index), globals + it.index);
 
 	print_blocks();
 	printf("----------\n");

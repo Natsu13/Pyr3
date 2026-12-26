@@ -1,0 +1,71 @@
+Threads :: #import "thread";
+Time :: #import "time";
+#import "memory";
+#import "sort";
+
+Job :: struct { from: s64; to: s64; sum: s64; }
+work :: (job: *Job) { for i: job.from..job.to { job.sum += i; } }
+
+lock: Threads.Lock;
+count := 0;
+done := 0;
+wrong := 0;
+hammer :: () {
+	for 1..5000 {
+		lock.use() { count++; }
+		Threads.add(&done, 1);
+	}
+	for i: 1..500 {	//format, malloc and own memory of every thread
+		text := format("%d-%s", i, "abc");
+		if !ends_with(text, "-abc") || text.count > 7 { Threads.add(&wrong, 1); }
+		free(text.data);
+		if i % 50 == 0 { println("whole %s", "line"); }
+	}
+	arena: Arena;
+	arena.use() {
+		for i: 1..300 {
+			numbers: *s64 = malloc(8 * (i % 50 + 1));
+			if *numbers != 0 { Threads.add(&wrong, 1); }
+			*numbers = i;
+		}
+	}
+	arena.free();
+}
+
+return_inside :: () -> s64 {
+	lock.use() { return 5; }
+	return 0;
+}
+
+main :: () {
+	a: Job = { 1, 1000 };
+	b: Job = { 1001, 2000 };
+	{
+		first := Threads.start(work, &a);
+		second := Threads.start(work, &b);
+		first.wait();
+		first.wait();		//nothing happens
+		println(first.is_running());
+	}	//the second one is awaited here
+	println(a.sum + b.sum);
+
+	{ all: Threads.Thread[8]; for i: 0..7 { all[i] = Threads.start(hammer); } }
+	println("%d %d %d", count, done, wrong);
+
+	numbers: s64[200];
+	for i: 0..199 { numbers[i] = i; }
+	Threads.each(numbers, (it: *s64) { *it = *it * 2; });
+	sum := 0;
+	for it: numbers { sum += it; }
+	println(sum);
+
+	slow := Threads.start(() { Time.sleep(100); });
+	println(slow.is_running());
+	slow.wait();
+	println("%d %d", return_inside(), return_inside());
+
+	number := 5;
+	println("%v %v %d", Threads.replace(&number, 5, 6), Threads.replace(&number, 5, 7), number);
+	println("%d %d", Threads.write(&number, 9), Threads.read(&number));
+	println(Threads.cores() > 0);
+}

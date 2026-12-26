@@ -1,0 +1,3 @@
+A :: struct { a: s64; }
+operator free :: (it: A) { }
+main :: () { }

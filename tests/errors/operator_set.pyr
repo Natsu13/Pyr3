@@ -1,0 +1,3 @@
+Range :: struct { from: s64; }
+operator []= :: (range: Range, index: s64) { }
+main :: () { }

@@ -1,0 +1,7 @@
+Bad :: struct { memory: Memory; }
+bad :: (state: ptr, size: s64) -> ptr { return cast(ptr) (cast(s64) malloc(size) + 8); }
+nothing :: (state: ptr, size: s64) -> ptr { return 0; }
+main :: () {
+	memory: Memory = { allocate = nothing };
+	use_memory(&memory) { x := malloc(5); }
+}

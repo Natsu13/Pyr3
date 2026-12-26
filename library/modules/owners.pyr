@@ -1,0 +1,144 @@
+//Types which free their memory alone at the end of the block, by operator free and operator =
+//
+//List(T) is array which is copied whole, Array(T) from module arrays must be freed by hand:
+//  names: List(string);
+//  names.add("Eva");
+//  other := names;               it has its own elements
+//
+//Owned(T) is one value in memory from malloc. It can't be copied, only moved by take(&item) and returned from procedure:
+//  item := own(make_point(1, 2));  println(item.data.x);
+//
+//Shared(T) is one value for more owners, the last one frees it:
+//  a := share(5);  b := a;       println(*b.data);  println(a.owners());
+
+// ---------------------------------------- one owner
+Owned :: struct ($T) { data: *T; }
+
+own :: (value: $T) -> Owned(T) {
+	result: Owned(T);
+	result.data = malloc(sizeof(T));
+	*result.data = take(&value);
+	return result;
+}
+operator free :: (it: *Owned($T)) {
+	if it.data == 0 { return; }
+	old := take(it.data);		//it's freed at the end of this block
+	free(cast(ptr) it.data);
+	it.data = 0;
+}
+
+// ---------------------------------------- more owners
+//Number of owners is before the value
+Shared :: struct ($T) { data: *T; }
+OWNERS_SIZE :: 16;
+
+share :: (value: $T) -> Shared(T) {
+	result: Shared(T);
+	result.data = malloc(OWNERS_SIZE + sizeof(T)) + OWNERS_SIZE;
+	*result.data = take(&value);
+	*owners_of(result.data) = 1;
+	return result;
+}
+owners_of :: (data: ptr) -> *s64 { return data - OWNERS_SIZE; }
+owners :: (it: *Shared($T)) -> s64 { return if it.data == 0 then 0 else *owners_of(it.data); }
+
+operator = :: (to: *Shared($T), from: *Shared(T)) {
+	to.data = from.data;
+	if to.data != 0 { *owners_of(to.data) += 1; }
+}
+operator free :: (it: *Shared($T)) {
+	if it.data == 0 { return; }
+	count := owners_of(it.data);
+	*count -= 1;
+	if *count == 0 {
+		last := take(it.data);		//it's freed at the end of this block
+		free(cast(ptr) count);
+	}
+	it.data = 0;
+}
+
+// ---------------------------------------- list
+List :: struct ($T) {
+	data: *T;
+	count: s64;
+	capacity: s64;
+}
+
+operator free :: (list: *List($T)) { clear(list); }
+
+operator = :: (to: *List($T), from: *List(T)) {
+	reserve(to, from.count);
+	for i: 0..from.count - 1 { to.data[i] = from.data[i]; }
+	to.count = from.count;
+}
+
+reserve :: (list: *List($T), capacity: s64) {
+	if capacity <= list.capacity { return; }
+	data: *T = malloc(capacity * sizeof(T));
+	copy_memory(data, list.data, list.count * sizeof(T));	//elements are only moved
+	free(cast(ptr) list.data);
+	list.data = data;
+	list.capacity = capacity;
+}
+
+add :: (list: *List($T), value: T) {
+	if list.count == list.capacity { reserve(list, max(4, list.capacity * 2)); }
+	list.data[list.count] = take(&value);
+	list.count++;
+}
+
+//Moves the last element out
+pop :: (list: *List($T)) -> T #caller {
+	assert(list.count > 0);
+	list.count--;
+	return take(&list.data[list.count]);
+}
+
+//Moves the element out, next ones are moved back
+remove :: (list: *List($T), index: s64) -> T #caller {
+	assert(index >= 0 && index < list.count);
+	result := take(&list.data[index]);
+	for i: index..list.count - 2 { list.data[i] = take(&list.data[i + 1]); }
+	list.count--;
+	return result;
+}
+
+clear :: (list: *List($T)) {
+	for i: 0..list.count - 1 { old := take(&list.data[i]); }
+	free(cast(ptr) list.data);
+	list.data = 0;
+	list.count = 0;
+	list.capacity = 0;
+}
+
+//Address of the element, so it isn't copied: list.at(0).name
+at :: (list: *List($T), index: s64) -> *T #caller {
+	assert(index >= 0 && index < list.count);
+	return &list.data[index];
+}
+
+//Elements as T[], only until the list is changed
+list :: (it: *List($T)) -> T[] {
+	result: T[];
+	result.data = it.data;
+	result.count = it.count;
+	return result;
+}
+
+operator [] :: (list: *List($T), index: s64) -> T #caller {
+	assert(index >= 0 && index < list.count);
+	return list.data[index];
+}
+operator []= :: (list: *List($T), index: s64, value: T) #caller {
+	assert(index >= 0 && index < list.count);
+	list.data[index] = take(&value);
+}
+operator for :: (list: *List($T), body: #block (value: T, index: s64)) {
+	for i: 0..list.count - 1 { body(list.data[i], i); }
+}
+operator for * :: (list: *List($T), body: #block (value: *T, index: s64)) {
+	for i: 0..list.count - 1 { body(&list.data[i], i); }
+}
+operator for << :: (list: *List($T), body: #block (value: T, index: s64)) {
+	for << i: 0..list.count - 1 { body(list.data[i], i); }
+}

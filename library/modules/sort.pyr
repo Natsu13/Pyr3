@@ -1,0 +1,93 @@
+//Sorting of arrays, the elements which are the same stay in the original order:
+//  #import "sort";
+//  sort(numbers);                                                             from the smallest, strings by alphabet
+//  sort(people, (a: Person, b: Person) -> bool { return a.age < b.age; });    says if a is before b
+//  sort(numbers.list());                                                      Array from module arrays
+//Others: reverse, is_sorted and search, which is fast but only for sorted array
+
+sort :: (list: $T[]) { sort(list, (a: T, b: T) -> bool { return is_before(a, b); }); }
+
+sort :: (list: $T[], before: (a: T, b: T) -> bool) {
+	if list.count < 2 { return; }
+	place: *T = malloc((list.count / 2 + 1) * sizeof(T));
+	sort_part(list.data, list.count, place, before);
+	free(cast(ptr) place);
+}
+
+is_sorted :: (list: $T[]) -> bool { return is_sorted(list, (a: T, b: T) -> bool { return is_before(a, b); }); }
+is_sorted :: (list: $T[], before: (a: T, b: T) -> bool) -> bool {
+	for i: 1..list.count - 1 { if before(list.data[i], list.data[i - 1]) { return false; } }
+	return true;
+}
+
+reverse :: (list: $T[]) {
+	place: *T = malloc(sizeof(T));
+	for i: 0..list.count / 2 - 1 {
+		move(place, list.data + i);
+		move(list.data + i, list.data + (list.count - 1 - i));
+		move(list.data + (list.count - 1 - i), place);
+	}
+	free(cast(ptr) place);
+}
+
+//Index of the first element with this value or -1, the array must be sorted
+search :: (list: $T[], value: T) -> s64 {
+	low := 0;
+	high := list.count;
+	while low < high {
+		middle := (low + high) / 2;
+		if is_before(list.data[middle], value) { low = middle + 1; } else { high = middle; }
+	}
+	if low == list.count || is_before(value, list.data[low]) { return -1; }
+	return low;
+}
+
+// ----------------------------------------
+is_before :: (a: $T, b: T) -> bool #inline { return a < b; }
+is_before :: (a: string, b: string) -> bool {
+	for i: 0..min(a.count, b.count) - 1 { if a.data[i] != b.data[i] { return cast(u8) a.data[i] < cast(u8) b.data[i]; } }
+	return a.count < b.count;
+}
+
+//Both halves are sorted and then joined, in the place is during it the first one
+sort_part :: (data: *$T, count: s64, place: *T, before: (a: T, b: T) -> bool) {
+	if count <= 10 {
+		for i: 1..count - 1 {
+			if !before(data[i], data[i - 1]) { continue; }
+			move(place, data + i);
+			k := i;
+			while k > 0 && before(*place, data[k - 1]) { move(data + k, data + (k - 1)); k--; }
+			move(data + k, place);
+		}
+		return;
+	}
+
+	half := count / 2;
+	sort_part(data, half, place, before);
+	sort_part(data + half, count - half, place, before);
+	if !before(data[half], data[half - 1]) { return; }
+
+	for i: 0..half - 1 { move(place + i, data + i); }
+	left := 0;
+	right := half;
+	to := 0;
+	while left < half {
+		if right < count && before(data[right], place[left]) { move(data + to, data + right); right++; }
+		else { move(data + to, place + left); left++; }
+		to++;
+	}
+}
+
+//Element is only moved, so operator free and operator = aren't used
+move :: (to: *$T, from: *T) #inline {
+	target: *u8 = cast(ptr) to;
+	source: *u8 = cast(ptr) from;
+	i := 0;
+	while i + 8 <= sizeof(T) {
+		big_target: *u64 = cast(ptr) (target + i);
+		big_source: *u64 = cast(ptr) (source + i);
+		*big_target = *big_source;
+		i += 8;
+	}
+	while i < sizeof(T) { target[i] = source[i]; i++; }
+}

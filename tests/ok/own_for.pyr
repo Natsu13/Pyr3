@@ -1,0 +1,106 @@
+//operator for and operator []= for own types
+Numbers :: #import "array" (T = s64);
+Texts :: #import "array" (T = string);
+Ages :: #import "map" (K = string, V = s64);
+Points :: #import "array" (T = Point);
+Point :: struct { x: s64; y: s64; }
+Range :: struct { from: s64; to: s64; }
+operator for :: (range: Range, body: #block (value: s64)) {
+	defer print("done ");
+	i := range.from;
+	while i <= range.to { body(i); i++; }
+}
+Node :: struct { value: s64; next: *Node; }
+operator for :: (node: *Node, body: #block (value: s64, index: s64)) {
+	it := node;
+	i := 0;
+	while it != 0 { body(it.value, i); it = it.next; i++; }
+}
+Letters :: struct { text: string; }
+operator for << :: (letters: Letters, body: #block (letter: char, index: s64)) { for << i: 0..letters.text.count - 1 { body(letters.text[i], i); } }
+operator [] :: (letters: Letters, index: s64) -> char { return letters.text[index]; }
+operator []= :: (letters: *Letters, index: s64, letter: char) { print("[%d = %c]", index, letter); }
+
+make :: (count: s64) -> Numbers.Array { result: Numbers.Array; for i: 1..count { Numbers.add(&result, i * i); } return result; }
+find :: (numbers: *Numbers.Array, wanted: s64) -> s64 { for number, index: numbers { if number == wanted { return index; } } return -1; }
+sum :: (numbers: Numbers.Array) -> s64 #inline { result := 0; for number: numbers { if number == 16 { return result; } result += number; } return result; }
+next :: (count: *s64) -> s64 { *count += 1; print("(next)"); return *count; }
+total :: (list: *$T) -> s64 { result := 0; for it: list { result += it; } return result; }
+Holder :: struct { numbers: Numbers.Array; range: Range; }
+
+repeat :: (count: s64, body: #block) { for i: 1..count { body(); } }
+
+main :: () {
+	numbers := make(5);
+	for number: numbers { print("%d ", number); }
+	println();
+	for number, i: numbers { if i == 1 { continue; } if i == 4 { break; } print("%d:%d ", i, number); }
+	println();
+	for *number: numbers { *number += 1; }
+	for << number, i: numbers { print("%d:%d ", i, number); }
+	for << *number: numbers { *number -= 1; print("%d ", *number); }
+	println();
+	println("%d %d %d %d", find(&numbers, 9), find(&numbers, 5), sum(numbers), total(&numbers));
+	for number: make(3) { print("%d ", number); }
+	for i: 0..2 { for number: numbers { if number > 4 { break i; } if number > i { continue i; } print("<%d %d>", i, number); } }
+	for number: numbers { for other: numbers { if other == 9 { continue number; } if number == 9 { break number; } print("%d*%d ", number, other); } }
+	println();
+	range: Range = { 3, 6 };
+	for range { print("."); }
+	for x: range { for y: range { if y > x { break; } print("%d%d ", x, y); } }
+	println();
+	last: Node = { 3, 0 };
+	first: Node = { 1, &last };
+	pointer := &first;
+	for value, i: first { print("%d-%d ", i, value); }
+	for value: pointer { print("%d ", value); }
+	letters: Letters = { "hello" };
+	for << letter: letters { print(letter); }
+	println();
+
+	for x: range { repeat(5) { if x == 4 { continue x; } if x == 6 { break x; } print("%d", x); } }
+	println();
+	numbers[0] = 7;
+	numbers[1] += 10;
+	numbers[2]++;
+	--numbers[3];
+	numbers[4] *= numbers[0];
+	for number: numbers { print("%d ", number); }
+	i := 0;
+	numbers[next(&i)] += next(&i) * 100;
+	numbers[i] = numbers[i - 1] | 1;
+	numbers[0], numbers[4] = numbers[4], numbers[0];
+	for number: numbers { print("%d ", number); }
+	println();
+	letters[1] = 'a';
+	letters[next(&i)] = 'b';
+	holder: Holder;
+	holder.numbers = numbers;
+	holder.numbers[0] = 1;
+	holder.range = { 1, 3 };
+	for x: holder.range { print(x); }
+	p := &holder;
+	p.numbers[1] = 2;
+	for x: p.numbers { print("%d ", x); }
+	println();
+	points: Points.Array;
+	points.add({ 1, 2 });
+	points.add({ 3, 4 });
+	points[1] = { y = 5, x = 6 };
+	points[0], points[1] = points[1], points[0];
+	for *point: points { point.x *= 10; }
+	for point: points { print("%d,%d ", point.x, point.y); }
+	ages: Ages.Map;
+	ages["Eva"] = 30;
+	ages["Petr"] = 20;
+	ages["Eva"] += 1;
+	ages["Petr"]--;
+	for name, age: ages { print("%s %d ", name, age); }
+	println(ages["Eva"]);
+	names: Texts.Array;
+	names.add("a");
+	names[0] += "b";
+	names[0] = names[0] + "c";
+	for name: names { println(name); }
+	for name: names { defer println("end %s", name); for number: numbers { if number > 50 { break name; } defer print("d"); } }
+}

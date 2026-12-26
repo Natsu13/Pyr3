@@ -1,0 +1,85 @@
+//Implementation of Array(T), it's used by modules arrays and array. How to use it is in arrays.pyr
+
+Array :: struct ($T) {
+	data: *T;
+	count: s64;
+	capacity: s64;	//elements for which is there place in memory
+}
+
+operator [] :: (array: Array($T), index: s64) -> T {
+	assert(index >= 0 && index < array.count);
+	return array.data[index];
+}
+
+operator []= :: (array: *Array($T), index: s64, value: T) {
+	assert(index >= 0 && index < array.count);
+	array.data[index] = value;
+}
+
+operator for      :: (array: *Array($T), body: #block (value: T, index: s64))  { for i: 0..array.count - 1 { body(array.data[i], i); } }
+operator for *    :: (array: *Array($T), body: #block (value: *T, index: s64)) { for i: 0..array.count - 1 { body(array.data + i, i); } }
+operator for <<   :: (array: *Array($T), body: #block (value: T, index: s64))  { for << i: 0..array.count - 1 { body(array.data[i], i); } }
+operator for << * :: (array: *Array($T), body: #block (value: *T, index: s64)) { for << i: 0..array.count - 1 { body(array.data + i, i); } }
+
+//The same elements as normal array, without copy. It's valid until the next change of the count
+list :: (array: Array($T)) -> T[] {
+	result: T[];
+	result.data = array.data;
+	result.count = array.count;
+	return result;
+}
+operator cast :: (array: Array($T)) -> T[] #implicit { return list(array); }
+
+set :: (array: *Array($T), index: s64, value: T) {
+	assert(index >= 0 && index < array.count);
+	array.data[index] = value;
+}
+
+add :: (array: *Array($T), value: T) {
+	if array.count == array.capacity { reserve(array, array.count * 2 + 8); }
+	array.data[array.count] = value;
+	array.count++;
+}
+
+//Elements from the index move by one
+insert :: (array: *Array($T), index: s64, value: T) {
+	assert(index >= 0 && index <= array.count);
+	add(array, value);
+	i := array.count - 1;
+	while i > index { array.data[i] = array.data[i - 1]; i--; }
+	array.data[index] = value;
+}
+
+remove :: (array: *Array($T), index: s64) -> T {
+	assert(index >= 0 && index < array.count);
+	removed := array.data[index];
+	array.count--;
+	for i: index..array.count - 1 { array.data[i] = array.data[i + 1]; }
+	return removed;
+}
+
+//Removes the last element
+pop :: (array: *Array($T)) -> T {
+	assert(array.count > 0);
+	array.count--;
+	return array.data[array.count];
+}
+
+//Memory stays for next elements
+clear :: (array: *Array($T)) { array.count = 0; }
+
+reserve :: (array: *Array($T), capacity: s64) {
+	if capacity <= array.capacity { return; }
+	data: *T = malloc(capacity * sizeof(T));
+	for i: 0..array.count - 1 { data[i] = array.data[i]; }
+	free(cast(ptr) array.data);
+	array.data = data;
+	array.capacity = capacity;
+}
+
+free :: (array: *Array($T)) {
+	free(cast(ptr) array.data);
+	array.data = 0;
+	array.count = 0;
+	array.capacity = 0;
+}

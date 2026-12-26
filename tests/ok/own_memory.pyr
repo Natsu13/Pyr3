@@ -1,0 +1,74 @@
+//Own allocator for the block and everything called from it
+#import "memory";
+#import "arrays";
+String :: #import "string";
+Counter :: struct { memory: Memory; allocated: s64; freed: s64; copied: s64; }
+counted := 0;
+allocate_counted :: (state: ptr, size: s64) -> ptr { counter: *Counter = state; counter.allocated++; return malloc(size); }
+release_counted :: (state: ptr, address: ptr, size: s64) { counter: *Counter = state; counter.freed++; free(address); }
+copy_counted :: (to: ptr, from: ptr, size: s64) { counted += size; copy_memory(to, from, size); }
+make :: (count: s64) -> Array(s64) { result: Array(s64); for i: 1..count { result.add(i); } return result; }
+
+first :: (arena: *Arena, wanted: s64) -> s64 {
+	arena.use() #below;
+	numbers := make(100);
+	for number, i: numbers { if number == wanted { return i; } }
+	return -1;
+}
+to_text :: (x: s64) -> string { return format("%d", x); }
+main :: () {
+	counter: Counter;
+	counter.memory = { allocate_counted, release_counted, copy_counted, &counter };
+	numbers: Array(s64);
+	text := "";
+	use_memory(&counter.memory) {
+		numbers = make(10);
+		text = to_text(5) + "b";
+		copy := malloc(24);
+		copy_memory(copy, numbers.data, 24);
+		free(copy);
+	}
+	println("%d %d %d", counter.allocated, counter.freed, counted);
+	for i: 1..50 { numbers.add(i); }
+	numbers.free();
+	free(text.data);
+	println("%d %d", counter.allocated, counter.freed);
+
+	arena: Arena;
+	println("%d %d", first(&arena, 50), first(&arena, 500));
+	println(runtime.current_memory == 0);
+	for i: 1..5 {
+		arena.use() #below;
+		if i == 2 { continue; }
+		words := String.split("one two three", " ");
+		defer print("; ");
+		if i == 4 { break; }
+		for word: words { print("%s%d ", word, i); }
+	}
+	println();
+	arena.use() { big: *s64 = malloc(1000000); big[124999] = 5; println("%d %d", big[0], big[124999]); }
+	println(arena.size);
+	arena.free();
+	println(arena.size);
+
+	check: MemoryCheck;
+	check.use() {
+		good := make(3);
+		good.free();
+		println(check.count);
+	}
+	println(check.report());
+	check.free();
+
+	only_copy: Memory;
+	only_copy.copy = copy_counted;
+	counted = 0;
+	{
+		use_memory(&only_copy) #below;
+		a := make(20);
+		copy_memory(a.data, a.data + 1, 8);
+		println("%d %d", a[0], counted);
+		a.free();
+	}
+	use_memory(&only_copy) { println(runtime.current_memory == &only_copy); use_memory(0) { println(runtime.current_memory == 0); } }
+}

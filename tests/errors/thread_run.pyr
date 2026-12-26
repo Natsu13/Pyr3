@@ -1,0 +1,5 @@
+Threads :: #import "thread";
+work :: () { }
+make :: () -> s64 { thread := Threads.start(work); return 1; }
+VALUE :: #run make();
+main :: () { println(VALUE); }

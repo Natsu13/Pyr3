@@ -1,0 +1,11 @@
+//Growing array of any type:
+//  #import "arrays";
+//  numbers: Array(s64);
+//  numbers.add(5);
+//  numbers[0] = 6;  numbers[0] += 1;
+//  for number, index: numbers { }   also for *number (address), for << number (from the end) and for << *number
+//Don't add or remove elements inside of the loop. Wrong index ends the program. Memory is returned by numbers.free()
+//Procedures are in dynamic_array.pyr: list, set, add, insert, remove, pop, clear, reserve, free. Also Arrays.add(&numbers, 5) can be written
+
+Arrays :: #import "dynamic_array";
+Array :: Arrays.Array;

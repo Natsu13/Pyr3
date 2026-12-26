@@ -235,7 +235,7 @@ int Lexer::lex_symbol(Token* token) {
 	case '>': if (eat_if('>')) return eat_if('=') ? TOKEN_SHIFT_RIGHT_ASING : TOKEN_SHIFT_RIGHT; return eat_if('=') ? TOKEN_MOREEQUAL : TOKEN_MORE;
 	case '<': if (eat_if('<')) return eat_if('=') ? TOKEN_SHIFT_LEFT_ASING : TOKEN_SHIFT_LEFT; return eat_if('=') ? TOKEN_LESSEQUAL : TOKEN_LESS;
 	case '#': case '~': case ',': case '(': case ')': case '[': case ']':
-	case '{': case '}': case ';': case ':': case '?': case '$':
+	case '{': case '}': case ';': case ':': case '?': case '$': case '@':
 		return c;
 	}
 

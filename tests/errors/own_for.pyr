@@ -1,0 +1,28 @@
+Numbers :: #import "array" (T = s64);
+Ages :: #import "map" (K = string, V = s64);
+Point :: struct { x: s64; }
+Range :: struct { from: s64; }
+Loop :: struct { x: s64; }
+operator for :: (range: Range, body: #block (value: s64)) { body(range.from); }
+operator for :: (range: Loop, body: #block (value: s64)) { for it: range { body(it); } }
+fixed :: () -> Numbers.Array { a: Numbers.Array; return a; }
+main :: () {
+	p: Point; r: Range; l: Loop; n: Numbers.Array; a: Ages.Map;
+	for it: p { }
+	for it: 5 { }
+	for it: "text" { }
+	for *it: r { }
+	for << it: a { }
+	for it, i: r { }
+	for it: l { }
+	p[0] = 5;
+	n[0] = "a";
+	n["a"] = 5;
+	x := n[0] = 5;
+	n[0..1] = 5;
+	a[5] = 5;
+	n[0] += "a";
+	for it: unknown { }
+	for it: n { it.x = 5; return 5; }
+	fixed()[0] = 5;
+}

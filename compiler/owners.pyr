@@ -1,0 +1,155 @@
+//Types with operator free and operator =
+//Every variable owns its value: it's freed at the end of the block, the old one is freed before assigment and copying calls operator =.
+//Value from call isn't copied, it's only moved, and so is variable in return
+
+#import "builder";
+#import "expressions";
+
+owned_by_block: Nodes.Array;	//variables which are freed at the end of the next block: parameters and variables of loop
+returned_owners: Nodes.Array;	//variables which are just now returned, so they aren't freed
+stored_value: *Node = 0;		//somebody will own value of this expression
+
+//Variable will be freed at the end of the opened block. Global variables live to the end of the program
+own :: (declaration: *Node) {
+	if is_failed || scopes.count == 0 || declaration.storage == Storage.GLOBAL || declaration.storage == Storage.NONE { return; }
+	if !needs_free(type_of_declaration(declaration)) { return; }
+	deferred: *Deferred = malloc(sizeof(Deferred));
+	deferred.owned = declaration;
+	Defers.add(&scopes[scopes.count - 1].defers, deferred);
+}
+own_all :: (declarations: Nodes.Array) { for it: Nodes.list(declarations) { own(it); } }
+
+is_in_nodes :: (nodes: *Nodes.Array, node: *Node) -> bool {
+	for it: Nodes.list(*nodes) { if it == node { return true; } }
+	return false;
+}
+
+//Local variable in return x;
+owned_variable :: (node: *Node, first_scope: s64) -> *Node {
+	if node.kind != NodeKind.IDENT { return 0; }
+	declaration := find_declaration(node.name.value, node.scope);
+	for i: first_scope..scopes.count - 1 {
+		for it: Defers.list(scopes[i].defers) { if it.owned != 0 && it.owned == declaration { return declaration; } }
+	}
+	return 0;
+}
+
+//Value which isn't in any variable
+is_new_value :: (node: *Node) -> bool {
+	switch node.kind {
+		case NodeKind.IDENT { return has(node, IS_NEW_VALUE); }
+		case NodeKind.UNARY { return node.operation == CALL || node.operation == VARIANT; }
+		case NodeKind.CONDITION { return true; }
+		case NodeKind.BINARY { return find_variant(node) != 0 || node.operation != ASSIGN && node.operation != MEMBER && assigned_operation(node.operation) == 0; }
+		case NodeKind.CAST { return find_conversion(type_of(node.left), type_of(node), true) != 0; }
+		case NodeKind.TYPE {
+			kind := type_of(node.type).type_kind;
+			return kind == TypeKind.STRUCT || kind == TypeKind.UNION;	//operator []
+		}
+	}
+	return false;
+}
+
+check_owner :: (node: *Node, type: *Node) {
+	if !has_owners { return; }
+	if node.kind == NodeKind.STORED && needs_free(type) { fail(node.token, "Value of #run can't be '%', it has operator free", type_to_string(type)); }
+	is_stored := node == stored_value;
+	stored_value = 0;
+	if is_stored || !is_new_value(node) || (is_unary(node, CALL) && node.used_values == 0) { return; }
+	if needs_free(type) { fail(node.token, "Save this value to variable first, nothing would free it here"); }
+}
+
+//x := f(); when f returns more values
+free_unused :: (call: *Node, procedure: *Node, first: s64) -> s64 {
+	if !has_owners || is_failed { return first; }
+	returned := return_types(procedure);
+	for i: call.used_values..returned.count - 1 { if needs_free(returned[i]) { build_free(first + i, returned[i]); } }
+	return first;
+}
+
+call_owner :: (procedure: *Node, first: s64, second: s64) {
+	count := if second < 0 then 1 else 2;
+	arguments := new_registers(count);
+	emit(Op.MOVE, arguments, first);
+	if count == 2 { emit(Op.MOVE, arguments + 1, second); }
+	build_call(procedure, arguments, count);
+}
+member_address :: (address: s64, member: *Node) -> s64 {
+	place := in_memory(type_of_declaration(member), address, member.offset);
+	return load(&place);
+}
+
+build_free :: (address: s64, type: *Node) {
+	if is_failed { return; }
+	if is_fixed_array(type) { build_elements(type, address, -1); return; }
+	own_free := find_owner(type, FREE);
+	if own_free != 0 { call_owner(own_free, address, -1); }
+	tag := load_tag(address, type);
+	i := type.members.items.count - 1;
+	while i >= 0 {
+		member := type.members.items[i];
+		if has_value(member, type) && needs_free(type_of_declaration(member)) {
+			jump := jump_if_other(tag, member, type);
+			build_free(member_address(address, member), type_of_declaration(member));
+			if jump >= 0 { set_jump(jump); }
+		}
+		i--;
+	}
+}
+
+//Address of the copy, for normal types it's the same value
+copy_owned :: (value: s64, type: *Node) -> s64 {
+	if is_failed || !needs_copy(type) { return value; }
+	size := size_of(type);
+	to := new_register();
+	emit(Op.LOCAL_ADDRESS, to, -1, -1, new_memory(size));
+	emit(Op.ZERO, to, -1, -1, size);
+	build_copy(to, value, type);
+	return to;
+}
+
+//Memory in to has only zeros
+build_copy :: (to: s64, from: s64, type: *Node) {
+	if is_failed { return; }
+	if is_fixed_array(type) { build_elements(type, to, from); return; }
+	own_copy := find_owner(type, COPY);
+	if own_copy != 0 { call_owner(own_copy, to, from); return; }
+	if find_owner(type, FREE) != 0 {
+		fail(where, "'%' can't be copied, use its address, take(&value) or add operator =", type_to_string(type));
+		return;
+	}
+	emit(Op.COPY, to, from, -1, size_of(type));
+	tag := load_tag(from, type);
+	for member: Nodes.list(type.members.items) {
+		if !has_value(member, type) { continue; }
+		member_type := type_of_declaration(member);
+		if !needs_copy(member_type) { continue; }
+		jump := jump_if_other(tag, member, type);
+		target := member_address(to, member);
+		emit(Op.ZERO, target, -1, -1, size_of(member_type));
+		build_copy(target, member_address(from, member), member_type);
+		if jump >= 0 { set_jump(jump); }
+	}
+}
+
+//Frees all elements of s64[3], or copies them when from isn't -1
+build_elements :: (type: *Node, address: s64, from: s64) {
+	size := size_of(type.element);
+	index := new_register();
+	emit(Op.MOVE, index, constant(type.count));
+	start := code.count;
+	pass := new_register();
+	emit(Op.LT, Kind.S64, pass, constant(0), index);
+	jump_to_end := emit(Op.JUMP_IF_NOT, -1, pass);
+	emit(Op.SUB, Kind.S64, index, index, constant(1));
+	element := new_register();
+	emit(Op.OFFSET, element, address, index, size);
+	if from < 0 { build_free(element, type.element); }
+	else {
+		source := new_register();
+		emit(Op.OFFSET, source, from, index, size);
+		build_copy(element, source, type.element);
+	}
+	emit(Op.JUMP, -1, -1, -1, start);
+	set_jump(jump_to_end);
+}

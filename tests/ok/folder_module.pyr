@@ -1,0 +1,28 @@
+Folder :: #import "folder";
+File :: #import "file";
+Time :: #import "time";
+
+main :: () {
+	Folder.delete_all("folder_test");
+	println("%v %v", Folder.create("folder_test/a/b"), Folder.create("folder_test/a/b"));
+	println("%v %v %v", Folder.exists("folder_test/a"), Folder.exists("folder_test/x"), Folder.exists("folder_test/a/b/"));
+	File.write("folder_test/text.txt", "hello");
+	File.write("folder_test/čaj.txt", "");
+	files, ok := Folder.list("folder_test");
+	println(ok);
+	for it: files { println("%s %v %d %v", it.name, it.is_folder, it.size, abs(Time.timestamp() - it.changed) < 1000); }
+	Folder.free_list(files);
+
+	println("%v %v", Folder.rename("folder_test/a/b", "folder_test/c"), Folder.exists("folder_test/c"));
+	println("%v %v", Folder.delete("folder_test"), Folder.delete("folder_test/c"));
+	println(Folder.change("folder_test"));
+	println("%v %v", ends_with(Folder.current(), "/folder_test"), File.exists("text.txt"));
+	println(Folder.change(".."));
+	println("%v %v", Folder.delete_all("folder_test"), Folder.exists("folder_test"));
+	missing, is_there := Folder.list("folder_test");
+	println("%d %v", missing.count, is_there);
+
+	path := Folder.join("a.b", "text.tar.gz");
+	println("%s | %s | %s | %s", path, Folder.name_of(path), Folder.folder_of(path), Folder.extension(path));
+	println("[%s] [%s] [%s] [%s]", Folder.folder_of("a"), Folder.folder_of("/a"), Folder.extension("a.b/c"), Folder.extension("a/.git"));
+}

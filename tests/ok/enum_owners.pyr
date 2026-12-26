@@ -1,0 +1,94 @@
+//Values of enum with operator free and operator =
+Buffer :: struct { data: *s64; count: s64; }
+make_buffer :: (count: s64) -> Buffer {
+	print("+%d ", count);
+	return { cast(*s64) malloc(count * 8), count };
+}
+operator free :: (buffer: *Buffer) {
+	if buffer.count > 0 { print("-%d ", buffer.count); free(buffer.data); }
+}
+operator = :: (to: *Buffer, from: *Buffer) {
+	print("copy%d ", from.count);
+	to.data = malloc(from.count * 8);
+	to.count = from.count;
+}
+
+Message :: enum { Data: Buffer; Pair: Buffer[2]; Number: s64; Nothing; }
+
+//Can't be copied
+File :: struct { handle: s64; }
+operator free :: (file: *File) { if file.handle != 0 { print("close%d ", file.handle); } }
+Source :: enum { File: File; Text: string; }
+
+make :: (count: s64) -> Message {
+	if count == 0 { return .Nothing; }
+	return .Data(make_buffer(count));
+}
+size :: (message: Message) -> s64 {
+	switch message {
+		case .Data *buffer { return buffer.count; }
+		case .Pair *both { return (*both)[0].count + (*both)[1].count; }
+		case .Number number { return number; }
+	}
+	return 0;
+}
+open :: (handle: s64) -> Source { return .File({ handle }); }
+
+main :: () {
+	{
+		message := make(1);
+		print("%d ", size(message));
+	}
+	println("| block");
+	{
+		message := make(2);
+		message = make(3);
+		message = .Number(5);
+		print("%d ", size(message));
+		message = .Nothing;
+	}
+	println("| assigment");
+	{
+		message := make(4);
+		other := message;
+		other = make(0);
+	}
+	println("| copy");
+	{
+		message: Message = .Pair({ make_buffer(5), make_buffer(6) });
+		print("%d ", size(message));
+	}
+	println("| pair");
+	{
+		switch make(7) { case .Data buffer { print("%d ", buffer.count); } }
+	}
+	println("| switch");
+	{
+		message := make(8);
+		switch message {
+			case .Data *buffer { buffer.count = 9; }
+		}
+		print("%d ", size(message));
+	}
+	println("| address");
+	{
+		source := open(1);
+		switch source { case .File *file { print("%d ", file.handle); } }
+		moved := take(&source);
+		source = .Text("text");
+		switch source { case .Text text { print("%s ", text); } }
+	}
+	println("| moved");
+	{
+		buffer := make_buffer(10);
+		message: Message = .Data(buffer);
+		moved: Message = .Data(take(&buffer));
+	}
+	println("| value");
+	{
+		messages: Message[3] = { make(11), .Nothing, make(12) };
+	}
+	println("| array");
+	print("%d ", size(make(13)));
+	println("| argument");
+}

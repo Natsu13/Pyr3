@@ -4,13 +4,24 @@ Color :: enum { RED; GREEN; BLUE; }							//0, 1, 2
 Error :: enum u8 { NONE; NOT_FOUND :: 10; NO_ACCESS; }		//own type and values, NO_ACCESS is 11
 State :: enum { MENU; PLAYING; GAME_OVER; }
 
+//Values can carry data, every one its own
+Size :: struct { width: float; height: float; }
+Shape :: enum { Circle: float; Rect: Size; Empty; }
+
+//Result of something what can fail
+Result :: enum ($T) { Ok: T; Error: string; }
+
+//Tree of numbers: 2 + 3 * 4
+Expression :: enum { Number: s64; Add: Pair; Multiply: Pair; }
+Pair :: struct { left: *Expression; right: *Expression; }
+
 main :: () {
 	color := Color.GREEN;
 	println(color);							//prints the name
 	println(color.name.count);				//name is string
 	println(cast(s64) Error.NO_ACCESS);		//number
 
-	if color == Color.GREEN { println("go!"); }
+	if color == .GREEN { println("go!"); }	//the enum is known from the other side, it's the same as Color.GREEN
 
 	back := cast(Color) 2;					//from number
 	println(back);
@@ -33,6 +44,52 @@ main :: () {
 		state = next(state);
 	}
 	println(state);
+
+	shape: Shape = .Circle(2.0);
+	println(shape);
+	println(area(shape));
+	switch shape { case .Circle *radius { *radius = 3.0; } }	//address, so it changes the original
+	println(shape);
+	shape = .Rect({ 4.0, 5.0 });
+	println(area(shape));
+	if shape == .Rect { println("rectangle"); }					//only asks which value is there
+
+	for divisor: 0..1 {
+		switch divide(10, divisor) {
+			case .Ok result { println(result); }
+			case .Error message { println(message); }
+		}
+	}
+
+	two: Expression = .Number(2);
+	three: Expression = .Number(3);
+	four: Expression = .Number(4);
+	product: Expression = .Multiply({ &three, &four });
+	sum: Expression = .Add({ &two, &product });
+	println(compute(&sum));
+}
+
+//Data are visible only in the right case, so they can't be mistaken
+area :: (shape: Shape) -> float {
+	switch #complete shape {
+		case .Circle radius { return radius * radius * 3.14; }
+		case .Rect size { return size.width * size.height; }
+		case .Empty { return 0.0; }
+	}
+}
+
+divide :: (a: s64, b: s64) -> Result(s64) {
+	if b == 0 { return .Error("can't divide by zero"); }
+	return .Ok(a / b);
+}
+
+//switch works also with pointer
+compute :: (expression: *Expression) -> s64 {
+	switch #complete expression {
+		case .Number number { return number; }
+		case .Add pair { return compute(pair.left) + compute(pair.right); }
+		case .Multiply pair { return compute(pair.left) * compute(pair.right); }
+	}
 }
 
 find_color :: (name: string) -> Color, bool {
@@ -48,7 +105,7 @@ open :: (name: string) -> Error {
 //#complete checks that every value of the enum has its case. When you add a new one, compiler tells you where it's missing
 next :: (state: State) -> State {
 	switch #complete state {
-		case State.MENU { return State.PLAYING; }
-		case State.PLAYING, State.GAME_OVER { return State.GAME_OVER; }
+		case .MENU { return .PLAYING; }
+		case .PLAYING, .GAME_OVER { return .GAME_OVER; }
 	}
 }

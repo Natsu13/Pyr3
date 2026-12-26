@@ -60,8 +60,10 @@ fail :: (token: *Token, message: string, a: string) { fail(token, format(message
 fail :: (token: *Token, message: string, a: string, b: string) { fail(token, format(message, a, b, "")); }
 fail :: (token: *Token, message: string, a: string, b: string, c: string) { fail(token, format(message, a, b, c)); }
 
+report_warning :: (token: *Token, message: string) { report("warning", token, message); }
+
 report :: (kind: string, token: *Token, message: string) {
-	color := if kind == "info" then Colors.CYAN else Colors.RED;
+	color := if kind == "info" then Colors.CYAN else if kind == "warning" then Colors.YELLOW else Colors.RED;
 	println();
 	if token != 0 {
 		print(Colors.start(Colors.WHITE));

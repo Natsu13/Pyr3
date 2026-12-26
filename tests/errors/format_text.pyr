@@ -1,0 +1,6 @@
+main :: () {
+	a := format("%d %d", 5);
+	b := format("%d", "a");
+	c := format("%d", 5, 6);
+	d := format("%q");
+}

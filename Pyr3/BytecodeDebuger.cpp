@@ -167,6 +167,7 @@ void BytecodeDebuger::print_instruction(const ByteCode& bc) {
 	case OP_NO_RETURN:		print("no_return"); break;
 	case OP_MEMORY:			print("memory"); break;
 	case OP_MALLOC:			print("malloc", reg(bc.r) + " >> " + reg(bc.a)); break;
+	case OP_CATCH_TEXT:		print("text", reg(bc.r) + " >> " + reg(bc.a)); break;
 	case OP_FREE:			print("free", reg(bc.a)); break;
 	case OP_CHECK_INDEX:	print("check", reg(bc.a) + " < " + (bc.b >= 0 ? reg(bc.b) : to_string(imm))); break;
 	case OP_FAIL:			print("fail", reg(bc.a)); break;

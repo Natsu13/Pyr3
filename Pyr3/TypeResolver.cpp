@@ -38,7 +38,7 @@ bool TypeResolver::is_pointer(AST_Type* type) {
 }
 
 bool TypeResolver::is_aggregate(AST_Type* type) {
-	return type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION || type->kind == AST_TYPE_ARRAY;
+	return type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION || type->kind == AST_TYPE_ARRAY || type->kind == AST_TYPE_VARIANT;
 }
 
 bool TypeResolver::is_view(AST_Type* type) {
@@ -121,7 +121,7 @@ int TypeResolver::size_of(AST_Type* type) {
 
 int TypeResolver::align_of(AST_Type* type) {
 	int size = size_of(type);
-	if (type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION) return ((AST_Struct*)type)->alignment;
+	if (type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION || type->kind == AST_TYPE_VARIANT) return ((AST_Struct*)type)->alignment;
 	if (is_view(type)) return 8;
 	if (type->kind == AST_TYPE_ARRAY) return align_of(((AST_Array*)type)->element);
 	return size;
@@ -146,6 +146,18 @@ void TypeResolver::layout_members(AST_Struct* type) {
 	int size = 0;
 	int biggest = 0;
 	set<string> names;
+	if (type->kind == AST_TYPE_VARIANT) {
+		size = size_of(type->tag);
+		for (auto it : type->members->expressions) {
+			auto member = (AST_Declaration*)it;
+			if (!names.insert(member->ident->name->value).second)
+				interpret->fail(member->token, "Member '%s' is already defined", member->ident->name->value.c_str());
+			member->offset = size;
+			if (member->assigmet_type != NULL) biggest = max(biggest, size_of(type_of_declaration(member)));
+		}
+		type->size = size + biggest;
+		return;
+	}
 	for (auto it : type->members->expressions) {
 		auto member = (AST_Declaration*)it;
 		bool is_value = member->value == NULL || (member->value->type != AST_PROCEDURE && member->value->type != AST_DIRECTIVE);
@@ -186,8 +198,9 @@ void TypeResolver::layout_enum(AST_Enum* type) {
 string TypeResolver::type_to_string(AST_Type* type) {
 	switch (type->kind) {
 	case AST_TYPE_STRUCT:
+	case AST_TYPE_VARIANT:
 	case AST_TYPE_UNION: {
-		string kind = type->kind == AST_TYPE_STRUCT ? "struct" : "union";
+		string kind = type->kind == AST_TYPE_STRUCT ? "struct" : type->kind == AST_TYPE_VARIANT ? "enum" : "union";
 		return kind + "<" + (type->name != NULL ? type->name->name->value : "") + ">";
 	}
 	case AST_TYPE_ENUM: return "enum";
@@ -333,15 +346,152 @@ AST_Declaration* TypeResolver::find_member(AST_Type* type, const string& name) {
 	return find_in_block(name, ((AST_Struct*)type)->members);
 }
 
+static bool is_bits(int operation) { return operation == BINOP_BITWISE_AND || operation == BINOP_BITWISE_OR || operation == BINOP_BITWISE_XOR; }
+
+//.Circle(2.5)
+static bool is_short_call(AST_Expression* expression) { return expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_CALL && ((AST_Unary*)expression)->left->type == AST_SHORT; }
+
+//Value written as .Pear or .Circle(2.5), also .Read | .Write and if a then .Pear else .Apple
+bool TypeResolver::is_short(AST_Expression* expression) {
+	switch (expression->type) {
+	case AST_SHORT:		return true;
+	case AST_UNARYOP:	return is_short_call(expression);
+	case AST_CONDITION:	return (expression->flags & AST_CONDITION_FLAG_VALUE) && is_short(((AST_Condition*)expression)->body_pass) && is_short(((AST_Condition*)expression)->body_fail);
+	case AST_BINARY:	return is_bits(((AST_Binary*)expression)->operation) && is_short(((AST_Binary*)expression)->left) && is_short(((AST_Binary*)expression)->right);
+	}
+	return false;
+}
+
+static AST_Block* enum_members(AST_Type* type) { return type->kind == AST_TYPE_VARIANT ? ((AST_Struct*)type)->members : ((AST_Enum*)type)->members; }
+
+bool TypeResolver::short_matches(AST_Expression* expression, AST_Type* type) {
+	switch (expression->type) {
+	case AST_SHORT:		return is_enum(type) && find_in_block(((AST_Ident*)((AST_Binary*)expression)->right)->name->value, enum_members(type)) != NULL;
+	case AST_UNARYOP:	return type->kind == AST_TYPE_VARIANT && short_matches(((AST_Unary*)expression)->left, type);
+	case AST_CONDITION:	return short_matches(((AST_Condition*)expression)->body_pass, type) && short_matches(((AST_Condition*)expression)->body_fail, type);
+	}
+	return short_matches(((AST_Binary*)expression)->left, type) && short_matches(((AST_Binary*)expression)->right, type);
+}
+
+void TypeResolver::set_short(AST_Expression* expression, AST_Type* type) {
+	if (!is_short(expression)) return;
+	switch (expression->type) {
+	case AST_SHORT: {
+		auto binary = (AST_Binary*)expression;
+		auto name = ((AST_Ident*)binary->right)->name;
+		if (!is_enum(type)) interpret->fail(binary->token, "'.%s' can be used only for enum, here is '%s'", name->value.c_str(), type_to_string(type).c_str());
+		if (find_in_block(name->value, enum_members(type)) == NULL) interpret->fail(name, "'%s' is not value of the enum", name->value.c_str());
+		binary->type = AST_BINARY;
+		binary->flags |= BINOP_FLAG_SHORT;
+		binary->left = type;
+		return;
+	}
+	case AST_UNARYOP: {
+		auto call = (AST_Unary*)expression;
+		auto name = ((AST_Ident*)((AST_Binary*)call->left)->right)->name;
+		set_short(call->left, type);
+		if (resolve_variant(call) == NULL) interpret->fail(name, "'%s' has no value", name->value.c_str());
+		return;
+	}
+	case AST_CONDITION:
+		set_short(((AST_Condition*)expression)->body_pass, type);
+		set_short(((AST_Condition*)expression)->body_fail, type);
+		return;
+	}
+	set_short(((AST_Binary*)expression)->left, type);
+	set_short(((AST_Binary*)expression)->right, type);
+}
+
+//The enum is known from the other side
+void TypeResolver::set_short_side(AST_Expression* left, AST_Expression* right) {
+	if (is_short(left) == is_short(right)) return;
+	bool is_left = is_short(left);
+	AST_Type* type = type_of(is_left ? right : left);
+	auto variant = variant_type(type); //shape == .Circle can be also with pointer
+	set_short(is_left ? left : right, variant != NULL ? variant : type);
+}
+
+AST_Struct* TypeResolver::variant_type(AST_Type* type) {
+	if (type->kind == AST_TYPE_POINTER && ((AST_Pointer*)type)->point_type != NULL) type = ((AST_Pointer*)type)->point_type;
+	return type->kind == AST_TYPE_VARIANT ? (AST_Struct*)type : NULL;
+}
+
+AST_Declaration* TypeResolver::find_variant(AST_Expression* expression) {
+	if (expression->type != AST_BINARY || ((AST_Binary*)expression)->operation != BINOP_DOT || ((AST_Binary*)expression)->right->type != AST_IDENT) return NULL;
+	auto binary = (AST_Binary*)expression;
+	bool is_call = binary->left->type == AST_UNARYOP && ((AST_Unary*)binary->left)->operation == UNOP_CALL;
+	if (binary->left->type != AST_IDENT && !(binary->flags & BINOP_FLAG_SHORT) && !is_call) return NULL;
+	AST_Type* type = static_type(binary->left);
+	if (type == NULL || type->kind != AST_TYPE_VARIANT) return NULL;
+	size_of(type);
+	return find_in_block(((AST_Ident*)binary->right)->name->value, ((AST_Struct*)type)->members);
+}
+
+AST_Type* TypeResolver::resolve_variant(AST_Unary* call) {
+	auto member = find_variant(call->left);
+	if (member == NULL) return NULL;
+	auto binary = (AST_Binary*)call->left;
+	auto name = ((AST_Ident*)binary->right)->name;
+	if (member->assigmet_type == NULL) interpret->fail(name, "'%s' has no value", name->value.c_str());
+	if (call->arguments->expressions.size() != 1 || !call->names.empty() || (call->flags & UNOP_FLAG_WITH_BLOCK)) interpret->fail(name, "'%s' needs one value", name->value.c_str());
+	call->operation = UNOP_VARIANT;
+	return static_type(binary->left);
+}
+
+AST_Declaration* TypeResolver::tested_variant(AST_Binary* binary) {
+	if (binary->operation != BINOP_ISEQUAL && binary->operation != BINOP_ISNOTEQUAL) return NULL;
+	auto member = find_variant(binary->right);
+	if (member == NULL) return NULL;
+	return variant_type(type_of(binary->left)) == static_type(((AST_Binary*)binary->right)->left) ? member : NULL;
+}
+
+AST_Type* TypeResolver::payload_type(AST_Binary* binary) {
+	auto name = ((AST_Ident*)binary->right)->name;
+	AST_Type* have = type_of(binary->left);
+	auto type = variant_type(have);
+	if (type == NULL) interpret->fail(name, "Only enum with values can have variable in case, here is '%s'", type_to_string(have).c_str());
+	auto member = find_member(type, name->value);
+	if (member == NULL) interpret->fail(name, "'%s' is not value of the enum", name->value.c_str());
+	if (member->assigmet_type == NULL) interpret->fail(name, "'%s' has no value", name->value.c_str());
+	return type_of_declaration(member);
+}
+
+bool TypeResolver::is_variable(AST_Expression* expression) {
+	if (is_read_only(expression)) return false;
+	if (expression->type == AST_IDENT) return !(find_declaration(((AST_Ident*)expression)->name->value, expression->scope)->flags & AST_DECLARATION_FLAG_CONSTANT);
+	if (expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_DEF) return true;
+	AST_Expression* inside = NULL;
+	if (expression->type == AST_BINARY && ((AST_Binary*)expression)->operation == BINOP_DOT && find_variant(expression) == NULL) inside = ((AST_Binary*)expression)->left;
+	if (expression->type == AST_TYPE && (expression->flags & ARRAY_IDENT) && ((AST_Array*)expression)->size->type != AST_RANGE) inside = ((AST_Array*)expression)->point_to;
+	if (inside == NULL) return false;
+	AST_Type* type = type_of(inside);
+	if (is_pointer(type) || is_view(type)) return true;
+	return (expression->type == AST_BINARY || is_fixed_array(type)) && is_variable(inside);
+}
+
+//fruit == 10 is never true when no value has this number. 0 is allowed, it's also variable without value
+void TypeResolver::check_enum_number(AST_Expression* value, AST_Expression* number) {
+	AST_Type* type = type_of(value);
+	if (type->kind != AST_TYPE_ENUM || type_of(number)->kind == AST_TYPE_ENUM) return;
+	if (value->type == AST_BINARY && is_bits(((AST_Binary*)value)->operation)) return; //more flags together
+	if (value->type == AST_IDENT && ((AST_Ident*)value)->name->type == TOKEN_KEYWORD_SWITCH) return; //case has own check
+	long long constant;
+	if (!const_int(number, &constant) || constant == 0) return;
+	size_of(type);
+	for (auto it : ((AST_Enum*)type)->members->expressions) if (((AST_Declaration*)it)->enum_value == constant) return;
+	interpret->fail(number->token, "'%s' is not value of the enum", to_string(constant).c_str());
+}
+
 //Type.MEMBER, returns NULL when left side is not enum
 AST_Declaration* TypeResolver::find_enum_member(AST_Binary* binary) {
-	if (binary->left->type != AST_IDENT) return NULL;
+	bool is_call = binary->left->type == AST_UNARYOP && ((AST_Unary*)binary->left)->operation == UNOP_CALL; //Result(s64).Ok
+	if (binary->left->type != AST_IDENT && !(binary->flags & BINOP_FLAG_SHORT) && !is_call) return NULL;
 	AST_Type* type = static_type(binary->left);
-	if (type == NULL || type->kind != AST_TYPE_ENUM) return NULL;
+	if (type == NULL || !is_enum(type)) return NULL;
 
-	layout_enum((AST_Enum*)type);
+	layout_enum(type->kind == AST_TYPE_VARIANT ? ((AST_Struct*)type)->tag : (AST_Enum*)type);
 	auto name = ((AST_Ident*)binary->right)->name;
-	auto member = find_in_block(name->value, ((AST_Enum*)type)->members);
+	auto member = find_in_block(name->value, enum_members(type));
 	if (member != NULL) return member;
 	if (name->value == "count") return NULL;
 	interpret->fail(name, "'%s' is not value of the enum", name->value.c_str());
@@ -350,9 +500,9 @@ AST_Declaration* TypeResolver::find_enum_member(AST_Binary* binary) {
 bool TypeResolver::is_enum_count(AST_Binary* binary, long long* count) {
 	if (binary->right->type != AST_IDENT || ((AST_Ident*)binary->right)->name->value != "count") return false;
 	AST_Type* type = static_type(binary->left);
-	if (type == NULL || type->kind != AST_TYPE_ENUM) return false;
+	if (type == NULL || !is_enum(type)) return false;
 
-	auto& members = ((AST_Enum*)type)->members->expressions;
+	auto& members = enum_members(type)->expressions;
 	for (auto it : members) if (((AST_Declaration*)it)->ident->name->value == "count") return false;
 	*count = (long long)members.size();
 	return true;
@@ -386,6 +536,70 @@ AST_Enum* TypeResolver::enum_in_for(AST_Expression* each) {
 
 // ---------------------------------------------------------------- types written in code
 
+static bool is_struct_pattern(AST_Expression* pattern) { return pattern->type == AST_UNARYOP && ((AST_Unary*)pattern)->operation == UNOP_CALL; } // Pair($A, $B)
+
+AST_Struct* TypeResolver::generic_struct(AST_Expression* expression) {
+	for (int i = 0; i < 100; i++) { // a :: b; b :: a;
+		if (expression->type == AST_TYPE) {
+			auto kind = ((AST_Type*)expression)->kind;
+			return (kind == AST_TYPE_STRUCT || kind == AST_TYPE_UNION || kind == AST_TYPE_VARIANT) && (expression->flags & AST_STRUCT_FLAG_GENERIC) ? (AST_Struct*)expression : NULL;
+		}
+		if (expression->type != AST_IDENT) return NULL;
+		auto declaration = find_declaration(((AST_Ident*)expression)->name->value, expression->scope);
+		if (declaration == NULL || !(declaration->flags & AST_DECLARATION_FLAG_CONSTANT) || declaration->value == NULL) return NULL;
+		expression = declaration->value;
+	}
+	return NULL;
+}
+
+// Pair($A, $B)
+static const char* kind_name(AST_Struct* generic) { return generic->kind == AST_TYPE_VARIANT ? "Enum" : "Struct"; }
+static string generic_to_string(AST_Struct* generic) {
+	string text = generic->name != NULL ? generic->name->name->value : "struct ";
+	for (size_t i = 0; i < generic->names.size(); i++) text += (i > 0 ? ", $" : "($") + generic->names[i]->value;
+	return text + ")";
+}
+
+AST_Type* TypeResolver::struct_with_types(AST_Struct* generic, const vector<AST_Type*>& types, Token* token) {
+	if (types.size() != generic->names.size()) interpret->fail(token, "%s '%s' needs %d types", kind_name(generic), generic_to_string(generic).c_str(), (int)generic->names.size());
+	for (auto it : types) if (is_basic(it, AST_Type_void)) interpret->fail(token, "%s '%s' can't be used with void", kind_name(generic), generic_to_string(generic).c_str());
+	for (auto made : generic->copies) {
+		bool same = true;
+		for (size_t i = 0; i < types.size(); i++) same = same && same_type(types[i], made->types[i]);
+		if (same) return made;
+	}
+	if (generic->copies.size() > 200) interpret->fail(token, "Too many copies of struct '%s'", generic_to_string(generic).c_str());
+
+	//name for Array(Point), without struct<>
+	function<string(AST_Type*)> short_name = [&](AST_Type* type) {
+		if ((type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION || type->kind == AST_TYPE_VARIANT) && type->name != NULL) return type->name->name->value;
+		if (type->kind == AST_TYPE_POINTER) return "*" + short_name(((AST_Pointer*)type)->point_type);
+		return type_to_string(type);
+	};
+
+	//T is visible in the struct as name of the type
+	auto header = interpret->create<AST_Block>(generic->token, generic->scope);
+	string name = generic->name != NULL ? generic->name->name->value : "struct ";
+	for (size_t i = 0; i < types.size(); i++) {
+		auto declaration = interpret->create<AST_Declaration>(generic->token, header);
+		declaration->flags |= DECLARATION_IS_GENERIC_TYPE_DEFINTION;
+		declaration->ident = interpret->create<AST_Ident>(generic->token, header);
+		declaration->ident->name = generic->names[i];
+		declaration->assigmet_type = types[i];
+		header->expressions.push_back(declaration);
+		name += (i > 0 ? ", " : "(") + short_name(types[i]);
+	}
+	auto made = copier.copy_struct(generic, header);
+	made->name = interpret->create<AST_Ident>(generic->token, header);
+	made->name->name = interpret->arena.make<Token>();
+	*made->name->name = generic->name != NULL ? *generic->name->name : *generic->token;
+	made->name->name->value = name + ")";
+	made->generic = generic;
+	made->types = types;
+	generic->copies.push_back(made);
+	return made;
+}
+
 AST_Type* TypeResolver::static_type(AST_Expression* expression) {
 	if (expression->type == AST_TYPE && !(expression->flags & ARRAY_IDENT)) return resolve_type(expression);
 
@@ -400,6 +614,17 @@ AST_Type* TypeResolver::static_type(AST_Expression* expression) {
 		return type != NULL ? make_pointer(type) : NULL;
 	}
 
+	if (expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_CALL) { //Pair(s64, string)
+		auto call = (AST_Unary*)expression;
+		if (call->left->type != AST_IDENT || (call->flags & UNOP_FLAG_METHOD)) return NULL;
+		auto generic = generic_struct(call->left);
+		if (generic == NULL) return NULL;
+		if (!call->names.empty() || (call->flags & UNOP_FLAG_WITH_BLOCK)) interpret->fail(call->token, "%s '%s' needs only types", kind_name(generic), generic_to_string(generic).c_str());
+		vector<AST_Type*> used;
+		for (auto it : call->arguments->expressions) used.push_back(resolve_type(it));
+		return struct_with_types(generic, used, call->token);
+	}
+
 	if (expression->type == AST_IDENT) {
 		auto ident = (AST_Ident*)expression;
 		auto declaration = find_declaration(ident->name->value, ident->scope);
@@ -408,6 +633,8 @@ AST_Type* TypeResolver::static_type(AST_Expression* expression) {
 		if (!(declaration->flags & AST_DECLARATION_FLAG_CONSTANT) || declaration->value == NULL) return NULL;
 
 		if (declaration->is_resolving) return NULL; // a :: a;
+		if (declaration->value->type == AST_TYPE && generic_struct(declaration->value) != NULL)
+			interpret->fail(ident->token, "%s '%s' needs types", kind_name((AST_Struct*)declaration->value), generic_to_string((AST_Struct*)declaration->value).c_str());
 		declaration->is_resolving = true;
 		AST_Type* type;
 		try {
@@ -430,9 +657,16 @@ AST_Type* TypeResolver::resolve_type(AST_Expression* expression) {
 		if (type != NULL) return type;
 		if (expression->type == AST_IDENT)
 			interpret->fail(expression->token, "Unknown type '%s'", ((AST_Ident*)expression)->name->value.c_str());
+		if (is_struct_pattern(expression) && ((AST_Unary*)expression)->left->type == AST_IDENT) {
+			auto left = (AST_Ident*)((AST_Unary*)expression)->left;
+			type = static_type(left);
+			if (type != NULL) interpret->fail(expression->token, "Type '%s' has no generic types", type_to_string(type).c_str());
+			interpret->fail(expression->token, "Unknown type '%s'", left->name->value.c_str());
+		}
 		interpret->fail(expression->token, "Expected type");
 	}
 
+	if (generic_struct(expression) != NULL) interpret->fail(expression->token, "%s '%s' needs types", kind_name((AST_Struct*)expression), generic_to_string((AST_Struct*)expression).c_str());
 	auto type = (AST_Type*)expression;
 	if (type->kind == AST_TYPE_POINTER) {
 		auto pointer = (AST_Pointer*)type;
@@ -477,10 +711,10 @@ bool TypeResolver::can_be_stored(AST_Type* type) {
 bool TypeResolver::can_be_stored(AST_Type* type, set<AST_Type*>& checked) {
 	if (type->kind == AST_TYPE_ARRAY) return can_be_stored(((AST_Array*)type)->element, checked);
 	if (type->kind == AST_TYPE_POINTER) return can_be_stored(((AST_Pointer*)type)->point_type, checked);
-	if (type->kind == AST_TYPE_STRUCT) {
+	if (type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_VARIANT) {
 		if (!checked.insert(type).second) return true; //it contains itself
 		size_of(type);
-		for (auto it : ((AST_Struct*)type)->members->expressions) if (!can_be_stored(type_of_declaration((AST_Declaration*)it), checked)) return false;
+		for (auto it : ((AST_Struct*)type)->members->expressions) if (has_value((AST_Declaration*)it, type) && !can_be_stored(type_of_declaration((AST_Declaration*)it), checked)) return false;
 		return true;
 	}
 	return is_basic(type, AST_Type_string) || is_flat(type);
@@ -511,7 +745,7 @@ bool TypeResolver::is_procedure_name(AST_Expression* value) {
 
 //Count is number of possible procedures in the same scope
 AST_Procedure* TypeResolver::procedure_value(AST_Expression* value, AST_Type* wanted, int* count) {
-	const int others = AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL;
+	const int others = AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_EXPAND | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL;
 	vector<Candidate> candidates;
 	if (value->type == AST_PROCEDURE) candidates.push_back({ (AST_Procedure*)value, NULL });
 	else if (is_procedure_name(value)) collect_procedures(((AST_Ident*)value)->name->value, value->scope, candidates);
@@ -577,7 +811,8 @@ bool TypeResolver::arrange_list(AST_Block* list, AST_Struct* type, vector<AST_Ex
 Conversion TypeResolver::list_matches(AST_Block* list, AST_Type* type) {
 	Conversion result = CONVERSION_IMPLICIT;
 	auto check = [&](AST_Expression* value, AST_Type* need) {
-		result = min(result, is_list(value) ? list_matches((AST_Block*)value, need) : can_convert(type_of(value), need, value));
+		if (is_short(value)) result = min(result, short_matches(value, need) ? CONVERSION_IMPLICIT : CONVERSION_NONE);
+		else result = min(result, is_list(value) ? list_matches((AST_Block*)value, need) : can_convert(type_of(value), need, value));
 	};
 	if (type->kind == AST_TYPE_ARRAY) {
 		auto array = (AST_Array*)type;
@@ -652,7 +887,7 @@ bool TypeResolver::const_int(AST_Expression* expression, long long* result, int 
 		if (binary->operation == BINOP_DOT) {
 			if (is_enum_count(binary, result) || is_type_question(binary, result)) return true;
 			auto member = find_enum_member(binary);
-			if (member == NULL) return false;
+			if (member == NULL || find_variant(binary) != NULL) return false;
 			*result = member->enum_value;
 			return true;
 		}
@@ -795,9 +1030,13 @@ bool TypeResolver::is_constant(AST_Expression* expression) {
 		auto condition = (AST_Condition*)expression;
 		return const_int(condition->condition, &number) && is_constant(condition->body_pass) && is_constant(condition->body_fail);
 	}
-	case AST_UNARYOP:	return ((AST_Unary*)expression)->operation == UNOP_MINUS && is_constant(((AST_Unary*)expression)->left);
+	case AST_UNARYOP: {
+		auto unary = (AST_Unary*)expression;
+		return (unary->operation == UNOP_MINUS && is_constant(unary->left)) || (unary->operation == UNOP_VARIANT && is_constant(unary->arguments->expressions[0]));
+	}
 	case AST_BINARY: {
 		auto binary = (AST_Binary*)expression;
+		if (find_variant(binary) != NULL) return true;
 		return binary->operation != BINOP_DOT && binary->operation != BINOP_ASIGN
 			&& is_constant(binary->left) && is_constant(binary->right)
 			&& find_operator(binary->operation, binary->left, binary->right, binary->token) == NULL;
@@ -863,12 +1102,14 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 	case AST_CONDITION: {
 		auto condition = (AST_Condition*)expression;
 		if (!(condition->flags & AST_CONDITION_FLAG_VALUE)) break;
+		set_short_side(condition->body_pass, condition->body_fail);
 		AST_Type* pass = type_of(condition->body_pass);
 		if (!is_basic(pass, AST_Type_void) && same_type(pass, type_of(condition->body_fail))) return pass;
 		return common_type(condition->body_pass, condition->body_fail, condition->token);
 	}
 	}
 	if (is_list(expression)) interpret->fail(expression->token, "Type of the list of values isn't known here");
+	if (expression->type == AST_SHORT) interpret->fail(expression->token, "Enum of '.%s' isn't known here", ((AST_Ident*)((AST_Binary*)expression)->right)->name->value.c_str());
 	if (expression->type == AST_DIRECTIVE) interpret->fail(expression->token, "Module can't be used as value");
 	interpret->fail(expression->token, "This can't be used as value");
 }
@@ -897,12 +1138,12 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 
 	if (declaration->belongs_to_for != NULL) {
 		auto each = declaration->belongs_to_for->each;
-		if (declaration->index == 1 || each->type == AST_RANGE) return interpret->type_s64;
+		if (each->type == AST_RANGE) return interpret->type_s64;
 		auto ast_enum = enum_in_for(each);
-		if (ast_enum != NULL) return ast_enum;
+		if (ast_enum != NULL) return declaration->index == 1 ? (AST_Type*)interpret->type_s64 : ast_enum;
 		AST_Type* type = type_of(each);
-		if (type->kind != AST_TYPE_ARRAY)
-			interpret->fail(each->token != NULL ? each->token : declaration->token, "Can't iterate through '%s'", type_to_string(type).c_str());
+		if (type->kind != AST_TYPE_ARRAY) return own_for_type(declaration->belongs_to_for, type, declaration->index);
+		if (declaration->index == 1) return interpret->type_s64;
 		AST_Type* element = ((AST_Array*)type)->element;
 		return declaration->belongs_to_for->flags & AST_FOR_FLAG_ADDRESS ? make_pointer(element) : element;
 	}
@@ -951,6 +1192,8 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 			array->count = (long long)((AST_Block*)declaration->value)->expressions.size();
 			return array;
 		}
+		if (declaration->value != NULL) set_short(declaration->value, type);
+		if (declaration->default_value != NULL) set_short(declaration->default_value, type);
 		return type;
 	}
 
@@ -964,18 +1207,30 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 
 	AST_Type* type = type_of(declaration->value);
 	if (is_basic(type, AST_Type_void)) interpret->fail(declaration->token, "Value for '%s' is void", name);
+	if (declaration->ident->name->type == TOKEN_KEYWORD_SWITCH && type->kind == AST_TYPE_VARIANT && is_variable(declaration->value)) { //case .Circle *radius changes the original
+		auto address = interpret->create<AST_Unary>(declaration->value->token, declaration->value->scope);
+		address->operation = UNOP_REF;
+		address->left = declaration->value;
+		declaration->value = address;
+		return make_pointer(type);
+	}
 	return type;
 }
 
 AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
+	if (binary->flags & BINOP_FLAG_PAYLOAD) return payload_type(binary);
 	long long count;
 	if (is_enum_count(binary, &count)) return interpret->type_s64;
 	if (is_type_question(binary, &count)) return interpret->type_bool;
-	if (find_enum_member(binary) != NULL) return static_type(binary->left);
-
 	auto name = ((AST_Ident*)binary->right)->name;
+	auto value = find_enum_member(binary);
+	if (value != NULL) {
+		if (value->assigmet_type != NULL) interpret->fail(name, "'%s' has value, write .%s(value)", name->value.c_str(), name->value.c_str());
+		return static_type(binary->left);
+	}
+
 	AST_Type* type = type_of(binary->left);
-	if ((type->kind == AST_TYPE_ENUM || is_basic(type, AST_Type_definition)) && name->value == "name") return interpret->type_string;
+	if ((is_enum(type) || is_basic(type, AST_Type_definition)) && name->value == "name") return interpret->type_string;
 	if (type->kind == AST_TYPE_POINTER) type = pointed_type(type); //pointer to struct
 
 	if (type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION) {
@@ -983,6 +1238,8 @@ AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
 		if (member == NULL) interpret->fail(name, "'%s' has no member '%s'", type_to_string(type).c_str(), name->value.c_str());
 		return type_of_declaration(member);
 	}
+	if (type->kind == AST_TYPE_VARIANT && find_in_block(name->value, enum_members(type)) != NULL)
+		interpret->fail(name, "'%s' can be read only in switch: case .%s value { }", name->value.c_str(), name->value.c_str());
 	if (is_basic(type, AST_Type_string)) {
 		if (name->value == "data") return make_pointer(interpret->type_char);
 		if (name->value == "count" || name->value == "size") return interpret->type_s64;
@@ -1024,14 +1281,16 @@ AST_Type* TypeResolver::resolve_binary(AST_Binary* binary) {
 	case BINOP_DOT:
 		return resolve_member(binary);
 	case BINOP_ASIGN:
-		if (binary->left->type == AST_PARAMLIST) return interpret->type_void;
+		if (binary->left->type == AST_PARAMLIST || find_setter(binary->left) != NULL) return interpret->type_void;
 		return type_of(binary->left);
 	case BINOP_LOGIC_AND:
 	case BINOP_LOGIC_OR:
 		return interpret->type_bool;
 	}
-	if (assigned_operation(binary->operation) != 0) return type_of(binary->left);
+	if (assigned_operation(binary->operation) != 0) return find_setter(binary->left) != NULL ? interpret->type_void : type_of(binary->left);
 
+	set_short_side(binary->left, binary->right);
+	if (tested_variant(binary) != NULL) return interpret->type_bool;
 	auto op = find_operator(binary->operation, binary->left, binary->right, binary->token);
 	if (op != NULL) return return_types(op->procedure).front();
 
@@ -1047,11 +1306,15 @@ AST_Type* TypeResolver::resolve_binary(AST_Binary* binary) {
 		check_comparable((AST_Struct*)type_of(binary->left), binary->token);
 		return interpret->type_bool;
 	}
+	if ((binary->operation == BINOP_ISEQUAL || binary->operation == BINOP_ISNOTEQUAL) && type_of(binary->left)->kind == AST_TYPE_VARIANT)
+		interpret->fail(binary->token, "Values of '%s' can't be compared, only the name: value == .Name, or it needs own operator ==", type_to_string(type_of(binary->left)).c_str());
 	AST_Type* common = common_type(binary->left, binary->right, binary->token);
 
 	switch (binary->operation) {
 	case BINOP_ISEQUAL:
 	case BINOP_ISNOTEQUAL:
+		check_enum_number(binary->left, binary->right);
+		check_enum_number(binary->right, binary->left);
 		return interpret->type_bool;
 	case BINOP_GREATER:
 	case BINOP_GREATEREQUAL:
@@ -1100,7 +1363,9 @@ AST_Procedure* TypeResolver::find_own_compare(AST_Type* type) {
 	for (auto module : modules) {
 		for (auto it : module->expressions) {
 			if (it->type != AST_OPERATOR || ((AST_Operator*)it)->operation != BINOP_ISEQUAL) continue;
-			auto procedure = ((AST_Operator*)it)->procedure;
+			auto op = operator_for((AST_Operator*)it, type, type);
+			if (op == NULL) continue;
+			auto procedure = op->procedure;
 			auto params = parameters(procedure);
 			if (same_type(type_of_declaration(params[0]), type) && same_type(type_of_declaration(params[1]), type)
 				&& is_basic(return_types(procedure).front(), AST_Type_bool)) return procedure;
@@ -1157,12 +1422,17 @@ AST_Type* TypeResolver::common_type(AST_Expression* left_value, AST_Expression* 
 }
 
 AST_Type* TypeResolver::resolve_unary(AST_Unary* unary) {
+	if (unary->operation == UNOP_VARIANT) return static_type(((AST_Binary*)unary->left)->left);
 	if (unary->operation == UNOP_CALL) {
+		if (is_short_call(unary)) interpret->fail(unary->left->token, "Enum of '.%s' isn't known here", ((AST_Ident*)((AST_Binary*)unary->left)->right)->name->value.c_str());
+		AST_Type* variant = resolve_variant(unary);
+		if (variant != NULL) return variant;
 		auto types = return_types(resolve_call(unary));
 		return types.empty() ? interpret->type_void : types.front();
 	}
 
 	if (unary->operation == UNOP_MANY) interpret->fail(unary->token, "Only parameter with '...' can be given this way");
+	if ((unary->operation == UNOP_INCREMENT || unary->operation == UNOP_DECREMENT) && find_setter(unary->left) != NULL) return interpret->type_void;
 	AST_Type* type = type_of(unary->left);
 	switch (unary->operation) {
 	case UNOP_REF:	return make_pointer(type);
@@ -1211,8 +1481,10 @@ bool TypeResolver::can_cast_alone(AST_Type* from, AST_Type* to) {
 const vector<AST_Operator*>& TypeResolver::all_operators() {
 	if (operators_modules == modules.size()) return operators;
 	operators.clear();
+	has_owners = false;
 	for (auto module : modules)
 		for (auto it : module->expressions) if (it->type == AST_OPERATOR) operators.push_back((AST_Operator*)it);
+	for (auto it : operators) if (it->operation >= OPERATOR_FREE && it->operation <= OPERATOR_COPY) has_owners = true;
 	operators_modules = modules.size();
 	return operators;
 }
@@ -1227,8 +1499,10 @@ AST_Operator* TypeResolver::find_conversion(AST_Type* from, AST_Type* to, bool i
 	int best_score = 0;
 	for (auto it : all_operators()) {
 		if (it->operation != TOKEN_KEYWORD_CAST) continue;
+		if (!is_cast && !(it->procedure->flags & AST_PROCEDURE_FLAG_IMPLICIT)) continue;
+		it = operator_for(it, from, NULL);
+		if (it == NULL) continue;
 		auto procedure = it->procedure;
-		if (!is_cast && !(procedure->flags & AST_PROCEDURE_FLAG_IMPLICIT)) continue;
 		if (!same_type(resolve_type(procedure->returnType), to)) continue;
 
 		AST_Type* need = type_of_declaration(parameters(procedure).front());
@@ -1247,6 +1521,7 @@ AST_Operator* TypeResolver::find_conversion(AST_Type* from, AST_Type* to, bool i
 }
 
 void TypeResolver::check_conversion(AST_Block* module, AST_Operator* conversion) {
+	if (conversion->procedure->flags & AST_PROCEDURE_FLAG_GENERIC) return;
 	AST_Type* from = type_of_declaration(parameters(conversion->procedure).front());
 	auto returned = return_types(conversion->procedure);
 	if (returned.empty()) interpret->fail(conversion->token, "Operator cast must return value");
@@ -1257,6 +1532,7 @@ void TypeResolver::check_conversion(AST_Block* module, AST_Operator* conversion)
 		if (it == conversion) return;
 		if (it->type != AST_OPERATOR || ((AST_Operator*)it)->operation != TOKEN_KEYWORD_CAST) continue;
 		auto other = ((AST_Operator*)it)->procedure;
+		if (other->flags & AST_PROCEDURE_FLAG_GENERIC) continue;
 		auto other_returned = return_types(other);
 		if (!other_returned.empty() && same_type(other_returned.front(), returned.front()) && same_type(type_of_declaration(parameters(other).front()), from))
 			interpret->fail(conversion->token, "Cast from '%s' to '%s' is already defined", type_to_string(from).c_str(), type_to_string(returned.front()).c_str());
@@ -1366,6 +1642,15 @@ bool TypeResolver::infer_generic(AST_Expression* pattern, AST_Type* type, vector
 		bindings.push_back({ name, type });
 		return true;
 	}
+	if (is_struct_pattern(pattern)) { //Pair($A, $B)
+		auto call = (AST_Unary*)pattern;
+		auto generic = generic_struct(call->left);
+		if (generic == NULL || (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_UNION && type->kind != AST_TYPE_VARIANT) || ((AST_Struct*)type)->generic != generic) return false;
+		auto& types = ((AST_Struct*)type)->types;
+		if (call->arguments->expressions.size() != types.size()) return false;
+		for (size_t i = 0; i < types.size(); i++) if (!infer_generic(call->arguments->expressions[i], types[i], bindings)) return false;
+		return true;
+	}
 	if (pattern->type != AST_TYPE) return true;
 
 	auto shape = pattern_shape(pattern);
@@ -1390,6 +1675,14 @@ bool TypeResolver::infer_generic(AST_Expression* pattern, AST_Type* type, vector
 }
 
 AST_Type* TypeResolver::bound_type(AST_Expression* pattern, const vector<Binding>& bindings) {
+	if (is_struct_pattern(pattern)) {
+		auto call = (AST_Unary*)pattern;
+		auto generic = generic_struct(call->left);
+		if (generic == NULL) return resolve_type(pattern);
+		vector<AST_Type*> types;
+		for (auto it : call->arguments->expressions) types.push_back(bound_type(it, bindings));
+		return struct_with_types(generic, types, pattern->token);
+	}
 	if (pattern->type == AST_IDENT)
 		for (auto& it : bindings) if (it.name == ((AST_Ident*)pattern)->name->value) return it.type;
 	if (pattern->type == AST_TYPE && ((AST_Type*)pattern)->kind == AST_TYPE_POINTER)
@@ -1424,8 +1717,14 @@ AST_Type* TypeResolver::bound_type(AST_Expression* pattern, const vector<Binding
 	return resolve_type(pattern);
 }
 
-//*$T is better than $T
+//*$T is better than $T and Pair(s64, $T) is better than Pair($A, $B)
+static bool has_generic(AST_Expression* pattern);
 static int generic_depth(AST_Expression* pattern) {
+	if (pattern != NULL && is_struct_pattern(pattern)) {
+		int depth = 0;
+		for (auto it : ((AST_Unary*)pattern)->arguments->expressions) depth += has_generic(it) ? generic_depth(it) : 1;
+		return 1 + depth;
+	}
 	if (pattern == NULL || pattern->type != AST_TYPE) return 0;
 	if (((AST_Type*)pattern)->kind == AST_TYPE_POINTER) return 1 + generic_depth(((AST_Pointer*)pattern)->point_to);
 	if (((AST_Type*)pattern)->kind == AST_TYPE_ARRAY) return 1 + generic_depth(((AST_Array*)pattern)->point_to);
@@ -1434,6 +1733,7 @@ static int generic_depth(AST_Expression* pattern) {
 }
 
 static bool has_generic(AST_Expression* pattern) {
+	if (is_struct_pattern(pattern)) for (auto it : ((AST_Unary*)pattern)->arguments->expressions) if (has_generic(it)) return true;
 	auto shape = pattern_shape(pattern);
 	if (shape != NULL) {
 		for (auto it : shape->header->expressions) if (has_generic(((AST_Declaration*)it)->assigmet_type)) return true;
@@ -1474,12 +1774,12 @@ int TypeResolver::match_arguments(AST_Procedure* procedure, const vector<AST_Exp
 	int result = CONVERSION_EXACT;
 	for (size_t i = 0; i < params.size(); i++) {
 		auto argument = arguments[i];
-		if (is_list(argument)) { //f({ 1, 2 })
+		if (is_list(argument) || is_short(argument)) { //f({ 1, 2 }) and f(.Pear)
 			auto pattern = params[i]->assigmet_type;
 			if (pattern != NULL && has_generic(pattern)) return CONVERSION_NONE;
 			AST_Type* type = pattern != NULL && (procedure->flags & AST_PROCEDURE_FLAG_GENERIC) ? bound_type(pattern, bindings) : type_of_declaration(params[i]);
-			int match = list_matches((AST_Block*)argument, type);
-			if (match == CONVERSION_NONE && argument == params[i]->default_value) interpret->fail(argument->token, "List of values can't be used for '%s'", type_to_string(type).c_str());
+			int match = is_list(argument) ? list_matches((AST_Block*)argument, type) : short_matches(argument, type) ? CONVERSION_IMPLICIT : CONVERSION_NONE;
+			if (match == CONVERSION_NONE && argument == params[i]->default_value && is_list(argument)) interpret->fail(argument->token, "List of values can't be used for '%s'", type_to_string(type).c_str());
 			result = min(result, match);
 			continue;
 		}
@@ -1512,6 +1812,13 @@ string TypeResolver::pattern_to_string(AST_Expression* pattern) {
 			pattern = array->point_to;
 		}
 		return pattern_to_string(pattern) + sizes;
+	}
+	if (is_struct_pattern(pattern)) {
+		auto call = (AST_Unary*)pattern;
+		if (call->left->type != AST_IDENT) return "?";
+		string text;
+		for (auto it : call->arguments->expressions) text += (text.empty() ? "" : ", ") + pattern_to_string(it);
+		return ((AST_Ident*)call->left)->name->value + "(" + text + ")";
 	}
 	auto shape = pattern_shape(pattern);
 	if (shape != NULL) {
@@ -1558,10 +1865,16 @@ void TypeResolver::change_method(AST_Unary* call) {
 
 AST_Block* TypeResolver::module_of(AST_Type* type) {
 	while (type->kind == AST_TYPE_POINTER || type->kind == AST_TYPE_ARRAY) type = pointed_type(type);
-	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_UNION && type->kind != AST_TYPE_ENUM) return NULL;
+	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_UNION && !is_enum(type)) return NULL;
 	AST_Block* block = type->scope;
 	while (block != NULL && !(block->flags & AST_BLOCK_FLAG_MAIN_BLOCK)) block = block->scope;
 	return block;
+}
+
+bool TypeResolver::has_address(AST_Expression* expression) {
+	return expression->type == AST_IDENT || (expression->type == AST_BINARY && ((AST_Binary*)expression)->operation == BINOP_DOT)
+		|| (expression->type == AST_TYPE && (expression->flags & ARRAY_IDENT) && ((AST_Array*)expression)->size->type != AST_RANGE)
+		|| (expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_DEF);
 }
 
 AST_Expression* TypeResolver::other_receiver(AST_Unary* call, AST_Procedure* procedure) {
@@ -1573,10 +1886,7 @@ AST_Expression* TypeResolver::other_receiver(AST_Unary* call, AST_Procedure* pro
 	}
 	else {
 		//numbers and others can be only in register, so only these have always address
-		bool has_address = receiver->type == AST_IDENT || (receiver->type == AST_BINARY && ((AST_Binary*)receiver)->operation == BINOP_DOT)
-			|| (receiver->type == AST_TYPE && (receiver->flags & ARRAY_IDENT) && ((AST_Array*)receiver)->size->type != AST_RANGE)
-			|| (receiver->type == AST_UNARYOP && ((AST_Unary*)receiver)->operation == UNOP_DEF);
-		if (!is_aggregate(type) || !has_address) return NULL;
+		if (!is_aggregate(type) || !has_address(receiver)) return NULL;
 
 		//&p can't change to ptr alone, numbers.free() would release wrong memory
 		auto param = parameters(procedure).front();
@@ -1613,7 +1923,9 @@ string TypeResolver::given_arguments(AST_Unary* call) {
 	for (size_t i = 0; i < arguments.size(); i++) {
 		if (i > 0) given += ", ";
 		if (i + call->names.size() >= arguments.size()) given += call->names[i + call->names.size() - arguments.size()]->value + " = ";
-		given += is_list(arguments[i]) ? "{...}" : type_to_string(type_of(arguments[i]));
+		if (is_short_call(arguments[i])) given += "." + ((AST_Ident*)((AST_Binary*)((AST_Unary*)arguments[i])->left)->right)->name->value + "(...)";
+		else if (arguments[i]->type == AST_SHORT) given += "." + ((AST_Ident*)((AST_Binary*)arguments[i])->right)->name->value;
+		else given += is_list(arguments[i]) ? "{...}" : type_to_string(type_of(arguments[i]));
 	}
 	if (call->flags & UNOP_FLAG_WITH_BLOCK) given += given.empty() ? "#block" : ", #block";
 	return given;
@@ -1662,9 +1974,12 @@ AST_Procedure* TypeResolver::resolve_call(AST_Unary* call) {
 	int best_score = 0;
 	AST_Block* best_level = NULL;
 	bool ambiguous = false;
+	bool is_converted = false; //then exact match from next scopes is better: free(pointer) isn't free(list: *List)
 	for (auto& [original, level] : candidates) {
 		auto candidate = original;
-		if (best != NULL && level != best_level) break;
+		bool is_next = best != NULL && level != best_level;
+		if (is_next && !is_converted) break;
+		if (is_next && (candidate->flags & (AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_GENERIC))) continue;
 		if (!(candidate->flags & AST_PROCEDURE_FLAG_BLOCK) != !(call->flags & UNOP_FLAG_WITH_BLOCK)) continue;
 		size_t limit;
 		if (candidate->flags & AST_PROCEDURE_FLAG_MANY) {
@@ -1703,7 +2018,9 @@ AST_Procedure* TypeResolver::resolve_call(AST_Unary* call) {
 		}
 		//exact count of parameters, then with default values, any count of arguments is the last possibility
 		if (!(original->flags & AST_PROCEDURE_FLAG_MANY)) score += has_default ? 2000 : 4000;
+		if (is_next && score != 5000) continue;
 		if (score > best_score) {
+			is_converted = match < CONVERSION_READ_ONLY;
 			best = candidate;
 			best_level = level;
 			best_bindings = bindings;
@@ -1763,7 +2080,7 @@ AST_Procedure* TypeResolver::instantiate(AST_Procedure* generic, const vector<Bi
 		for (size_t i = 0; i < bindings.size(); i++) same = same && same_type(bindings[i].type, instance.bindings[i].type);
 		if (same) return instance.procedure;
 	}
-	if (copies > 200) interpret->fail(generic->token, "Too many copies of generic procedure '%s'", generic->name->value.c_str());
+	if (copies > 200) interpret->fail(generic->token, "Too many copies of generic procedure '%s'", generic->name != NULL ? generic->name->value.c_str() : "operator");
 
 	auto copy = copier.copy_procedure(generic);
 	copy->flags &= ~AST_PROCEDURE_FLAG_GENERIC;
@@ -1784,6 +2101,102 @@ AST_Procedure* TypeResolver::instantiate(AST_Procedure* generic, const vector<Bi
 	return copy;
 }
 
+//*Array and Array are the same for operators which work with the original variable
+static AST_Type* without_pointer(AST_Type* type) {
+	AST_Type* pointed = type->kind == AST_TYPE_POINTER ? ((AST_Pointer*)type)->point_type : NULL;
+	return pointed != NULL && (pointed->kind == AST_TYPE_STRUCT || pointed->kind == AST_TYPE_VARIANT) ? pointed : type;
+}
+
+AST_Operator* TypeResolver::operator_for(AST_Operator* op, AST_Type* first, AST_Type* second) {
+	if (!(op->procedure->flags & AST_PROCEDURE_FLAG_GENERIC)) return op;
+	auto params = parameters(op->procedure);
+	vector<Binding> bindings;
+	auto pattern = params[0]->assigmet_type;
+	if (op->operation >= OPERATOR_FOR && op->operation <= OPERATOR_COPY) { //original variable or its copy
+		first = without_pointer(first);
+		if (pattern->type == AST_TYPE && ((AST_Type*)pattern)->kind == AST_TYPE_POINTER) pattern = ((AST_Pointer*)pattern)->point_to;
+	}
+	else if (op->operation == TOKEN_EMPTY_INDEX && first->kind == AST_TYPE_STRUCT && pattern->type == AST_TYPE && ((AST_Type*)pattern)->kind == AST_TYPE_POINTER)
+		pattern = ((AST_Pointer*)pattern)->point_to;
+	if (!infer_generic(pattern, first, bindings)) return NULL;
+	if (second != NULL && params.size() > 1 && !infer_generic(params[1]->assigmet_type, second, bindings)) return NULL;
+	auto procedure = instantiate(op->procedure, bindings);
+	auto& made = made_operators[procedure];
+	if (made == NULL) {
+		made = interpret->create<AST_Operator>(op->token, op->scope);
+		made->operation = op->operation;
+		made->procedure = procedure;
+	}
+	return made;
+}
+
+//Own loop through other types than arrays
+AST_Procedure* TypeResolver::find_own_for(AST_For* ast_for, AST_Type* type) {
+	int flags = ast_for->flags & (AST_FOR_FLAG_ADDRESS | AST_FOR_FLAG_REVERSED);
+	for (auto it : all_operators()) {
+		if (it->operation != OPERATOR_FOR + flags) continue;
+		it = operator_for(it, type, NULL);
+		if (it == NULL) continue;
+		AST_Type* need = type_of_declaration(parameters(it->procedure).front());
+		if (same_type(without_pointer(need), without_pointer(type))) return it->procedure;
+	}
+	string kind;
+	if (flags & AST_FOR_FLAG_REVERSED) kind = " <<";
+	if (flags & AST_FOR_FLAG_ADDRESS) kind += " *";
+	if (!kind.empty()) kind = " by 'for" + kind + "'";
+	interpret->fail(ast_for->each->token != NULL ? ast_for->each->token : ast_for->token, "Can't iterate through '%s'%s", type_to_string(type).c_str(), kind.c_str());
+}
+
+//Type of value or index in own loop
+AST_Type* TypeResolver::own_for_type(AST_For* ast_for, AST_Type* type, int index) {
+	auto& values = ((AST_Declaration*)find_own_for(ast_for, type)->header->expressions[1])->block_parameters->expressions;
+	if (index >= (int)values.size())
+		interpret->fail(ast_for->header->expressions[index]->token, "Operator for of '%s' has only %d values", type_to_string(type).c_str(), (int)values.size());
+	return type_of_declaration((AST_Declaration*)values[index]);
+}
+
+AST_Procedure* TypeResolver::find_owner(AST_Type* type, int operation) {
+	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_VARIANT) return NULL;
+	for (auto it : all_operators()) {
+		if (it->operation != operation) continue;
+		it = operator_for(it, type, NULL);
+		if (it != NULL && same_type(without_pointer(type_of_declaration(parameters(it->procedure)[0])), type)) return it->procedure;
+	}
+	return NULL;
+}
+bool TypeResolver::is_owner(AST_Type* type, int operation) {
+	all_operators();
+	if (!has_owners) return false;
+	if (is_fixed_array(type)) return is_owner(((AST_Array*)type)->element, operation);
+	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_VARIANT) return false;
+	if (find_owner(type, operation) != NULL) return true;
+	size_of(type); //reports struct in itself
+	for (auto it : ((AST_Struct*)type)->members->expressions) if (has_value((AST_Declaration*)it, type) && is_owner(type_of_declaration((AST_Declaration*)it), operation)) return true;
+	return false;
+}
+AST_Procedure* TypeResolver::find_setter(AST_Expression* expression) {
+	if (expression->type != AST_TYPE || !(expression->flags & ARRAY_IDENT)) return NULL;
+	auto index = (AST_Array*)expression;
+	if (index->size->type == AST_RANGE) return NULL;
+	AST_Type* type = type_of(index->point_to);
+	if (type->kind != AST_TYPE_STRUCT) return NULL;
+	AST_Procedure* best = NULL;
+	int best_match = CONVERSION_NONE;
+	for (auto it : all_operators()) {
+		if (it->operation != OPERATOR_INDEX_SET) continue;
+		it = operator_for(it, type, NULL);
+		if (it == NULL) continue;
+		auto params = parameters(it->procedure);
+		if (!same_type(without_pointer(type_of_declaration(params[0])), type)) continue;
+		AST_Type* need = type_of_declaration(params[1]);
+		int match;
+		if (is_short(index->size)) match = short_matches(index->size, need) ? CONVERSION_IMPLICIT : CONVERSION_NONE;
+		else match = can_convert(type_of(index->size), need, index->size);
+		if (match > best_match) { best = it->procedure; best_match = match; }
+	}
+	return best;
+}
+
 AST_Operator* TypeResolver::find_operator(int operation, AST_Expression* left, AST_Expression* right, Token* token) {
 	AST_Type* left_type = type_of(left);
 	AST_Type* right_type = type_of(right);
@@ -1799,8 +2212,13 @@ AST_Operator* TypeResolver::find_operator(int operation, AST_Expression* left, A
 	bool ambiguous = false;
 	for (auto it : all_operators()) {
 		if (it->operation != operation) continue;
+		it = operator_for(it, left_type, right_type);
+		if (it == NULL) continue;
 		auto params = parameters(it->procedure);
-		int match = can_convert(left_type, type_of_declaration(params[0]), left);
+		AST_Type* need = type_of_declaration(params[0]);
+		int match = can_convert(left_type, need, left);
+		//operator [] :: (list: *List, index: s64) gets address, so nothing is copied
+		if (operation == TOKEN_EMPTY_INDEX && left_type->kind == AST_TYPE_STRUCT && has_address(left) && same_type(need, make_pointer(left_type))) match = CONVERSION_EXACT;
 		if (match != CONVERSION_NONE) match = min(match, (int)can_convert(right_type, type_of_declaration(params[1]), right));
 		if (match > best_match) {
 			best = it;

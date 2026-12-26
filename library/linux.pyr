@@ -28,6 +28,8 @@ sys_ioctl :: (file: s64, request: s64, data: ptr) -> s64 { return system_call(16
 sys_getrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(97, resource, limit, 0); }
 sys_setrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(160, resource, limit, 0); }
 sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 { return system_call(131, stack, old, 0, 0, 0, 0); }
+sys_yield :: () -> s64 { return system_call(24, 0, 0, 0); }
+sys_gettid :: () -> s64 { return system_call(186, 0, 0, 0); }
 sys_exit_group :: (code: s64) { system_call(231, code, 0, 0); }
 
 Action :: struct { handler: ptr; flags: s64; restorer: ptr; mask: u64; }
@@ -93,7 +95,17 @@ round_size :: (size: s64) -> s64 {
 	return (size + 15) / 16 * 16;
 }
 
+memory_lock := 0;	//only for program with threads
+
 get_memory :: (size: s64) -> ptr {
+	if !is_threaded { return find_memory(size); }
+	lock(&memory_lock);
+	block := find_memory(size);
+	unlock(&memory_lock);
+	return block;
+}
+
+find_memory :: (size: s64) -> ptr {
 	if size > 4611686018427387904 { return 0; }
 	needed := round_size(size);
 	if needed > BLOCK_SIZE / 4 { return cast(ptr) map_memory(needed); }
@@ -118,22 +130,28 @@ get_memory :: (size: s64) -> ptr {
 return_memory :: (block: ptr, size: s64) {
 	needed := round_size(size);
 	if needed > BLOCK_SIZE / 4 { sys_munmap(block, needed); return; }
+	if is_threaded { lock(&memory_lock); }
 	words: *s64 = block;
 	words[0] = returned[needed / 16];
 	returned[needed / 16] = cast(s64) block;
+	if is_threaded { unlock(&memory_lock); }
 }
 
 exit_program :: (code: s32) { sys_exit_group(code); }
+thread_id :: () -> s64 { return sys_gettid(); }
+wait_a_bit :: () { sys_yield(); }
 
 on_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
 	address := info[2];
 	message := "Access to invalid memory";
 	if address < stack_start && address > stack_start - STACK_SIZE * 2 { message = "Stack overflow"; }
+	if is_threaded && address > context[20] - 1048576 && address < context[20] + 1048576 { message = "Stack overflow"; }	//rsp, stack of other thread
 	fail_in_code(context[21], message);	//rip
 }
 
 //Compiler calls it only when the program uses libc, it can have its own not printed text
 finish_libc :: () {
+	if is_threaded { enter(); }
 	flush();
 	exit(0);
 }

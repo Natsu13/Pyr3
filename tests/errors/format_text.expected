@@ -1,0 +1,4 @@
+format_text.pyr:2,14 error: Value for '%d' is missing
+format_text.pyr:3,20 error: Value for '%d' is 'string'
+format_text.pyr:4,23 error: There are more values than places with % in the text
+format_text.pyr:5,14 error: Unknown '%q' in the text, for % itself write %%

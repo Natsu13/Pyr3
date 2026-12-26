@@ -34,10 +34,13 @@ private:
 	AST_For* copy_for(AST_For* ast_for);
 public:
 	Place place;	//of the call, #line and others are changed to it
+	AST_Block* call_scope = NULL;	//block with the call of procedure with #expand, @name is searched there
+	vector<AST_Ident*> outer_names;	//all of them in the copy
 
 	Copier(Interpret* interpret);
 
 	AST_Expression* copy(AST_Expression* expression);
 	AST_Procedure* copy_procedure(AST_Procedure* procedure);
+	AST_Struct* copy_struct(AST_Struct* type, AST_Block* scope); //with types which are declared in the scope
 	AST_Procedure* copy_with_count(AST_Procedure* procedure, int count); //args: $T... is changed to count of normal parameters
 };

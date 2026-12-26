@@ -1,0 +1,32 @@
+Time :: #import "time";
+
+main :: () {
+	println(Time.to_date(0));
+	println(Time.to_text(Time.to_date(-1)));
+	println(Time.to_text(Time.to_date(4102444799)));
+	date: Time.Date = { 2024, 2, 29, 23, 59, 60 };
+	println(Time.to_date(Time.to_timestamp(date)));
+	date = { 2025, 14, 1 };		//the next year
+	println(Time.to_text(Time.to_date(Time.to_timestamp(date))));
+
+	ok := true;
+	for i: -2000..2000 {
+		moment := i * 86400 * 97 + i * 61;
+		if Time.to_timestamp(Time.to_date(moment)) != moment { ok = false; }
+	}
+	println(ok);
+	println("%d %d %d %v %v", Time.days_in_month(2023, 2), Time.days_in_month(2000, 2), Time.days_in_month(2025, 12), Time.is_leap(1900), Time.is_leap(2024));
+
+	//Zone of the computer isn't known
+	for it: 0..20 {
+		moment := 100000000 * it;
+		if abs(Time.to_timestamp(Time.local(moment)) - moment) > 15 * 3600 { ok = false; }
+	}
+	println(ok);
+	println(Time.now().year >= 2025 && Time.utc().year >= 2025);
+
+	start := Time.clock();
+	Time.sleep(30);
+	passed := Time.clock() - start;
+	println(passed >= 0.029 && passed < 10.0);
+}

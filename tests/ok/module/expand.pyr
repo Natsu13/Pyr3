@@ -1,0 +1,4 @@
+hidden := 7;
+bump :: (by: s64) #expand { @count += by + hidden; hidden++; }
+reset :: () #expand { address := &@only_there; *address = 77; }
+show :: (number: s64) { println("show %d", number); }

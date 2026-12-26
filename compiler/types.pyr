@@ -63,8 +63,15 @@ is_pointer :: (type: *Node) -> bool {
 }
 //Lives only in memory
 is_aggregate :: (type: *Node) -> bool {
-	return type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION || type.type_kind == TypeKind.ARRAY;
+	return type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION || type.type_kind == TypeKind.ARRAY || type.type_kind == TypeKind.VARIANT;
 }
+//Enum with values, also when it's pointer to it. 0 for other types
+variant_type :: (type: *Node) -> *Node {
+	it := if type.type_kind == TypeKind.POINTER && type.element != 0 then type.element else type;
+	return if it.type_kind == TypeKind.VARIANT then it else 0;
+}
+//Values of enum can be without type
+has_value :: (member: *Node, type: *Node) -> bool { return type.type_kind != TypeKind.VARIANT || member.type != 0; }
 //s64[], address of the first element and count, elements are somewhere else
 is_view :: (type: *Node) -> bool { return type.type_kind == TypeKind.ARRAY && type.count < 0; }
 //s64[3]
@@ -128,7 +135,7 @@ size_of :: (type: *Node) -> s64 {
 			if size > 1 << 28 { fail(type.token, "Array is too big"); }
 			return size;
 		}
-		case TypeKind.STRUCT, TypeKind.UNION {
+		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT {
 			layout_struct(type);
 			return type.size;
 		}
@@ -137,7 +144,7 @@ size_of :: (type: *Node) -> s64 {
 
 align_of :: (type: *Node) -> s64 {
 	size := size_of(type);
-	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION { return type.alignment; }
+	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION || type.type_kind == TypeKind.VARIANT { return type.alignment; }
 	if is_view(type) { return 8; }
 	if type.type_kind == TypeKind.ARRAY { return align_of(type.element); }
 	return size;
@@ -152,8 +159,17 @@ layout_struct :: (type: *Node) {
 	size := 0;
 	biggest := 0;
 	names: Names.Map;
+	if type.type_kind == TypeKind.VARIANT { size = size_of(type.tag); }
 	for i: 0..type.members.items.count - 1 {
 		member := type.members.items[i];
+		if type.type_kind == TypeKind.VARIANT {
+			if Names.contains(&names, member.name.value) { fail(member.token, "Member '%' is already defined", member.name.value); }
+			Names.set(&names, member.name.value, true);
+			member.offset = size;
+			if member.type != 0 { biggest = max(biggest, size_of(type_of_declaration(member))); }
+			if is_failed { break; }
+			continue;
+		}
 		is_value := member.value == 0 || (member.value.kind != NodeKind.PROCEDURE && member.value.kind != NodeKind.DIRECTIVE);
 		if (member.type == 0 && member.value == 0) || !is_value || member.list != 0 || has(member, IS_GENERIC | IS_CONSTANT) {
 			fail(member.token, "Member of struct must be only 'name: type' or 'name: type = value'");
@@ -178,6 +194,7 @@ layout_struct :: (type: *Node) {
 	if is_failed { type.layout = Layout.FAILED; return; }
 
 	if type.type_kind == TypeKind.UNION { size = biggest; }
+	if type.type_kind == TypeKind.VARIANT { size += biggest; }
 	type.size = (size + type.alignment - 1) / type.alignment * type.alignment;
 	type.layout = Layout.DONE;
 }
@@ -200,10 +217,11 @@ layout_enum :: (type: *Node) {
 
 type_to_string :: (type: *Node) -> string {
 	switch type.type_kind {
-		case TypeKind.STRUCT, TypeKind.UNION {
+		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT {
 			name := "";
 			if type.name != 0 { name = type.name.value; }
 			if type.type_kind == TypeKind.STRUCT { return format("struct<%>", name, "", ""); }
+			if type.type_kind == TypeKind.VARIANT { return format("enum<%>", name, "", ""); }
 			return format("union<%>", name, "", "");
 		}
 		case TypeKind.ENUM { return "enum"; }
@@ -380,13 +398,119 @@ find_member :: (type: *Node, name: string) -> *Node {
 	return find_in_block(name, type.members);
 }
 
+//Value written as .Pear or .Circle(2.5), also .Read | .Write and if a then .Pear else .Apple. Its enum must be known from the place around
+is_short :: (node: *Node) -> bool {
+	switch node.kind {
+		case NodeKind.SHORT { return true; }
+		case NodeKind.UNARY { return is_short_call(node); }
+		case NodeKind.CONDITION { return has(node, IS_CHOICE) && is_short(node.pass) && is_short(node.failed); }
+		case NodeKind.BINARY { return is_bits(node.operation) && is_short(node.left) && is_short(node.right); }
+	}
+	return false;
+}
+is_bits :: (operation: s64) -> bool { return operation == BITS_AND || operation == BITS_OR || operation == BITS_XOR; }
+
+is_short_call :: (node: *Node) -> bool { return is_unary(node, CALL) && node.left.kind == NodeKind.SHORT; }
+is_enum :: (type: *Node) -> bool { return type.type_kind == TypeKind.ENUM || type.type_kind == TypeKind.VARIANT; }
+
+short_matches :: (node: *Node, type: *Node) -> bool {
+	switch node.kind {
+		case NodeKind.SHORT { return is_enum(type) && find_in_block(node.right.name.value, type.members) != 0; }
+		case NodeKind.UNARY { return type.type_kind == TypeKind.VARIANT && short_matches(node.left, type); }
+		case NodeKind.CONDITION { return short_matches(node.pass, type) && short_matches(node.failed, type); }
+	}
+	return short_matches(node.left, type) && short_matches(node.right, type);
+}
+
+//.Pear is changed to Fruit.Pear
+set_short :: (node: *Node, type: *Node) {
+	if is_failed || !is_short(node) { return; }
+	switch node.kind {
+		case NodeKind.SHORT {
+			name := node.right.name;
+			if !is_enum(type) { fail(node.token, "'.%' can be used only for enum, here is '%'", name.value, type_to_string(type)); return; }
+			if find_in_block(name.value, type.members) == 0 { fail(name, "'%' is not value of the enum", name.value); return; }
+			node.kind = NodeKind.BINARY;
+			node.flags = node.flags | IS_SHORT;
+			node.left = type;
+		}
+		case NodeKind.UNARY {
+			set_short(node.left, type);
+			if !is_failed && resolve_variant(node) == 0 { fail(node.left.right.name, "'%' has no value", node.left.right.name.value); }
+		}
+		case NodeKind.CONDITION { set_short(node.pass, type); set_short(node.failed, type); }
+		case NodeKind.BINARY { set_short(node.left, type); set_short(node.right, type); }
+	}
+}
+
+//The enum is known from the other side
+set_short_side :: (left: *Node, right: *Node) {
+	if is_short(left) == is_short(right) { return; }
+	type := type_of(if is_short(left) then right else left);
+	variant := variant_type(type);		//shape == .Circle can be also with pointer
+	set_short(if is_short(left) then left else right, if variant != 0 then variant else type);
+}
+
+//Shape.Circle of enum with values, 0 for others
+find_variant :: (node: *Node) -> *Node {
+	if node.kind != NodeKind.BINARY || node.operation != MEMBER || node.right.kind != NodeKind.IDENT { return 0; }
+	if node.left.kind != NodeKind.IDENT && !has(node, IS_SHORT) && !is_unary(node.left, CALL) { return 0; }
+	type := static_type(node.left);
+	if type == 0 || type.type_kind != TypeKind.VARIANT { return 0; }
+	size_of(type);
+	return find_in_block(node.right.name.value, type.members);
+}
+//Shape.Circle(2.5), returns its type or 0 when it's normal call
+resolve_variant :: (call: *Node) -> *Node {
+	member := find_variant(call.left);
+	if member == 0 { return 0; }
+	name := call.left.right.name;
+	if member.type == 0 { fail(name, "'%' has no value", name.value); return 0; }
+	if call.arguments.items.count != 1 || call.names.count > 0 || has(call, WITH_BLOCK) { fail(name, "'%' needs one value", name.value); return 0; }
+	call.operation = VARIANT;
+	return static_type(call.left.left);
+}
+//shape == .Circle only asks which value is there, 0 for other comparing
+tested_variant :: (binary: *Node) -> *Node {
+	if binary.operation != IS_EQUAL && binary.operation != IS_NOT_EQUAL { return 0; }
+	member := find_variant(binary.right);
+	if member == 0 { return 0; }
+	return if variant_type(type_of(binary.left)) == static_type(binary.right.left) then member else 0;
+}
+//Type of the variable in case .Circle radius
+payload_type :: (binary: *Node) -> *Node {
+	name := binary.right.name;
+	have := type_of(binary.left);
+	if is_failed { return type_failed; }
+	type := variant_type(have);
+	if type == 0 { fail(name, "Only enum with values can have variable in case, here is '%'", type_to_string(have)); return type_failed; }
+	member := find_member(type, name.value);
+	if is_failed { return type_failed; }
+	if member == 0 { fail(name, "'%' is not value of the enum", name.value); return type_failed; }
+	if member.type == 0 { fail(name, "'%' has no value", name.value); return type_failed; }
+	return type_of_declaration(member);
+}
+//It stays in memory, so switch doesn't need its copy
+is_variable :: (node: *Node) -> bool {
+	if is_failed || is_read_only(node) { return false; }
+	if node.kind == NodeKind.IDENT { return !has(find_declaration(node.name.value, node.scope), IS_CONSTANT); }
+	if is_unary(node, DEREFERENCE) { return true; }
+	inside: *Node = 0;
+	if node.kind == NodeKind.BINARY && node.operation == MEMBER && find_variant(node) == 0 { inside = node.left; }
+	if node.kind == NodeKind.TYPE && has(node, IS_INDEX) && node.count_value.kind != NodeKind.RANGE { inside = node.type; }
+	if inside == 0 { return false; }
+	type := type_of(inside);
+	if is_pointer(type) || is_view(type) { return true; }
+	return (node.kind == NodeKind.BINARY || is_fixed_array(type)) && is_variable(inside);
+}
+
 //Type.MEMBER, returns 0 when left side is not enum
 find_enum_member :: (binary: *Node) -> *Node {
-	if binary.left.kind != NodeKind.IDENT { return 0; }
+	if binary.left.kind != NodeKind.IDENT && !has(binary, IS_SHORT) && !is_unary(binary.left, CALL) { return 0; }
 	type := static_type(binary.left);
-	if type == 0 || type.type_kind != TypeKind.ENUM { return 0; }
+	if type == 0 || !is_enum(type) { return 0; }
 
-	layout_enum(type);
+	layout_enum(if type.type_kind == TypeKind.VARIANT then type.tag else type);
 	name := binary.right.name;
 	member := find_in_block(name.value, type.members);
 	if member == 0 && name.value != "count" { fail(name, "'%' is not value of the enum", name.value); }
@@ -397,7 +521,7 @@ find_enum_member :: (binary: *Node) -> *Node {
 is_enum_count :: (binary: *Node) -> bool {
 	if binary.right.kind != NodeKind.IDENT || binary.right.name.value != "count" { return false; }
 	type := static_type(binary.left);
-	return type != 0 && type.type_kind == TypeKind.ENUM && find_in_block("count", type.members) == 0;
+	return type != 0 && is_enum(type) && find_in_block("count", type.members) == 0;
 }
 
 //T.is_enum, T.is_integer, T.is_signed, T.is_type. Returns the answer and if it was this question
@@ -445,6 +569,16 @@ static_type :: (node: *Node) -> *Node {
 		if type != 0 { return make_pointer(type); }
 		return 0;
 	}
+	if is_unary(node, CALL) {	//Pair(s64, string)
+		if node.left.kind != NodeKind.IDENT || has(node, IS_METHOD) { return 0; }
+		generic := generic_struct(node.left);
+		if generic == 0 { return 0; }
+		if node.names.count > 0 || has(node, WITH_BLOCK) { fail(node.token, "% '%' needs only types", kind_name(generic), generic_to_string(generic)); return 0; }
+		types: Nodes.Array;
+		for it: Nodes.list(node.arguments.items) { Nodes.add(&types, resolve_type(it)); }
+		type := struct_with_types(generic, types, node.token);
+		return if is_failed then 0 else type;
+	}
 	if node.kind != NodeKind.IDENT { return 0; }
 
 	declaration := find_declaration(node.name.value, node.scope);
@@ -453,10 +587,72 @@ static_type :: (node: *Node) -> *Node {
 	if !has(declaration, IS_CONSTANT) || declaration.value == 0 { return 0; }
 
 	if declaration.is_resolving { return 0; }	// a :: a;
+	if declaration.value.kind == NodeKind.TYPE && has(declaration.value, IS_GENERIC_STRUCT) { fail(node.token, "% '%' needs types", kind_name(declaration.value), generic_to_string(declaration.value)); return 0; }
 	declaration.is_resolving = true;
 	type := static_type(declaration.value);
 	declaration.is_resolving = false;
 	return type;
+}
+
+//struct ($T) behind the name, 0 when it's anything else
+generic_struct :: (node: *Node) -> *Node {
+	it := node;
+	for 1..100 {	// a :: b; b :: a;
+		if it.kind == NodeKind.TYPE { return if has(it, IS_GENERIC_STRUCT) then it else 0; }
+		if it.kind != NodeKind.IDENT { return 0; }
+		declaration := find_declaration(it.name.value, it.scope);
+		if declaration == 0 || !has(declaration, IS_CONSTANT) || declaration.value == 0 { return 0; }
+		it = declaration.value;
+	}
+	return 0;
+}
+
+// Pair($A, $B)
+kind_name :: (generic: *Node) -> string { return if generic.type_kind == TypeKind.VARIANT then "Enum" else "Struct"; }
+generic_to_string :: (generic: *Node) -> string {
+	text := if generic.name != 0 then generic.name.value else "struct ";
+	for it, i: TokenList.list(generic.names) { text = text + (if i > 0 then ", $" else "($") + it.value; }
+	return text + ")";
+}
+
+//Name for Array(Point), without struct<>
+short_type_name :: (type: *Node) -> string {
+	if (type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION || type.type_kind == TypeKind.VARIANT) && type.name != 0 { return type.name.value; }
+	if type.type_kind == TypeKind.POINTER { return "*" + short_type_name(type.element); }
+	return type_to_string(type);
+}
+
+//Pair(s64, string), the same types have only one copy
+struct_with_types :: (generic: *Node, types: Nodes.Array, token: *Token) -> *Node {
+	if is_failed { return type_failed; }
+	if types.count != generic.names.count { fail(token, "% '%' needs % types", kind_name(generic), generic_to_string(generic), to_string(generic.names.count)); return type_failed; }
+	for it: Nodes.list(types) { if is_basic(it, Basic.VOID) { fail(token, "% '%' can't be used with void", kind_name(generic), generic_to_string(generic)); return type_failed; } }
+	for made: Nodes.list(generic.items) {
+		same := true;
+		for i: 0..types.count - 1 { if !same_type(types[i], made.items[i]) { same = false; } }
+		if same { return made; }
+	}
+	if generic.items.count > 200 { fail(token, "Too many copies of struct '%'", generic_to_string(generic)); return type_failed; }
+
+	//T is visible in the struct as name of the type
+	header := create(NodeKind.BLOCK, generic.token, generic.scope);
+	name := if generic.name != 0 then generic.name.value else "struct ";
+	for i: 0..types.count - 1 {
+		declaration := create(NodeKind.DECLARATION, generic.token, header);
+		declaration.flags = IS_BOUND_TYPE;
+		declaration.name = generic.names[i];
+		declaration.type = types[i];
+		Nodes.add(&header.items, declaration);
+		name = name + (if i > 0 then ", " else "(") + short_type_name(types[i]);
+	}
+	made := copy_struct(generic, header);
+	made.name = malloc(sizeof(Token));
+	*made.name = if generic.name != 0 then *generic.name else *generic.token;
+	made.name.value = name + ")";
+	made.left = generic;
+	made.items = types;
+	Nodes.add(&generic.items, made);
+	return made;
 }
 
 //Node must be type or name of type
@@ -466,10 +662,16 @@ resolve_type :: (node: *Node) -> *Node {
 		type := static_type(node);
 		if type != 0 { return type; }
 		if node.kind == NodeKind.IDENT { fail(node.token, "Unknown type '%'", node.name.value); }
+		if is_unary(node, CALL) && node.left.kind == NodeKind.IDENT {
+			type = static_type(node.left);
+			if type != 0 { fail(node.token, "Type '%' has no generic types", type_to_string(type)); }
+			fail(node.token, "Unknown type '%'", node.left.name.value);
+		}
 		fail(node.token, "Expected type");
 		return type_failed;
 	}
 
+	if has(node, IS_GENERIC_STRUCT) { fail(node.token, "% '%' needs types", kind_name(node), generic_to_string(node)); return type_failed; }
 	if node.type_kind == TypeKind.POINTER {
 		if node.element != 0 { return node; }
 		element := resolve_type(node.type);
@@ -514,11 +716,11 @@ is_flat :: (type: *Node) -> bool {
 //Result of #run
 can_be_stored :: (type: *Node, checked: *Nodes.Array) -> bool {
 	if type.type_kind == TypeKind.ARRAY || type.type_kind == TypeKind.POINTER { return can_be_stored(type.element, checked); }
-	if type.type_kind == TypeKind.STRUCT {
+	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.VARIANT {
 		for it: Nodes.list(*checked) { if it == type { return true; } }		//it contains itself
 		Nodes.add(checked, type);
 		size_of(type);
-		for it: Nodes.list(type.members.items) { if !can_be_stored(type_of_declaration(it), checked) { return false; } }
+		for it: Nodes.list(type.members.items) { if has_value(it, type) && !can_be_stored(type_of_declaration(it), checked) { return false; } }
 		return true;
 	}
 	return is_basic(type, Basic.STRING) || is_flat(type);
@@ -562,7 +764,7 @@ procedure_value :: (value: *Node, wanted: *Node) -> *Node, s64 {
 	level: *Node = 0;
 	count := 0;
 	for it: Candidates.list(candidates) {
-		if has(it.procedure, IS_GENERIC_PROCEDURE | HAS_BLOCK | IS_FOREIGN | IS_INTRINSIC | IS_COMPILER | IS_INTERNAL) || it.procedure.body == 0 { continue; }
+		if has(it.procedure, IS_GENERIC_PROCEDURE | HAS_BLOCK | IS_EXPAND | IS_FOREIGN | IS_INTRINSIC | IS_COMPILER | IS_INTERNAL) || it.procedure.body == 0 { continue; }
 		if wanted != 0 && !same_type(procedure_type(it.procedure), wanted) { continue; }
 		if found == 0 { found = it.procedure; level = it.level; }
 		if it.level == level { count++; }
@@ -628,6 +830,7 @@ list_matches :: (list: *Node, type: *Node) -> s64 {
 value_matches :: (value: *Node, need: *Node) -> s64 {
 	if is_failed { return NO_CONVERSION; }
 	if is_list(value) { return list_matches(value, need); }
+	if is_short(value) { return if short_matches(value, need) then IMPLICIT else NO_CONVERSION; }
 	have := type_of(value);
 	if is_failed { return NO_CONVERSION; }
 	return can_convert(have, need, value, false);
@@ -717,7 +920,7 @@ const_binary :: (node: *Node, depth: s64) -> s64, bool {
 		answer, is_question := type_question(node);
 		if is_question { return cast(s64) answer, true; }
 		member := find_enum_member(node);
-		if member == 0 { return 0, false; }
+		if member == 0 || find_variant(node) != 0 { return 0, false; }
 		return member.enum_value, true;
 	}
 
@@ -864,8 +1067,9 @@ is_constant :: (node: *Node) -> bool {
 			pass, is_known := const_int(node.condition);
 			return is_known && is_constant(node.pass) && is_constant(node.failed);
 		}
-		case NodeKind.UNARY { return node.operation == NEGATIVE && is_constant(node.left); }
+		case NodeKind.UNARY { return (node.operation == NEGATIVE && is_constant(node.left)) || (node.operation == VARIANT && is_constant(node.arguments.items[0])); }
 		case NodeKind.BINARY {
+			if find_variant(node) != 0 { return true; }
 			return node.operation != MEMBER && node.operation != ASSIGN && is_constant(node.left) && is_constant(node.right)
 				&& find_operator(node.operation, node.left, node.right, node.token) == 0;
 		}
@@ -944,6 +1148,7 @@ resolve_type_of :: (node: *Node) -> *Node {
 		}
 		case NodeKind.CONDITION {
 			if has(node, IS_CHOICE) {
+				set_short_side(node.pass, node.failed);
 				pass := type_of(node.pass);
 				if !is_basic(pass, Basic.VOID) && same_type(pass, type_of(node.failed)) { return pass; }
 				if is_failed { return type_failed; }
@@ -953,6 +1158,7 @@ resolve_type_of :: (node: *Node) -> *Node {
 		case NodeKind.DIRECTIVE { fail(node.token, "Module can't be used as value"); }
 	}
 	if is_list(node) { fail(node.token, "Type of the list of values isn't known here"); }
+	if node.kind == NodeKind.SHORT { fail(node.token, "Enum of '.%' isn't known here", node.right.name.value); }
 	fail(node.token, "This can't be used as value");
 	return type_failed;
 }
@@ -975,15 +1181,13 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 
 	if declaration.of_for != 0 {
 		each := declaration.of_for.each;
-		if declaration.index == 1 || each.kind == NodeKind.RANGE { return type_s64; }
+		if each.kind == NodeKind.RANGE { return type_s64; }
 		values := enum_in_for(each);
-		if values != 0 { return values; }
+		if values != 0 { return if declaration.index == 1 then type_s64 else values; }
 		type := type_of(each);
-		if type.type_kind != TypeKind.ARRAY {
-			place := each.token;
-			if place == 0 { place = declaration.token; }
-			fail(place, "Can't iterate through '%'", type_to_string(type));
-		}
+		if is_failed { return type_failed; }
+		if type.type_kind != TypeKind.ARRAY { return own_for_type(declaration.of_for, type, declaration.index); }
+		if declaration.index == 1 { return type_s64; }
 		if has(declaration.of_for, IS_ADDRESS) { return make_pointer(type.element); }
 		return type.element;
 	}
@@ -1027,6 +1231,8 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 			array.count = value.items.count;
 			return array;
 		}
+		if value != 0 { set_short(value, type); }
+		if declaration.default_value != 0 { set_short(declaration.default_value, type); }
 		return type;
 	}
 
@@ -1040,24 +1246,37 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 	}
 	type := type_of(value);
 	if is_basic(type, Basic.VOID) { fail(declaration.token, "Value for '%' is void", name); }
+	if declaration.name.type == TokenType.KEYWORD_SWITCH && type.type_kind == TypeKind.VARIANT && is_variable(value) {	//case .Circle *radius changes the original
+		declaration.value = make_unary(REFERENCE, value, value.token);
+		return make_pointer(type);
+	}
 	return type;
 }
 
 resolve_member :: (binary: *Node) -> *Node {
+	if has(binary, IS_PAYLOAD) { return payload_type(binary); }
 	if is_enum_count(binary) { return type_s64; }
 	answer, is_question := type_question(binary);
 	if is_question { return type_bool; }
-	if find_enum_member(binary) != 0 { return static_type(binary.left); }
-
 	name := binary.right.name;
+	value := find_enum_member(binary);
+	if value != 0 {
+		if value.type != 0 { fail(name, "'%' has value, write .%(value)", name.value, name.value); }
+		return static_type(binary.left);
+	}
+
 	type := type_of(binary.left);
-	if (type.type_kind == TypeKind.ENUM || is_basic(type, Basic.TYPE)) && name.value == "name" { return type_string; }
+	if (is_enum(type) || is_basic(type, Basic.TYPE)) && name.value == "name" { return type_string; }
 	if type.type_kind == TypeKind.POINTER { type = type.element; }	//pointer to struct
 
 	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION {
 		member := find_member(type, name.value);
 		if member == 0 { fail(name, "'%' has no member '%'", type_to_string(type), name.value); return type_failed; }
 		return type_of_declaration(member);
+	}
+	if type.type_kind == TypeKind.VARIANT && find_in_block(name.value, type.members) != 0 {
+		fail(name, "'%' can be read only in switch: case .% value { }", name.value, name.value);
+		return type_failed;
 	}
 	if is_basic(type, Basic.STRING) {
 		if name.value == "data" { return make_pointer(type_char); }
@@ -1101,13 +1320,15 @@ resolve_binary :: (binary: *Node) -> *Node {
 	switch operation {
 		case MEMBER { return resolve_member(binary); }
 		case ASSIGN {
-			if binary.left.kind == NodeKind.LIST { return type_void; }
+			if binary.left.kind == NodeKind.LIST || find_setter(binary.left) != 0 { return type_void; }
 			return type_of(binary.left);
 		}
 		case LOGIC_AND, LOGIC_OR { return type_bool; }
 	}
-	if assigned_operation(operation) != 0 { return type_of(binary.left); }
+	if assigned_operation(operation) != 0 { return if find_setter(binary.left) != 0 then type_void else type_of(binary.left); }
 
+	set_short_side(binary.left, binary.right);
+	if tested_variant(binary) != 0 { return type_bool; }
 	found := find_operator(operation, binary.left, binary.right, binary.token);
 	if found != 0 { return first_of(return_types(found.procedure)); }
 
@@ -1119,9 +1340,17 @@ resolve_binary :: (binary: *Node) -> *Node {
 	}
 
 	if is_compared_struct(binary) { check_comparable(type_of(binary.left), binary.token); return type_bool; }
+	if (operation == IS_EQUAL || operation == IS_NOT_EQUAL) && type_of(binary.left).type_kind == TypeKind.VARIANT {
+		fail(binary.token, "Values of '%' can't be compared, only the name: value == .Name, or it needs own operator ==", type_to_string(type_of(binary.left)));
+		return type_failed;
+	}
 	common := common_type(binary.left, binary.right, binary.token);
 	switch operation {
-		case IS_EQUAL, IS_NOT_EQUAL { return type_bool; }
+		case IS_EQUAL, IS_NOT_EQUAL {
+			check_enum_number(binary.left, binary.right);
+			check_enum_number(binary.right, binary.left);
+			return type_bool;
+		}
 		case IS_MORE, IS_MORE_EQUAL, IS_LESS, IS_LESS_EQUAL {
 			if is_basic(common, Basic.STRING) || is_basic(common, Basic.TYPE) || is_procedure(common) { fail_operator(binary); }
 			return type_bool;
@@ -1145,8 +1374,145 @@ resolve_binary :: (binary: *Node) -> *Node {
 	return common;
 }
 
+//fruit == 10 is never true when no value has this number. 0 is allowed, it's also variable without value
+check_enum_number :: (value: *Node, number: *Node) {
+	if is_failed { return; }
+	type := type_of(value);
+	if type.type_kind != TypeKind.ENUM || type_of(number).type_kind == TypeKind.ENUM { return; }
+	if value.kind == NodeKind.BINARY && is_bits(value.operation) { return; }	//more flags together
+	if value.kind == NodeKind.IDENT && value.name.type == TokenType.KEYWORD_SWITCH { return; }	//case has own check
+	constant, ok := const_int(number);
+	if !ok || constant == 0 { return; }
+	size_of(type);
+	for it: Nodes.list(type.members.items) { if it.enum_value == constant { return; } }
+	fail(number.token, "'%' is not value of the enum", to_string(constant));
+}
+
 fail_operator :: (binary: *Node) {
 	fail(binary.token, "This operator can't be used with '%' and '%'", type_to_string(type_of(binary.left)), type_to_string(type_of(binary.right)));
+}
+
+//*Array and Array are the same for operators which work with the original variable
+without_pointer :: (type: *Node) -> *Node {
+	if type.type_kind == TypeKind.POINTER && type.element != 0 && (type.element.type_kind == TypeKind.STRUCT || type.element.type_kind == TypeKind.VARIANT) { return type.element; }
+	return type;
+}
+
+//Operator for these types when it has generic ones, 0 when they don't match. The second type can be 0
+operator_for :: (node: *Node, first: *Node, second: *Node) -> *Node {
+	if is_failed { return 0; }
+	procedure := node.procedure;
+	if !has(procedure, IS_GENERIC_PROCEDURE) { return node; }
+	params := parameters(procedure);
+	defer Nodes.free(&params);
+	bindings: Bindings.Array;
+	pattern := params[0].type;
+	type := first;
+	if node.operation >= FOR_LOOP && node.operation <= COPY {	//original variable or its copy
+		type = without_pointer(type);
+		if pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.POINTER { pattern = pattern.type; }
+	}
+	else if node.operation == INDEX && type.type_kind == TypeKind.STRUCT && pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.POINTER { pattern = pattern.type; }
+	if !infer_generic(pattern, type, &bindings) { return 0; }
+	if second != 0 && params.count > 1 && !infer_generic(params[1].type, second, &bindings) { return 0; }
+	made := instantiate(procedure, bindings);
+	if is_failed { return 0; }
+	if made.left == 0 {
+		made.left = create(NodeKind.OPERATOR, node.token, node.scope);
+		made.left.operation = node.operation;
+		made.left.procedure = made;
+	}
+	return made.left;
+}
+
+//Own loop through other types than arrays
+find_own_for :: (node: *Node, type: *Node) -> *Node {
+	if is_failed { return 0; }
+	wanted := FOR_LOOP + (node.flags & (IS_ADDRESS | IS_REVERSED));
+	find_operators();
+	for i: 0..operators.count - 1 {
+		if operators.data[i].operation != wanted { continue; }
+		it := operator_for(operators.data[i], type, 0);
+		if it == 0 { continue; }
+		need := type_of_declaration(parameters(it.procedure)[0]);
+		if is_failed { return 0; }
+		if same_type(without_pointer(need), without_pointer(type)) { return it.procedure; }
+	}
+	token := node.each.token;
+	if token == 0 { token = node.token; }
+	kind := "";
+	if has(node, IS_REVERSED) { kind = " <<"; }
+	if has(node, IS_ADDRESS) { kind = kind + " *"; }
+	if kind.count > 0 { kind = " by 'for" + kind + "'"; }
+	fail(token, "Can't iterate through '%'%", type_to_string(type), kind);
+	return 0;
+}
+
+//Type of value or index in own loop
+own_for_type :: (node: *Node, type: *Node, index: s64) -> *Node {
+	found := find_own_for(node, type);
+	if is_failed { return type_failed; }
+	values := found.header.items[1].block_parameters.items;
+	if index >= values.count { fail(node.header.items[index].token, "Operator for of '%' has only % values", type_to_string(type), to_string(values.count)); return type_failed; }
+	return type_of_declaration(values[index]);
+}
+
+//Operator []= for numbers[0] = 5, 0 for normal arrays
+//Operator free or = for this struct
+find_owner :: (type: *Node, operation: s64) -> *Node {
+	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.VARIANT { return 0; }
+	for i: 0..operators.count - 1 {
+		if is_failed { return 0; }
+		if operators.data[i].operation != operation { continue; }
+		it := operator_for(operators.data[i], type, 0);
+		if it == 0 { continue; }
+		need := type_of_declaration(parameters(it.procedure)[0]);
+		if is_failed { return 0; }
+		if same_type(without_pointer(need), type) { return it.procedure; }
+	}
+	return 0;
+}
+
+//Value must be freed at the end of the block, it's enough when one member needs it
+needs_free :: (type: *Node) -> bool { return is_owner(type, FREE); }
+//Value can't be only copied as bytes
+needs_copy :: (type: *Node) -> bool { return is_owner(type, COPY) || is_owner(type, FREE); }
+
+is_owner :: (type: *Node, operation: s64) -> bool {
+	find_operators();
+	if !has_owners || is_failed { return false; }
+	if is_fixed_array(type) { return is_owner(type.element, operation); }
+	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.VARIANT { return false; }
+	if find_owner(type, operation) != 0 { return true; }
+	size_of(type);			//reports struct in itself
+	if is_failed { return false; }
+	for i: 0..type.members.items.count - 1 {
+		member := type.members.items[i];
+		if has_value(member, type) && is_owner(type_of_declaration(member), operation) { return true; }
+	}
+	return false;
+}
+
+find_setter :: (index: *Node) -> *Node {
+	if is_failed || index.kind != NodeKind.TYPE || !has(index, IS_INDEX) || index.count_value.kind == NodeKind.RANGE { return 0; }
+	type := type_of(index.type);
+	if is_failed || type.type_kind != TypeKind.STRUCT { return 0; }
+	best: *Node = 0;
+	best_match := NO_CONVERSION;
+	find_operators();
+	for i: 0..operators.count - 1 {
+		if operators.data[i].operation != INDEX_SET { continue; }
+		it := operator_for(operators.data[i], type, 0);
+		if it == 0 { continue; }
+		params := parameters(it.procedure);
+		need := type_of_declaration(params[0]);
+		if is_failed { return 0; }
+		if !same_type(without_pointer(need), type) { continue; }
+		match := value_matches(index.count_value, type_of_declaration(params[1]));
+		if is_failed { return 0; }
+		if match > best_match { best = it.procedure; best_match = match; }
+	}
+	return best;
 }
 
 //Two values of the same struct without own operator
@@ -1163,6 +1529,8 @@ find_own_compare :: (type: *Node) -> *Node {
 		for q: 0..module.items.count - 1 {
 			node := module.items.data[q];
 			if node.kind != NodeKind.OPERATOR || node.operation != IS_EQUAL { continue; }
+			node = operator_for(node, type, type);
+			if node == 0 { continue; }
 			params := parameters(node.procedure);
 			if is_failed { return 0; }
 			if !same_type(type_of_declaration(params[0]), type) || !same_type(type_of_declaration(params[1]), type) { continue; }
@@ -1224,13 +1592,18 @@ common_type :: (left_value: *Node, right_value: *Node, token: *Token) -> *Node {
 }
 
 resolve_unary :: (unary: *Node) -> *Node {
+	if unary.operation == VARIANT { return static_type(unary.left.left); }
 	if unary.operation == CALL {
+		if is_short_call(unary) { fail(unary.left.token, "Enum of '.%' isn't known here", unary.left.right.name.value); return type_failed; }
+		variant := resolve_variant(unary);
+		if variant != 0 { return variant; }
 		types := return_types(resolve_call(unary));
 		if types.count == 0 { return type_void; }
 		return types[0];
 	}
 
 	if unary.operation == MANY { fail(unary.token, "Only parameter with '...' can be given this way"); }
+	if (unary.operation == INCREMENT || unary.operation == DECREMENT) && find_setter(unary.left) != 0 { return type_void; }
 	type := type_of(unary.left);
 	switch unary.operation {
 		case REFERENCE { return make_pointer(type); }
@@ -1284,13 +1657,18 @@ is_number :: (type: *Node) -> bool {
 }
 
 //Prepares operators from all modules in the same order, there is only a few of them
+has_owners := false;		//some type has operator free or =
+
 find_operators :: () {
 	if operators_modules == modules.count { return; }
 	Nodes.clear(&operators);
+	has_owners = false;
 	for i: 0..modules.count - 1 {
 		module := modules[i];
 		for q: 0..module.items.count - 1 {
-			if module.items.data[q].kind == NodeKind.OPERATOR { Nodes.add(&operators, module.items.data[q]); }
+			if module.items.data[q].kind != NodeKind.OPERATOR { continue; }
+			Nodes.add(&operators, module.items.data[q]);
+			if module.items.data[q].operation == FREE || module.items.data[q].operation == COPY { has_owners = true; }
 		}
 	}
 	operators_modules = modules.count;
@@ -1308,6 +1686,8 @@ find_conversion :: (from: *Node, to: *Node, is_cast: bool) -> *Node {
 		node := operators.data[i];
 		if node.operation != CONVERSION { continue; }
 		if !is_cast && !has(node.procedure, IS_IMPLICIT) { continue; }
+		node = operator_for(node, from, 0);
+		if node == 0 { continue; }
 		returned := resolve_type(node.procedure.type);
 		if is_failed { return 0; }
 		if !same_type(returned, to) { continue; }
@@ -1328,6 +1708,7 @@ find_conversion :: (from: *Node, to: *Node, is_cast: bool) -> *Node {
 
 //Reports operator cast which could never be used
 check_conversion :: (module: *Node, conversion: *Node) {
+	if has(conversion.procedure, IS_GENERIC_PROCEDURE) { return; }
 	from := type_of_declaration(parameters(conversion.procedure)[0]);
 	returned := return_types(conversion.procedure);
 	if is_failed { return; }
@@ -1341,7 +1722,7 @@ check_conversion :: (module: *Node, conversion: *Node) {
 	for i: 0..module.items.count - 1 {
 		node := module.items.data[i];
 		if node == conversion { return; }
-		if node.kind != NodeKind.OPERATOR || node.operation != CONVERSION { continue; }
+		if node.kind != NodeKind.OPERATOR || node.operation != CONVERSION || has(node.procedure, IS_GENERIC_PROCEDURE) { continue; }
 		other := return_types(node.procedure);
 		if is_failed { return; }
 		if other.count == 0 || !same_type(other[0], to) { continue; }
@@ -1485,6 +1866,13 @@ infer_generic :: (pattern: *Node, type: *Node, bindings: *Bindings.Array) -> boo
 		Bindings.add(bindings, binding);
 		return true;
 	}
+	if is_unary(pattern, CALL) {	//Pair($A, $B)
+		generic := generic_struct(pattern.left);
+		if generic == 0 || type.left != generic || (type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.UNION && type.type_kind != TypeKind.VARIANT) { return false; }
+		if pattern.arguments.items.count != type.items.count { return false; }
+		for i: 0..type.items.count - 1 { if !infer_generic(pattern.arguments.items[i], type.items[i], bindings) { return false; } }
+		return true;
+	}
 	if is_procedure_pattern(pattern) { return is_procedure(type) && infer_shape(pattern.shape, type.shape, bindings); }
 	//array is also address of its first element
 	if pattern.kind != NodeKind.TYPE || (pattern.type_kind != TypeKind.POINTER && pattern.type_kind != TypeKind.ARRAY) { return true; }
@@ -1510,6 +1898,13 @@ bound_type :: (pattern: *Node, bindings: *Bindings.Array) -> *Node {
 		}
 		return array;
 	}
+	if is_unary(pattern, CALL) {
+		generic := generic_struct(pattern.left);
+		if generic == 0 { return resolve_type(pattern); }
+		types: Nodes.Array;
+		for it: Nodes.list(pattern.arguments.items) { Nodes.add(&types, bound_type(it, bindings)); }
+		return struct_with_types(generic, types, pattern.token);
+	}
 	if is_procedure_pattern(pattern) {
 		type := create_type(TypeKind.PROCEDURE, pattern.token, 0);
 		type.shape = create(NodeKind.PROCEDURE, pattern.token, pattern.scope);
@@ -1527,8 +1922,13 @@ bound_type :: (pattern: *Node, bindings: *Bindings.Array) -> *Node {
 	return resolve_type(pattern);
 }
 
-//*$T is better than $T
+//*$T is better than $T and Pair(s64, $T) is better than Pair($A, $B)
 generic_depth :: (pattern: *Node) -> s64 {
+	if pattern != 0 && is_unary(pattern, CALL) {
+		depth := 0;
+		for it: Nodes.list(pattern.arguments.items) { depth += if has_generic(it) then generic_depth(it) else 1; }
+		return 1 + depth;
+	}
 	if pattern != 0 && is_procedure_pattern(pattern) { return 1; }
 	if pattern == 0 || pattern.kind != NodeKind.TYPE || (pattern.type_kind != TypeKind.POINTER && pattern.type_kind != TypeKind.ARRAY) { return 0; }
 	return 1 + generic_depth(pattern.type);
@@ -1561,6 +1961,7 @@ arrange_arguments :: (procedure: *Node, call: *Node, limit: s64, values: *Nodes.
 }
 
 has_generic :: (pattern: *Node) -> bool {
+	if is_unary(pattern, CALL) { for it: Nodes.list(pattern.arguments.items) { if has_generic(it) { return true; } } }
 	if is_procedure_pattern(pattern) {
 		for it: Nodes.list(pattern.shape.header.items) { if has_generic(it.type) { return true; } }
 		for it: Nodes.list(return_patterns(pattern.shape)) { if has_generic(it) { return true; } }
@@ -1576,15 +1977,15 @@ match_arguments :: (procedure: *Node, arguments: Nodes.Array, bindings: *Binding
 	result := EXACT;
 	for i: 0..params.count - 1 {
 		argument := arguments[i];
-		if is_list(argument) { //f({ 1, 2 })
+		if is_list(argument) || is_short(argument) { //f({ 1, 2 }) and f(.Pear)
 			pattern := params[i].type;
 			if pattern != 0 && has_generic(pattern) { return NO_CONVERSION; }
 			type: *Node = 0;
 			if pattern != 0 && has(procedure, IS_GENERIC_PROCEDURE) { type = bound_type(pattern, bindings); } else { type = type_of_declaration(params[i]); }
 			if is_failed { return NO_CONVERSION; }
-			list_match := list_matches(argument, type);
+			list_match := value_matches(argument, type);
 			if is_failed { return NO_CONVERSION; }
-			if list_match == NO_CONVERSION && argument == params[i].default_value { fail(argument.token, "List of values can't be used for '%'", type_to_string(type)); }
+			if list_match == NO_CONVERSION && argument == params[i].default_value && is_list(argument) { fail(argument.token, "List of values can't be used for '%'", type_to_string(type)); }
 			result = min(result, list_match);
 			continue;
 		}
@@ -1625,6 +2026,12 @@ pattern_to_string :: (pattern: *Node) -> string {
 			element = element.type;
 		}
 		return concat(pattern_to_string(element), sizes);
+	}
+	if is_unary(pattern, CALL) {
+		if pattern.left.kind != NodeKind.IDENT { return "?"; }
+		text := pattern.left.name.value + "(";
+		for it, i: Nodes.list(pattern.arguments.items) { text = text + (if i > 0 then ", " else "") + pattern_to_string(it); }
+		return text + ")";
 	}
 	if is_procedure_pattern(pattern) {
 		text := "(";
@@ -1674,13 +2081,18 @@ change_method :: (call: *Node) {
 module_of :: (type: *Node) -> *Node {
 	base := type;
 	while base.type_kind == TypeKind.POINTER || base.type_kind == TypeKind.ARRAY { base = base.element; }
-	if base.type_kind != TypeKind.STRUCT && base.type_kind != TypeKind.UNION && base.type_kind != TypeKind.ENUM { return 0; }
+	if base.type_kind != TypeKind.STRUCT && base.type_kind != TypeKind.UNION && !is_enum(base) { return 0; }
 	block := base.scope;
 	while block != 0 && !has(block, IS_MAIN_BLOCK) { block = block.scope; }
 	return block;
 }
 
 //&p or *p when procedure wants it, otherwise 0
+has_address :: (node: *Node) -> bool {
+	return node.kind == NodeKind.IDENT || (node.kind == NodeKind.BINARY && node.operation == MEMBER)
+		|| (node.kind == NodeKind.TYPE && has(node, IS_INDEX) && node.count_value.kind != NodeKind.RANGE) || is_unary(node, DEREFERENCE);
+}
+
 other_receiver :: (call: *Node, procedure: *Node) -> *Node {
 	receiver := call.arguments.items[0];
 	type := type_of(receiver);
@@ -1691,9 +2103,7 @@ other_receiver :: (call: *Node, procedure: *Node) -> *Node {
 	}
 	else {
 		//numbers and others can be only in register, so only these have always address
-		has_address := receiver.kind == NodeKind.IDENT || (receiver.kind == NodeKind.BINARY && receiver.operation == MEMBER)
-			|| (receiver.kind == NodeKind.TYPE && has(receiver, IS_INDEX) && receiver.count_value.kind != NodeKind.RANGE) || is_unary(receiver, DEREFERENCE);
-		if !is_aggregate(type) || !has_address { return 0; }
+		if !is_aggregate(type) || !has_address(receiver) { return 0; }
 
 		//&p can't change to ptr alone, numbers.free() would release wrong memory
 		params := parameters(procedure);
@@ -1734,6 +2144,8 @@ given_arguments :: (call: *Node) -> string {
 		named := i + call.names.count - call.arguments.items.count;
 		if named >= 0 { given = given + call.names[named].value + " = "; }
 		if is_list(call.arguments.items[i]) { given = concat(given, "{...}"); }
+		else if call.arguments.items[i].kind == NodeKind.SHORT { given = given + "." + call.arguments.items[i].right.name.value; }
+		else if is_short_call(call.arguments.items[i]) { given = given + "." + call.arguments.items[i].left.right.name.value + "(...)"; }
 		else { given = concat(given, type_to_string(type_of(call.arguments.items[i]))); }
 	}
 	if has(call, WITH_BLOCK) {
@@ -1812,10 +2224,13 @@ resolve_call :: (call: *Node) -> *Node {
 	best_values: Nodes.Array;
 	best_score := 0;
 	is_ambiguous := false;
+	is_converted := false;	//then exact match from next scopes is better: free(pointer) isn't free(list: *List)
 	for i: 0..candidates.count - 1 {
 		candidate := candidates[i];
 		procedure := candidate.procedure;
-		if best != 0 && candidate.level != best.level { break; }
+		is_next := best != 0 && candidate.level != best.level;
+		if is_next && !is_converted { break; }
+		if is_next && has(procedure, HAS_MANY | IS_GENERIC_PROCEDURE) { continue; }
 		if has(procedure, HAS_BLOCK) != has(call, WITH_BLOCK) { continue; }
 		limit := 0;
 		if has(procedure, HAS_MANY) {
@@ -1866,7 +2281,9 @@ resolve_call :: (call: *Node) -> *Node {
 		}
 		//exact count of parameters, then with default values, any count of arguments is the last possibility
 		if !has(candidate.procedure, HAS_MANY) { if has_default { score += 2000; } else { score += 4000; } }
+		if is_next && score != 5000 { continue; }
 		if score > best_score {
+			is_converted = match < READ_ONLY;
 			best = candidate;
 			best_procedure = procedure;
 			best_bindings = bindings;
@@ -1946,7 +2363,7 @@ instantiate :: (generic: *Node, bindings: Bindings.Array) -> *Node {
 		for q: 0..bindings.count - 1 { if !same_type(bindings[q].type, instance.bindings[q].type) { same = false; } }
 		if same { return instance.procedure; }
 	}
-	if copies > 200 { fail(generic.token, "Too many copies of generic procedure '%'", generic.name.value); }
+	if copies > 200 { fail(generic.token, "Too many copies of generic procedure '%'", if generic.name != 0 then generic.name.value else "operator"); }
 
 	if is_failed { return procedure_failed; }
 
@@ -1994,9 +2411,15 @@ find_operator :: (operation: s64, left: *Node, right: *Node, token: *Token) -> *
 	for i: 0..operators.count - 1 {
 		node := operators.data[i];
 		if node.operation != operation { continue; }
+		node = operator_for(node, left_type, right_type);
+		if node == 0 { continue; }
 		params := parameters(node.procedure);
 		if is_failed { return 0; }
-		match := can_convert(left_type, type_of_declaration(params[0]), left, false);
+		need := type_of_declaration(params[0]);
+		if is_failed { return 0; }
+		match := can_convert(left_type, need, left, false);
+		//operator [] :: (list: *List, index: s64) gets address, so nothing is copied
+		if operation == INDEX && left_type.type_kind == TypeKind.STRUCT && has_address(left) && same_type(need, make_pointer(left_type)) { match = EXACT; }
 		if match != NO_CONVERSION { match = min(match, can_convert(right_type, type_of_declaration(params[1]), right, false)); }
 		if is_failed { return 0; }
 		if match > best_match {

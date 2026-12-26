@@ -33,6 +33,9 @@ private:
 
 	//Only for #run
 	bool is_run = false;
+	bool is_catching = false;	//output goes to this text
+	string caught;
+	void write(const char* format, ...);
 	bool is_ending = false;
 	Token* run_token = NULL;
 	Token* called = NULL;					//where was runtime or foreign procedure called

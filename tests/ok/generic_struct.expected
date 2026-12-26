@@ -1,0 +1,23 @@
+{ first = 1, second = "one" } { first = "point", second = { x = 3, y = 4 } }
+{ first = "one", second = 1 }
+Adam Eva
+true
+false
+struct<Pair(string, Point)>
+true
+6
+any, pair with s64, pair
+one
+list
+15
+7
+2 64
+true 1
+1065353216
+8
+0-0 1-1 2-4 4 1
+struct<Pair(Pair(s64, s64), *Pair(s64, s64))>
+220 410 410 true
+<1.5|2.5>
+220
+2

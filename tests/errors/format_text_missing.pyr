@@ -1,0 +1,6 @@
+main :: () {
+	print("a ");
+	pattern := "%d %d";
+	text := format(pattern, 5);
+	println(text);
+}

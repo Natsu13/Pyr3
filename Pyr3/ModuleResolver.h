@@ -21,4 +21,5 @@ public:
 	ModuleResolver(Interpret* interpret, TypeResolver* types);
 	void expand_conditions(const vector<AST_Block*>& modules);	//#if outside of procedures
 	void resolve(const vector<AST_Block*>& modules);
+	void resolve(AST_Procedure* procedure) { resolve_expression(procedure); }
 };

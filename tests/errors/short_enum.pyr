@@ -1,0 +1,26 @@
+Fruit :: enum { Apple; Pear; }
+Color :: enum { Red; Pear; }
+f :: (x: Fruit) { }
+f :: (x: Color) { }
+g :: (x: Fruit) { }
+h :: (x: $T) { }
+number : s64 = .Pear;
+main :: () {
+	a := .Pear;
+	b: Fruit = .Plum;
+	c: s64 = .Pear;
+	f(.Pear);
+	f(.Red);
+	g(.Red);
+	h(.Pear);
+	println(.Pear);
+	if .Pear == .Apple { }
+	x := 5;
+	if x == .Pear { }
+	d: Fruit = .Pear | .Plum;
+	.Pear;
+	e: Fruit = if x == 5 then .Pear else .Red;
+	for i: .Apple.. .Pear { }
+	k: Fruit = .count;
+	l: string = .Pear;
+}

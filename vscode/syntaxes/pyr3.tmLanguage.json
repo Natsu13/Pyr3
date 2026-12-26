@@ -44,7 +44,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(operator)\\s*(\\[\\s*\\]|[^\\s\\w:(]+)\\s*(::)",
+          "match": "\\b(operator)\\s*(\\[\\s*\\]=?|free|[^\\s\\w:(]+)\\s*(::)",
           "captures": {
             "1": { "name": "keyword.other.operator.pyr3" },
             "2": { "name": "entity.name.function.operator.pyr3" },
@@ -118,6 +118,13 @@
     "types": {
       "patterns": [
         {
+          "match": "(@)\\s*([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.operator.outer.pyr3" },
+            "2": { "name": "variable.language.outer.pyr3" }
+          }
+        },
+        {
           "match": "(\\$)\\s*([A-Za-z_]\\w*)",
           "captures": {
             "1": { "name": "keyword.operator.generic.pyr3" },
@@ -184,7 +191,7 @@
     },
     "names": {
       "patterns": [
-        { "name": "support.function.builtin.pyr3", "match": "(?<!\\.)\\b(?:print|println|assert|malloc|free)\\b(?=\\s*\\()" },
+        { "name": "support.function.builtin.pyr3", "match": "(?<!\\.)\\b(?:print|println|format|assert|malloc|free)\\b(?=\\s*\\()" },
         { "name": "entity.name.function.call.pyr3", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()" },
         { "name": "variable.other.constant.pyr3", "match": "\\b[A-Z][A-Z0-9_]+\\b" },
         { "name": "variable.other.property.pyr3", "match": "(?<=[^.]\\.)[A-Za-z_]\\w*" },

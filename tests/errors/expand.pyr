@@ -1,0 +1,14 @@
+log :: () #expand { println(@count); }
+again :: (value: s64) #expand { if value > 0 { again(value - 1); } }
+wrong :: () #expand { @text = 5; }
+returns :: () -> s64 #expand { if @text == "a" { return 1; } }
+
+without :: () { log(); }
+itself :: () { again(5); }
+
+main :: () {
+	text := "a";
+	wrong();
+	println(returns());
+	stored := log;
+}

@@ -26,6 +26,7 @@ private:
 	struct Loop {
 		vector<int> breaks;		//jumps, they will be set at the end of the loop
 		vector<int> continues;
+		AST_Block* body;
 		size_t break_scope;		//defers from this scope must run before the jump
 		size_t continue_scope;
 	};
@@ -38,6 +39,7 @@ private:
 		int procedure_index;
 		size_t scope;			//the first one which belongs to it
 		vector<int> ends;		//jumps behind it
+		vector<shared_ptr<Loop>> loops = {};	//around the call, break i in the block can end them
 		int results = -1;		//registers for returned values of #inline
 		vector<int> result_memory;	//for structs
 	};
@@ -45,6 +47,7 @@ private:
 	struct Deferred {
 		AST_Block* body;
 		Expansion* expansion;
+		AST_Declaration* owned = NULL;	//variable which will be freed, then there is no body
 	};
 
 	Interpret* interpret;
@@ -67,7 +70,7 @@ private:
 	Token* caller = NULL;	//call of procedure with #caller, it's used instead of where
 	int next_register = 0;
 	int next_memory = 0;
-	vector<Loop> loops;
+	vector<shared_ptr<Loop>> loops;
 	vector<vector<Deferred>> scopes;	//opened blocks
 	bool in_defer = false;
 	Expansion* defer_expansion = NULL;	//where is this defer written
@@ -118,6 +121,9 @@ private:
 	void build_param_list(AST_Declaration* declaration);
 	void build_list(AST_Block* list, AST_Type* type, int address, long long offset);
 	int build_list_value(AST_Block* list, AST_Type* type);	//{ 1, 2 } in temporary memory
+	int build_variant(AST_Type* type, AST_Declaration* member, AST_Expression* value);	//.Circle(2.5) in temporary memory, value is NULL for the ones without it
+	int load_tag(int address, AST_Type* type);				//number of the value which is in the enum, -1 for other types
+	int jump_if_other(int tag, AST_Declaration* member, AST_Type* type);	//jump for enum with other value, -1 for other types
 	void build_member(const Place& place, AST_Expression* value);
 	void build_defaults(AST_Type* type, int address, long long offset, long long first = 0);	//default values of members, array from the element first
 	int build_part(AST_Array* index);				//a[1..2]
@@ -132,6 +138,13 @@ private:
 	void build_deferred(const Deferred& deferred);
 	void run_defers(size_t first_scope);
 	void build_jump(AST_Jump* jump);
+	void build_own_for(AST_For* ast_for, AST_Type* type);	//by operator for
+	void place_procedure(AST_BlockCall* block_call, AST_Procedure* original, AST_Procedure* procedure, AST_Declaration* block);
+	AST_Ident* hidden_variable(AST_Type* type, int reg, Token* token, AST_Block* scope);
+	int build_own_set(AST_Array* index, AST_Procedure* setter, AST_Expression* value);
+	int build_own_change(AST_Array* index, AST_Procedure* setter, int operation, AST_Expression* right, Token* token);
+	void check_return(AST_Procedure* procedure, int errors);
+	bool always_ends(AST_Expression* expression, bool is_complete = false);
 	void build_asm(AST_Asm* code);
 	Loop build_loop_body(AST_Block* block, size_t break_scope);
 	void build_while(AST_While* ast_while);
@@ -200,6 +213,23 @@ private:
 	void compare_parts(int left, int right, AST_Type* type, vector<int>& differences);
 	int build_operation(int operation, int left, int right, AST_Type* type);
 	int build_assigment(AST_Binary* binary);
+
+	//Types with operator free and =. Every variable owns its value: it's freed at the end of the block, the old one is freed before assigment
+	//and copying calls operator =. Value from call isn't copied, it's only moved, and so is variable in return
+	vector<AST_Declaration*> owned_by_block;	//variables which are freed at the end of the next block: parameters and variables of loop
+	vector<AST_Declaration*> returned_owners;	//variables which are just now returned, so they aren't freed
+	AST_Expression* stored_value = NULL;		//somebody will own value of this expression
+	void own(AST_Declaration* declaration);		//it will be freed at the end of the opened block
+	AST_Declaration* owned_variable(AST_Expression* expression, size_t first_scope);
+	bool is_new_value(AST_Expression* expression);
+	void check_owner(AST_Expression* expression, AST_Type* type);
+	int free_unused(AST_Unary* call, AST_Procedure* procedure, int first);
+	void call_owner(AST_Procedure* procedure, int first, int second = -1);
+	int member_address(int address, AST_Declaration* member);
+	void build_free(int address, AST_Type* type);
+	int copy_owned(int value, AST_Type* type);	//address of the copy, for normal types it's the same value
+	void build_copy(int to, int from, AST_Type* type);
+	void build_elements(AST_Array* type, int address, int from);
 	int build_logic(AST_Binary* binary);
 	int build_unary(AST_Unary* unary);
 	int build_call(AST_Unary* call);

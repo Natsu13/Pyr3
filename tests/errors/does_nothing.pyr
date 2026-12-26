@@ -1,0 +1,20 @@
+Fruit :: enum { Apple; Pear :: 5; }
+P :: struct { x: s64; }
+main :: () {
+	a := 5;
+	p: P;
+	a 5 a;
+	a + 1;
+	a == 6;
+	p.x;
+	"text";
+	-a;
+	cast(u8) a;
+	unknown;
+	f := Fruit.Pear;
+	println(f == 1);
+	println(3 != f);
+	println(f == 5);
+	println(f == cast(Fruit) 3);
+	switch f { case 7 { } }
+}

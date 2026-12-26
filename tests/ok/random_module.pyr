@@ -1,0 +1,38 @@
+Random :: #import "random";
+#import "sort";
+
+main :: () {
+	//The same seed gives the same numbers
+	dice := Random.create(5);
+	for 1..8 { print("%d ", dice.between(1, 6)); }
+	println();
+	other := Random.create(5);
+	same := true;
+	dice = Random.create(5);
+	for 1..100 { if dice.next() != other.next() { same = false; } }
+	println(same);
+
+	Random.seed(1);
+	println("%.9f", Random.fraction());
+	cards: s64[] = { 1, 2, 3, 4, 5, 6 };
+	Random.shuffle(cards);
+	println(cards);
+	sort(cards);
+	println(cards);
+	names: string[] = { "a", "b", "c" };
+	println(Random.pick(names));
+
+	counts: s64[4];
+	ok := true;
+	hits := 0;
+	for 1..40000 {
+		counts[Random.between(-1, 2) + 1] += 1;
+		value := Random.fraction();
+		if value < 0.0 || value >= 1.0 { ok = false; }
+		if Random.chance(0.25) { hits++; }
+	}
+	for it: counts { if it < 9500 || it > 10500 { ok = false; } }
+	println("%v %v", ok, hits > 9500 && hits < 10500);
+	println(Random.between(3, 3));
+	Random.between(-9223372036854775807, 9223372036854775807);
+}

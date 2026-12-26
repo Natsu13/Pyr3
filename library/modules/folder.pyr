@@ -1,0 +1,279 @@
+//Folders and paths, names are in UTF-8. Procedures which change something return false when it isn't possible:
+//  Folder :: #import "folder";
+//  files, ok := Folder.list("examples");
+//  for it: files { println("%s %d", it.name, it.size); }
+//  Folder.free_list(files);
+//  Folder.create("a/b");  Folder.rename("a/b", "a/c");  Folder.delete("a/c");  Folder.delete_all("a");
+//  path := Folder.join("a", "text.pyr");  name_of(path) is text.pyr, folder_of(path) is a and extension(path) is pyr
+
+#import "sort";
+Files :: #import "file";
+Entries :: #import "array" (T = Entry);
+
+Entry :: struct {
+	name: string;		//without the folder
+	is_folder: bool;
+	size: s64;			//0 for folder
+	changed: s64;		//when, it's for Time.local from module time
+}
+
+//Everything in the folder sorted by name, the second value is false when it can't be read
+list :: (path: string) -> Entry[], bool {
+	entries: Entries.Array;
+	ok := read_folder(path, &entries);
+	result := Entries.list(entries);
+	sort(result, (a: Entry, b: Entry) -> bool { return is_before(a.name, b.name); });
+	return result, ok;
+}
+free_list :: (entries: Entry[]) {
+	for it: entries { free(it.name.data); }
+	free(entries.data);
+}
+
+exists :: (path: string) -> bool {
+	entry, ok := entry_of(path);
+	return ok && entry.is_folder;
+}
+
+//Also with all missing folders before it, it's true also when it already exists
+create :: (path: string) -> bool {
+	for i: 1..path.count - 1 {
+		if !is_separator(path[i]) || is_separator(path[i - 1]) || path[i - 1] == ':' { continue; }
+		part := substring(path, 0, i);
+		if !exists(part) { create_one(part); }
+		free(part.data);
+	}
+	return create_one(path) || exists(path);
+}
+
+//Folder must be empty, files are deleted by module file
+delete :: (path: string) -> bool { return delete_one(path); }
+
+//With everything inside and forever! Links are deleted, but not the things where they go
+delete_all :: (path: string) -> bool {
+	entries, ok := list(path);
+	for it: entries {
+		inside := join(path, it.name);
+		if it.is_folder && !is_link(inside) { if !delete_all(inside) { ok = false; } }
+		else if !delete_file(inside) { ok = false; }
+		free(inside.data);
+	}
+	free_list(entries);
+	return delete_one(path) && ok;
+}
+
+// ---------------------------------------- paths
+join :: (folder: string, name: string) -> string {
+	if folder.count == 0 || is_separator(folder[folder.count - 1]) { return concat(folder, name); }
+	return folder + "/" + name;
+}
+name_of :: (path: string) -> string {
+	start := last_separator(path) + 1;
+	return substring(path, start, path.count - start);
+}
+//Without / at the end, it's empty for name alone
+folder_of :: (path: string) -> string {
+	end := last_separator(path);
+	return substring(path, 0, if end == 0 then 1 else max(end, 0));
+}
+//Without dot, it's empty for name which only starts with it
+extension :: (path: string) -> string {
+	start := last_separator(path) + 1;
+	for << i: start + 1..path.count - 1 { if path[i] == '.' { return substring(path, i + 1, path.count - i - 1); } }
+	return new_text(0);
+}
+last_separator :: (path: string) -> s64 {
+	for << i: 0..path.count - 1 { if is_separator(path[i]) { return i; } }
+	return -1;
+}
+
+// ----------------------------------------
+is_dots :: (name: string) -> bool { return name == "." || name == ".."; }
+
+#if OS == Linux {
+	sys_open :: (name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 2";
+	sys_close :: (file: s64) -> s64 #foreign "syscall 3";
+	sys_stat :: (name: string, result: ptr) -> s64 #foreign "syscall 4";
+	sys_lstat :: (name: string, result: ptr) -> s64 #foreign "syscall 6";
+	sys_getcwd :: (name: ptr, size: s64) -> s64 #foreign "syscall 79";
+	sys_chdir :: (name: string) -> s64 #foreign "syscall 80";
+	sys_rename :: (from: string, to: string) -> s64 #foreign "syscall 82";
+	sys_mkdir :: (name: string, rights: s64) -> s64 #foreign "syscall 83";
+	sys_rmdir :: (name: string) -> s64 #foreign "syscall 84";
+	sys_unlink :: (name: string) -> s64 #foreign "syscall 87";
+	sys_getdents :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 217";
+
+	is_separator :: (letter: char) -> bool #inline { return letter == '/'; }
+
+	read_folder :: (path: string, entries: *Entries.Array) -> bool {
+		file := sys_open(path, 65536, 0);		//O_DIRECTORY
+		if file < 0 { return false; }
+		data: *u8 = malloc(32768);
+		size := 0;
+		while true {
+			size = sys_getdents(file, data, 32768);
+			if size <= 0 { break; }
+			position := 0;
+			while position < size {
+				length: *u16 = cast(ptr) (data + position + 16);
+				text: *char = cast(ptr) (data + position + 19);
+				count := 0;
+				while text[count] != 0 { count++; }
+				name := copy_text(text, count);
+				position += *length;
+				if is_dots(name) { free(name.data); continue; }
+				inside := join(path, name);
+				entry, ok := entry_of(inside);
+				free(inside.data);
+				entry.name = name;
+				Entries.add(entries, entry);
+			}
+		}
+		free(data);
+		sys_close(file);
+		return size == 0;
+	}
+
+	copy_text :: (data: *char, count: s64) -> string {
+		result := new_text(count);
+		copy_memory(result.data, data, count);
+		return result;
+	}
+
+	entry_of :: (path: string) -> Entry, bool {
+		result: Entry;
+		data: s64[18];
+		if sys_stat(path, data.data) != 0 { return result, false; }
+		result.is_folder = (data[3] & 0xF000) == 0x4000;
+		if !result.is_folder { result.size = data[6]; }
+		result.changed = data[11];
+		return result, true;
+	}
+	is_link :: (path: string) -> bool {
+		data: s64[18];
+		return sys_lstat(path, data.data) == 0 && (data[3] & 0xF000) == 0xA000;
+	}
+	create_one :: (path: string) -> bool { return sys_mkdir(path, 511) == 0; }
+	delete_one :: (path: string) -> bool { return sys_rmdir(path) == 0; }
+	delete_file :: (path: string) -> bool { return sys_unlink(path) == 0; }
+
+	//File or folder, it can be moved to other folder this way
+	rename :: (from: string, to: string) -> bool { return sys_rename(from, to) == 0; }
+
+	//Paths without / at the start are searched there
+	current :: () -> string {
+		data: *char = malloc(4096);
+		defer free(data);
+		count := sys_getcwd(data, 4096);
+		return copy_text(data, max(count - 1, 0));
+	}
+	change :: (path: string) -> bool { return sys_chdir(path) == 0; }
+}
+else {
+	FindFirstFileW :: (name: ptr, data: ptr) -> ptr #foreign "kernel32.dll";
+	FindNextFileW :: (search: ptr, data: ptr) -> s32 #foreign "kernel32.dll";
+	FindClose :: (search: ptr) -> s32 #foreign "kernel32.dll";
+	GetFileAttributesExW :: (name: ptr, level: s32, data: ptr) -> s32 #foreign "kernel32.dll";
+	CreateDirectoryW :: (name: ptr, security: ptr) -> s32 #foreign "kernel32.dll";
+	RemoveDirectoryW :: (name: ptr) -> s32 #foreign "kernel32.dll";
+	MoveFileExW :: (from: ptr, to: ptr, flags: u32) -> s32 #foreign "kernel32.dll";
+	GetCurrentDirectoryW :: (size: u32, name: ptr) -> u32 #foreign "kernel32.dll";
+	SetCurrentDirectoryW :: (name: ptr) -> s32 #foreign "kernel32.dll";
+	WideCharToMultiByte :: (page: u32, flags: u32, from: ptr, from_count: s32, to: ptr, to_size: s32, letter: ptr, used: ptr) -> s32 #foreign "kernel32.dll";
+
+	is_separator :: (letter: char) -> bool #inline { return letter == '/' || letter == '\\'; }
+
+	from_wide :: (text: *u16) -> string {
+		size := WideCharToMultiByte(65001, 0, text, -1, 0, 0, 0, 0);	//with zero at the end
+		if size <= 1 { return new_text(0); }
+		result := new_text(size - 1);
+		WideCharToMultiByte(65001, 0, text, -1, result.data, size, 0, 0);
+		return result;
+	}
+
+	//Windows has the same numbers at the start for one file and for file in the list
+	entry_from :: (data: *u32) -> Entry {
+		result: Entry;
+		result.is_folder = data[0] & 16 != 0;
+		if !result.is_folder { result.size = cast(s64) data[7] * 4294967296 + cast(s64) data[8]; }
+		result.changed = (cast(s64) data[6] * 4294967296 + cast(s64) data[5]) / 10000000 - 11644473600;
+		return result;
+	}
+
+	read_folder :: (path: string, entries: *Entries.Array) -> bool {
+		pattern := join(path, "*");
+		wide := Files.wide_name(pattern);
+		free(pattern.data);
+		data: u32[150];
+		search := FindFirstFileW(wide, data.data);
+		free(wide);
+		if search == -1 { return false; }
+		while true {
+			name := from_wide(cast(ptr) (data.data + 11));
+			if is_dots(name) { free(name.data); }
+			else {
+				entry := entry_from(data.data);
+				entry.name = name;
+				Entries.add(entries, entry);
+			}
+			if FindNextFileW(search, data.data) == 0 { break; }
+		}
+		FindClose(search);
+		return true;
+	}
+
+	entry_of :: (path: string) -> Entry, bool {
+		data: u32[9];
+		wide := Files.wide_name(path);
+		ok := GetFileAttributesExW(wide, 0, data.data) != 0;
+		free(wide);
+		return entry_from(data.data), ok;
+	}
+	is_link :: (path: string) -> bool {
+		data: u32[9];
+		wide := Files.wide_name(path);
+		GetFileAttributesExW(wide, 0, data.data);
+		free(wide);
+		return data[0] & 1024 != 0;
+	}
+	create_one :: (path: string) -> bool {
+		wide := Files.wide_name(path);
+		ok := CreateDirectoryW(wide, 0) != 0;
+		free(wide);
+		return ok;
+	}
+	delete_one :: (path: string) -> bool {
+		wide := Files.wide_name(path);
+		ok := RemoveDirectoryW(wide) != 0;
+		free(wide);
+		return ok;
+	}
+	delete_file :: (path: string) -> bool { return Files.delete(path) || delete_one(path); }	//link to folder is folder
+
+	//File or folder, it can be moved to other folder this way
+	rename :: (from: string, to: string) -> bool {
+		wide_from := Files.wide_name(from);
+		wide_to := Files.wide_name(to);
+		ok := MoveFileExW(wide_from, wide_to, 1) != 0;		//existing file is replaced as on Linux
+		free(wide_from);
+		free(wide_to);
+		return ok;
+	}
+
+	//Paths without / or disk at the start are searched there
+	current :: () -> string {
+		size := cast(s64) GetCurrentDirectoryW(0, 0);
+		data: *u16 = malloc(size * 2 + 2);
+		defer free(data);
+		GetCurrentDirectoryW(cast(u32) size, data);
+		result := from_wide(data);
+		for i: 0..result.count - 1 { if result.data[i] == '\\' { result.data[i] = '/'; } }
+		return result;
+	}
+	change :: (path: string) -> bool {
+		wide := Files.wide_name(path);
+		ok := SetCurrentDirectoryW(wide) != 0;
+		free(wide);
+		return ok;
+	}
+}

@@ -1,0 +1,60 @@
+#import "sort";
+#import "arrays";
+#import "owners";
+Person :: struct { name: string; age: s64; }
+Color :: enum { Red; Green; Blue; }
+Small :: struct { a: u8; b: u8; c: u8; }
+
+main :: () {
+	numbers: s64[] = { 5, -3, 9, 1, 5, 0 };
+	sort(numbers);
+	println(numbers);
+	println("%d %d %d", search(numbers, 5), search(numbers, 9), search(numbers, 4));
+	sort(numbers, (a: s64, b: s64) -> bool { return a > b; });
+	println(numbers);
+	println(is_sorted(numbers));
+
+	names: string[] = { "pear", "apple", "fig", "app", "čaj", "" };
+	sort(names);
+	println(names);
+
+	//the same age stays in the original order
+	people: Person[] = { { "Eva", 30 }, { "Adam", 25 }, { "Ota", 30 }, { "Jan", 25 } };
+	sort(people, (a: Person, b: Person) -> bool { return a.age < b.age; });
+	println(people);
+
+	list: Array(f64);
+	list.add(2.5); list.add(-1.5); list.add(0.25);
+	sort(list.list());
+	for it: list { print("%v ", it); }
+	println();
+	list.free();
+
+	colors: Color[] = { Color.Blue, Color.Red, Color.Green };
+	sort(colors);
+	println(colors);
+
+	small: Small[] = { { 3, 1, 2 }, { 1, 2, 3 } };
+	reverse(small);
+	println(small);
+
+	//types with operator free are only moved
+	lists: List(s64)[3];
+	for i: 0..2 { for k: 0..2 - i { lists[i].add(k); } }
+	sort(lists, (a: List(s64), b: List(s64)) -> bool { return a.count < b.count; });
+	for i: 0..2 { print("%d ", lists[i].count); }
+	println();
+
+	big: s64[1000];
+	state := 7;
+	for i: 0..999 { state = (state * 1103515245 + 12345) % 2147483648; big[i] = state % 500; }
+	sum := 0;
+	for it: big { sum += it; }
+	sort(big);
+	for it: big { sum -= it; }
+	println("%v %d", is_sorted(big), sum);
+
+	empty: s64[];
+	sort(empty);
+	println(search(empty, 1));
+}

@@ -13,6 +13,14 @@ T* Copier::create_copy(AST_Expression* old) {
 
 AST_Expression* Copier::copy(AST_Expression* expression) {
 	if (expression == NULL) return NULL;
+	if (call_scope != NULL && expression->type == AST_IDENT && (expression->flags & AST_IDENT_FLAG_OUTER)) {
+		auto old = (AST_Ident*)expression;
+		auto news = interpret->create<AST_Ident>(old->token, call_scope);
+		news->name = old->name;
+		news->flags = AST_IDENT_FLAG_MODULE;
+		outer_names.push_back(news);
+		return news;
+	}
 
 	switch (expression->type) {
 	case AST_BLOCK:		return copy_block((AST_Block*)expression);
@@ -79,8 +87,17 @@ AST_Expression* Copier::copy(AST_Expression* expression) {
 		copy_items(news->expressions, ((AST_ParamList*)expression)->expressions);
 		return news;
 	}
+	case AST_SHORT:
 	case AST_BINARY: {
 		auto old = (AST_Binary*)expression;
+		if (old->type == AST_SHORT || (old->operation == BINOP_DOT && (old->flags & BINOP_FLAG_SHORT))) { //enum can be other in the copy
+			auto news = create_copy<AST_Binary>(old);
+			news->type = AST_SHORT;
+			news->flags &= ~BINOP_FLAG_SHORT;
+			news->operation = BINOP_DOT;
+			news->right = old->right;
+			return news;
+		}
 		if (old->operation == BINOP_DOT && is_many(old->left) && old->right->type == AST_IDENT && ((AST_Ident*)old->right)->name->value == "count") {
 			auto literal = create_copy<AST_Literal>(old);
 			literal->flags = 0;
@@ -104,7 +121,7 @@ AST_Expression* Copier::copy(AST_Expression* expression) {
 	case AST_UNARYOP: {
 		auto old = (AST_Unary*)expression;
 		auto news = create_copy<AST_Unary>(old);
-		news->operation = old->operation;
+		news->operation = old->operation == UNOP_VARIANT ? UNOP_CALL : old->operation; //enum can be other in the copy
 		news->isPreppend = old->isPreppend;
 		news->called_from = place.token != NULL ? place : old->called_from;
 		news->names = old->names;
@@ -163,9 +180,10 @@ AST_Expression* Copier::copy(AST_Expression* expression) {
 		return news;
 	}
 	case AST_JUMP: {
-		if (is_in_many_for) interpret->fail(expression->token, "'%s' can't be used directly in 'for' over '%s', it isn't a loop but copies of the body", ((AST_Jump*)expression)->is_break ? "break" : "continue", many_name.c_str());
+		if (is_in_many_for && ((AST_Jump*)expression)->name == NULL) interpret->fail(expression->token, "'%s' can't be used directly in 'for' over '%s', it isn't a loop but copies of the body", ((AST_Jump*)expression)->is_break ? "break" : "continue", many_name.c_str());
 		auto news = create_copy<AST_Jump>(expression);
 		news->is_break = ((AST_Jump*)expression)->is_break;
+		news->name = ((AST_Jump*)expression)->name;
 		return news;
 	}
 	case AST_ASM: {
@@ -191,6 +209,15 @@ AST_Expression* Copier::copy(AST_Expression* expression) {
 	}
 
 	interpret->fail(expression->token, "This expression can't be used in generic procedure");
+}
+
+AST_Struct* Copier::copy_struct(AST_Struct* type, AST_Block* scope) {
+	AST_Block* saved = current_scope;
+	current_scope = scope;
+	auto news = (AST_Struct*)copy_type(type);
+	current_scope = saved;
+	news->flags &= ~AST_STRUCT_FLAG_GENERIC;
+	return news;
 }
 
 AST_Expression* Copier::copy_type(AST_Type* type) {
@@ -220,7 +247,32 @@ AST_Expression* Copier::copy_type(AST_Type* type) {
 		auto news = create_copy<AST_Struct>(old);
 		news->kind = old->kind;
 		news->name = old->name;
+		news->names = old->names;
 		news->members = copy_block(old->members);
+		return news;
+	}
+	case AST_TYPE_VARIANT: {
+		auto old = (AST_Struct*)type;
+		auto news = create_copy<AST_Struct>(old);
+		news->kind = old->kind;
+		news->name = old->name;
+		news->names = old->names;
+		news->tag = create_copy<AST_Enum>(old->tag);
+		news->tag->enum_type = copy(old->tag->enum_type);
+		news->members = create_copy<AST_Block>(old->members);
+		news->tag->members = news->members;
+		for (auto it : old->members->expressions) {
+			auto old_member = (AST_Declaration*)it;
+			auto member = create_copy<AST_Declaration>(old_member);
+			member->scope = news->members;
+			member->ident = old_member->ident;
+			member->assigmet_type = copy(old_member->assigmet_type); //names of the values aren't visible in it
+			AST_Block* saved = current_scope;
+			current_scope = news->members;
+			member->value = copy(old_member->value);
+			current_scope = saved;
+			news->members->expressions.push_back(member);
+		}
 		return news;
 	}
 	}
@@ -250,7 +302,7 @@ void Copier::copy_items(vector<AST_Expression*>& to, const vector<AST_Expression
 }
 
 bool Copier::is_many(AST_Expression* expression) {
-	return !many_name.empty() && expression->type == AST_IDENT && ((AST_Ident*)expression)->name->value == many_name;
+	return !many_name.empty() && expression->type == AST_IDENT && ((AST_Ident*)expression)->name->value == many_name && !(expression->flags & AST_IDENT_FLAG_OUTER);
 }
 
 //Nobody else can use name args[0], because it isn't one word
@@ -345,7 +397,11 @@ AST_Procedure* Copier::copy_procedure(AST_Procedure* procedure) {
 		return copier.copy_procedure(procedure);
 	}
 	Place saved_place = place;
-	if (current_scope != NULL) place = Place(); //procedure inside is called from other places
+	AST_Block* saved_call_scope = call_scope;
+	if (current_scope != NULL) { //procedure inside is called from other places
+		place = Place();
+		call_scope = NULL;
+	}
 	auto news = create_copy<AST_Procedure>(procedure);
 	news->name = procedure->name;
 	news->must = procedure->must;
@@ -368,6 +424,7 @@ AST_Procedure* Copier::copy_procedure(AST_Procedure* procedure) {
 
 	news->foreign_library_expression = copy(procedure->foreign_library_expression);
 	place = saved_place;
+	call_scope = saved_call_scope;
 	return news;
 }
 
