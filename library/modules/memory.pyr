@@ -9,6 +9,14 @@
 //  check: MemoryCheck;
 //  check.use() { program(); }
 //  check.report();              prints what wasn't freed, what was changed after free and what was written behind the end
+//
+//GarbageCollector frees alone everything what can't be used anymore, also when more threads work with it:
+//  gc: GarbageCollector;
+//  gc.use() { program(); }      threads started inside use it too
+//  gc.free();                   returns everything
+//It searches addresses in global variables, in stacks of all threads and in its own memory. So address of its memory can't be only
+//in memory from elsewhere: from malloc outside of the block, from Arena or from library. Address inside of the block is enough,
+//address behind its end isn't. Free works too and operator free isn't called for what it finds. It never frees anything in #run.
 
 // ---------------------------------------- arena
 ARENA_BLOCK :: 65536;
@@ -142,4 +150,420 @@ free :: (check: *MemoryCheck) {
 	check.last = 0;
 	check.count = 0;
 	check.bytes = 0;
+}
+
+// ---------------------------------------- garbage collector
+//Memory is divided to pages of 64 kB with blocks of the same size, bigger blocks have their own pages.
+//When there is two times more memory than after the last cleaning, all threads are stopped, everything what can be reached
+//from them is marked and then they continue. The rest is freed
+PAGE_SIZE :: 65536;
+PAGES_AT_ONCE :: 16;
+SMALL_SIZE :: 16384;		//bigger blocks have their own pages
+SIZE_COUNT :: 64;
+FIRST_LIMIT :: 4194304;		//no cleaning under it
+
+BLOCK_FREE :: 0;
+BLOCK_USED :: 1;
+BLOCK_MARKED :: 2;
+
+GarbageCollector :: struct {
+	word: s64;				//lock, inside of one line of cache it's much faster
+	memory: Memory;
+	used: s64;				//bytes in all blocks, also in these which aren't needed and weren't found yet
+	limit: s64;				//cleaning starts with more bytes
+	collections: s64;		//how many times was it cleaned
+
+	pages: **CollectedPage;
+	page_count: s64;
+	page_capacity: s64;
+	empty: *CollectedPage;						//pages without blocks, they can be used for any size
+	with_place: PageList[SIZE_COUNT];	//pages with some free block, for every size
+
+	//Page by its address / PAGE_SIZE
+	keys: *s64;
+	found: **CollectedPage;		//0 is removed one
+	slot_count: s64;
+	used_slots: s64;
+	lowest: s64;
+	highest: s64;
+
+	//Parts of memory which must be searched, always address and size
+	waiting: *s64;
+	waiting_count: s64;
+	waiting_capacity: s64;
+	is_full: bool;			//some marked blocks weren't added there
+}
+PageList :: struct { first: *CollectedPage; }
+CollectedPage :: struct {
+	start: s64;
+	size: s64;
+	block_size: s64;
+	size_index: s64;		//-1 for one big block
+	count: s64;
+	states: *u8;			//of blocks
+	first_free: s64;		//address of the block, there is address of the next one
+	next: *CollectedPage;	//in with_place or empty
+	is_first: bool;			//memory from the system starts here
+}
+
+use :: (gc: *GarbageCollector, body: #block) {
+	gc.memory.allocate = allocate_collected;
+	gc.memory.release = release_collected;
+	gc.memory.state = gc;
+	gc.memory.is_shared = 1;
+	use_memory(&gc.memory) { body(); }
+}
+
+//Frees now everything what isn't needed
+collect :: (gc: *GarbageCollector) {
+	if runtime.code_size == 0 { return; }
+	use_memory(0) {
+		runtime.lock(&gc.word);
+		clean(gc);
+		runtime.unlock(&gc.word);
+	}
+}
+
+//Nothing from the collector can be used after it and no thread can work with it. The collector can be used again
+free :: (gc: *GarbageCollector) {
+	use_memory(0) {
+		for i: 0..gc.page_count - 1 {
+			page := gc.pages[i];
+			if page.size_index < 0 { runtime.unmap_memory(page.start, page.size); }
+			else if page.is_first { runtime.unmap_memory(page.start, PAGE_SIZE * PAGES_AT_ONCE); }
+			free(page.states);
+			free(page);
+		}
+		free(gc.pages);
+		free(gc.keys);
+		free(gc.found);
+		free(gc.waiting);
+	}
+	nothing: GarbageCollector;
+	*gc = nothing;
+}
+
+allocate_collected :: (state: ptr, size: s64) -> ptr {
+	gc: *GarbageCollector = state;
+	if runtime.code_size == 0 { return malloc(size); }
+	runtime.lock(&gc.word);
+	if gc.used + size > max(gc.limit, FIRST_LIMIT) { clean(gc); }
+	address := find_block(gc, size);
+	if address == 0 { clean(gc); address = find_block(gc, size); }
+	runtime.unlock(&gc.word);
+	return cast(ptr) address;
+}
+
+release_collected :: (state: ptr, address: ptr, size: s64) {
+	gc: *GarbageCollector = state;
+	if runtime.code_size == 0 { free(address); return; }
+	runtime.lock(&gc.word);
+	place := cast(s64) address;
+	page := page_of(gc, place);
+	gc.used -= page.block_size;
+	if page.size_index < 0 { remove_big(gc, page); }
+	else {
+		page.states[(place - page.start) / page.block_size] = BLOCK_FREE;
+		if page.first_free == 0 { page.next = gc.with_place[page.size_index].first; gc.with_place[page.size_index].first = page; }
+		next: *s64 = address;
+		*next = page.first_free;
+		page.first_free = place;
+	}
+	runtime.unlock(&gc.word);
+}
+
+// ---------------------------------------- blocks
+//16, 32 .. 512 and then four sizes between every two powers of two, so at most fifth of the block is lost
+index_of_size :: (size: s64) -> s64 {
+	if size <= 512 { return max((size + 15) / 16 - 1, 0); }
+	index := 32;
+	step := 128;
+	while size > step * 8 { step *= 2; index += 4; }
+	return index + (size - step * 4 + step - 1) / step - 1;
+}
+size_of_index :: (index: s64) -> s64 {
+	if index < 32 { return (index + 1) * 16; }
+	step := 128;
+	for 1..(index - 32) / 4 { step *= 2; }
+	return step * 4 + (index % 4 + 1) * step;
+}
+
+find_block :: (gc: *GarbageCollector, size: s64) -> s64 {
+	if size > SMALL_SIZE { return add_big(gc, size); }
+	index := index_of_size(size);
+	page := gc.with_place[index].first;
+	if page == 0 {
+		page = page_for(gc, index);
+		if page == 0 { return 0; }
+	}
+	address := page.first_free;
+	block: *s64 = cast(ptr) address;
+	page.first_free = *block;
+	if page.first_free == 0 { gc.with_place[index].first = page.next; page.next = 0; }
+	page.states[(address - page.start) / page.block_size] = BLOCK_USED;
+	gc.used += page.block_size;
+
+	//the runtime clears only what the program wanted, old addresses can't stay in the rest
+	i := size / 8;
+	while i < page.block_size / 8 { block[i] = 0; i++; }
+	return address;
+}
+
+page_for :: (gc: *GarbageCollector, index: s64) -> *CollectedPage {
+	if gc.empty == 0 {
+		size := PAGE_SIZE * PAGES_AT_ONCE;
+		start := map_pages(size);
+		if start == 0 { return 0; }
+		for i: 1..PAGES_AT_ONCE {
+			page := add_page(gc, start + (PAGES_AT_ONCE - i) * PAGE_SIZE, PAGE_SIZE);
+			page.is_first = i == PAGES_AT_ONCE;
+			page.next = gc.empty;
+			gc.empty = page;
+		}
+	}
+	page := gc.empty;
+	gc.empty = page.next;
+	page.size_index = index;
+	page.block_size = size_of_index(index);
+	page.count = PAGE_SIZE / page.block_size;
+	page.states = malloc(page.count);
+	link_free(page);
+	page.next = gc.with_place[index].first;
+	gc.with_place[index].first = page;
+	return page;
+}
+
+link_free :: (page: *CollectedPage) {
+	page.first_free = 0;
+	i := page.count - 1;
+	while i >= 0 {
+		if page.states[i] == BLOCK_FREE {
+			address := page.start + i * page.block_size;
+			block: *s64 = cast(ptr) address;
+			*block = page.first_free;
+			page.first_free = address;
+		}
+		i--;
+	}
+}
+
+add_big :: (gc: *GarbageCollector, size: s64) -> s64 {
+	if size > 1 << 46 { return 0; }
+	whole := (size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE;
+	start := map_pages(whole);
+	if start == 0 { return 0; }
+	page := add_page(gc, start, whole);
+	page.size_index = -1;
+	page.block_size = whole;
+	page.count = 1;
+	page.states = malloc(1);
+	page.states[0] = BLOCK_USED;
+	gc.used += whole;
+	return start;
+}
+
+remove_big :: (gc: *GarbageCollector, page: *CollectedPage) {
+	for i: 0..page.size / PAGE_SIZE - 1 { gc.found[slot_of(gc, page.start / PAGE_SIZE + i)] = 0; }
+	runtime.unmap_memory(page.start, page.size);
+	i := 0;
+	while gc.pages[i] != page { i++; }
+	gc.page_count--;
+	gc.pages[i] = gc.pages[gc.page_count];
+	free(page.states);
+	free(page);
+}
+
+//Address is always divisible by PAGE_SIZE. Windows does it alone, Linux gives more memory and the rest is returned
+map_pages :: (size: s64) -> s64 {
+	#if OS == Windows { return runtime.map_memory(size); }
+	else {
+		start := runtime.map_memory(size + PAGE_SIZE);
+		if start == 0 { return 0; }
+		address := (start + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE;
+		if address > start { runtime.unmap_memory(start, address - start); }
+		if address < start + PAGE_SIZE { runtime.unmap_memory(address + size, start + PAGE_SIZE - address); }
+		return address;
+	}
+}
+
+// ---------------------------------------- pages by address
+//Position of the page or of the place for it
+slot_of :: (gc: *GarbageCollector, key: s64) -> s64 {
+	slot := key * 0x9E3779B1 / 65536 & (gc.slot_count - 1);
+	while gc.keys[slot] != 0 && gc.keys[slot] != key { slot = slot + 1 & (gc.slot_count - 1); }
+	return slot;
+}
+page_of :: (gc: *GarbageCollector, address: s64) -> *CollectedPage { return gc.found[slot_of(gc, address / PAGE_SIZE)]; }
+
+add_page :: (gc: *GarbageCollector, start: s64, size: s64) -> *CollectedPage {
+	page: *CollectedPage = malloc(sizeof(CollectedPage));
+	page.start = start;
+	page.size = size;
+	if gc.page_count == gc.page_capacity {
+		gc.page_capacity = max(gc.page_capacity * 2, 64);
+		bigger: **CollectedPage = malloc(gc.page_capacity * 8);
+		copy_memory(bigger, gc.pages, gc.page_count * 8);
+		free(gc.pages);
+		gc.pages = bigger;
+	}
+	gc.pages[gc.page_count] = page;
+	gc.page_count++;
+	if gc.lowest == 0 || start < gc.lowest { gc.lowest = start; }
+	gc.highest = max(gc.highest, start + size);
+
+	needed := size / PAGE_SIZE;
+	if (gc.used_slots + needed) * 2 > gc.slot_count { //removed pages don't have to be there anymore
+		total := 0;
+		for i: 0..gc.page_count - 1 { total += gc.pages[i].size / PAGE_SIZE; }
+		gc.slot_count = 1024;
+		while gc.slot_count < total * 4 { gc.slot_count *= 2; }
+		free(gc.keys);
+		free(gc.found);
+		gc.keys = malloc(gc.slot_count * 8);
+		gc.found = malloc(gc.slot_count * 8);
+		gc.used_slots = 0;
+		for i: 0..gc.page_count - 1 { add_slots(gc, gc.pages[i]); }
+	}
+	else { add_slots(gc, page); }
+	return page;
+}
+add_slots :: (gc: *GarbageCollector, page: *CollectedPage) {
+	for i: 0..page.size / PAGE_SIZE - 1 {
+		key := page.start / PAGE_SIZE + i;
+		slot := slot_of(gc, key);
+		if gc.keys[slot] == 0 { gc.keys[slot] = key; gc.used_slots++; }
+		gc.found[slot] = page;
+	}
+}
+
+// ---------------------------------------- cleaning
+clean :: (gc: *GarbageCollector) {
+	//Values can be only in registers of the procedures which called us
+	registers: s64[8];
+	runtime.save_registers(registers.data);
+
+	//Nothing can be allocated when the threads are stopped, some of them can be just inside of malloc
+	blocks := 0;
+	for i: 0..gc.page_count - 1 { blocks += gc.pages[i].count; }
+	needed := blocks / 4 + 16384;
+	if gc.waiting_capacity < needed {
+		free(gc.waiting);
+		gc.waiting = malloc(needed * 16);
+		gc.waiting_capacity = needed;
+	}
+	if !runtime.stop_threads() { gc.limit = gc.used * 2; return; }
+	is_known := mark_threads(gc, cast(s64) cast(ptr) registers.data);
+	if is_known {
+		mark_range(gc, runtime.globals_start, runtime.globals_end);
+		mark_waiting(gc);
+		while gc.is_full {
+			gc.is_full = false;
+			mark_again(gc);
+		}
+	}
+	runtime.continue_threads();
+	if is_known { sweep(gc); }
+	gc.limit = max(gc.used * 2, FIRST_LIMIT);
+}
+
+//False when this thread wasn't started by module thread, so we don't know where its stack ends
+mark_threads :: (gc: *GarbageCollector, bottom: s64) -> bool {
+	if !runtime.is_threaded { mark_range(gc, bottom, runtime.first_stack); return true; }
+	id := runtime.thread_id();
+	is_known := false;
+	it := runtime.threads;
+	while it != 0 {
+		if it.id == id { mark_range(gc, bottom, it.top); is_known = true; }
+		else if it.id != 0 {
+			mark_range(gc, it.bottom, it.top);
+			registers := cast(s64) cast(ptr) it.registers.data;
+			#if OS == Windows { mark_range(gc, registers, registers + sizeof(it.registers)); }
+		}
+		value := cast(s64) it.value;
+		if value >= gc.lowest && value < gc.highest { mark_block(gc, value); }
+		it = it.next;
+	}
+	return is_known;
+}
+
+mark_range :: (gc: *GarbageCollector, from: s64, to: s64) {
+	lowest := gc.lowest;
+	size := gc.highest - lowest;
+	address := from;
+	last := to - 8;
+	while address <= last {
+		words: *s64 = cast(ptr) address;
+		if words[0] == 0 && (address + 8 > last || words[1] == 0) { address += 8; continue; }
+		//members of structs aren't aligned, so address can start on every byte
+		for i: 0..min(7, last - address) {
+			value: *s64 = cast(ptr) (address + i);
+			if cast(u64) (*value - lowest) < cast(u64) size { mark_block(gc, *value); }
+		}
+		address += 8;
+	}
+}
+
+mark_block :: (gc: *GarbageCollector, value: s64) {
+	page := page_of(gc, value);
+	if page == 0 || page.count == 0 { return; }
+	index := (value - page.start) / page.block_size;
+	if index >= page.count || page.states[index] != BLOCK_USED { return; }
+	page.states[index] = BLOCK_MARKED;
+	if gc.waiting_count == gc.waiting_capacity { gc.is_full = true; return; }
+	gc.waiting[gc.waiting_count * 2] = page.start + index * page.block_size;
+	gc.waiting[gc.waiting_count * 2 + 1] = page.block_size;
+	gc.waiting_count++;
+}
+
+mark_waiting :: (gc: *GarbageCollector) {
+	while gc.waiting_count > 0 {
+		gc.waiting_count--;
+		start := gc.waiting[gc.waiting_count * 2];
+		mark_range(gc, start, start + gc.waiting[gc.waiting_count * 2 + 1]);
+	}
+}
+
+mark_again :: (gc: *GarbageCollector) {
+	for i: 0..gc.page_count - 1 {
+		page := gc.pages[i];
+		for q: 0..page.count - 1 {
+			if page.states[q] != BLOCK_MARKED { continue; }
+			start := page.start + q * page.block_size;
+			mark_range(gc, start, start + page.block_size);
+			mark_waiting(gc);
+		}
+	}
+}
+
+//Other threads already run, they can only wait for the lock
+sweep :: (gc: *GarbageCollector) {
+	gc.collections++;
+	gc.used = 0;
+	gc.empty = 0;
+	for i: 0..SIZE_COUNT - 1 { gc.with_place[i].first = 0; }
+	i := gc.page_count - 1;
+	while i >= 0 {
+		page := gc.pages[i];
+		i--;
+		used := 0;
+		for q: 0..page.count - 1 {
+			if page.states[q] == BLOCK_MARKED { page.states[q] = BLOCK_USED; used++; } else { page.states[q] = BLOCK_FREE; }
+		}
+		gc.used += used * page.block_size;
+		if page.size_index < 0 { if used == 0 { remove_big(gc, page); } continue; }
+		page.next = 0;
+		if used == 0 {
+			free(page.states);
+			page.states = 0;
+			page.count = 0;
+			page.first_free = 0;
+			page.next = gc.empty;
+			gc.empty = page;
+			continue;
+		}
+		if used == page.count { page.first_free = 0; continue; }
+		link_free(page);
+		page.next = gc.with_place[page.size_index].first;
+		gc.with_place[page.size_index].first = page;
+	}
 }

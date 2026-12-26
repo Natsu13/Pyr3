@@ -10,7 +10,7 @@
 //  lock.use() { total += part; }           only one thread can be inside
 //  Threads.add(&done, 1);
 //print, format, malloc and free can be used everywhere, every printed text is whole. use_memory is only for its own thread
-//and Arena or MemoryCheck can't be used by more threads at once. On Linux only the first thread can call libraries as libc.
+//and Arena or MemoryCheck can't be used by more threads at once, only GarbageCollector is also for threads started inside of it. On Linux only the first thread can call libraries as libc.
 
 Thread :: struct { task: *Task; }
 
@@ -29,7 +29,7 @@ start :: (body: ()) -> Thread #caller {
 wait :: (thread: *Thread) {
 	if thread.task == 0 { return; }
 	wait_for_task(thread.task);
-	free(thread.task);
+	free(thread.task);		//it isn't from use_memory
 	thread.task = 0;
 }
 operator free :: (thread: *Thread) { wait(thread); }
@@ -122,19 +122,34 @@ Task :: struct {
 	id: s64;				//on Linux it's 0 after the end
 	handle: ptr;			//stack on Linux
 	is_done: s64;
+	memory: *Memory;		//the same as in the thread which started it, when it can be shared
 	body: (value: ptr);
 	value: ptr;
+	info: runtime.Running_Thread;
 }
 
 start_task :: (body: ptr, value: ptr) -> Thread #caller {
 	runtime.start_threads();
 	result: Thread;
-	result.task = malloc(sizeof(Task));
+	memory := runtime.shared_memory();
+	use_memory(0) { result.task = malloc(sizeof(Task)); }	//it's in the list of threads and it's freed by wait
+	result.task.memory = memory;
+	result.task.info.value = value;
 	address: *ptr = cast(ptr) &result.task.body;
 	*address = body;
 	result.task.value = value;
+	runtime.add_thread(&result.task.info);
 	if !run_task(result.task) { runtime.fail_here("Thread can't be started"); }
 	return result;
+}
+
+run_body :: (task: *Task) {
+	top: s64[1];		//everything what the procedure uses is under it
+	runtime.begin_thread(&task.info, cast(s64) cast(ptr) top.data);
+	if task.memory == 0 { task.body(task.value); }
+	else { use_memory(task.memory) { task.body(task.value); } }
+	runtime.remove_thread(&task.info);
+	write(&task.is_done, 1);
 }
 
 #if OS == Linux {
@@ -187,8 +202,7 @@ start_task :: (body: ptr, value: ptr) -> Thread #caller {
 		stack.address = task.handle + GUARD_SIZE + STACK_SIZE;
 		stack.size = SIGNAL_STACK_SIZE;
 		sys_sigaltstack(&stack, 0);
-		task.body(task.value);
-		write(&task.is_done, 1);
+		run_body(task);
 		return 0;
 	}
 
@@ -221,6 +235,7 @@ start_task :: (body: ptr, value: ptr) -> Thread #caller {
 }
 else {
 	CreateThread :: (security: ptr, stack: s64, body: ptr, value: ptr, flags: u32, id: ptr) -> ptr #foreign "kernel32.dll";
+	ResumeThread :: (handle: ptr) -> u32 #foreign "kernel32.dll";
 	WaitForSingleObject :: (handle: ptr, milliseconds: u32) -> u32 #foreign "kernel32.dll";
 	CloseHandle :: (handle: ptr) -> s32 #foreign "kernel32.dll";
 	SetThreadStackGuarantee :: (size: *u32) -> s32 #foreign "kernel32.dll";
@@ -230,15 +245,17 @@ else {
 
 	run_task :: (task: *Task) -> bool {
 		handler: ptr = on_thread;
-		task.handle = CreateThread(0, STACK_SIZE, handler, task, 65536, 0);		//memory is given to the stack when it's needed
-		return task.handle != 0;
+		task.handle = CreateThread(0, STACK_SIZE, handler, task, 65540, 0);		//memory is given to the stack when it's needed
+		if task.handle == 0 { return false; }
+		task.info.handle = task.handle;
+		ResumeThread(task.handle);		//it was created stopped, so the handle is already there
+		return true;
 	}
 
 	on_thread :: (task: *Task, b: ptr, c: ptr, d: ptr) -> s32 #c_call {
 		reserve: u32 = 65536;	//report of stack overflow needs also some stack
 		SetThreadStackGuarantee(&reserve);
-		task.body(task.value);
-		write(&task.is_done, 1);
+		run_body(task);
 		return 0;
 	}
 

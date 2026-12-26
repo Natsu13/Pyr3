@@ -246,6 +246,9 @@ generate_lines :: () {
 			case NativeValue.LINES { add_relocation(IN_CODE, place, symbol_in(IN_DATA, start), true, 0); }
 			case NativeValue.PLACE { add_relocation(IN_CODE, place, symbol_in(IN_DATA, current_place), true, 0); }
 			case NativeValue.CODE_SIZE { set_number(&image_code, place, image_code.count, 8); }
+			case NativeValue.GLOBALS { add_relocation(IN_CODE, place, symbol_in(IN_ZERO, 0), true, 0); }
+			case NativeValue.GLOBALS_SIZE { set_number(&image_code, place, zero_size, 8); }
+			case NativeValue.STACK { }
 			case NativeValue.LINE_COUNT { set_number(&image_code, place, line_positions.count, 8); }
 		}
 	}
@@ -686,6 +689,11 @@ generate_instruction :: (it: *NativeInstruction) {
 			save_result(it.r, reg);
 		}
 		case Op.NATIVE {
+			if it.imm == cast(s64) NativeValue.STACK { //all procedures called at the start have their frames under it
+				move_address(RAX, at(RSP, line_frame + 8));
+				save_result(it.r, RAX);
+				return;
+			}
 			move_constant(RAX, 0x7FFFFFFFFFFFFFFF);		//changed at the end
 			Numbers.add(&native_places, image_code.count - 8);
 			Numbers.add(&native_kinds, it.imm);

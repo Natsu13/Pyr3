@@ -13,12 +13,19 @@ ExitProcess :: (code: u32) #foreign "kernel32.dll";
 SetThreadStackGuarantee :: (size: *u32) -> s32 #foreign "kernel32.dll";
 AddVectoredExceptionHandler :: (first: u32, handler: ptr) -> ptr #foreign "kernel32.dll";
 SetUnhandledExceptionFilter :: (handler: ptr) -> ptr #foreign "kernel32.dll";
+VirtualAlloc :: (address: ptr, size: s64, kind: u32, protection: u32) -> ptr #foreign "kernel32.dll";
+VirtualFree :: (address: ptr, size: s64, kind: u32) -> s32 #foreign "kernel32.dll";
+VirtualQuery :: (address: ptr, info: ptr, size: s64) -> s64 #foreign "kernel32.dll";
+OpenThread :: (rights: u32, inherit: s32, id: u32) -> ptr #foreign "kernel32.dll";
+SuspendThread :: (thread: ptr) -> u32 #foreign "kernel32.dll";
+ResumeThread :: (thread: ptr) -> u32 #foreign "kernel32.dll";
+GetThreadContext :: (thread: ptr, context: ptr) -> s32 #foreign "kernel32.dll";
 
 output: ptr = 0;
 heap: ptr = 0;
 
-start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string) {
-	remember(code, size, all_lines, count, place);
+start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string, globals: s64, globals_size: s64, stack_place: s64) {
+	remember(code, size, all_lines, count, place, globals, globals_size, stack_place);
 
 	output = GetStdHandle(-11);
 	mode: u32 = 0;
@@ -42,6 +49,37 @@ return_memory :: (block: ptr, size: s64) { HeapFree(heap, 0, block); }
 exit_program :: (code: s32) { ExitProcess(cast(u32) code); }
 thread_id :: () -> s64 { return GetCurrentThreadId(); }
 wait_a_bit :: () { SwitchToThread(); }
+
+//Memory from system is always filled with zeros
+map_memory :: (size: s64) -> s64 { return cast(s64) VirtualAlloc(0, size, 0x3000, 4); }
+unmap_memory :: (address: s64, size: s64) { VirtualFree(cast(ptr) address, 0, 0x8000); }
+
+// ---------------------------------------- stopping of threads
+prepare_stop :: () { if main_thread.handle == 0 { main_thread.handle = OpenThread(0x4A, 0, cast(u32) main_thread.id); } }
+stop_thread :: (it: *Running_Thread) -> bool { return SuspendThread(it.handle) != 0xFFFFFFFF; }
+
+//System stops the thread later, it's sure only when we have its registers
+wait_for_stop :: (it: *Running_Thread) -> bool {
+	place := (cast(s64) cast(ptr) it.registers.data + 15) / 16 * 16;
+	registers: *s64 = cast(ptr) place;
+	flags: *u32 = cast(ptr) (place + 48);
+	*flags = 0x10000B;		//all registers
+	if GetThreadContext(it.handle, registers) == 0 { return false; }
+
+	//Pages of the stack which weren't used yet can't be read, only the thread itself can add them
+	bottom := registers[19] / 8 * 8;	//rsp
+	while bottom < it.top {
+		info: s64[6];				//start, whole memory, protection, size, state and protection now
+		if VirtualQuery(cast(ptr) bottom, info.data, 48) == 0 { return false; }
+		protections: *u32 = cast(ptr) info.data;
+		if protections[9] == 4 { break; }
+		bottom = info[0] + info[3];
+	}
+	it.bottom = bottom;
+	return true;
+}
+continue_thread :: (it: *Running_Thread) { ResumeThread(it.handle); }
+continue_all :: () { }
 
 // ---------------------------------------- errors
 on_exception :: (info: *ptr, b: ptr, c: ptr, d: ptr) -> s32 #c_call { return report(info, false); }

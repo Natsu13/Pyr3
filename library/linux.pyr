@@ -30,6 +30,9 @@ sys_setrlimit :: (resource: s64, limit: *Limit) -> s64 { return system_call(160,
 sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 { return system_call(131, stack, old, 0, 0, 0, 0); }
 sys_yield :: () -> s64 { return system_call(24, 0, 0, 0); }
 sys_gettid :: () -> s64 { return system_call(186, 0, 0, 0); }
+sys_getpid :: () -> s64 { return system_call(39, 0, 0, 0); }
+sys_futex :: (word: *s64, operation: s64, value: s64) -> s64 { return system_call(202, word, cast(ptr) operation, value, 0, 0, 0); }
+sys_tgkill :: (process: s64, thread: s64, signal: s64) -> s64 { return system_call(234, process, cast(ptr) thread, signal); }
 sys_exit_group :: (code: s64) { system_call(231, code, 0, 0); }
 
 Action :: struct { handler: ptr; flags: s64; restorer: ptr; mask: u64; }
@@ -45,8 +48,8 @@ free_memory := 0;
 free_size := 0;
 returned: s64[16385];		//for every size / 16 the first returned block, there is address of the next one
 
-start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string) {
-	remember(code, size, all_lines, count, place);
+start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string, globals: s64, globals_size: s64, stack_place: s64) {
+	remember(code, size, all_lines, count, place, globals, globals_size, stack_place);
 	terminal: u8[256];
 	is_console = sys_ioctl(1, 0x5401, terminal.data) == 0;
 	stack_start = cast(s64) cast(ptr) terminal.data;
@@ -148,6 +151,48 @@ on_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
 	if is_threaded && address > context[20] - 1048576 && address < context[20] + 1048576 { message = "Stack overflow"; }	//rsp, stack of other thread
 	fail_in_code(context[21], context[20], message);	//rip, rsp
 }
+
+// ---------------------------------------- stopping of threads
+//Thread waits in the signal handler, the system saved there all its registers to the stack
+STOP_SIGNAL :: 23;		//SIGURG, nobody needs it and debugger doesn't stop there
+stop_number := 0;		//it's changed when threads can continue
+is_stop_ready := false;
+
+prepare_stop :: () {
+	if is_stop_ready { return; }
+	is_stop_ready = true;
+	//System wants address of code which ends the handler: mov eax, 15; syscall
+	code: *u64 = cast(ptr) sys_mmap(0, 4096, 7, 0x22, -1, 0);
+	*code = 0x050F0000000FB8;
+	action: Action;
+	action.handler = on_stop;
+	action.flags = 0x14000004;	//SA_SIGINFO, SA_RESTORER, SA_RESTART
+	action.restorer = code;
+	action.mask = 0xFFFFFFFFFFFFFFFF;
+	sys_sigaction(STOP_SIGNAL, &action, 0, 8);
+}
+
+on_stop :: (signal: s32, info: ptr, context: ptr, d: ptr) #c_call {
+	number := load(&stop_number);
+	id := thread_id();
+	it := threads;
+	while it != 0 && it.id != id { it = it.next; }
+	if it == 0 { return; }
+	swap(&it.bottom, cast(s64) cast(ptr) &number);
+	while load(&stop_number) == number { sys_futex(&stop_number, 128, number); }
+}
+
+stop_thread :: (it: *Running_Thread) -> bool { return sys_tgkill(sys_getpid(), it.id, STOP_SIGNAL) == 0; }
+wait_for_stop :: (it: *Running_Thread) -> bool {
+	while load(&it.bottom) == 0 { wait_a_bit(); }
+	return true;
+}
+continue_thread :: (it: *Running_Thread) { }
+continue_all :: () {
+	swap(&stop_number, stop_number + 1);
+	sys_futex(&stop_number, 129, 2147483647);
+}
+unmap_memory :: (address: s64, size: s64) { sys_munmap(cast(ptr) address, size); }
 
 //Compiler calls it only when the program uses libc, it can have its own not printed text
 finish_libc :: () {

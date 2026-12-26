@@ -173,7 +173,9 @@ void X64Generator::generate_lines() {
 		case NATIVE_CODE:		it.target = { SECTION_CODE, 0 }; break;
 		case NATIVE_LINES:		it.target = { SECTION_DATA, start }; break;
 		case NATIVE_PLACE:		it.target = current_place; break;
+		case NATIVE_GLOBALS:	it.target = { SECTION_ZERO, 0 }; break;
 		case NATIVE_CODE_SIZE:	number = (long long)code_size; break;
+		case NATIVE_GLOBALS_SIZE: number = (long long)image.zero_size; break;
 		default:				number = (long long)lines.size(); break;
 		}
 		if (number != 0 || value == NATIVE_LINE_COUNT) memcpy(&image.code[it.offset], &number, 8);
@@ -566,6 +568,11 @@ void X64Generator::generate_instruction(const NativeInstruction& it) {
 		break;
 	}
 	case OP_NATIVE:
+		if (imm == NATIVE_STACK) { //all procedures called at the start have their frames under it
+			code.address(RAX, Operand(RSP, frame + 8));
+			save(it.r, RAX);
+			break;
+		}
 		code.constant(RAX, LLONG_MAX); //changed at the end
 		native_values.push_back({ SECTION_CODE, code.position() - 8, {}, true, (int)imm });
 		save(it.r, RAX);

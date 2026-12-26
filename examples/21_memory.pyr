@@ -53,6 +53,15 @@ main :: () {
 	}
 	arena.free();
 
+	//Finds alone what can't be used anymore, so nothing has to be freed. Threads started inside use it too
+	gc: GarbageCollector;
+	gc.use() {
+		important := numbers(1000);
+		for i: 1..5000 { numbers(1000); }	//40 MB, but only a part of it at once
+		println("%d numbers, less than 10 MB: %v", important.count, gc.used < 10000000);
+	}
+	gc.free();
+
 	//Finds what wasn't freed
 	check: MemoryCheck;
 	check.use() {

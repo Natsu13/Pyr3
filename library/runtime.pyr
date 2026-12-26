@@ -1,13 +1,17 @@
 //Common part of runtime for all platforms, it's in every program. Procedures print, malloc and others in prelude.pyr
 //use it as module runtime, some of them are called directly by compiler. Only --memory doesn't use this file.
 //File of the platform (windows.pyr, linux.pyr) imports it and must define:
-//  start         :: (code: s64, size: s64, lines: *Line, count: s64, place: *string)   it must call remember
+//  start         :: (code: s64, size: s64, lines: *Line, count: s64, place: *string, globals: s64, globals_size: s64, stack_place: s64)
+//                   it must call remember
 //  write_output  :: (data: ptr, size: s64)
 //  get_memory    :: (size: s64) -> ptr        filled with zeros, 0 when there is not enough memory
 //  return_memory :: (block: ptr, size: s64)   the same size as for get_memory
 //  exit_program  :: (code: s32)
 //  thread_id     :: () -> s64                 never 0
 //  wait_a_bit    :: ()                        other threads can run
+//  map_memory    :: (size: s64) -> s64        whole pages directly from the system, only for GarbageCollector
+//  unmap_memory  :: (address: s64, size: s64)
+//  prepare_stop, stop_thread, wait_for_stop, continue_thread, continue_all   for stop_threads
 //Compiler has its own versions of all of them for #run, there runs the bytecode directly in the compiler
 
 Text :: struct { data: ptr; count: s64; }			//string is pointer to this
@@ -33,14 +37,20 @@ lines: *Line = 0;
 line_count := 0;
 current_place: *string = 0;	//where was runtime or foreign procedure called
 is_failing := false;
+globals_start := 0;			//all memory of global variables, for GarbageCollector
+globals_end := 0;
+first_stack := 0;			//stack of the first thread is under this address
 
 // ---------------------------------------- start and end
-remember :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string) {
+remember :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string, globals: s64, globals_size: s64, stack_place: s64) {
 	code_start = code;
 	code_size = size;
 	lines = all_lines;
 	line_count = count;
 	current_place = place;
+	globals_start = globals;
+	globals_end = globals + globals_size;
+	first_stack = stack_place;
 }
 
 finish :: () {
@@ -361,6 +371,7 @@ Memory :: struct {
 	release: (state: ptr, address: ptr, size: s64);
 	copy: (to: ptr, from: ptr, size: s64);			//for copy_memory
 	state: ptr;
+	is_shared: s64;			//with 1 threads started inside of use_memory use it too, so it must work for more of them at once
 }
 current_memory: *Memory = 0;
 allocated_at: string;		//where was malloc called, for allocate from Memory
@@ -459,6 +470,12 @@ memory_place :: () -> **Memory {
 	return if it == 0 then 0 else &it.memory;
 }
 
+//Memory for new thread, 0 is the normal one
+shared_memory :: () -> *Memory {
+	place := memory_place();
+	return if place != 0 && *place != 0 && (*place).is_shared != 0 then *place else 0;
+}
+
 // ---------------------------------------- threads
 //Module thread turns it on, the program without it only asks.
 //Printing of one text, format and errors are always whole,
@@ -491,7 +508,16 @@ leave :: () {
 	if print_depth == 0 { print_owner = 0; unlock(&print_lock); }
 }
 
-lock :: (word: *s64) { while swap(word, 1) != 0 { wait_a_bit(); } }
+//Mostly it's locked only for a moment, so it's faster to wait without the system
+lock :: (word: *s64) {
+	tries := 0;
+	while swap(word, 1) != 0 {
+		while load(word) != 0 {
+			tries++;
+			if tries % 256 == 0 { wait_a_bit(); } else { #asm { pause } }
+		}
+	}
+}
 unlock :: (word: *s64) { swap(word, 0); }
 //Names used in #asm are copied everywhere, so these ones are used only here
 swap :: (lock_word: *s64, lock_value: s64) -> s64 {
@@ -503,6 +529,113 @@ swap :: (lock_word: *s64, lock_value: s64) -> s64 {
 		mov old, rax
 	}
 	return old;
+}
+
+//The value is really read from the memory, other thread can change it
+load :: (lock_word: *s64) -> s64 {
+	old: s64;
+	#asm {
+		mov rcx, lock_word
+		mov rax, [rcx]
+		mov old, rax
+	}
+	return old;
+}
+
+//Registers which stay the same after a call, 8 of them. GarbageCollector searches addresses there
+save_registers :: (saved_registers: *s64) {
+	#asm {
+		mov rax, saved_registers
+		mov [rax], rbx
+		mov [rax + 8], rsi
+		mov [rax + 16], rdi
+		mov [rax + 24], rbp
+		mov [rax + 32], r12
+		mov [rax + 40], r13
+		mov [rax + 48], r14
+		mov [rax + 56], r15
+	}
+}
+
+//All threads started by module thread. The first thread is there since somebody wants to stop them
+Running_Thread :: struct {
+	id: s64;				//0 before it really runs
+	handle: ptr;			//only for Windows
+	top: s64;				//its stack is under this address
+	bottom: s64;			//used part of the stack starts here when the thread is stopped
+	value: ptr;				//parameter of its procedure
+	next: *Running_Thread;
+	registers: s64[156];	//only for Windows, on Linux they are on the stack
+	is_stopped: bool;
+}
+threads: *Running_Thread = 0;
+main_thread: Running_Thread;
+threads_lock := 0;
+
+add_thread :: (it: *Running_Thread) {
+	lock(&threads_lock);
+	it.next = threads;
+	threads = it;
+	unlock(&threads_lock);
+}
+//The new thread calls it before its procedure
+begin_thread :: (it: *Running_Thread, top: s64) {
+	lock(&threads_lock);
+	it.top = top;
+	it.id = thread_id();
+	unlock(&threads_lock);
+}
+remove_thread :: (it: *Running_Thread) {
+	lock(&threads_lock);
+	if threads == it { threads = it.next; }
+	else {
+		previous := threads;
+		while previous.next != it { previous = previous.next; }
+		previous.next = it.next;
+	}
+	unlock(&threads_lock);
+}
+
+//Only this thread runs until continue_threads. The others can be anywhere, also in malloc or print,
+//so there can't be called anything what waits for them. False when some of them can't be stopped, then all of them run
+stop_threads :: () -> bool {
+	if !is_threaded { return true; }
+	lock(&threads_lock);
+	if main_thread.id == 0 {
+		main_thread.id = first_thread;
+		main_thread.top = first_stack;
+		main_thread.next = threads;
+		threads = &main_thread;
+	}
+	prepare_stop();
+	id := thread_id();
+	is_done := true;
+	it := threads;
+	while it != 0 {
+		it.bottom = 0;
+		if is_done && it.id != 0 && it.id != id {
+			it.is_stopped = stop_thread(it);
+			if !it.is_stopped { is_done = false; }
+		}
+		it = it.next;
+	}
+	it = threads;
+	while it != 0 {
+		if it.is_stopped && !wait_for_stop(it) { is_done = false; }
+		it = it.next;
+	}
+	if !is_done { continue_threads(); }
+	return is_done;
+}
+continue_threads :: () {
+	if !is_threaded { return; }
+	continue_all();
+	it := threads;
+	while it != 0 {
+		if it.is_stopped { continue_thread(it); it.is_stopped = false; }
+		it = it.next;
+	}
+	unlock(&threads_lock);
 }
 
 //Place in the source code from which was the runtime called

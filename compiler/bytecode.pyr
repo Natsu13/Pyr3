@@ -116,7 +116,7 @@ DataPlace :: struct {
 data_blocks: DataBlocks.Array;
 
 //What the exe knows about itself, for start in runtime
-NativeValue :: enum { CODE; CODE_SIZE; LINES; LINE_COUNT; PLACE; }
+NativeValue :: enum { CODE; CODE_SIZE; LINES; LINE_COUNT; PLACE; GLOBALS; GLOBALS_SIZE; STACK; }
 
 //Value of type string is pointer to { data, count }
 STRING_DATA :: 0;

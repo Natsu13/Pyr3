@@ -124,7 +124,7 @@ struct StringValue {
 };
 
 //What the exe knows about itself, for start in runtime
-enum NativeValue { NATIVE_CODE, NATIVE_CODE_SIZE, NATIVE_LINES, NATIVE_LINE_COUNT, NATIVE_PLACE, NATIVE_COUNT };
+enum NativeValue { NATIVE_CODE, NATIVE_CODE_SIZE, NATIVE_LINES, NATIVE_LINE_COUNT, NATIVE_PLACE, NATIVE_GLOBALS, NATIVE_GLOBALS_SIZE, NATIVE_STACK, NATIVE_COUNT };
 
 //What is in OP_CONST (index b). String and type are pointers to StringValue, type has there its name. CONSTANT_RUN is #run without value yet, imm is its index
 const int CALLBACK_VALUE = 1;

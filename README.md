@@ -251,6 +251,11 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `memory` has allocators for `use_memory`: `Arena` returns all memory at once, `MemoryCheck` finds what wasn't freed, what was changed after `free`
   and what was written behind the end. `arena: Arena; arena.use() { } arena.free();`, `check: MemoryCheck; check.use() { } check.report();`.
   The report has the line of your program, also when the memory is from `+`, `format`, `Array.add` or something else from the library
+  - `GarbageCollector` frees alone everything what can't be used anymore: `gc: GarbageCollector; gc.use() { } gc.free();`. Threads started inside of the block use it too.
+    When the memory grows twice, all threads are stopped for a moment and it searches addresses in global variables, in stacks and in its own memory. `gc.collect()` does it now,
+    `gc.used` is how many bytes it has and `gc.collections` how many times was it cleaned
+  - It doesn't see addresses which are only in other memory: from `malloc` before the block, from `Arena` or in library. What is used from there must be also in some variable.
+    Number which looks as address can keep something longer, `operator free` isn't called and threads must be from module `thread`
 - `owners` has types which free their memory alone: `List(T)` is array which is copied whole, `Owned(T)` is one value which can be only moved
   and `Shared(T)` is one value for more owners, the last one frees it
 - `sort` sorts arrays: `sort(numbers)` or `sort(people, (a: Person, b: Person) -> bool { return a.age < b.age; })`. The same elements stay in the original order.
@@ -267,7 +272,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `Threads.each(images, resize);` divides array to all cores, `cores()` is how many of them there are.
   - Memory changed by more threads needs `lock: Threads.Lock;` and `lock.use() { }`. For one number is enough `add`, `read`, `write` and `replace`.
   - `print`, `format`, `malloc` and `free` work everywhere and printed texts aren't mixed. `use_memory` is only for its own thread,
-    one `Arena` or `MemoryCheck` can't be used by more threads at once.
+    one `Arena` or `MemoryCheck` can't be used by more threads at once. `GarbageCollector` can and new threads have it from the one which started them.
   - It can't be used in `#run` and with `--memory`. On Linux only the first thread can call libraries as libc.
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
@@ -501,6 +506,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `use_memory(&memory) { }` changes `malloc`, `free` and `copy_memory` in the block and in everything called from it. `use_memory(&memory) #below;`
   is for the rest of the current block. `Memory` is struct with procedures, `0` means the normal way:
   `allocate: (state: ptr, size: s64) -> ptr`, `release: (state: ptr, address: ptr, size: s64)`, `copy: (to: ptr, from: ptr, size: s64)` and `state: ptr`.
+  With `is_shared = 1` use it also threads started inside, so it must have own lock.
   - `free` always returns memory to the allocator from which it is, so it works also behind the block. `Memory` must exist as long as its memory.
   - Inside of these procedures is the normal `malloc`. With `--memory` is used only `copy`, other memory is watched by the compiler.
 - `#below` can be used for every procedure with `#block`: the block is everything to the end of the current one. `break`, `continue` and `return` there
