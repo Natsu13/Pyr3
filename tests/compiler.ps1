@@ -34,9 +34,15 @@ function Get-Result($build) {
     return "exit code $code`n" + $text.Trim()
 }
 
+# The file isn't needed any more
+function Get-Content64($file) {
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+    Remove-Item $file
+}
+
 # Prelude, runtime and modules are searched next to the exe
 $folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-compiler-$PID"
-New-Item -ItemType Directory $folder | Out-Null
+New-Item -ItemType Directory "$folder\a", "$folder\b" | Out-Null # the exe has name of its file for debugger inside, so names must be the same
 $first = Join-Path (Split-Path $Exe) "pyr-$PID-1.exe"
 $compiler = Join-Path (Split-Path $Exe) "pyr-$PID-2.exe"
 $failed = 0
@@ -58,7 +64,7 @@ try {
     foreach ($file in $files) {
         foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug') {
             $index++
-            $jobs += @{ File = $file.FullName; Target = $target; First = "$folder\a$index.exe"; Second = "$folder\b$index.exe" }
+            $jobs += @{ File = $file.FullName; Target = $target; First = "$folder\a\$index.exe"; Second = "$folder\b\$index.exe" }
         }
     }
 
@@ -74,9 +80,12 @@ try {
             $actual = Get-Result $job.Actual
             if ($expected -ceq $actual) {
                 if ($expected -ne 'exit code 0') { continue }
-                $a = [Convert]::ToBase64String([IO.File]::ReadAllBytes($job.First))
-                $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($job.Second))
-                Remove-Item $job.First, $job.Second
+                $a = Get-Content64 $job.First
+                $b = Get-Content64 $job.Second
+                if ($job.Target -like '*--debug' -and $a -ceq $b) { # file for debugger
+                    $a = Get-Content64 ([IO.Path]::ChangeExtension($job.First, '.pdb'))
+                    $b = Get-Content64 ([IO.Path]::ChangeExtension($job.Second, '.pdb'))
+                }
                 if ($a -ceq $b) { continue }
                 $expected = "$($a.Length * 3 / 4) bytes"
                 $actual = "$($b.Length * 3 / 4) bytes, content is different"

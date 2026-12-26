@@ -7,7 +7,10 @@ static NativeImage generate_windows_x64(const Program& program, bool is_direct_r
 static NativeImage generate_linux_x64(const Program& program, bool is_direct_run) { return X64Generator(program, X64_LINUX, is_direct_run).generate(); }
 
 static bool build_windows_x64(const Program& program, const fs::path& file, bool without_console) {
-	return PeWriter().write(generate_windows_x64(program, false), file, without_console);
+	auto image = generate_windows_x64(program, false);
+	if (!program.is_debug) return PeWriter().write(image, file, without_console, NULL);
+	PdbWriter pdb(program, image);
+	return PeWriter().write(image, file, without_console, &pdb);
 }
 
 static bool build_linux_x64(const Program& program, const fs::path& file, bool) {

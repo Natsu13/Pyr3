@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeImage.h"
+#include "PdbWriter.h"
 
 //Writes exe for 64 bit Windows
 class PeWriter {
@@ -20,5 +21,6 @@ private:
 public:
 	//Windows needs it for errors, both addresses are from the start of the image
 	static string function_table(const NativeImage& image, size_t code_address, size_t table_address);
-	bool write(const NativeImage& image, const fs::path& file, bool without_console);
+	//With pdb is written also the file for debugger, it has the same name
+	bool write(const NativeImage& image, const fs::path& file, bool without_console, PdbWriter* pdb);
 };

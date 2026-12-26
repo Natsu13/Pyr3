@@ -159,9 +159,10 @@ main :: () {
 	if with_bytecode { print_bytecode(); }
 
 	if target_system == "Linux" { use_linux_calls(); }
+	if is_debug && is_build && target_system == "Windows" { with_places = true; }	//they are also in the file for debugger
 	generate();
 	if is_direct_run { run_program(); }
-	if with_places {
+	if addresses.count > 0 {
 		is_found := true;
 		for i: 0..addresses.count - 1 { if !print_address(addresses[i]) { is_found = false; } }
 		exit(if is_found then 0 else 1);

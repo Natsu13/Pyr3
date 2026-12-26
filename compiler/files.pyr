@@ -2,6 +2,7 @@
 
 #import "assembler";
 #import "system";
+#import "pdb";
 Libraries :: #import "array" (T = *Library);
 Parts :: #import "array" (T = *Part);
 
@@ -215,6 +216,7 @@ READABLE :: 0x40000000;
 WRITABLE :: 0x80000000;
 WITH_DATA :: 0x40;
 EXECUTABLE :: 0x20000020;
+DEBUG_SIZE :: 28;
 
 write_exe :: (file: string, without_console: bool) -> bool {
 	nothing: Bytes.Array;
@@ -233,6 +235,30 @@ write_exe :: (file: string, without_console: bool) -> bool {
 	finish_relocations(EXE_BASE, import_places);
 	relocation_table := create_relocation_table();
 	relocation_address := add_part(".reloc", READABLE | 0x2000000 | WITH_DATA, relocation_table, relocation_table.count);
+
+	//Where is the file for debugger
+	pdb_file := concat(substring(file, 0, file.count - 4), ".pdb");
+	identity: Bytes.Array;
+	debug_address := 0;
+	if is_debug {
+		prepare_pdb();
+		identity = pdb_identity();
+		position := align(64 + 264 + (parts.count + 1) * 40, FILE_BLOCK);
+		for i: 0..parts.count - 1 { position += align(parts[i].content.count, FILE_BLOCK); }
+		name := name_of(pdb_file);
+		debug_address = next_address();
+		content: Bytes.Array;
+		add_number(&content, 0, 12);
+		add_number(&content, 2, 4);
+		add_number(&content, 4 + 16 + 4 + name.count + 1, 4);
+		add_number(&content, debug_address + DEBUG_SIZE, 4);
+		add_number(&content, position + DEBUG_SIZE, 4);
+		add_text(&content, "RSDS");
+		add_bytes(&content, identity);
+		add_number(&content, 1, 4);
+		add_ended_text(&content, name);
+		add_part(".debug", READABLE | WITH_DATA, content, content.count);
+	}
 
 	exe: Bytes.Array;
 	headers_size := align(64 + 264 + parts.count * 40, FILE_BLOCK);
@@ -273,6 +299,7 @@ write_exe :: (file: string, without_console: bool) -> bool {
 		if i == 1 { address = import_address; size = imported.count; }
 		if i == 3 { address = table_address; size = table_size; }
 		if i == 5 { address = relocation_address; size = relocation_table.count; }
+		if i == 6 && is_debug { address = debug_address; size = DEBUG_SIZE; }
 		add_number(&exe, address, 4);
 		add_number(&exe, size, 4);
 	}
@@ -297,6 +324,11 @@ write_exe :: (file: string, without_console: bool) -> bool {
 		add_bytes(&exe, parts[i].content);
 	}
 	fill_to(&exe, align(exe.count, FILE_BLOCK));
+	if is_debug {
+		sections: Bytes.Array;
+		for i: 0..parts.count * 40 - 1 { Bytes.add(&sections, exe.data[64 + 264 + i]); }
+		if !write_pdb(pdb_file, identity, sections) { return false; }
+	}
 	return File.write(file, to_text(exe));
 }
 

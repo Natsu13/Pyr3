@@ -107,7 +107,7 @@ string PeWriter::function_table(const NativeImage& image, size_t code_address, s
 	return table + info;
 }
 
-bool PeWriter::write(const NativeImage& image, const fs::path& file, bool without_console) {
+bool PeWriter::write(const NativeImage& image, const fs::path& file, bool without_console, PdbWriter* pdb) {
 	const unsigned long READ = IMAGE_SCN_MEM_READ | IMAGE_SCN_CNT_INITIALIZED_DATA;
 	size_t sections[4] = {};
 	parts.reserve(8);
@@ -148,6 +148,32 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 	}
 	size_t relocation_address = add_part(".reloc", READ | IMAGE_SCN_MEM_DISCARDABLE, relocations, relocations.size()).address;
 
+	//Where is the file for debugger
+	fs::path pdb_file = file;
+	pdb_file.replace_extension(".pdb");
+	string identity;
+	size_t debug_address = 0;
+	const size_t DEBUG_SIZE = sizeof(IMAGE_DEBUG_DIRECTORY);
+	if (pdb != NULL) {
+		identity = pdb->identity(parts[SECTION_CODE].content, parts[SECTION_DATA].content);
+		string link = "RSDS" + identity;
+		add_number(link, 1, 4);
+		link += pdb_file.filename().u8string() + '\0';
+
+		size_t position = align(sizeof(IMAGE_DOS_HEADER) + sizeof(IMAGE_NT_HEADERS64) + (parts.size() + 1) * sizeof(IMAGE_SECTION_HEADER), FILE_BLOCK);
+		for (auto& part : parts) position += align(part.content.size(), FILE_BLOCK);
+		debug_address = next_address();
+		IMAGE_DEBUG_DIRECTORY directory = {};
+		directory.Type = IMAGE_DEBUG_TYPE_CODEVIEW;
+		directory.SizeOfData = (DWORD)link.size();
+		directory.AddressOfRawData = (DWORD)(debug_address + DEBUG_SIZE);
+		directory.PointerToRawData = (DWORD)(position + DEBUG_SIZE);
+		string content;
+		add_struct(content, directory);
+		content += link;
+		add_part(".debug", READ, content, content.size());
+	}
+
 	IMAGE_DOS_HEADER dos = {};
 	dos.e_magic = IMAGE_DOS_SIGNATURE;
 	dos.e_lfanew = sizeof(dos);
@@ -182,11 +208,12 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT] = { (DWORD)import_address, (DWORD)imported.size() };
 	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION] = { (DWORD)table_address, (DWORD)(image.functions.size() * 12) };
 	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC] = { (DWORD)relocation_address, (DWORD)relocations.size() };
+	if (pdb != NULL) optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_DEBUG] = { (DWORD)debug_address, (DWORD)DEBUG_SIZE };
 
 	string headers, content;
 	for (auto& part : parts) {
 		IMAGE_SECTION_HEADER section = {};
-		strncpy_s((char*)section.Name, sizeof(section.Name), part.name, _TRUNCATE);
+		memcpy(section.Name, part.name, min(strlen(part.name), sizeof(section.Name))); //strncpy_s would fill the rest in debug build
 		section.Misc.VirtualSize = (DWORD)part.size;
 		section.VirtualAddress = (DWORD)part.address;
 		section.Characteristics = part.flags;
@@ -198,6 +225,8 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 		}
 		add_struct(headers, section);
 	}
+
+	if (pdb != NULL && !pdb->write(pdb_file, identity, headers)) return false;
 
 	string exe;
 	add_struct(exe, dos);

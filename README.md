@@ -54,7 +54,7 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
-- `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses
+- `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [debugger](#debugging-in-visual-studio)
 - `--address=0x1A3F` prints the line for address from error of exe without `--debug`, it can be used more times. It needs the same source code, compiler and options as `--build` had
 - `--no-console` is for `--build`, the exe opens no console window
 - `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
@@ -127,6 +127,15 @@ else {
 }
 ```
 
+### Debugging in Visual Studio
+```
+Pyr3 --build --debug --no-optimize game.pyr
+```
+Next to `game.exe` is created `game.pdb` with lines and names of procedures. Open the exe as project in Visual Studio (`File > Open > Project/Solution`),
+open the `.pyr` file and add breakpoints. Stepping and call stack work, values of variables aren't there yet.
+It works also without `--no-optimize`, but some lines can be joined or skipped. Code from library which is inlined to your procedure belongs to your line.
+The pdb has full paths to the source code and it's created only for Windows.
+
 How it's made and what is needed for next platform:
 - `BytecodeBuilder` makes bytecode from the tree
 - `BytecodeOptimizer` changes finished bytecode: it computes known numbers (`2 * 10 * 3`), doesn't repeat the same
@@ -136,7 +145,7 @@ How it's made and what is needed for next platform:
 - `NativeCode` prepares it (removes useless instructions, finds which values are needed at the same time), it's same for all processors
 - `X64Generator` changes it to machine code for x64, differences between systems are in `X64Platform`
 - `AsmEncoder` changes instructions from `#asm` to machine code
-- `PeWriter` writes exe for Windows, `ElfWriter` file for Linux
+- `PeWriter` writes exe for Windows, `PdbWriter` file for its debugger, `ElfWriter` file for Linux
 - `Target.cpp` has list of platforms for `--target=name`
 
 ## Prelude
@@ -307,7 +316,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `owners.pyr` calls `operator free` and `operator =`
 - `stored.pyr` prepares values of `#run` and `#embed`, `runner.pyr` runs the bytecode for them as `BytecodeRunner` in C++
 - `optimizer.pyr` makes them shorter, it's the same as `BytecodeOptimizer` in C++
-- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code, `asm.pyr` is for `#asm`, `files.pyr` writes the exe and `run.pyr` runs it without file
+- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code, `asm.pyr` is for `#asm`, `files.pyr` writes the exe, `pdb.pyr` file for debugger and `run.pyr` runs it without file
 - `.\tests\compiler.ps1` builds the compiler by itself and compares it with the one in C++ on all programs in tests, examples and `compiler/`
 - `.\tests\lexer.ps1` compares only lexers, tokens are printed by `compiler/tokens.pyr`
 
