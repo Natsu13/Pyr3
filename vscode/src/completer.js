@@ -353,7 +353,15 @@ class Completer {
 		if (v === '#') return { value: basic(['line', 'column'].includes(doc.v(i + 1)) ? 's64' : 'string'), next: i + 2 };
 		if (v === 'true' || v === 'false' || v === '!') return { value: basic('bool'), next: i + 1 };
 		if (v === '-' || v === '~') return this.primary(i + 1, end, ctx);
-		if (v === 'sizeof' || v === 'membersof') return { value: basic('s64'), next: i + 1 };
+		if (v === 'sizeof') return { value: basic('s64'), next: i + 1 };
+		if (v === 'membersof') {
+			const close = doc.close.get(i + 1);
+			if (close === undefined) return null;
+			if (doc.v(close + 1) === '.' && doc.v(close + 2) === 'count') return { value: basic('s64'), next: close + 3 };
+			const of = this.in_membersof(doc, i, ctx);	// array with all values of the enum
+			if (!of || (of.kind !== 'enum' && of.kind !== 'generic')) return null;
+			return this.postfix({ is: 'value', type: { k: 'array', of: of.type, size: of.count }, ctx: of.ctx }, close + 1, end, ctx, result);
+		}
 		if (v === 'typeof') {
 			const close = doc.close.get(i + 1);
 			const value = { is: 'value', type: { k: 'type' }, ctx: null };
@@ -439,6 +447,24 @@ class Completer {
 		return { value, next: i };
 	}
 
+	// What is in membersof(...): enum, struct or generic, which can be any of them. With is_type there is directly the type
+	in_membersof(doc, i, ctx) {
+		const type = doc.parse_type(i + 2).type;
+		let known = type && this.resolve(type, ctx), result = { type, ctx, is_type: true };
+		if (!known && type && type.k === 'name' && this.lookup(type.name, ctx).some((it) => it.symbol.kind === 'generic')) return { ...result, kind: 'generic', count: '' };
+		if (!known) {
+			let value = this.value_of({ value: this.evaluate(i + 2, doc.close.get(i + 1), ctx) });
+			known = value && this.resolve(value.type, value.ctx);
+			if (known && known.type.k === 'pointer') {
+				value = { type: known.type.to, ctx: known.ctx };
+				known = this.resolve(value.type, value.ctx);
+			}
+			if (!known) return null;
+			result = { type: value.type, ctx: value.ctx, is_type: false };
+		}
+		return { ...result, kind: known.type.k, count: known.type.k === 'enum' ? String(known.type.members.length) : '' };
+	}
+
 	// Type of the variable or constant
 	value_of(result) {
 		const value = result && result.value;
@@ -459,10 +485,9 @@ class Completer {
 			if (symbol.doc.find(start, end, ['..']) < end) return basic('s64');
 			if (symbol.doc.v(start) === 'membersof') {
 				if (symbol.loop_index > 0) return basic('string');
-				const type = symbol.doc.parse_type(start + 2).type;
-				const known = type && this.resolve(type, place);
-				if (!known) return null;	// every member has other type
-				return known.type.k === 'enum' ? { is: 'value', type, ctx: place } : { is: 'value', type: { k: 'type' }, ctx: null };
+				const of = this.in_membersof(symbol.doc, start, place);
+				if (of && of.kind === 'enum') return { is: 'value', type: of.type, ctx: of.ctx };
+				return of && of.is_type ? { is: 'value', type: { k: 'type' }, ctx: null } : null;	// in value has every member other type
 			}
 			const type = symbol.doc.parse_type(start).type;
 			if (type && type.k !== 'array' && this.resolve(type, place)) return symbol.loop_index > 0 ? basic('s64') : { is: 'value', type, ctx: place };

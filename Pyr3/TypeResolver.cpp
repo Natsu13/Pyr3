@@ -1244,7 +1244,12 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 		resolve_type(expression);
 		return interpret->type_definition;
 	case AST_TYPESIZEOF:
-		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) interpret->fail(expression->token, "'membersof' can be used only as 'for it, name: membersof(x)' or 'membersof(x).count'");
+		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) { //Color[3] with all values
+			bool is_type, is_pointer;
+			AST_Type* type = type_in_membersof(expression, &is_type, &is_pointer);
+			if (type->kind != AST_TYPE_ENUM) interpret->fail(expression->token, "'membersof' of struct can be used only as 'for it, name: membersof(x)' or 'membersof(x).count', its members have different types");
+			return make_array(type, (long long)((AST_Enum*)type)->members->expressions.size());
+		}
 		return (expression->flags & AST_TYPESIZEOF_IS_TYPEOF) ? interpret->type_definition : interpret->type_s64;
 	case AST_STORED: {
 		auto stored = (AST_Stored*)expression;
@@ -1357,6 +1362,11 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 			array->element = ((AST_Array*)type)->element;
 			array->count = (long long)((AST_Block*)declaration->value)->expressions.size();
 			return array;
+		}
+		if (type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count == -1 && declaration->value != NULL
+			&& declaration->value->type == AST_TYPESIZEOF && (declaration->value->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) {
+			AST_Type* values = type_of(declaration->value);
+			if (same_type(((AST_Array*)values)->element, ((AST_Array*)type)->element)) return values;
 		}
 		if (declaration->value != NULL) set_short(declaration->value, type);
 		if (declaration->default_value != NULL) set_short(declaration->default_value, type);

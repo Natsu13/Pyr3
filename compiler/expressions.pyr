@@ -260,6 +260,7 @@ build_expression :: (node: *Node) -> s64 {
 		case NodeKind.CONDITION { return build_choice(node, type); }
 		case NodeKind.STORED { return build_stored(node); }
 		case NodeKind.SIZEOF {
+			if is_membersof(node) { return build_enum_values(type); }
 			size := const_int(node);
 			return constant(size);
 		}
@@ -335,6 +336,18 @@ build_list_value :: (list: *Node, type: *Node) -> s64 {
 	emit(Op.ZERO, address, -1, -1, size);
 	build_list(list, memory, address, 0);
 	if memory != type { return build_view(address, memory); }
+	return address;
+}
+
+//membersof(Color) as value
+build_enum_values :: (type: *Node) -> s64 {
+	size := size_of(type.element);
+	address := new_register();
+	emit(Op.LOCAL_ADDRESS, address, -1, -1, new_memory(size_of(type)));
+	for it, i: type.element.members.items.list() {
+		place := in_memory(type.element, address, i * size);
+		store(&place, constant(it.enum_value));
+	}
 	return address;
 }
 

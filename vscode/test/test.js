@@ -228,6 +228,13 @@ complete('main :: () { x := 5; #if typeof(x).| { } }', 'is_view: bool', 'is_stru
 complete('main :: () { x := 5; name := typeof(x).name; name.| }', 'count: s64', '!is_view');
 complete(TYPES + 'main :: () { for type, name: membersof(Point) { type.| } }', 'is_view: bool', 'name: string');
 complete(FRUIT + 'main :: () { for it, name: membersof(Fruit) { | } }', 'it: Fruit', 'name: string');
+complete(FRUIT + 'main :: () { f: Fruit; for it: membersof(f) { | } }', 'it: Fruit');
+complete('list_type :: (type: typeof($T)) { for member, name: membersof(T) { member.| } }', 'is_view: bool', 'name: string');
+complete('main :: () { list_type := (type: typeof($T)) { for member, name: membersof(T) { | } } }', 'member: type', 'name: string');
+complete(FRUIT + 'main :: () { a := membersof(Fruit); b := a[0]; f: Fruit; c := membersof(f); n := membersof(Fruit).count; for it, i: a { | } }', 'b: Fruit', 'n: s64', 'it: Fruit', 'i: s64');
+complete(FRUIT + 'main :: () { a := membersof(Fruit); a.| }', 'count: s64', 'data: *Fruit');
+complete('all :: (type: typeof($T)) { list := membersof(T); it := list[0]; | }', 'list: T[]', 'it: T');
+complete(TYPES + 'main :: () { p: Point; for it, name: membersof(p) { | } }', 'it', 'name: string');
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { }\nmain :: () { p := make(Point); | }', 'p: *Point');
 complete(TYPES + 'main :: () { list: Point[5]; for it: list[1..2] { it.| } }', 'x: s64');
 complete(TYPES + 'main :: () { list: Point[5]; a := list[1..]; b := "text"[1..2]; c := \'}\'; d := if c == \'"\' then 1.5 else 2; e := 0b101; f := ~e; | }', 'a: Point[]', 'b: string', 'c: char', 'd: float', 'e: s64', 'f: s64');

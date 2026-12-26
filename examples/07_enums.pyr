@@ -40,6 +40,10 @@ main :: () {
 	}
 	println(membersof(Error).count);
 
+	//or as array which can be saved, given to procedures and changed
+	colors := membersof(Color);
+	print(colors.count); print(" colors, the last one is "); println(colors[colors.count - 1]);
+
 	found, ok := find_color("BLUE");
 	if ok { print("found "); println(found); }
 

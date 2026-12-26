@@ -1,0 +1,30 @@
+3
+Pear
+[Apple, Pear, Plum]
+[Plum, Pear, Plum]
+[Apple, Pear, Plum]
+[Apple, Pear, Plum]
+[Apple, Pear, Plum]
+3
+3
+3
+0=NONE 1=FOUND 2=LAST 
+3
+0=A 1=B 
+2
+
+0
+Pear
+[Apple, Pear, Plum]
+[Apple, Pear, Plum]
+{ list = [NONE, FOUND, LAST], one = [Apple, Pear, Plum] }
+true
+Pear
+3
+enum[3]
+[Apple, Pear, Plum]
+3
+[Apple, Pear, Plum]
+[Apple, Apple, Apple]
+[Apple, Pear, Plum]
+[Apple, Pear, Plum]

@@ -493,6 +493,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - The body is placed once for every member, so `#if typeof(it) == string { }` works there, but `break` and `continue` not.
   - `for type, name: membersof(Person) { }` is only for the type: `type.name`, `sizeof(type)`, `x: type;`. `membersof(Person).count` is count of members.
   - `for it, name: membersof(Color) { }` goes through values of enum. `it` is constant, so also `#if it == Color.RED { }` works there.
+  - `colors := membersof(Color);` is array with all values of enum in the order in which they are written, the same as `colors: Color[] = { .RED, .GREEN, .BLUE };`.
+    It works also with `T` in generic procedure. As constant it needs `#run`: `COLORS :: #run membersof(Color);`. Members of struct have different types, so they can't be saved this way.
 - `break` and `continue` work in the nearest `for` or `while`. `break i;` and `continue i;` are for the loop with this variable:
   `for i: 0..9 { for j: 0..9 { if i * j == 42 { break i; } } }`. The name must be on the same line.
 - Procedure with result must have `return` on every way, otherwise it's error. `while true { }` without `break`, `exit`, `assert(false)`

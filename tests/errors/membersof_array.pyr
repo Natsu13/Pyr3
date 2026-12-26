@@ -1,0 +1,17 @@
+Point :: struct { x: s64; y: f64; }
+Color :: enum { RED; GREEN; }
+Other :: enum { A; B; }
+Shape :: enum { Circle: f64; Empty; }
+ALL :: membersof(Color);
+view :: () -> Color[] { return membersof(Color); }
+Box :: struct { list: Color[]; }
+main :: () {
+	a := membersof(Point);
+	b: Other[] = membersof(Color);
+	c: Color[3] = membersof(Color);
+	d := membersof(Shape);
+	box: Box;
+	box.list = membersof(Color);
+	e := membersof(Color);
+	println(e[2]);
+}

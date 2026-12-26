@@ -933,6 +933,21 @@ int BytecodeBuilder::build_list_value(AST_Block* list, AST_Type* type) {
 	return memory != type ? build_view(address, memory) : address;
 }
 
+//membersof(Color) as value
+int BytecodeBuilder::build_enum_values(AST_Array* type) {
+	int size = types->size_of(type->element);
+	int address = new_register();
+	emit(OP_LOCAL_ADDRESS, address, -1, -1, new_memory(types->size_of(type)));
+	Place place;
+	place.type = type->element;
+	place.address = address;
+	for (auto it : ((AST_Enum*)type->element)->members->expressions) {
+		store(place, constant(((AST_Declaration*)it)->enum_value));
+		place.offset += size;
+	}
+	return address;
+}
+
 //Branches are converted directly to the type, so 0.1 for f64 has the full precision
 int BytecodeBuilder::build_choice(AST_Condition* condition, AST_Type* type) {
 	int result = new_register();
@@ -2234,6 +2249,7 @@ int BytecodeBuilder::build_expression(AST_Expression* expression) {
 	case AST_CONDITION:	return build_choice((AST_Condition*)expression, type);
 	case AST_STORED:	return build_stored((AST_Stored*)expression);
 	case AST_TYPESIZEOF: {
+		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) return build_enum_values((AST_Array*)type);
 		long long size;
 		types->const_int(expression, &size);
 		return constant(size);

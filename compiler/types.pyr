@@ -1295,7 +1295,12 @@ resolve_type_of :: (node: *Node) -> *Node {
 			return type_type;
 		}
 		case NodeKind.SIZEOF {
-			if is_membersof(node) { fail(node.token, "'membersof' can be used only as 'for it, name: membersof(x)' or 'membersof(x).count'"); return 0; }
+			if is_membersof(node) {		//Color[3] with all values
+				type := type_in_membersof(node);
+				if is_failed { return type_failed; }
+				if type.type_kind != TypeKind.ENUM { fail(node.token, "'membersof' of struct can be used only as 'for it, name: membersof(x)' or 'membersof(x).count', its members have different types"); return type_failed; }
+				return make_array(type, type.members.items.count);
+			}
 			if has(node, IS_TYPEOF) { return type_type; }
 			return type_s64;
 		}
@@ -1409,6 +1414,11 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 			array.element = type.element;
 			array.count = value.items.count;
 			return array;
+		}
+		if type.type_kind == TypeKind.ARRAY && type.count == -1 && value != 0 && is_membersof(value) {
+			values := type_of(value);
+			if is_failed { return type_failed; }
+			if same_type(values.element, type.element) { return values; }
 		}
 		if value != 0 { set_short(value, type); }
 		if declaration.default_value != 0 { set_short(declaration.default_value, type); }

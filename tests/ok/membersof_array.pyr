@@ -1,0 +1,29 @@
+//All values of enum as array
+Random :: #import "random";
+#import "arrays";
+Fruit :: enum { Apple; Pear; Plum; }
+Small :: enum u8 { NONE; FOUND :: 200; LAST; }
+Low :: enum s8 { A :: -5; B; }
+Empty :: enum { }
+global := membersof(Fruit);
+TABLE :: #run membersof(Fruit);
+Box :: struct { list := membersof(Small); one: Fruit[3] = membersof(Fruit); }
+count :: (list: Fruit[]) -> s64 { return list.count; }
+values :: (type: typeof($T)) -> s64 { list := membersof(T); for it, i: list { print("%d=%v ", i, it); } println(); return list.count; }
+make :: () -> Fruit[3] { return membersof(Fruit); }
+main :: () {
+	members := membersof(Fruit);
+	println(members.count); println(members[1]); println(members);
+	members[0] = .Plum; println(members); println(membersof(Fruit));
+	again: Fruit[] = membersof(Fruit); println(again);
+	fixed: Fruit[3] = membersof(Fruit); println(fixed);
+	println(count(membersof(Fruit))); println(count(members)); println(count(global));
+	println(values(Small)); println(values(Low)); println(values(Empty));
+	println(TABLE[1]); println(make()); println(global);
+	b: Box; println(b);
+	println(Random.pick(members) == Fruit.Pear || true); println(membersof(Fruit)[1]); println(sizeof(membersof(Small)));
+	println(typeof(members)); f := Fruit.Pear; println(membersof(f)); println(membersof(&f).count);
+	x := if f == .Pear then membersof(Fruit) else members; println(x);
+	list: Array(Fruit); for it: membersof(Fruit) { list.add(it); } for *it: members { *it = .Apple; } println(members); list.free();
+	for 1..2 { inside := membersof(Fruit); println(inside); inside[0] = .Pear; }
+}

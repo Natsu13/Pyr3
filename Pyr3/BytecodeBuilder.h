@@ -139,6 +139,7 @@ private:
 	void build_member(const Place& place, AST_Expression* value);
 	void build_defaults(AST_Type* type, int address, long long offset, long long first = 0);	//default values of members, array from the element first
 	int build_part(AST_Array* index);				//a[1..2]
+	int build_enum_values(AST_Array* type);
 	int build_choice(AST_Condition* condition, AST_Type* type);	//if a then b else c
 	void check_format(AST_Unary* call);				//print("%d", x)
 	void build_condition(AST_Condition* condition);
