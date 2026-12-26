@@ -57,6 +57,8 @@ NativeFunction :: struct {
 	push_offsets: Numbers.Array;	//behind the push
 	push_registers: Numbers.Array;
 	stack_size: s64;
+	change_offsets: Numbers.Array;	//stack behind the start: position and size of the frame with address of return
+	change_sizes: Numbers.Array;
 	body: s64;			//parameters are on their places from here
 	variables: NativeVariables.Array;	//only with with_variables
 }

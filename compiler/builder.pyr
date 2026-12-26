@@ -473,7 +473,7 @@ build_parameters :: (info: *ProcedureCode, procedure: *Node) {
 	for i: 0..params.count - 1 {
 		type := type_of_declaration(params[i]);
 		if !is_aggregate(type) && !is_address_taken(params[i].name) { set_register(params[i], i); }
-		else { place := new_variable(params[i], type); store(&place, i); }	//procedure has its own copy
+		else { place := new_variable(params[i], type); store(&place, i); set_ready(params[i]); }	//procedure has its own copy
 	}
 	return_types(procedure);
 }

@@ -1,34 +1,22 @@
 #pragma once
-#include "NativeImage.h"
+#include "DebugWriter.h"
 #include "PdbTypes.h"
 
 //Writes PDB, from this file Visual Studio knows lines and procedures of the exe. The same is in compiler/pdb.pyr
-class PdbWriter {
+class PdbWriter : private DebugWriter {
 private:
-	struct Line {
-		size_t position;	//from the start of the function
-		int file;
-		int row;
-		bool is_error;		//breakpoint isn't placed here
-	};
-
-	const Program& program;
-	const NativeImage& image;
 	PdbTypes types;
 	vector<string> streams;
-	map<string, int> file_indexes;		//by name in token
-	vector<string> files;				//full paths
 	vector<size_t> file_names;			//where are they in names
 	string names;						//all paths, name of file with views is the first
 	string symbols, lines;				//of module, the whole program is one
 	string references;					//list of procedures and global variables
 	vector<pair<string, size_t>> globals;	//name and position in references
 
-	bool is_library(Token* token) const;
-	int file_index(Token* token);
 	void add_globals();
-	void add_variables(const NativeFunction& function, size_t start, bool is_ours);
-	void add_function(const NativeFunction& function, size_t& place);
+	void add_variable(const NativeVariable& variable);
+	void add_variables(const Function& function, size_t start);
+	void add_function(const Function& function);
 	void add_lines(const NativeFunction& function, const vector<Line>& added);
 	static string views_header();
 	string types_stream(const PdbTypes& types, int hash_stream) const;

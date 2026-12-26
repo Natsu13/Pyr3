@@ -1,17 +1,9 @@
 //Writes PDB, from this file Visual Studio knows lines and procedures of the exe. The same is in Pyr3/PdbWriter.cpp
 //Format is described in LLVM documentation (The PDB File Format). The file has more streams, every one is divided to blocks
 
-#import "generator";
-#import "system";
+#import "debug";
 #import "pdb_types";
 
-PdbLine :: struct {
-	position: s64;		//from the start of the function
-	file: s64;
-	row: s64;
-	is_error: bool;		//breakpoint isn't placed here
-}
-PdbLines :: #import "array" (T = PdbLine);
 PdbSymbol :: struct {
 	name: string;
 	position: s64;
@@ -50,8 +42,6 @@ add_views :: (text: *Bytes.Array) {
 }
 
 pdb_streams: Bytes.Array[15];
-pdb_file_indexes: Offsets.Map;		//by name in token
-pdb_files: Letters.Array;			//full paths
 pdb_file_names: Numbers.Array;		//where are they in names
 pdb_names: Bytes.Array;				//all paths, name of file with views is the first
 pdb_symbols: Bytes.Array;			//of module, the whole program is one
@@ -84,15 +74,6 @@ add_symbol :: (symbols: *Bytes.Array, kind: s64, content: Bytes.Array) {
 	fill_to(symbols, end);
 }
 
-//Debugger needs the path which works from any folder
-debug_path :: (name: string) -> string {
-	path := full_path(name);
-	if path == "" { return name; }
-	if starts_with(path, "\\\\?\\UNC\\") { return concat("\\\\", substring(path, 8, path.count - 8)); }
-	if starts_with(path, "\\\\?\\") { return substring(path, 4, path.count - 4); }
-	return path;
-}
-
 //Everything what must be known before the exe is written
 prepare_pdb :: () {
 	Bytes.add(&pdb_names, 0);
@@ -111,75 +92,35 @@ prepare_pdb :: () {
 	add_ended_text(&compiler, "Pyr");
 	add_symbol(&pdb_symbols, 0x113C, compiler);
 
-	place := 0;
-	for i: 0..functions.count - 1 { place = add_pdb_function(functions[i], place); }
+	prepare_debug();
+	for i: 0..debug_files.count - 1 {
+		Numbers.add(&pdb_file_names, pdb_names.count);
+		add_ended_text(&pdb_names, debug_files[i]);
+	}
+	for i: 0..debug_functions.count - 1 { add_pdb_function(debug_functions[i]); }
 	add_pdb_globals();
 	finish_types();
 }
 
-pdb_file_index :: (token: *Token) -> s64 {
-	name := token.code.name;
-	if Offsets.contains(&pdb_file_indexes, name) { return Offsets.get(&pdb_file_indexes, name); }
-	path := debug_path(name);
-	index := 0;
-	while index < pdb_files.count && pdb_files[index] != path { index++; }
-	if index == pdb_files.count {
-		Letters.add(&pdb_files, path);
-		Numbers.add(&pdb_file_names, pdb_names.count);
-		add_ended_text(&pdb_names, path);
-	}
-	Offsets.set(&pdb_file_indexes, name, index);
-	return index;
-}
-
-//Returns the first place behind the function
-add_pdb_function :: (function: *NativeFunction, first_place: s64) -> s64 {
-	place := first_place;
-	while place < code_places.count && code_places[place].position < function.start { place++; }
-	index := code_places[place].procedure;
-	name := if function.start == entry then "entry" else "callback";
-	added: PdbLines.Array;
-	defer PdbLines.free(&added);
-	is_ours := true;
-	if index >= 0 {
-		info := procedures[index];
-		name = info.name;
-		if name.count == 0 { name = "procedure"; }
-		is_ours = info.procedure == 0 || !is_in_library(info.procedure.token);
-		first := place;
-		while place < code_places.count && code_places[place].position < function.end {
-			it := code_places[place];
-			token := it.token;
-			if place == first && info.procedure != 0 { token = info.procedure.token; }
-			place++;
-			if token == 0 || (is_ours && is_in_library(token)) { continue; }	//inlined library belongs to our line before it
-			line: PdbLine = { it.position - function.start, pdb_file_index(token), token.row, it.is_error };
-			if added.count > 0 && added[added.count - 1].position == line.position { PdbLines.pop(&added); }
-			if added.count > 0 {
-				last := added[added.count - 1];
-				if last.file == line.file && last.row == line.row && last.is_error == line.is_error { continue; }
-			}
-			PdbLines.add(&added, line);
-		}
-	}
-
+add_pdb_function :: (function: *DebugFunction) {
+	native := function.native;
 	start := pdb_symbols.count;
-	size := function.end - function.start;
+	size := native.end - native.start;
 	content: Bytes.Array;
 	defer Bytes.free(&content);
 	add_number(&content, 0, 4);
 	add_number(&content, 0, 4);		//here will be the end
 	add_number(&content, 0, 4);
 	add_number(&content, size, 4);
-	add_number(&content, max(function.body, function.prologue_size), 4);
+	add_number(&content, function.body, 4);
 	add_number(&content, size - 1, 4);
 	add_number(&content, PROCEDURE_TYPE, 4);
-	add_number(&content, function.start, 4);
+	add_number(&content, native.start, 4);
 	add_number(&content, 1, 2);		//code is the first section
 	add_number(&content, 0, 1);
-	add_ended_text(&content, name);
+	add_ended_text(&content, function.name);
 	add_symbol(&pdb_symbols, 0x1110, content);
-	add_pdb_variables(function, start, is_ours);
+	add_pdb_variables(function, start);
 	set_number(&pdb_symbols, start + 8, pdb_symbols.count, 4);
 	nothing: Bytes.Array;
 	add_symbol(&pdb_symbols, 6, nothing);
@@ -189,12 +130,11 @@ add_pdb_function :: (function: *NativeFunction, first_place: s64) -> s64 {
 	add_number(&reference, 0, 4);
 	add_number(&reference, start, 4);
 	add_number(&reference, 1, 2);	//module
-	add_ended_text(&reference, name);
-	symbol: PdbSymbol = { name, pdb_references.count };
+	add_ended_text(&reference, function.name);
+	symbol: PdbSymbol = { function.name, pdb_references.count };
 	PdbSymbols.add(&pdb_globals, symbol);
 	add_symbol(&pdb_references, 0x1125, reference);
-	if added.count > 0 { add_pdb_lines(function, added); }
-	return place;
+	if function.lines.count > 0 { add_pdb_lines(native, function.lines); }
 }
 
 add_pdb_globals :: () {
@@ -223,23 +163,27 @@ close_pdb_block :: () {
 	add_symbol(&pdb_symbols, 6, nothing);
 }
 
-//Variable is visible only from the place where it has its value, so there are blocks inside of blocks
-add_pdb_variables :: (function: *NativeFunction, start: s64, is_ours: bool) {
-	sorted: NativeVariables.Array;
-	defer NativeVariables.free(&sorted);
-	for i: 0..function.variables.count - 1 {
-		it := function.variables[i];		//hidden ones have space in the name
-		if it.from >= it.to || it.info.name[0] == ' ' || (is_ours && is_in_library(it.info.declaration.name)) { continue; }
-		place := sorted.count;
-		while place > 0 && (sorted[place - 1].from > it.from || (sorted[place - 1].from == it.from && sorted[place - 1].to < it.to)) { place--; }
-		NativeVariables.insert(&sorted, place, it);
-	}
+add_pdb_variable :: (variable: NativeVariable) {
+	content: Bytes.Array;
+	add_number(&content, variable.offset, 4);
+	add_number(&content, type_index(type_of_declaration(variable.info.declaration)), 4);
+	add_number(&content, 335, 2);		//rsp
+	add_ended_text(&content, variable.info.name);
+	add_symbol(&pdb_symbols, 0x1111, content);
+}
 
-	whole: PdbBlock = { 0, function.end - function.start, start };
+//Variable is visible only from the place where it has its value, so there are blocks inside of blocks
+add_pdb_variables :: (function: *DebugFunction, start: s64) {
+	address := function.native.start;
+	variables: NativeVariables.Array;	//Visual Studio stops also before the parameters are ready
+	defer NativeVariables.free(&variables);
+	for i: 0..function.parameters.count - 1 { NativeVariables.add(&variables, function.parameters[i]); }
+	for i: 0..function.variables.count - 1 { NativeVariables.add(&variables, function.variables[i]); }
+	whole: PdbBlock = { 0, function.native.end - address, start };
 	PdbBlocks.clear(&pdb_blocks);
 	PdbBlocks.add(&pdb_blocks, whole);
-	for i: 0..sorted.count - 1 {
-		it := sorted[i];
+	for i: 0..variables.count - 1 {
+		it := variables[i];
 		while pdb_blocks[pdb_blocks.count - 1].to <= it.from { close_pdb_block(); }
 		last := pdb_blocks[pdb_blocks.count - 1];
 		to := min(it.to, last.to);
@@ -248,24 +192,19 @@ add_pdb_variables :: (function: *NativeFunction, start: s64, is_ours: bool) {
 			add_number(&block, last.symbol, 4);
 			add_number(&block, 0, 4);
 			add_number(&block, to - it.from, 4);
-			add_number(&block, function.start + it.from, 4);
+			add_number(&block, address + it.from, 4);
 			add_number(&block, 1, 2);
 			add_number(&block, 0, 1);
 			added: PdbBlock = { it.from, to, pdb_symbols.count };
 			PdbBlocks.add(&pdb_blocks, added);
 			add_symbol(&pdb_symbols, 0x1103, block);
 		}
-		content: Bytes.Array;
-		add_number(&content, it.offset, 4);
-		add_number(&content, type_index(type_of_declaration(it.info.declaration)), 4);
-		add_number(&content, 335, 2);		//rsp
-		add_ended_text(&content, it.info.name);
-		add_symbol(&pdb_symbols, 0x1111, content);
+		add_pdb_variable(it);
 	}
 	while pdb_blocks.count > 1 { close_pdb_block(); }
 }
 
-add_pdb_lines :: (function: *NativeFunction, added: PdbLines.Array) {
+add_pdb_lines :: (function: *NativeFunction, added: DebugLines.Array) {
 	content: Bytes.Array;
 	defer Bytes.free(&content);
 	add_number(&content, function.start, 4);
@@ -427,8 +366,8 @@ module_info :: (sections: Bytes.Array) -> Bytes.Array {
 	add_number(&module, STREAM_MODULE, 2);
 	add_number(&module, pdb_symbols.count, 4);
 	add_number(&module, 0, 4);
-	add_number(&module, 8 + pdb_files.count * 8 + pdb_lines.count, 4);
-	add_number(&module, pdb_files.count, 4);
+	add_number(&module, 8 + debug_files.count * 8 + pdb_lines.count, 4);
+	add_number(&module, debug_files.count, 4);
 	add_number(&module, 0, 4);
 	add_number(&module, 0, 8);
 	add_ended_text(&module, "pyr");
@@ -462,12 +401,12 @@ module_info :: (sections: Bytes.Array) -> Bytes.Array {
 	sources: Bytes.Array;
 	source_names: Bytes.Array;
 	add_number(&sources, 1, 2);
-	add_number(&sources, pdb_files.count, 2);
+	add_number(&sources, debug_files.count, 2);
 	add_number(&sources, 0, 2);
-	add_number(&sources, pdb_files.count, 2);
-	for i: 0..pdb_files.count - 1 {
+	add_number(&sources, debug_files.count, 2);
+	for i: 0..debug_files.count - 1 {
 		add_number(&sources, source_names.count, 4);
-		add_ended_text(&source_names, pdb_files[i]);
+		add_ended_text(&source_names, debug_files[i]);
 	}
 	add_bytes(&sources, source_names);
 	fill_to(&sources, align(sources.count, 4));
@@ -627,14 +566,14 @@ write_pdb :: (file: string, identity: Bytes.Array, sections: Bytes.Array) -> boo
 	all_offsets: Numbers.Array;
 	Letters.add(&all_names, VIEWS_NAME);
 	Numbers.add(&all_offsets, VIEWS_OFFSET);
-	for i: 0..pdb_files.count - 1 { Letters.add(&all_names, pdb_files[i]); Numbers.add(&all_offsets, pdb_file_names[i]); }
+	for i: 0..debug_files.count - 1 { Letters.add(&all_names, debug_files[i]); Numbers.add(&all_offsets, pdb_file_names[i]); }
 	pdb_streams[STREAM_NAMES] = names_stream(pdb_names, all_names, all_offsets);
 	pdb_streams[STREAM_DEBUG] = module_info(sections);
 
 	module: Bytes.Array;
 	add_bytes(&module, pdb_symbols);
 	add_number(&module, 0xF4, 4);
-	add_number(&module, pdb_files.count * 8, 4);
+	add_number(&module, debug_files.count * 8, 4);
 	for i: 0..pdb_file_names.count - 1 {
 		add_number(&module, pdb_file_names[i], 4);
 		add_number(&module, 0, 4);		//without hash of the file

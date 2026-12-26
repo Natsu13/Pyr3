@@ -32,6 +32,7 @@ struct NativeFunction {
 	int prologue_size;
 	vector<pair<int, int>> pushes;	//offset behind the push and register
 	int stack_size;
+	vector<pair<int, int>> stack_changes;	//behind the start: position and size of the frame with address of return
 	int body = 0;		//parameters are on their places from here
 	vector<NativeVariable> variables;	//only with Program::with_variables
 };

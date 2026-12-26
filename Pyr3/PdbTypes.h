@@ -1,6 +1,18 @@
 #pragma once
 #include "TypeResolver.h"
 
+//Names of types for debuggers. Two different structs can't have the same name
+class TypeNames {
+private:
+	TypeResolver* types;
+	map<AST_Type*, string> names;
+	map<string, int> used_names;
+public:
+	TypeNames(TypeResolver* types) : types(types) {}
+	string name_of(AST_Type* type);	//of struct or enum
+	string text_of(AST_Type* type);
+};
+
 //Changes types of the program to records in PDB. Types which know other ones are always behind them,
 //only struct behind pointer is written by name and its content is added later. The same is in compiler/pdb_types.pyr
 class PdbTypes {
@@ -14,8 +26,7 @@ private:
 	TypeResolver* types;
 	map<string, int> known;					//index by content of the record
 	map<AST_Type*, int> structs, forwards;	//finished ones and only their names
-	map<AST_Type*, string> names;
-	map<string, int> used_names;
+	TypeNames names;
 	vector<AST_Type*> waiting;				//somebody has only pointer to them
 
 	int add(const string& content, const string& name = "");
@@ -25,15 +36,13 @@ private:
 	int forward(AST_Type* type);
 	int behind_pointer(AST_Type* type);
 	int add_enum(AST_Enum* type);
-	string name_of(AST_Type* type);
-	string text_of(AST_Type* type);
 public:
 	string records;
 	string hashes;
 	string offsets;		//where are some of the types in records
 	int count = 0;
 
-	PdbTypes(TypeResolver* types) : types(types) {}
+	PdbTypes(TypeResolver* types) : types(types), names(types) {}
 	int add_procedure();	//without parameters
 	int index_of(AST_Type* type);
 	void finish();

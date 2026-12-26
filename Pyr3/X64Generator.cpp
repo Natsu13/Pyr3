@@ -228,6 +228,7 @@ void X64Generator::generate_procedure(int index, int end) {
 	procedure_index = index;
 	lines.push_back({ function.start, add_string(is_ours && info.procedure != NULL && program.is_debug ? info.name : ""), frame | LINE_START | (is_ours ? 0 : LINE_LIBRARY) });
 	image.places.push_back({ function.start, native.code[0].token, index, false });
+	current_function = &function;
 	generate_prologue(function);
 	function.body = program.with_variables ? (int)(code.position() - function.start) : function.prologue_size;
 	add_line(function.start + function.body, native.code[0].token);
@@ -254,6 +255,7 @@ void X64Generator::generate_procedure(int index, int end) {
 		for (auto& it : info.variables) {
 			int offset = it.in_register ? homes[it.index].offset : memory_offset + it.index;
 			function.variables.push_back({ &it, offset, positions[it.ready - info.address], positions[it.to - info.address] });
+			if ((int)function.variables.size() <= info.parameter_count) function.body = max(function.body, (int)function.variables.back().from);
 		}
 	generate_errors();
 	function.end = code.position();
@@ -330,10 +332,13 @@ void X64Generator::generate_prologue(NativeFunction& function) {
 	}
 }
 
-void X64Generator::generate_epilogue() {
-	if (stack_size > 0) code.alu_constant(ALU_ADD, RSP, stack_size);
-	for (size_t i = saved.size(); i > 0; i--) code.pop(saved[i - 1]);
+void X64Generator::generate_epilogue(NativeFunction& function) {
+	int size = frame + 8;
+	auto change = [&](int next) { function.stack_changes.push_back({ (int)(code.position() - function.start), next }); };
+	if (stack_size > 0) { code.alu_constant(ALU_ADD, RSP, stack_size); change(size - stack_size); }
+	for (size_t i = saved.size(); i > 0; i--) { code.pop(saved[i - 1]); change((int)i * 8); }
 	code.ret();
+	if (size > 8) change(size);
 }
 
 int X64Generator::error(const NativeInstruction& it, const string& message) {
@@ -394,6 +399,7 @@ void X64Generator::generate_callbacks() {
 		if (!called.callback_returns) code.zero(RAX);
 
 		code.alu_constant(ALU_ADD, RSP, 56);
+		function.stack_changes.push_back({ (int)(code.position() - function.start), 8 });
 		code.ret();
 		function.end = code.position();
 		image.functions.push_back(function);
@@ -537,7 +543,7 @@ void X64Generator::generate_instruction(const NativeInstruction& it) {
 				code.store(Symbol{ more_results.section, more_results.offset + (i - 4) * 8 }, RAX);
 			}
 		}
-		generate_epilogue();
+		generate_epilogue(*current_function);
 		break;
 	case OP_NO_RETURN:		code.jump(error(it, "Procedure '" + program.procedures[(size_t)imm].name + "' ended without return")); break;
 	case OP_CHECK_INDEX: //negative index is as big number

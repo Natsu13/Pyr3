@@ -395,8 +395,10 @@ void BytecodeBuilder::build_procedure(int index) {
 				variables[params[i]] = { STORAGE_REGISTER, i, current };
 				add_variable_info(params[i], type, variables[params[i]]);
 			}
-			else
+			else {
 				store(new_variable(params[i], type), i); //procedure has its own copy
+				set_variable_ready(params[i]);
+			}
 		}
 		types->return_types(procedure);
 	}

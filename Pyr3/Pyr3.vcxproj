@@ -102,6 +102,8 @@
     <ClCompile Include="AsmEncoder.cpp" />
     <ClCompile Include="X64Generator.cpp" />
     <ClCompile Include="PeWriter.cpp" />
+    <ClCompile Include="DebugWriter.cpp" />
+    <ClCompile Include="DwarfWriter.cpp" />
     <ClCompile Include="PdbWriter.cpp" />
     <ClCompile Include="PdbTypes.cpp" />
     <ClCompile Include="ElfWriter.cpp" />
@@ -132,6 +134,8 @@
     <ClInclude Include="AsmEncoder.h" />
     <ClInclude Include="X64Generator.h" />
     <ClInclude Include="PeWriter.h" />
+    <ClInclude Include="DebugWriter.h" />
+    <ClInclude Include="DwarfWriter.h" />
     <ClInclude Include="PdbWriter.h" />
     <ClInclude Include="PdbTypes.h" />
     <ClInclude Include="ElfWriter.h" />

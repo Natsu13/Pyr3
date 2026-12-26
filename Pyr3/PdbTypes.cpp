@@ -121,8 +121,7 @@ int PdbTypes::add_view(const string& name, int data) {
 	return add(struct_record(0x1505, 2, 0, list, VIEW_SIZE, name), name);
 }
 
-//Two different structs can't have the same name
-string PdbTypes::name_of(AST_Type* type) {
+string TypeNames::name_of(AST_Type* type) {
 	auto found = names.find(type);
 	if (found != names.end()) return found->second;
 	string name = type->name != NULL ? type->name->name->value : type->kind == AST_TYPE_UNION ? "union" : type->kind == AST_TYPE_STRUCT ? "struct" : "enum";
@@ -131,7 +130,7 @@ string PdbTypes::name_of(AST_Type* type) {
 	return names[type] = name;
 }
 
-string PdbTypes::text_of(AST_Type* type) {
+string TypeNames::text_of(AST_Type* type) {
 	switch (type->kind) {
 	case AST_TYPE_STRUCT: case AST_TYPE_UNION: case AST_TYPE_VARIANT: case AST_TYPE_ENUM:	return name_of(type);
 	case AST_TYPE_PROCEDURE:	return "procedure";
@@ -149,7 +148,7 @@ int PdbTypes::forward(AST_Type* type) {
 	auto found = forwards.find(type);
 	if (found != forwards.end()) return found->second;
 	waiting.push_back(type);
-	return forwards[type] = add(struct_record(type->kind == AST_TYPE_UNION ? 0x1506 : 0x1505, 0, 0x80, 0, 0, name_of(type)));
+	return forwards[type] = add(struct_record(type->kind == AST_TYPE_UNION ? 0x1506 : 0x1505, 0, 0x80, 0, 0, names.name_of(type)));
 }
 
 int PdbTypes::behind_pointer(AST_Type* type) {
@@ -179,7 +178,7 @@ int PdbTypes::add_struct(AST_Type* type) {
 		add_one(member->ident->name->value, index, member->offset);
 	}
 	int list = add(fields + members);
-	string name = name_of(type);
+	string name = names.name_of(type);
 	return structs[type] = add(struct_record(type->kind == AST_TYPE_UNION ? 0x1506 : 0x1505, count, 0, list, size, name), name);
 }
 
@@ -202,7 +201,7 @@ int PdbTypes::add_enum(AST_Enum* type) {
 		count++;
 	}
 	int list = add(fields + members);
-	string name = name_of(type);
+	string name = names.name_of(type);
 	string content;
 	add_number(content, 0x1507, 2);
 	add_number(content, count, 2);
@@ -226,7 +225,7 @@ int PdbTypes::index_of(AST_Type* type) {
 		auto array = (AST_Array*)type;
 		if (array->count < 0) {
 			int data = pointer_to(behind_pointer(array->element));
-			return add_view(text_of(type), data);
+			return add_view(names.text_of(type), data);
 		}
 		string content;
 		int element = index_of(array->element);

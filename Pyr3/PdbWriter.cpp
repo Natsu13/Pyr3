@@ -47,20 +47,7 @@ static void add_symbol(string& symbols, int kind, const string& content) {
 	fill_to(symbols, end);
 }
 
-//Debugger needs the path which works from any folder
-static string full_path(const string& name) {
-	HANDLE file = CreateFileW(fs::u8path(name).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-	if (file == INVALID_HANDLE_VALUE) return name;
-	vector<wchar_t> buffer(32768);
-	DWORD size = GetFinalPathNameByHandleW(file, buffer.data(), (DWORD)buffer.size(), 0);
-	CloseHandle(file);
-	string path = fs::path(wstring(buffer.data(), size)).u8string();
-	if (path.compare(0, 8, "\\\\?\\UNC\\") == 0) return "\\\\" + path.substr(8);
-	if (path.compare(0, 4, "\\\\?\\") == 0) return path.substr(4);
-	return path;
-}
-
-PdbWriter::PdbWriter(const Program& program, const NativeImage& image) : program(program), image(image), types(program.types), names(1, 0) {
+PdbWriter::PdbWriter(const Program& program, const NativeImage& image) : DebugWriter(program, image), types(program.types), names(1, 0) {
 	names += VIEWS_NAME + '\0';
 	types.add_procedure();
 	add_number(symbols, 4, 4); //version
@@ -75,66 +62,33 @@ PdbWriter::PdbWriter(const Program& program, const NativeImage& image) : program
 	compiler += string("Pyr") + '\0';
 	add_symbol(symbols, 0x113C, compiler);
 
-	size_t place = 0;
-	for (auto& function : image.functions) add_function(function, place);
+	for (auto& it : files) {
+		file_names.push_back(names.size());
+		names += it + '\0';
+	}
+	for (auto& function : functions) add_function(function);
 	add_globals();
 	types.finish();
 }
 
-bool PdbWriter::is_library(Token* token) const {
-	return program.library_files.count(token->file_name) != 0 || program.runtime_files.count(token->file_name) != 0;
-}
-
-int PdbWriter::file_index(Token* token) {
-	auto found = file_indexes.find(token->file_name);
-	if (found != file_indexes.end()) return found->second;
-	string path = full_path(token->file_name);
-	int index = (int)(find(files.begin(), files.end(), path) - files.begin());
-	if (index == (int)files.size()) {
-		files.push_back(path);
-		file_names.push_back(names.size());
-		names += path + '\0';
-	}
-	return file_indexes[token->file_name] = index;
-}
-
-void PdbWriter::add_function(const NativeFunction& function, size_t& place) {
-	auto& places = image.places;
-	while (place < places.size() && places[place].position < function.start) place++;
-	int index = places[place].procedure;
-	string name = function.start == image.entry ? "entry" : "callback";
-	vector<Line> added;
-	bool is_ours = true;
-	if (index >= 0) {
-		auto& info = program.procedures[index];
-		name = info.name.empty() ? "procedure" : info.name;
-		is_ours = info.procedure == NULL || !is_library(info.procedure->token);
-		for (bool is_first = true; place < places.size() && places[place].position < function.end; place++, is_first = false) {
-			auto& it = places[place];
-			Token* token = is_first && info.procedure != NULL ? info.procedure->token : it.token;
-			if (token == NULL || (is_ours && is_library(token))) continue; //inlined library belongs to our line before it
-			Line line = { it.position - function.start, file_index(token), token->row, it.is_error };
-			if (!added.empty() && added.back().position == line.position) added.pop_back();
-			if (!added.empty() && added.back().file == line.file && added.back().row == line.row && added.back().is_error == line.is_error) continue;
-			added.push_back(line);
-		}
-	}
-
+void PdbWriter::add_function(const Function& function) {
+	auto& native = *function.native;
+	auto& name = function.name;
 	size_t start = symbols.size();
 	string content;
 	add_number(content, 0, 4);
 	add_number(content, 0, 4);	//here will be the end
 	add_number(content, 0, 4);
-	add_number(content, function.end - function.start, 4);
-	add_number(content, max(function.body, function.prologue_size), 4);
-	add_number(content, function.end - function.start - 1, 4);
+	add_number(content, native.end - native.start, 4);
+	add_number(content, function.body, 4);
+	add_number(content, native.end - native.start - 1, 4);
 	add_number(content, PROCEDURE_TYPE, 4);
-	add_number(content, function.start, 4);
+	add_number(content, native.start, 4);
 	add_number(content, 1, 2);	//code is the first section
 	add_number(content, 0, 1);
 	content += name + '\0';
 	add_symbol(symbols, 0x1110, content);
-	add_variables(function, start, is_ours);
+	add_variables(function, start);
 	set_number(symbols, start + 8, symbols.size(), 4);
 	add_symbol(symbols, 6, "");
 
@@ -145,7 +99,7 @@ void PdbWriter::add_function(const NativeFunction& function, size_t& place) {
 	reference += name + '\0';
 	globals.push_back({ name, references.size() });
 	add_symbol(references, 0x1125, reference);
-	if (!added.empty()) add_lines(function, added);
+	if (!function.lines.empty()) add_lines(native, function.lines);
 }
 
 void PdbWriter::add_globals() {
@@ -161,21 +115,28 @@ void PdbWriter::add_globals() {
 	}
 }
 
-//Variable is visible only from the place where it has its value, so there are blocks inside of blocks
-void PdbWriter::add_variables(const NativeFunction& function, size_t start, bool is_ours) {
-	vector<NativeVariable> sorted;
-	for (auto& it : function.variables)	//hidden ones have space in the name
-		if (it.from < it.to && it.info->name->value[0] != ' ' && !(is_ours && is_library(it.info->name))) sorted.push_back(it);
-	stable_sort(sorted.begin(), sorted.end(), [](const NativeVariable& a, const NativeVariable& b) { return a.from != b.from ? a.from < b.from : a.to > b.to; });
+void PdbWriter::add_variable(const NativeVariable& variable) {
+	string content;
+	add_number(content, variable.offset, 4);
+	add_number(content, types.index_of(variable.info->type), 4);
+	add_number(content, 335, 2);	//rsp
+	content += variable.info->name->value + '\0';
+	add_symbol(symbols, 0x1111, content);
+}
 
+//Variable is visible only from the place where it has its value, so there are blocks inside of blocks
+void PdbWriter::add_variables(const Function& function, size_t start) {
+	size_t address = function.native->start;
+	auto variables = function.parameters; //Visual Studio stops also before they are ready
+	variables.insert(variables.end(), function.variables.begin(), function.variables.end());
 	struct Block { size_t from, to, symbol; };
-	vector<Block> blocks = { { 0, function.end - function.start, start } };
+	vector<Block> blocks = { { 0, function.native->end - address, start } };
 	auto close = [&]() {
 		set_number(symbols, blocks.back().symbol + 8, symbols.size(), 4);
 		add_symbol(symbols, 6, "");
 		blocks.pop_back();
 	};
-	for (auto& it : sorted) {
+	for (auto& it : variables) {
 		while (blocks.back().to <= it.from) close();
 		size_t to = min(it.to, blocks.back().to);
 		if (blocks.back().from != it.from || blocks.back().to != to) {
@@ -183,18 +144,13 @@ void PdbWriter::add_variables(const NativeFunction& function, size_t start, bool
 			add_number(block, blocks.back().symbol, 4);
 			add_number(block, 0, 4);
 			add_number(block, to - it.from, 4);
-			add_number(block, function.start + it.from, 4);
+			add_number(block, address + it.from, 4);
 			add_number(block, 1, 2);
 			block += '\0';
 			blocks.push_back({ it.from, to, symbols.size() });
 			add_symbol(symbols, 0x1103, block);
 		}
-		string content;
-		add_number(content, it.offset, 4);
-		add_number(content, types.index_of(it.info->type), 4);
-		add_number(content, 335, 2);	//rsp
-		content += it.info->name->value + '\0';
-		add_symbol(symbols, 0x1111, content);
+		add_variable(it);
 	}
 	while (blocks.size() > 1) close();
 }

@@ -1,5 +1,5 @@
 # Compares compiler in Pyr (compiler\pyr3.pyr) with the one in C++: .\tests\compiler.ps1 [-Exe path\to\Pyr3.exe]
-# Both build every program from tests, examples and compiler for Windows and Linux and for Windows also with --debug and for debugger (--debug --no-optimize). Files must have the same bytes
+# Both build every program from tests, examples and compiler for Windows and Linux, also with --debug and for debugger (--debug --no-optimize). Files must have the same bytes
 # and for wrong programs must be all errors the same. The tested compiler is built by itself, not by the one in C++
 param([string]$Exe)
 
@@ -62,7 +62,7 @@ try {
         Where-Object { $_.Name -ne 'too_nested.pyr' }
     $index = 0
     foreach ($file in $files) {
-        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize') {
+        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize') {
             $index++
             $jobs += @{ File = $file.FullName; Target = $target; First = "$folder\a\$index.exe"; Second = "$folder\b\$index.exe" }
         }
@@ -82,7 +82,7 @@ try {
                 if ($expected -ne 'exit code 0') { continue }
                 $a = Get-Content64 $job.First
                 $b = Get-Content64 $job.Second
-                if ($job.Target -like '*--debug*' -and $a -ceq $b) { # file for debugger
+                if ($job.Target -like 'windows*--debug*' -and $a -ceq $b) { # file for debugger
                     $a = Get-Content64 ([IO.Path]::ChangeExtension($job.First, '.pdb'))
                     $b = Get-Content64 ([IO.Path]::ChangeExtension($job.Second, '.pdb'))
                 }

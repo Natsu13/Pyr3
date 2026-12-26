@@ -73,7 +73,8 @@ private:
 	void generate_procedure(int index, int end);
 	void choose_homes(bool has_calls, bool has_foreign, int arguments, int asm_registers, int asm_variables);
 	void generate_prologue(NativeFunction& function);
-	void generate_epilogue();
+	NativeFunction* current_function = NULL;
+	void generate_epilogue(NativeFunction& function);
 	void generate_instruction(const NativeInstruction& it);
 	bool is_next(const NativeInstruction& it, int target);
 	void generate_typed(const NativeInstruction& it);

@@ -15,6 +15,12 @@ struct ElfProgramHeader {
 	uint32_t type, flags;
 	uint64_t offset, address, physical_address, file_size, memory_size, align;
 };
+struct ElfSectionHeader {
+	uint32_t name, type;
+	uint64_t flags, address, offset, size;
+	uint32_t link, info;
+	uint64_t align, entry_size;
+};
 struct ElfSymbol {
 	uint32_t name;
 	unsigned char info, other;
@@ -25,7 +31,7 @@ struct ElfRelocation {
 	uint64_t offset, info;
 	int64_t addend;
 };
-static_assert(sizeof(ElfHeader) == 64 && sizeof(ElfProgramHeader) == 56 && sizeof(ElfSymbol) == 24 && sizeof(ElfRelocation) == 24, "Wrong size of ELF structures");
+static_assert(sizeof(ElfHeader) == 64 && sizeof(ElfProgramHeader) == 56 && sizeof(ElfSectionHeader) == 64 && sizeof(ElfSymbol) == 24 && sizeof(ElfRelocation) == 24, "Wrong size of ELF structures");
 
 enum { LOAD = 1, DYNAMIC = 2, INTERPRETER = 3, GNU_STACK = 0x6474E551 };
 enum { EXECUTE = 1, WRITE = 2, READ = 4 };
@@ -90,6 +96,7 @@ size_t ElfWriter::add_dynamic(const NativeImage& image, string& data, size_t dat
 	dynamic.push_back({ 10, names.size() });
 	dynamic.push_back({ 11, sizeof(ElfSymbol) });
 	dynamic.push_back({ 24, 0 });							//BIND_NOW
+	dynamic.push_back({ 21, 0 });							//DEBUG, debugger finds there loaded libraries
 	dynamic.push_back({ 0, 0 });
 
 	size_t table = start();
@@ -97,7 +104,38 @@ size_t ElfWriter::add_dynamic(const NativeImage& image, string& data, size_t dat
 	return table;
 }
 
-bool ElfWriter::write(NativeImage image, const fs::path& file) {
+//Only debuggers read sections, system doesn't need them
+static void add_sections(string& content, DwarfWriter& dwarf, const size_t* addresses, size_t code_size, size_t data_offset, size_t data_size, size_t zero_size) {
+	enum { PROGRAM = 1, NAMES = 3, ZERO = 8 };
+	enum { WRITABLE = 1, LOADED = 2, EXECUTABLE = 4 };
+	string names(1, 0);
+	vector<ElfSectionHeader> headers(1);
+	auto add = [&](const string& name, uint32_t type, uint64_t flags, size_t address, size_t offset, size_t size, size_t alignment) {
+		headers.push_back({ (uint32_t)names.size(), type, flags, address, offset, size, 0, 0, alignment, 0 });
+		names += name + '\0';
+	};
+	add(".text", PROGRAM, LOADED | EXECUTABLE, addresses[SECTION_CODE], addresses[SECTION_CODE] - BASE, code_size, 16);
+	add(".data", PROGRAM, LOADED | WRITABLE, addresses[SECTION_DATA], data_offset, data_size, 16);
+	add(".bss", ZERO, LOADED | WRITABLE, addresses[SECTION_ZERO], data_offset + data_size, zero_size, 16);
+	for (auto& it : dwarf.sections(addresses[SECTION_CODE], addresses[SECTION_ZERO])) {
+		add(it.first, PROGRAM, 0, 0, content.size(), it.second.size(), 1);
+		content += it.second;
+	}
+	add(".shstrtab", NAMES, 0, 0, content.size(), 0, 1);
+	headers.back().size = names.size();
+	content += names;
+	content.resize(align(content.size(), 8));
+
+	ElfHeader header;
+	memcpy(&header, content.data(), sizeof(header));
+	header.section_headers = content.size();
+	header.section_header_count = (uint16_t)headers.size();
+	header.section_names = (uint16_t)headers.size() - 1;
+	memcpy(&content[0], &header, sizeof(header));
+	for (auto& it : headers) add_struct(content, it);
+}
+
+bool ElfWriter::write(NativeImage image, const fs::path& file, DwarfWriter* dwarf) {
 	bool is_dynamic = !image.imports.empty();
 	size_t header_count = is_dynamic ? 5 : 3;
 	size_t code_offset = align(sizeof(ElfHeader) + header_count * sizeof(ElfProgramHeader), 16);
@@ -152,6 +190,7 @@ bool ElfWriter::write(NativeImage image, const fs::path& file) {
 	content += image.code;
 	content.resize(data_offset);
 	content += data;
+	if (dwarf != NULL) add_sections(content, *dwarf, sections, image.code.size(), data_offset, data.size(), image.zero_size);
 
 	ofstream output(file, ios::binary | ios::trunc);
 	output.write(content.data(), (streamsize)content.size());

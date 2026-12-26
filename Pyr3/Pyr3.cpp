@@ -253,7 +253,8 @@ int main(int argc, char* argv[])
 	auto& type_resolver = compilation.type_resolver;
 	if (!build) interpret.first_argument = first_argument;
 	interpret.is_debug = !build || is_debug;
-	if (build && is_debug && !optimize && string(target->system) == "Windows") builder.show_variables();
+	bool with_variables = build && is_debug && !optimize;
+	if (with_variables) builder.show_variables();
 	if (!use_checks) builder.disable_checks();
 	if (print_memory) builder.print_memory_at_end();
 	for (int line : memory_lines) builder.print_memory_on_line(line);
@@ -277,6 +278,7 @@ int main(int argc, char* argv[])
 			local = make_unique<Compilation>(find_target(""), true, path.u8string(), code);
 			if (!use_checks) local->builder.disable_checks();
 			local->interpret.is_debug = interpret.is_debug;
+			if (with_variables) local->builder.show_variables();
 			local->compile(path, prelude, false);
 		}
 		auto& used = is_other ? *local : compilation;

@@ -14,7 +14,10 @@ static bool build_windows_x64(const Program& program, const fs::path& file, bool
 }
 
 static bool build_linux_x64(const Program& program, const fs::path& file, bool) {
-	return ElfWriter().write(generate_linux_x64(program, false), file);
+	auto image = generate_linux_x64(program, false);
+	if (!program.is_debug) return ElfWriter().write(image, file, NULL);
+	DwarfWriter dwarf(program, image);
+	return ElfWriter().write(image, file, &dwarf);
 }
 
 static const Target targets[] = {

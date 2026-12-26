@@ -266,6 +266,7 @@ add_line :: (position: s64, place: s64, frame: s64) {
 	Numbers.add(&line_frames, frame);
 }
 
+current_function: *NativeFunction = 0;
 start_function :: () -> *NativeFunction {
 	while image_code.count % 16 != 0 { trap(); }
 	function: *NativeFunction = malloc(sizeof(NativeFunction));
@@ -324,6 +325,7 @@ generate_procedure :: (index: s64) {
 	procedure_index_now = index;
 	add_line(function.start, add_string(name), line_frame | LINE_START | (if is_ours then 0 else LINE_LIBRARY));
 	add_code_place(function.start, last, index, false);
+	current_function = function;
 	generate_prologue(function);
 	function.body = if with_variables then image_code.count - function.start else function.prologue_size;
 	add_line(function.start + function.body, last);
@@ -355,6 +357,7 @@ generate_procedure :: (index: s64) {
 			offset := if it.in_register then homes[it.index].offset else memory_offset + it.index;
 			variable: NativeVariable = { it, offset, instruction_positions[it.ready - info.address], instruction_positions[it.to - info.address] };
 			NativeVariables.add(&function.variables, variable);
+			if i < info.parameter_count { function.body = max(function.body, variable.from); }
 		}
 	}
 	generate_errors();
@@ -483,11 +486,18 @@ generate_prologue :: (function: *NativeFunction) {
 	}
 }
 
+add_stack_change :: (function: *NativeFunction, size: s64) {
+	Numbers.add(&function.change_offsets, image_code.count - function.start);
+	Numbers.add(&function.change_sizes, size);
+}
+
 generate_epilogue :: () {
-	if stack_size > 0 { alu_constant(ALU_ADD, RSP, stack_size); }
+	size := stack_size + 8 * saved.count + 8;
+	if stack_size > 0 { alu_constant(ALU_ADD, RSP, stack_size); add_stack_change(current_function, size - stack_size); }
 	i := saved.count - 1;
-	while i >= 0 { pop(saved[i]); i--; }
+	while i >= 0 { pop(saved[i]); add_stack_change(current_function, (i + 1) * 8); i--; }
 	add_byte(0xC3);
+	if size > 8 { add_stack_change(current_function, size); }
 }
 
 new_error :: (it: *NativeInstruction, message: string) -> s64 {
@@ -560,6 +570,7 @@ generate_callback :: (index: s64, label: s64) {
 	if !called.callback_returns { clear_register(RAX); }
 
 	alu_constant(ALU_ADD, RSP, 56);
+	add_stack_change(function, 8);
 	add_byte(0xC3);
 	finish_function(function);
 }
