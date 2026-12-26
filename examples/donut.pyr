@@ -133,7 +133,8 @@ cos :: (angle: f64) -> f64 { return sin(angle + PI / 2); }
 // ---------------------------------------- system
 #if OS == Linux {
 	Time :: struct #c_struct { seconds: s64; nanoseconds: s64; }
-	nanosleep :: (time: *Time, rest: ptr) -> s64 #foreign "syscall 35";
+	#if ARCH == ARM64 { nanosleep :: (time: *Time, rest: ptr) -> s64 #foreign "syscall 101"; }
+	else { nanosleep :: (time: *Time, rest: ptr) -> s64 #foreign "syscall 35"; }
 	wait :: (miliseconds: s64) { time: Time; time.nanoseconds = miliseconds * 1000000; nanosleep(&time, 0); }
 	prepare_console :: () { }
 }

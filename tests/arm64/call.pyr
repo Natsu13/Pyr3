@@ -1,0 +1,25 @@
+//Procedure called from #asm by its address and direct calls of Linux
+write :: (file: s64, text: string, count: s64) -> s64 #foreign "syscall 64";
+getpid :: () -> s64 #foreign "syscall 172";
+
+twice :: (value: s64, b: ptr, c: ptr, d: ptr) -> s64 #c_call { print("called with "); println(value); return value * 2; }
+
+call :: (procedure: ptr, value: s64) -> s64 {
+	result: s64;
+	#asm {
+		ldr x5, procedure
+		ldr x0, value
+		blr x5
+		add x0, x0, 1
+		str x0, result
+	}
+	return result;
+}
+
+main :: () {
+	kept := 5;
+	println(call(twice, 20));
+	println(call(twice, kept) + kept);
+	write(1, "written\n", 8);
+	println(getpid() > 0);
+}

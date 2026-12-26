@@ -1,5 +1,6 @@
 //Instructions of the processor written directly in the program. Variables are used by their names,
-//the compiler puts them to the right place and it knows which registers are changed
+//the compiler puts them to the right place and it knows which registers are changed.
+//These are for x64, instructions of ARM64 are in tests/arm64/asm.pyr
 
 //How many numbers of the processor's clock passed
 clock :: () -> u64 {

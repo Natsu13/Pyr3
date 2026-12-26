@@ -7,16 +7,21 @@
 #   testing\*.pyr  programs with #test, output without times must be same as in .expected and exit code 1 when there is FAIL
 #   errors\*.pyr   output must contain every line of .expected and exit code 1
 #   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
+#   -Target linux-arm64 -Remote name@address    programs for ARM64 run on other computer by ssh, there are also tests in arm64\.
+#                  They are in a temporary folder there, two run at the same time and at the end is the folder deleted
 #   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first
 #   -Debugger      as -Build, but every exe is built for debugger with --debug --no-optimize
 #   -Jobs          how many tests run at the same time, default is one for every core. They are printed as they end, failed ones once more at the end
-param([string]$Exe, [switch]$Build, [string]$Target, [switch]$Pyr, [switch]$Debugger, [int]$Jobs = [Environment]::ProcessorCount)
+param([string]$Exe, [switch]$Build, [string]$Target, [string]$Remote, [switch]$Pyr, [switch]$Debugger, [int]$Jobs = [Environment]::ProcessorCount)
 
 $ErrorActionPreference = 'Stop'
 if ($Debugger) { $Build = $true }
 if ($Target) { $Build = $true } else { $Target = 'windows-x64' }
 if ($Pyr) { $Build = $false }
 $isLinux = $Target -like 'linux*'
+$isArm = $Target -like '*arm64'
+if ($isArm -and $Pyr) { Write-Host "The compiler in Pyr doesn't run on ARM64 yet, use -Exe with it to test programs built by it."; exit 2 }
+if ($isArm -and -not $Remote) { Write-Host 'Programs for ARM64 need a computer where they can run: -Remote name@address'; exit 2 }
 $root = Split-Path $PSScriptRoot
 if (-not $Exe) {
     $newest = 'Release\Pyr3.exe', 'Debug\Pyr3.exe', 'x64\Release\Pyr3.exe', 'x64\Debug\Pyr3.exe' |
@@ -71,40 +76,17 @@ $functions = {
         [IO.File]::WriteAllText("$folder\start.sh", "exec $command`n")
         return Start-Program 'wsl.exe' "-e sh `"$(Get-LinuxPath "$folder\start.sh")`"" $keyboard
     }
-}
-. $functions
 
-#With UTF-8 in the console .NET would write BOM before the input of program
-$inputEncoding = [Console]::InputEncoding
-try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { } #there doesn't have to be any console
-
-#Prelude, runtime and modules are searched next to the exe
-if ($Pyr) {
-    $compiler = Join-Path (Split-Path $Exe) "pyr-run-$PID.exe"
-    $result = Start-Program $Exe "--target=$Target `"--build=$compiler`" `"$root\compiler\pyr3.pyr`""
-    if ($result.Code -ne 0) { Write-Host $result.Output; exit 1 }
-}
-
-#These two return the problem or nothing
-$run_test = {
-    if ($Pyr -and $isLinux) {
-        $options = $options.Replace("=$root/", "=$(Get-LinuxPath $root)/")
-        $result = Start-Linux "'$(Get-LinuxPath $compiler)' $options '$(Get-LinuxPath $test.FullName)' $arguments" $keyboard
-    }
-    elseif ($Pyr) { $result = Start-Program $compiler "$options `"$($test.FullName)`" $arguments" $keyboard }
-    elseif ($Build) {
-        $built = Join-Path $folder "$($test.BaseName).exe"
+    function Start-Build($built) {
+        if ($isAddresses) { return Start-Program $Exe "--target=$Target `"--build=$built`" `"$($test.FullName)`"" }
         $debug = if ($Debugger) { '--debug --no-optimize' } elseif ($isError) { '--debug' } else { '' }
-        $result = Start-Program $Exe "$options $debug --target=$Target `"--build=$built`" `"$($test.FullName)`""
-        if ($result.Code -eq 0) {
-            if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }
-            else { $result = Start-Program $built $arguments $keyboard }
-        }
+        return Start-Program $Exe "$options $debug --target=$Target `"--build=$built`" `"$($test.FullName)`""
     }
-    else { $result = Start-Program $Exe "$options `"$($test.FullName)`" $arguments" $keyboard }
 
-    if ($null -eq $result.Code) { $problem = 'did not finish in 20 seconds' }
-    else {
+    #These two return the problem or nothing
+    function Get-Problem($result) {
+        if ($null -eq $result.Code) { return 'did not finish in 20 seconds' }
+        if ($isAddresses) { return Get-AddressesProblem $result }
         $output = $result.Output
         $expected = Read-Text ([IO.Path]::ChangeExtension($test.FullName, '.expected'))
         $code = if ($isError -or ($isTesting -and $expected -match '(?m)^FAIL')) { 1 } else { 0 }
@@ -120,31 +102,85 @@ $run_test = {
             if ($missing) { $problem = "missing in output: $($missing -join ' | ')" }
         }
         elseif ($output -cne $expected) { $problem = "expected:`n$expected" }
-        if ($problem) { $problem += "`noutput:`n$output" }
+        if ($problem) { return "$problem`noutput:`n$output" }
     }
 
-    $problem    #result of the test, nothing means it's ok
-}
-
-#Lines which --address of the compiler finds for addresses printed by exe without --debug
-$run_addresses = {
-    $built = Join-Path $folder "$($test.BaseName)-addresses.exe"
-    $null = Start-Program $Exe "--target=$Target `"--build=$built`" `"$($test.FullName)`""
-    $result = if ($isLinux) { Start-Linux "'$(Get-LinuxPath $built)'" } else { Start-Program $built '' }
-    $error_output = $result.Output
-    $addresses = [regex]::Matches($error_output, '0x[0-9A-F]+') | ForEach-Object { "--address=$($_.Value)" } | Select-Object -Unique
-    $output = (Start-Program $Exe "--target=$Target $addresses `"$($test.FullName)`"").Output
-    $missing = (Read-Text ([IO.Path]::ChangeExtension($test.FullName, '.addresses'))).Split("`n") | Where-Object { -not $output.Contains($_) }
-    if ($result.Code -ne 1 -or $error_output -match 'called from [^0]' -or $missing) {
-        "missing $($missing -join ' | ')`noutput:`n$error_output`n$output"
+    #Lines which --address of the compiler finds for addresses printed by exe without --debug
+    function Get-AddressesProblem($result) {
+        $addresses = [regex]::Matches($result.Output, '0x[0-9A-F]+') | ForEach-Object { "--address=$($_.Value)" } | Select-Object -Unique
+        $output = (Start-Program $Exe "--target=$Target $addresses `"$($test.FullName)`"").Output
+        $missing = (Read-Text ([IO.Path]::ChangeExtension($test.FullName, '.addresses'))).Split("`n") | Where-Object { -not $output.Contains($_) }
+        if ($result.Code -ne 1 -or $result.Output -match 'called from [^0]' -or $missing) {
+            return "missing $($missing -join ' | ')`noutput:`n$($result.Output)`n$output"
+        }
     }
 }
+. $functions
+
+#With UTF-8 in the console .NET would write BOM before the input of program
+$inputEncoding = [Console]::InputEncoding
+try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { } #there doesn't have to be any console
+
+#Prelude, runtime and modules are searched next to the exe
+if ($Pyr) {
+    $compiler = Join-Path (Split-Path $Exe) "pyr-run-$PID.exe"
+    $result = Start-Program $Exe "--target=$Target `"--build=$compiler`" `"$root\compiler\pyr3.pyr`""
+    if ($result.Code -ne 0) { Write-Host $result.Output; exit 1 }
+}
+
+$run_test = {
+    if ($Pyr -and $isLinux) {
+        $options = $options.Replace("=$root/", "=$(Get-LinuxPath $root)/")
+        $result = Start-Linux "'$(Get-LinuxPath $compiler)' $options '$(Get-LinuxPath $test.FullName)' $arguments" $keyboard
+    }
+    elseif ($Pyr) { $result = Start-Program $compiler "$options `"$($test.FullName)`" $arguments" $keyboard }
+    elseif ($Build) {
+        $built = Join-Path $folder "$($test.BaseName).exe"
+        $result = Start-Build $built
+        if ($result.Code -eq 0) {
+            if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }
+            else { $result = Start-Program $built $arguments $keyboard }
+        }
+    }
+    else { $result = Start-Program $Exe "$options `"$($test.FullName)`" $arguments" $keyboard }
+    Get-Problem $result
+}
+
+#File program is there only when it must run on the other computer, errors of the compiler are checked here
+$build_test = {
+    $result = Start-Build "$folder\program"
+    if ($result.Code -ne 0) { return Get-Problem $result }
+    [IO.File]::WriteAllText("$folder\start.sh", "exec ../program $arguments`n")
+    if ($keyboard) { Copy-Item $keyboard "$folder\input" } else { [IO.File]::WriteAllText("$folder\input", '') }
+}
+
+#Without arguments runs everything, otherwise one test. Every result is one line: number of test, exit code, time and output
+$remote_script = @'
+if [ -z "$1" ]; then
+    ls -d [0-9]* | sort -n | nice xargs -P 2 -n 1 sh run.sh
+    exit
+fi
+mkdir "$1/run"
+cd "$1/run"
+chmod +x ../program
+start=$(date +%s%N)
+timeout 20 sh ../start.sh < ../input > ../output 2> /dev/null
+code=$?
+time=$((($(date +%s%N) - start) / 1000000))
+echo "$1 $code $time $(base64 -w 0 ../output)" > ../result
+flock ../../run.sh cat ../result
+rm ../program
+'@
 
 $folders = @("$PSScriptRoot\ok\*.pyr", "$PSScriptRoot\errors\*.pyr")
 if (-not $Build -or ($Pyr -and $isLinux)) { $folders += "$PSScriptRoot\testing\*.pyr" } #tests always run where the compiler is
 if ($isLinux) { $folders += "$PSScriptRoot\linux\*.pyr" }
+if ($isArm) { $folders += "$PSScriptRoot\arm64\*.pyr" }
+$only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'errors\run_asm', 'linux\syscall' #others for ARM64 are in arm64
 $tests = foreach ($test in Get-ChildItem $folders) {
-    $isError = $test.Directory.Name -eq 'errors'
+    $name = "$($test.Directory.Name)\$($test.BaseName)"
+    if ($isArm -and $name -in $only_x64) { continue }
+    $isError = $test.Directory.Name -eq 'errors' -or $name -like 'arm64\*_errors'
     $isTesting = $test.Directory.Name -eq 'testing'
 
     $options = if ((Get-Content $test.FullName -TotalCount 1) -match '^//run: (.+)$') { $Matches[1].Replace('=tests/', "=$root/tests/") } else { '' }
@@ -153,14 +189,16 @@ $tests = foreach ($test in Get-ChildItem $folders) {
     if (-not (Test-Path $keyboard)) { $keyboard = $null }
     #Debuger with memory is only in the compiler in C++. Without the library Windows doesn't start the exe at all
     if (($Build -and $options -match '--(memory|bytecode)') -or ($Pyr -and $options -match '--memory')) { continue }
-    if ($Pyr -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
+    if (($Pyr -or (Split-Path $Exe -Leaf) -eq 'pyr.exe') -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
     if (($Build -or $isLinux) -and $test.BaseName -in 'missing_library', 'missing_procedure') { continue }
     if ($isLinux -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
 
-    $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; keyboard = $keyboard }
-    @{ Name = "$($test.Directory.Name)\$($test.BaseName)"; Script = $run_test; Values = $values }
+    $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; keyboard = $keyboard; isAddresses = $false }
+    @{ Name = $name; Values = $values }
     if ($Build -and (Test-Path ([IO.Path]::ChangeExtension($test.FullName, '.addresses')))) {
-        @{ Name = "$($test.Directory.Name)\$($test.BaseName) addresses"; Script = $run_addresses; Values = $values }
+        $values = $values.Clone()
+        $values.isAddresses = $true
+        @{ Name = "$name addresses"; Values = $values }
     }
 }
 
@@ -177,31 +215,74 @@ $worker = {
 }
 
 $failed = @()
+function Write-Result($name, $time, $problem) {
+    $time = '{0,6} ms' -f [int]$time
+    if (-not $problem) { Write-Host "ok   $time  $name"; return }
+    $script:failed += $name
+    Write-Host "FAIL $time  ${name}: $problem`n" -ForegroundColor Red
+}
+
+#Sends all built programs in one file and reads results as the tests end
+function Start-Remote($programs) {
+    $count = $programs.Count
+    [IO.File]::WriteAllText("$folder\run.sh", $remote_script.Replace("`r", '') + "`n")
+    & "$env:SystemRoot\System32\tar.exe" -czf "$folder\programs.tar.gz" -C $folder run.sh $programs.Keys
+    if ($LASTEXITCODE -ne 0) { throw "tar.exe can't pack the programs" }
+
+    $info = New-Object Diagnostics.ProcessStartInfo 'ssh.exe', "-o BatchMode=yes $Remote `"D=`$(mktemp -d /tmp/pyr3-tests-XXXXXX) && cd `$D && tar xzf - && sh run.sh; cd /; rm -rf `$D`""
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $packed = [IO.File]::OpenRead("$folder\programs.tar.gz")
+        try { $packed.CopyTo($process.StandardInput.BaseStream) } catch { } finally { $packed.Close() } #ssh writes why it doesn't work
+        try { $process.StandardInput.Close() } catch { }
+        while ($null -ne ($line = $process.StandardOutput.ReadLine())) {
+            $index, $code, $time, $output = $line.Split(' ')
+            $test = $programs[$index]
+            if (-not $test) { continue }
+            $programs.Remove($index)
+            $output = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$output")).Replace("`r", '').TrimEnd("`n")
+            $result = @{ Code = if ($code -eq '124') { $null } else { [int]$code }; Output = $output }
+            Write-Result $test.Name $time (Get-RemoteProblem $test.Values "$folder\$index" $result)
+        }
+    }
+    finally { if (-not $process.HasExited) { $null = $process.WaitForExit(5000) }; if (-not $process.HasExited) { $process.Kill() } }
+    if ($programs.Count -eq $count) { throw "No program ran on $Remote" }
+    foreach ($test in $programs.Values) { Write-Result $test.Name 0 "no result from $Remote" }
+}
+function Get-RemoteProblem($values, $folder, $result) {
+    foreach ($name in $values.Keys) { Set-Variable $name $values[$name] }
+    Get-Problem $result
+}
+
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $pool = [RunspaceFactory]::CreateRunspacePool(1, [Math]::Max($Jobs, 1))
 $pool.Open()
 try {
-    if ($isLinux) { & wsl.exe -e true } #the start of WSL can be longer than the limit of test
+    if ($isLinux -and -not $isArm) { & wsl.exe -e true } #the start of WSL can be longer than the limit of test
+    $script = if ($isArm) { "$build_test" } else { "$run_test" }
+    $programs = @{}
     $index = 0
     $running = foreach ($test in $tests) {
         $index++
         $shell = [PowerShell]::Create()
         $shell.RunspacePool = $pool
-        $null = $shell.AddScript($worker).AddArgument("$functions").AddArgument("$($test.Script)").AddArgument($common).AddArgument($test.Values).AddArgument("$folder\$index")
-        @{ Name = $test.Name; Shell = $shell; Handle = $shell.BeginInvoke() }
+        $null = $shell.AddScript($worker).AddArgument("$functions").AddArgument($script).AddArgument($common).AddArgument($test.Values).AddArgument("$folder\$index")
+        @{ Name = $test.Name; Index = "$index"; Values = $test.Values; Shell = $shell; Handle = $shell.BeginInvoke() }
     }
     while ($running) {
         $ended, $running = $running.Where({ $_.Handle.IsCompleted }, 'Split')
         foreach ($test in $ended) {
             $result = $test.Shell.EndInvoke($test.Handle)[0]
             $test.Shell.Dispose()
-            $time = '{0,6} ms' -f $result.Time
-            if (-not $result.Problem) { Write-Host "ok   $time  $($test.Name)"; continue }
-            $failed += $test.Name
-            Write-Host "FAIL $time  $($test.Name): $($result.Problem)`n" -ForegroundColor Red
+            if ($isArm -and -not $result.Problem -and (Test-Path "$folder\$($test.Index)\program")) { $programs[$test.Index] = $test; continue }
+            Write-Result $test.Name $result.Time $result.Problem
         }
         if (-not $ended) { Start-Sleep -Milliseconds 10 }
     }
+    if ($programs.Count) { Start-Remote $programs }
 }
 finally {
     $pool.Close()

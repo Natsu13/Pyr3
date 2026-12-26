@@ -72,45 +72,101 @@ use :: (lock: *Lock, body: #block) {
 //Result is the new value
 add :: (number: *s64, value: s64) -> s64 {
 	result: s64;
-	#asm {
-		mov rcx, number
-		mov rdx, value
-		mov rax, rdx
-		lock xadd [rcx], rax
-		add rax, rdx
-		mov result, rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, number
+			ldr x1, value
+		again:
+			ldaxr x2, [x0]
+			add x2, x2, x1
+			stlxr w3, x2, [x0]
+			cbnz w3, again
+			dmb
+			str x2, result
+		}
+	}
+	else {
+		#asm {
+			mov rcx, number
+			mov rdx, value
+			mov rax, rdx
+			lock xadd [rcx], rax
+			add rax, rdx
+			mov result, rax
+		}
 	}
 	return result;
 }
 read :: (number: *s64) -> s64 {
 	result: s64;
-	#asm {
-		mov rcx, number
-		mov rax, [rcx]
-		mov result, rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, number
+			ldar x1, [x0]
+			str x1, result
+		}
+	}
+	else {
+		#asm {
+			mov rcx, number
+			mov rax, [rcx]
+			mov result, rax
+		}
 	}
 	return result;
 }
 //Result is the old value
 write :: (number: *s64, value: s64) -> s64 {
 	result: s64;
-	#asm {
-		mov rcx, number
-		mov rax, value
-		xchg [rcx], rax
-		mov result, rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, number
+			ldr x1, value
+		again:
+			ldaxr x2, [x0]
+			stlxr w3, x1, [x0]
+			cbnz w3, again
+			dmb
+			str x2, result
+		}
+	}
+	else {
+		#asm {
+			mov rcx, number
+			mov rax, value
+			xchg [rcx], rax
+			mov result, rax
+		}
 	}
 	return result;
 }
 //Changes it only when there is still the old value
 replace :: (number: *s64, old: s64, value: s64) -> bool {
 	found: s64;
-	#asm {
-		mov rcx, number
-		mov rax, old
-		mov rdx, value
-		lock cmpxchg [rcx], rdx
-		mov found, rax
+	#if ARCH == ARM64 {
+		#asm {
+			ldr x0, number
+			ldr x1, old
+			ldr x2, value
+		again:
+			ldaxr x3, [x0]
+			cmp x3, x1
+			bne done
+			stlxr w4, x2, [x0]
+			cbnz w4, again
+		done:
+			dmb
+			str x3, found
+		}
+	}
+	else {
+		#asm {
+			mov rcx, number
+			mov rax, old
+			mov rdx, value
+			lock cmpxchg [rcx], rdx
+			mov found, rax
+		}
 	}
 	return found == old;
 }
@@ -156,18 +212,27 @@ run_body :: (task: *Task) {
 }
 
 #if OS == Linux {
-	#if ARCH == ARM64 { #compile_error("Module thread isn't for ARM64 yet"); }
 	GUARD_SIZE :: 1048576;			//memory which can't be used, so stack overflow is found
 	SIGNAL_STACK_SIZE :: 65536;		//report of stack overflow needs other stack
 	CLONE_FLAGS :: 0x350F00;		//everything is common with this thread, id is changed to 0 at the end
 
 	Signal_Stack :: struct { address: ptr; flags: s64; size: s64; }
-	sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
-	sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 10";
-	sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
-	sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 #foreign "syscall 131";
-	sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 202";
-	sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 204";
+	#if ARCH == ARM64 {
+		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 222";
+		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 226";
+		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 215";
+		sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 #foreign "syscall 132";
+		sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 98";
+		sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 123";
+	}
+	else {
+		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 9";
+		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 10";
+		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
+		sys_sigaltstack :: (stack: *Signal_Stack, old: ptr) -> s64 #foreign "syscall 131";
+		sys_futex :: (word: ptr, operation: s64, value: s64, time: ptr) -> s64 #foreign "syscall 202";
+		sys_getaffinity :: (thread: s64, size: s64, mask: ptr) -> s64 #foreign "syscall 204";
+	}
 
 	run_task :: (task: *Task) -> bool {
 		size := GUARD_SIZE + STACK_SIZE + SIGNAL_STACK_SIZE;
@@ -183,24 +248,46 @@ run_body :: (task: *Task) {
 		top := memory + GUARD_SIZE + STACK_SIZE;
 		handler: ptr = on_thread;
 		result: s64;
-		#asm {
-			mov rsi, top
-			mov rdx, task
-			mov r9, handler
-			mov rax, 56
-			mov rdi, CLONE_FLAGS
-			mov r10, rdx
-			xor r8, r8
-			syscall
-			test rax, rax
-			jnz started
-			mov rdi, rdx		//here is already the new thread
-			call r9
-			mov rax, 60
-			xor rdi, rdi
-			syscall
-		started:
-			mov result, rax
+		#if ARCH == ARM64 {
+			#asm {
+				ldr x1, top
+				ldr x2, task
+				ldr x5, handler
+				mov x0, CLONE_FLAGS
+				mov x3, 0
+				mov x4, x2
+				mov x8, 220
+				svc 0
+				cbnz x0, started
+				mov x0, x2			//here is already the new thread
+				blr x5
+				mov x0, 0
+				mov x8, 93
+				svc 0
+			started:
+				str x0, result
+			}
+		}
+		else {
+			#asm {
+				mov rsi, top
+				mov rdx, task
+				mov r9, handler
+				mov rax, 56
+				mov rdi, CLONE_FLAGS
+				mov r10, rdx
+				xor r8, r8
+				syscall
+				test rax, rax
+				jnz started
+				mov rdi, rdx		//here is already the new thread
+				call r9
+				mov rax, 60
+				xor rdi, rdi
+				syscall
+			started:
+				mov result, rax
+			}
 		}
 		if result < 0 { sys_munmap(task.handle, size); return false; }
 		return true;

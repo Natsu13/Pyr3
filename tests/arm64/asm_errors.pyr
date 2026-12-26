@@ -16,4 +16,6 @@ main :: () {
 	{ #asm { stlxr x3, x1, [x0] } }
 	{ #asm { str x0, 5 } }
 	{ #asm { mov rax, 1 } }
+	{ #asm { blr w1 } }
+	{ #asm { blr x1, x2 } }
 }

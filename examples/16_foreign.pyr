@@ -24,14 +24,16 @@
 	}
 }
 else {
-	//"syscall 39" is direct call of Linux
-	process_id :: () -> s64 #foreign "syscall 39";
+	//"syscall 39" is direct call of Linux, every processor has other numbers
+	#if ARCH == ARM64 { process_id :: () -> s64 #foreign "syscall 172"; }
+	else { process_id :: () -> s64 #foreign "syscall 39"; }
 	show_time :: () {
-		seconds: s64 = 0;
-		get_time(&seconds);
-		print("seconds from 1970: "); println(seconds);
+		time: s64[2];		//seconds and microseconds
+		get_time(time.data, 0);
+		print("seconds from 1970: "); println(time[0]);
 	}
-	get_time :: (seconds: *s64) -> s64 #foreign "syscall 201";
+	#if ARCH == ARM64 { get_time :: (time: *s64, zone: ptr) -> s64 #foreign "syscall 169"; }
+	else { get_time :: (time: *s64, zone: ptr) -> s64 #foreign "syscall 96"; }
 }
 
 main :: () {

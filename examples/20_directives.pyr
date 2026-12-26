@@ -201,16 +201,23 @@ Aligned :: struct #c_struct { small: u8; big: s64; }
 	callback :: () { CallWindowProcA(on_event, 0, 15, 0, 0); }
 }
 else {
-	process_id :: () -> s64 #foreign "syscall 39";
+	#if ARCH == ARM64 { process_id :: () -> s64 #foreign "syscall 172"; }
+	else { process_id :: () -> s64 #foreign "syscall 39"; }
 	callback :: () { }
 }
 
-//#asm has instructions of the processor, every one on its own line. Variables are used by name
+//#asm has instructions of the processor, every one on its own line. Variables are used by name. ARCH is the processor
 count_ones :: (number: u64) -> s64 {
 	count := 0;
-	#asm {
-		popcnt rax, number
-		mov count, rax
+	#if ARCH == X64 {
+		#asm {
+			popcnt rax, number
+			mov count, rax
+		}
+	}
+	else {
+		rest := number;
+		while rest != 0 { rest = rest & (rest - 1); count++; }
 	}
 	return count;
 }

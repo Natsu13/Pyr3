@@ -30,3 +30,7 @@ asm_errors.pyr:17,11
 Instruction 'str' can't have these operands
 asm_errors.pyr:18,15
 Unknown identifier 'rax'
+asm_errors.pyr:19,11
+Instruction 'blr' can't have these operands
+asm_errors.pyr:20,11
+Instruction 'blr' can't have these operands

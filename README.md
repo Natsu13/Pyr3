@@ -154,9 +154,8 @@ The result is real machine code for 64 bit Windows (default) or Linux. It needs 
 used by `#foreign`, all of them must exist when the program starts. On Windows it also uses `kernel32.dll`, on Linux nothing else.
 After copying to Linux it can need `chmod +x game`.
 
-`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. The compiler itself runs only on x64, so copy the program there. What is not finished yet:
-- modules `file`, `folder`, `arguments`, `process` and `thread` (and modules which use them) are reported as error
-- there are no informations for gdb, errors of program built with `--debug` have lines and names as everywhere
+`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. The compiler itself runs only on x64, so copy the program there. All modules work there.
+There are no informations for gdb yet, errors of program built with `--debug` have lines and names as everywhere.
 
 `print`, `malloc`, reports of errors and everything else what the program needs is written in Pyr3 in `runtime.pyr`, things different
 for every system are in `windows.pyr` and `linux.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
@@ -286,7 +285,7 @@ With `--target=linux-arm64` are there instructions of ARM64:
 }
 ```
 - Registers are `x0` to `x17`, `x19` to `x26` (`w0`... for 32 bits), `d0` to `d7` and `s0` to `s7`. The stack can't be changed, `sp` can be only read.
-- Address is `[register + number]`, address of variable is `adr x0, name`. Labels are for `b`, `beq`, `bne`, `blt`..., `cbz` and `cbnz`.
+- Address is `[register + number]`, address of variable is `adr x0, name`. Labels are for `b`, `beq`, `bne`, `blt`..., `cbz` and `cbnz`. `blr x5` calls procedure by its address.
 - The list of instructions is in the beginning of `Arm64Encoder.cpp`.
 
 ## Modules
@@ -376,9 +375,12 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Build
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-x64
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Pyr
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Debugger
+powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-arm64 -Remote name@address
 ```
 More tests run at the same time, one for every core of the processor (`-Jobs 4` changes it). They are printed as they end and names of the failed ones are once more at the end.
 With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64`. With `-Debugger` they are built with `--debug --no-optimize`.
+Programs for ARM64 are built here and run on other computer by `ssh`, for example on Raspberry Pi. It must work with a key, without asking for password.
+They are only in a temporary folder there, two of them run at the same time, and the folder is deleted at the end.
 Options for Pyr3 are on the first line, `//run: --memory`, or there can be arguments of the program, `//arguments: one two`.
 Programs in `tests\testing` have `#test`, times aren't compared. Programs in `tests\ok` must print exactly the content of `.expected`, programs in `tests\errors` must end with error
 which contains every line of `.expected`. File `.input` is what the program reads from keyboard.

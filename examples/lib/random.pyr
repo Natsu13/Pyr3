@@ -14,6 +14,7 @@ between :: (low: s64, high: s64) -> s64 {
 	time :: () -> s64 { return GetTickCount(); }
 }
 else {
-	sys_time :: (seconds: *s64) -> s64 #foreign "syscall 201";
-	time :: () -> s64 { return sys_time(0); }
+	#if ARCH == ARM64 { sys_time :: (time: *s64, zone: ptr) -> s64 #foreign "syscall 169"; }
+	else { sys_time :: (time: *s64, zone: ptr) -> s64 #foreign "syscall 96"; }
+	time :: () -> s64 { now: s64[2]; sys_time(now.data, 0); return now[0]; }		//seconds and microseconds
 }
