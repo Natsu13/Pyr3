@@ -182,6 +182,12 @@ complete(TYPES + 'main :: () { list: Point[5]; for it: list { it.| } }', 'x: s64
 complete(TYPES + 'main :: () { p: Point; n := membersof(p).count; for it, name: membersof(p) { | } }', 'name: string', 'n: s64', 'it', 'membersof');
 complete(TYPES + 'make :: (type: typeof($T), n := 1) -> T, bool { }\nmain :: () { p, ok := make(Point, 2); p.| }', 'x: s64');
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { | }', 'type: typeof(T)', 'T');
+complete('show :: (value: $T) { #if T.| { } }', 'is_view: bool', 'is_array', 'is_struct', 'is_enum', 'name: string');
+complete('make :: (type: typeof($T)) { #if type.| { } }', 'is_view: bool', 'name: string', '!count');
+complete('main :: () { x := 5; #if typeof(x).| { } }', 'is_view: bool', 'is_struct', 'name: string', '!data');
+complete('main :: () { x := 5; name := typeof(x).name; name.| }', 'count: s64', '!is_view');
+complete(TYPES + 'main :: () { for type, name: membersof(Point) { type.| } }', 'is_view: bool', 'name: string');
+complete(FRUIT + 'main :: () { for it, name: membersof(Fruit) { | } }', 'it: Fruit', 'name: string');
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { }\nmain :: () { p := make(Point); | }', 'p: *Point');
 complete(TYPES + 'main :: () { list: Point[5]; for it: list[1..2] { it.| } }', 'x: s64');
 complete(TYPES + 'main :: () { list: Point[5]; a := list[1..]; b := "text"[1..2]; c := \'}\'; d := if c == \'"\' then 1.5 else 2; e := 0b101; f := ~e; | }', 'a: Point[]', 'b: string', 'c: char', 'd: float', 'e: s64', 'f: s64');

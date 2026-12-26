@@ -12,7 +12,13 @@ true Eva 30 RED true x 1.5 2.5
 "text"
 0.1
 "GREEN"
+{"color":[1.0,0.5,0.25],"matrix":[[1,2,3],[4,0,0]],"names":["x","b"],"places":[{"x":1.0,"y":2.5},{"x":0.0,"y":2.5},{"x":0.0,"y":2.5}]}
+[1,2]
+{"numbers":[1,2]}
 errors
+1:12 List has too many values 'color'
+1:12 List is needed 'color'
+1:23 Number is needed 'matrix'
 2:11 Text is needed 'name'
 1:10 Number is too big or too small 'age'
 1:10 Number is too big or too small 'age'

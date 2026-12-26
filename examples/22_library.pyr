@@ -19,7 +19,7 @@ make_table :: () -> f64[91] {
 }
 
 Color :: enum { RED; BLUE; }
-Player :: struct { name := ""; color := Color.RED; lives := 3; scores: Array(s64); }
+Player :: struct { name := ""; color := Color.RED; lives := 3; position: float[2]; scores: Array(s64); }
 
 main :: () {
 	//---------------------------------------- sort
@@ -76,7 +76,7 @@ main :: () {
 	data.free();
 
 	//the same with struct
-	player, is_player, player_error := Json.parse(Player, "{ \"name\": \"Eva\", \"color\": \"BLUE\", \"scores\": [3, 8] }");
+	player, is_player, player_error := Json.parse(Player, "{ \"name\": \"Eva\", \"color\": \"BLUE\", \"position\": [1.5, 2], \"scores\": [3, 8] }");
 	if !is_player { println("line %d: %s in %s", player_error.line, player_error.text, player_error.name); }
 	player.scores.add(10);
 	println("%s is %v with %d lives", player.name, player.color, player.lives);

@@ -7,6 +7,8 @@ kind :: (value: $T) -> string {
 	else #if T.is_enum { return "enum"; }
 	else #if T.is_signed { return "signed"; }
 	else #if T.is_integer { return "unsigned"; }
+	else #if T.is_view { return "view"; }
+	else #if T.is_array { return "array"; }
 	else { return typeof(value).name; }
 }
 
@@ -20,4 +22,6 @@ main :: () {
 	type := typeof(p);
 	print(type); print(type.name.count); print(cast(Color) 5); print(cast(Odd) 200); println(cast(Odd) 201);
 	assert(&p); assert(5); assert(number);
+	print(Point.is_array); print(" "); view: s64[] = list; println(typeof(view).is_array && typeof(list).is_array);
+	read_only: s64[..] = list; println(kind(view) + " " + kind(read_only) + " " + kind(list)); print(typeof(list).is_view); print(" "); println(typeof(read_only).is_array);
 }

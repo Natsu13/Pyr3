@@ -43,6 +43,12 @@ const SNIPPETS = {
 	membersof: 'membersof(${1:value})$0',
 };
 
+// Known in compilation, for #if in generic procedures
+const QUESTIONS = {
+	is_enum: 'enum without values with data', is_struct: 'struct, also Array from module arrays', is_array: 's64[3] and s64[]', is_view: 'only s64[] and s64[..], address and count without own memory',
+	is_integer: 's64, u8 and others, not char and bool', is_signed: 'number which can be negative', is_type: 'the value is type',
+};
+
 const MAX_LINES = 20;	// of struct in hover
 const MAX_FILES = 100;
 const MAX_DEPTH = 40;	// a :: b; b :: a;
@@ -286,7 +292,7 @@ class Completer {
 		if (type.args) return `${this.format(Object.assign({}, type, { args: undefined }), null)}(${type.args.map((it) => (it && it.generic !== undefined && !(ctx && ctx.subst.has(it.name)) ? '$' : '') + this.format(it, ctx)).join(', ')})`;
 		switch (type.k) {
 		case 'pointer': return '*' + this.format(type.to, ctx);
-		case 'type': return `typeof(${this.format(type.of, ctx)})`;
+		case 'type': if (!type.of) return 'type'; return `typeof(${this.format(type.of, ctx)})`;
 		case 'array': return `${this.format(type.of, ctx)}[${type.size}]`;
 		case 'dot': return `${this.format(type.left, null)}.${type.name}`;
 		case 'name': {
@@ -344,7 +350,11 @@ class Completer {
 		if (v === 'true' || v === 'false' || v === '!') return { value: basic('bool'), next: i + 1 };
 		if (v === '-' || v === '~') return this.primary(i + 1, end, ctx);
 		if (v === 'sizeof' || v === 'membersof') return { value: basic('s64'), next: i + 1 };
-		if (v === 'typeof') return { value: basic('string'), next: i + 1 };
+		if (v === 'typeof') {
+			const close = doc.close.get(i + 1);
+			const value = { is: 'value', type: { k: 'type' }, ctx: null };
+			return close === undefined ? { value, next: i + 1 } : this.postfix(value, close + 1, end, ctx, result);
+		}
 		if (v === '&') {
 			const inner = this.value_of(this.primary(i + 1, end, ctx));
 			return { value: inner && { is: 'value', type: { k: 'pointer', to: inner.type }, ctx: inner.ctx }, next: end };
@@ -443,7 +453,13 @@ class Completer {
 		if (symbol.loop) {
 			const [start, end] = symbol.loop;
 			if (symbol.doc.find(start, end, ['..']) < end) return basic('s64');
-			if (symbol.doc.v(start) === 'membersof') return symbol.loop_index > 0 ? basic('string') : null;	// every member has other type
+			if (symbol.doc.v(start) === 'membersof') {
+				if (symbol.loop_index > 0) return basic('string');
+				const type = symbol.doc.parse_type(start + 2).type;
+				const known = type && this.resolve(type, place);
+				if (!known) return null;	// every member has other type
+				return known.type.k === 'enum' ? { is: 'value', type, ctx: place } : { is: 'value', type: { k: 'type' }, ctx: null };
+			}
 			const type = symbol.doc.parse_type(start).type;
 			if (type && type.k !== 'array' && this.resolve(type, place)) return symbol.loop_index > 0 ? basic('s64') : { is: 'value', type, ctx: place };
 			const array = this.value_of({ value: this.evaluate(start, end, place) });
@@ -622,11 +638,13 @@ class Completer {
 	members(value) {
 		const field = (name, type) => ({ symbol: { kind: 'member', name, type }, ctx: null });
 		const name_type = (name) => ({ k: 'name', name });
+		const about_type = () => [field('name', name_type('string')), ...Object.keys(QUESTIONS).map((name) => ({ symbol: { kind: 'member', name, type: name_type('bool'), help: QUESTIONS[name] }, ctx: null }))];
 
 		if (value.is === 'symbols') {
 			if (value.found.length === 0) return [];
 			const first = value.found[0];
 			if (first.symbol.kind === 'module') return this.module_of(first);
+			if (first.symbol.kind === 'generic') return about_type();
 			const type = this.guard(() => this.type_of_symbol(first));
 			if (type && type.type.k === 'enum') {
 				const owner = { type: type.type, ctx: type.ctx, symbol: type.symbol };
@@ -643,6 +661,7 @@ class Completer {
 		if (!resolved) return [];
 		const { type, ctx } = resolved;
 		if (type.k === 'struct') return type.members.map((symbol) => ({ symbol, ctx }));
+		if (type.k === 'type') return about_type();
 		if (type.k === 'enum') return [field('name', name_type('string'))];
 		if (type.k === 'array' && type.size === '..') return [field('count', name_type('s64'))];
 		if (type.k === 'array') return [field('count', name_type('s64')), { symbol: { kind: 'member', name: 'data', type: { k: 'pointer', to: type.of } }, ctx }];

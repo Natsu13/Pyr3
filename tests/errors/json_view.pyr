@@ -1,0 +1,3 @@
+Json :: #import "json";
+View :: struct { numbers: s64[]; }
+main :: () { view, ok := Json.parse(View, "{}"); }

@@ -532,7 +532,7 @@ bool TypeResolver::is_known_count(AST_Binary* binary, long long* count) {
 bool TypeResolver::is_type_question(AST_Binary* binary, long long* answer) {
 	if (binary->right->type != AST_IDENT) return false;
 	auto& name = ((AST_Ident*)binary->right)->name->value;
-	if (name != "is_enum" && name != "is_struct" && name != "is_integer" && name != "is_signed" && name != "is_type") return false;
+	if (name != "is_enum" && name != "is_struct" && name != "is_array" && name != "is_view" && name != "is_integer" && name != "is_signed" && name != "is_type") return false;
 	AST_Type* type = static_type(binary->left);
 	if (type == NULL) return false;
 
@@ -542,6 +542,8 @@ bool TypeResolver::is_type_question(AST_Binary* binary, long long* answer) {
 	if (is_enum && !is_generic) for (auto it : ((AST_Enum*)type)->members->expressions) if (((AST_Declaration*)it)->ident->name->value == name) return false;
 	if (name == "is_enum") *answer = is_enum;
 	else if (name == "is_struct") *answer = type->kind == AST_TYPE_STRUCT;
+	else if (name == "is_array") *answer = type->kind == AST_TYPE_ARRAY;
+	else if (name == "is_view") *answer = is_view(type);
 	else if (name == "is_integer") *answer = is_integer(type) && !is_enum && !is_basic(type, AST_Type_char) && !is_basic(type, AST_Type_bool);
 	else if (name == "is_signed") *answer = is_signed(type);
 	else *answer = is_basic(type, AST_Type_definition);

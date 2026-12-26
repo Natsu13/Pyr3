@@ -8,6 +8,8 @@ Person :: struct {
 	name := "nobody"; age: u8; color := Color.GREEN; is_tall: bool; letter: char;
 	place: Point; points: Array(Point); tags: Array(string); extra: Json.Value; id: u64; change: s16 = -5;
 }
+Fixed :: struct { color: float[3]; matrix: s64[2][3]; names: string[2] = { "a", "b" }; places: Point[3]; }
+View :: struct { numbers: s64[]; }
 Small :: struct { name := ""; letter: char; color := Color.RED; numbers: Array(s64); inside: Json.Value; }
 
 free_person :: (person: *Person) {
@@ -43,7 +45,10 @@ main :: () {
 	try(string, "\"text\"");
 	try(f64, "0.1");
 	try(Color, "\"GREEN\"");
+	try(Fixed, "{ \"color\": [1, 0.5, 0.25], \"matrix\": [[1, 2, 3], [4]], \"names\": [\"x\"], \"places\": [{ \"x\": 1 }, {}] }");
+	numbers: s64[] = { 1, 2 }; println(Json.write(numbers)); view: View; view.numbers = numbers; println(Json.write(view));
 	println("errors");
+	try(Fixed, "{ \"color\": [1, 2, 3, 4] }"); try(Fixed, "{ \"color\": 1 }"); try(Fixed, "{ \"matrix\": [[1], [1, true]] }");
 	try(Person, "{\n  \"name\": 5 }");
 	try(Person, "{ \"age\": 256 }"); try(Person, "{ \"age\": -1 }"); try(Person, "{ \"age\": 1.5 }"); try(Person, "{ \"age\": \"5\" }");
 	try(Person, "{ \"color\": \"BLUE\" }"); try(Person, "{ \"is_tall\": 1 }"); try(Person, "{ \"letter\": \"ab\" }");

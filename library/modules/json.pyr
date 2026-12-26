@@ -16,7 +16,7 @@
 //Structs, names are the same as names of the members:
 //  person, ok, error := Json.parse(Person, text);    what isn't in the text has its default value, what isn't in the struct is skipped
 //  text := Json.write(person);
-//Members can be string, bool, numbers, enum (its name), Value, other struct and Array from module arrays
+//Members can be string, bool, numbers, enum (its name), Value, other struct, Array from module arrays and f64[3]. f64[] can be only written
 //Texts and arrays in the struct belong to it, so free them when they aren't needed
 //
 //data["name"] is the same value without copy of its memory. To change something inside use data.find("name"), it's address or 0
@@ -176,7 +176,7 @@ remove :: (value: *Value, index: s64) {
 	}
 }
 
-//string, bool, numbers, enum (its name), struct, Array and Value, which isn't copied
+//string, bool, numbers, enum (its name), struct, Array, s64[3], s64[] and Value, which isn't copied
 from :: (value: $T) -> Value {
 	#if T == Value { return value; }
 	else {
@@ -192,6 +192,10 @@ from :: (value: $T) -> Value {
 			else { set_integer(&result, cast(s64) value); }
 		}
 		else #if T.is_integer { set_integer(&result, value); }
+		else #if T.is_array {
+			result.kind = Kind.LIST;
+			for it: value { add_item(&result, from_member(it), ""); }
+		}
 		else #if T.is_struct {
 			result.kind = Kind.OBJECT;
 			for it, name: membersof(value) { add_item(&result, from_member(it), substring(name, 0, name.count)); }
@@ -257,6 +261,13 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 		else #if T == float || T == f64 {
 			if value.kind != Kind.NUMBER { return fail(reader, "Number is needed"); }
 			*to = cast(T) value.number;
+		}
+		else #if T.is_view { json_needs_array_with_own_memory(to); }	//use Array(s64) or s64[3] instead of s64[]
+		else #if T.is_array {	//rest of the array isn't changed when the list is shorter
+			if value.kind != Kind.LIST { return fail(reader, "List is needed"); }
+			count := value.count;
+			if count > (*to).count { return fail(reader, "List has too many values"); }
+			for *it, i: *to { if i < count && !fill(reader, value.items + i, it) { return false; } }
 		}
 		else #if T.is_struct {
 			if value.kind != Kind.OBJECT { return fail(reader, "Object is needed"); }

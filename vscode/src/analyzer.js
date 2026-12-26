@@ -574,6 +574,7 @@ class Analyzer {
 				if (!this.open.has(i)) return -1;
 				i = this.open.get(i);
 				const before = this.v(i - 1);
+				if (before === 'typeof') return i - 1;
 				if (this.is_name(i - 1) || before === ']' || (before === ')' && v === ']')) { i--; continue; }
 				return v === ')' ? i : -1;
 			}

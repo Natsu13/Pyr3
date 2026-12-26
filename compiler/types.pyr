@@ -546,11 +546,11 @@ known_count :: (binary: *Node) -> s64, bool {
 	return type.members.items.count, true;
 }
 
-//T.is_enum, T.is_struct, T.is_integer, T.is_signed, T.is_type. Returns the answer and if it was this question
+//T.is_enum, T.is_struct, T.is_array, T.is_view, T.is_integer, T.is_signed, T.is_type. Returns the answer and if it was this question
 type_question :: (binary: *Node) -> bool, bool {
 	if binary.right.kind != NodeKind.IDENT { return false, false; }
 	name := binary.right.name.value;
-	if name != "is_enum" && name != "is_struct" && name != "is_integer" && name != "is_signed" && name != "is_type" { return false, false; }
+	if name != "is_enum" && name != "is_struct" && name != "is_array" && name != "is_view" && name != "is_integer" && name != "is_signed" && name != "is_type" { return false, false; }
 	type := static_type(binary.left);
 	if type == 0 { return false, false; }
 
@@ -562,6 +562,8 @@ type_question :: (binary: *Node) -> bool, bool {
 	}
 	if name == "is_enum" { return is_enum, true; }
 	if name == "is_struct" { return type.type_kind == TypeKind.STRUCT, true; }
+	if name == "is_array" { return type.type_kind == TypeKind.ARRAY, true; }
+	if name == "is_view" { return is_view(type), true; }
 	if name == "is_integer" { return is_integer(type) && !is_enum && !is_basic(type, Basic.CHAR) && !is_basic(type, Basic.BOOL), true; }
 	if name == "is_signed" { return is_signed(type), true; }
 	return is_basic(type, Basic.TYPE), true;

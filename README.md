@@ -287,7 +287,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `person: Json.Value; person.set("name", "Eva"); person.add(5);` makes object or list, value given there belongs to it. `data.find("name")` is address for changes inside
   - `Json.write(data)` is on one line, `Json.write(data, "  ")` has every value on its own. The same number is always read back. `data.free()` frees everything inside
   - `person, ok, error := Json.parse(Person, text);` fills struct and `Json.write(person)` writes it. What isn't in the text has its default value, what isn't in the struct is skipped.
-    Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct and `Array` from module `arrays`. `error.name` is the member with wrong value
+    Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct, `Array` from module `arrays` and `f64[3]`, where the rest stays the same when the list is shorter. `f64[]` has no memory for values, so it can be only written. `error.name` is the member with wrong value
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```
@@ -391,7 +391,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
   and for members which are missing in the list. They are computed every time again. Memory from `malloc` doesn't have them.
 - List of values can have names, `p: Point = { y = 2, x = 1 };`, the ones without name are first. It can be also in assigment, `return` and arguments:
   `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
-- `T.is_enum`, `T.is_struct`, `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
+- `T.is_enum`, `T.is_struct`, `T.is_array` (`s64[3]` and `s64[]`), `T.is_view` (only `s64[]` and `s64[..]`), `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
   as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
 - `create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }` has type as argument: `point := create(Point);`. Every type has its own copy of the procedure.
   - Inside is `type` the same as `T`. `typeof(*$T)` takes only pointers and `typeof(Pair($A, $B))` only this struct. It can have default type: `type: typeof($T) = s64`.
