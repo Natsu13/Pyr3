@@ -75,6 +75,8 @@ private:
 	void find_used(const vector<int>& ends);
 	void generate_procedure(int index, int end);
 	void choose_homes(bool has_calls, bool has_foreign, int arguments, int asm_registers, int asm_variables);
+	void open_arm_frame(NativeFunction& function, int size);
+	void close_arm_frame(NativeFunction& function, int size);
 	void generate_prologue(NativeFunction& function);
 	NativeFunction* current_function = NULL;
 	void generate_epilogue(NativeFunction& function);

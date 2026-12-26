@@ -480,8 +480,12 @@ generate_prologue :: (function: *NativeFunction) {
 		jump_if(IF_NOT_EQUAL, loop);
 	}
 	if is_arm {
-		open_frame(line_frame);
-		for i: 0..saved.count - 1 { move_to_place(at(RSP, stack_size + 8 * i), saved[i]); }
+		open_arm_frame(function, line_frame);
+		for i: 0..saved.count - 1 {
+			move_to_place(at(RSP, stack_size + 8 * i), saved[i]);
+			Numbers.add(&function.push_offsets, image_code.count - start);
+			Numbers.add(&function.push_registers, saved[i]);
+		}
 	}
 	else if stack_size > 0 { open_frame(stack_size); }
 	function.prologue_size = image_code.count - start;
@@ -503,11 +507,28 @@ add_stack_change :: (function: *NativeFunction, size: s64) {
 	Numbers.add(&function.change_sizes, size);
 }
 
+open_arm_frame :: (function: *NativeFunction, size: s64) {
+	function.link_offset = image_code.count - function.start + 4;
+	open_frame(size);
+	function.open_offset = image_code.count - function.start;
+}
+
+//The return address is the last one on the stack and it's loaded by the last instruction
+close_arm_frame :: (function: *NativeFunction, size: s64) {
+	close_frame(size);
+	if size > 8 {
+		Numbers.add(&function.change_offsets, image_code.count - function.start - 4);
+		Numbers.add(&function.change_sizes, 16);
+	}
+	add_stack_change(function, 0);
+}
+
 generate_epilogue :: () {
 	if is_arm {
 		for i: 0..saved.count - 1 { move(saved[i], at(RSP, stack_size + 8 * i)); }
-		close_frame(line_frame);
+		close_arm_frame(current_function, line_frame);
 		return_back();
+		add_stack_change(current_function, line_frame + 8);
 		return;
 	}
 	size := stack_size + 8 * saved.count + 8;
@@ -566,7 +587,7 @@ generate_callback :: (index: s64, label: s64) {
 	add_line(function.start, add_string(""), LINE_OUTSIDE);
 	size := 56 + (max(result_counts[index] - 4, 0) + 1) / 2 * 16;	//other results are there too
 	function.stack_size = size;
-	open_frame(size);
+	if is_arm { open_arm_frame(function, size); } else { open_frame(size); }
 	function.prologue_size = image_code.count - function.start;
 
 	//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
@@ -589,8 +610,8 @@ generate_callback :: (index: s64, label: s64) {
 	if !called.callback_returns { clear_register(RAX); }
 	if is_arm { move(RCX, RAX); }
 
-	close_frame(size);
-	add_stack_change(function, 8);
+	if is_arm { close_arm_frame(function, size); }
+	else { close_frame(size); add_stack_change(function, 8); }
 	return_back();
 	finish_function(function);
 }

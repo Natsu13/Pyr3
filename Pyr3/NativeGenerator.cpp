@@ -315,6 +315,20 @@ void NativeGenerator::choose_homes(bool has_calls, bool has_foreign, int argumen
 	}
 }
 
+void NativeGenerator::open_arm_frame(NativeFunction& function, int size) {
+	function.link_offset = (int)(code.position() - function.start) + 4;
+	code.open_frame(size);
+	function.open_offset = (int)(code.position() - function.start);
+}
+
+//The return address is the last one on the stack and it's loaded by the last instruction
+void NativeGenerator::close_arm_frame(NativeFunction& function, int size) {
+	code.close_frame(size);
+	int position = (int)(code.position() - function.start);
+	if (size > 8) function.stack_changes.push_back({ position - 4, 16 });
+	function.stack_changes.push_back({ position, 0 });
+}
+
 void NativeGenerator::generate_prologue(NativeFunction& function) {
 	size_t start = code.position();
 	if (!platform.is_arm) for (Reg reg : saved) {
@@ -333,8 +347,11 @@ void NativeGenerator::generate_prologue(NativeFunction& function) {
 		code.jump_if(IF_NOT_EQUAL, loop);
 	}
 	if (platform.is_arm) {
-		code.open_frame(frame);
-		for (size_t i = 0; i < saved.size(); i++) code.store(Operand(RSP, stack_size + 8 * (int)i), saved[i]);
+		open_arm_frame(function, frame);
+		for (size_t i = 0; i < saved.size(); i++) {
+			code.store(Operand(RSP, stack_size + 8 * (int)i), saved[i]);
+			function.pushes.push_back({ (int)(code.position() - start), saved[i] });
+		}
 	}
 	else if (stack_size > 0) code.open_frame(stack_size);
 	function.prologue_size = (int)(code.position() - start);
@@ -355,8 +372,9 @@ void NativeGenerator::generate_epilogue(NativeFunction& function) {
 	int size = frame + 8;
 	if (platform.is_arm) {
 		for (size_t i = 0; i < saved.size(); i++) code.move(saved[i], Operand(RSP, stack_size + 8 * (int)i));
-		code.close_frame(frame);
+		close_arm_frame(function, frame);
 		code.ret();
+		function.stack_changes.push_back({ (int)(code.position() - function.start), size });
 		return;
 	}
 	auto change = [&](int next) { function.stack_changes.push_back({ (int)(code.position() - function.start), next }); };
@@ -405,7 +423,8 @@ void NativeGenerator::generate_callbacks() {
 		lines.push_back({ function.start, add_string(""), LINE_OUTSIDE });
 		int size = 56 + (max(results[it.first] - 4, 0) + 1) / 2 * 16;	//other results are there too
 		function.stack_size = size;
-		code.open_frame(size);
+		if (platform.is_arm) open_arm_frame(function, size);
+		else code.open_frame(size);
 		function.prologue_size = (int)(code.position() - function.start);
 
 		//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
@@ -425,8 +444,11 @@ void NativeGenerator::generate_callbacks() {
 		if (!called.callback_returns) code.zero(RAX);
 		if (platform.is_arm) code.move(RCX, RAX);
 
-		code.close_frame(size);
-		function.stack_changes.push_back({ (int)(code.position() - function.start), 8 });
+		if (platform.is_arm) close_arm_frame(function, size);
+		else {
+			code.close_frame(size);
+			function.stack_changes.push_back({ (int)(code.position() - function.start), 8 });
+		}
 		code.ret();
 		function.end = code.position();
 		image.functions.push_back(function);

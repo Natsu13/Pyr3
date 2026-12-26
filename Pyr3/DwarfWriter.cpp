@@ -1,5 +1,6 @@
 #include "DwarfWriter.h"
 #include "X64Assembler.h"
+#include "Arm64Assembler.h"
 using namespace Pdb;
 
 //Format is described in DWARF 4 standard. Info is a tree, every node starts with number of its kind from this table:
@@ -31,10 +32,11 @@ static const unsigned char NODES[] = {
 //Types which are always there
 enum { TYPE_S64, TYPE_CHAR, TYPE_CHARS, TYPE_TEXT };
 enum { ENCODING_BOOL = 2, ENCODING_FLOAT = 4, ENCODING_SIGNED = 5, ENCODING_CHAR = 6, ENCODING_UNSIGNED = 7 };
-enum { PLACE_ADDRESS = 0x03, PLACE_POINTED = 0x06, PLACE_RSP = 0x77, PLACE_FRAME = 0x91 };
+enum { PLACE_ADDRESS = 0x03, PLACE_POINTED = 0x06, PLACE_RSP = 0x77, PLACE_ARM_STACK = 0x8F, PLACE_FRAME = 0x91 };
 //Debugger has other numbers of registers
 static const int REGISTERS[] = { 0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15 };
 static const int RETURN_ADDRESS = 16;
+static const int ARM_RETURN_ADDRESS = 30;
 //Only with this start of the name uses gdb our lines to find where are parameters ready
 static const string PRODUCER = "clang lines, Pyr";
 
@@ -234,7 +236,7 @@ void DwarfWriter::add_function(const Function& function, size_t address) {
 	info += (char)NODE_FUNCTION + function.name + '\0';
 	add_number(info, address, 8);
 	add_number(info, size, 4);
-	info += string(1, (char)2) + (char)PLACE_RSP + '\0';
+	info += string(1, (char)2) + (char)(image.is_arm ? PLACE_ARM_STACK : PLACE_RSP) + '\0';
 	for (auto& it : function.parameters) add_local(NODE_PARAMETER, it);
 
 	vector<pair<size_t, size_t>> blocks = { { 0, size } };
@@ -297,7 +299,7 @@ void DwarfWriter::add_lines(const Function& function, size_t address) {
 
 // ---------------------------------------------------------------- frames
 
-enum { FRAME_ADVANCE = 0x40, FRAME_REGISTER = 0x80, FRAME_ADVANCE_FAR = 4, FRAME_UNKNOWN = 7, FRAME_START = 12, FRAME_SIZE = 14 };
+enum { FRAME_ADVANCE = 0x40, FRAME_REGISTER = 0x80, FRAME_ADVANCE_FAR = 4, FRAME_UNKNOWN = 7, FRAME_START = 12, FRAME_SIZE = 14, FRAME_RESTORE = 0xC0 };
 
 //Size is at the start and everything is aligned to 8
 static string frame_record(string content) {
@@ -323,7 +325,40 @@ void DwarfWriter::add_frame(const NativeFunction& function, size_t address) {
 	};
 	if (function.start == image.entry) { //nobody called it
 		content += (char)FRAME_UNKNOWN;
-		add_unsigned(content, RETURN_ADDRESS);
+		add_unsigned(content, image.is_arm ? ARM_RETURN_ADDRESS : RETURN_ADDRESS);
+	}
+	if (image.is_arm) {
+		//Return address is in x30 until it's stored. Saved registers are under it
+		auto save = [&](size_t i) {
+			content += (char)(FRAME_REGISTER | Arm64Assembler::register_number((Reg)function.pushes[i].second));
+			add_unsigned(content, function.pushes.size() - i + 1);
+		};
+		auto save_link = [&]() { content += string(1, (char)(FRAME_REGISTER | ARM_RETURN_ADDRESS)) + (char)1; };
+		if (function.open_offset > 0) {
+			set_size(function.link_offset, 16);
+			save_link();
+			if (function.open_offset > function.link_offset) set_size(function.open_offset, function.stack_size + 8 * (int)function.pushes.size() + 8);
+		}
+		for (size_t i = 0; i < function.pushes.size(); i++) {
+			if (function.pushes[i].first > (int)position) content += (char)(FRAME_ADVANCE | (function.pushes[i].first - position));
+			position = function.pushes[i].first;
+			save(i);
+		}
+		bool is_closed = false;
+		for (auto& it : function.stack_changes) {
+			set_size(it.first, it.second);
+			if (it.second == 0) {
+				content += (char)(FRAME_RESTORE | ARM_RETURN_ADDRESS);
+				for (auto& push : function.pushes) content += (char)(FRAME_RESTORE | Arm64Assembler::register_number((Reg)push.second));
+			}
+			else if (is_closed) {
+				save_link();
+				for (size_t i = 0; i < function.pushes.size(); i++) save(i);
+			}
+			is_closed = it.second == 0;
+		}
+		frames += frame_record(content);
+		return;
 	}
 	int size = 8;
 	for (auto& it : function.pushes) {
@@ -343,12 +378,14 @@ vector<pair<string, string>> DwarfWriter::sections(size_t code, size_t zero) {
 	start += string(1, 3) + '\0';		//version
 	add_unsigned(start, 1);
 	add_signed(start, -8);				//places of registers are divided by it
-	add_unsigned(start, RETURN_ADDRESS);
+	add_unsigned(start, image.is_arm ? ARM_RETURN_ADDRESS : RETURN_ADDRESS);
 	start += (char)FRAME_START;
-	add_unsigned(start, REGISTERS[RSP]);
-	add_unsigned(start, 8);
-	start += (char)(FRAME_REGISTER | RETURN_ADDRESS);
-	add_unsigned(start, 1);
+	add_unsigned(start, image.is_arm ? Arm64Assembler::STACK : REGISTERS[RSP]);
+	add_unsigned(start, image.is_arm ? 0 : 8);
+	if (!image.is_arm) {
+		start += (char)(FRAME_REGISTER | RETURN_ADDRESS);
+		add_unsigned(start, 1);
+	}
 	frames = frame_record(start);
 
 	string table = file_table();

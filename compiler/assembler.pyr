@@ -58,7 +58,9 @@ NativeFunction :: struct {
 	start: s64;
 	end: s64;
 	prologue_size: s64;
-	push_offsets: Numbers.Array;	//behind the push
+	open_offset: s64;		//only for ARM64, the frame is ready there, address of return is stored by the first instruction of the opening
+	link_offset: s64;		//behind this instruction
+	push_offsets: Numbers.Array;	//behind the push, on ARM64 it's stored behind the opening
 	push_registers: Numbers.Array;
 	stack_size: s64;
 	change_offsets: Numbers.Array;	//stack behind the start: position and size of the frame with address of return

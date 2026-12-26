@@ -532,7 +532,7 @@ create_elf :: () -> string {
 	add_bytes(&content, image_code);
 	fill_to(&content, data_offset);
 	add_bytes(&content, image_data);
-	if with_places && !is_arm { add_elf_sections(&content, data_offset); }	//not for program run directly, dwarf.pyr knows only x64
+	if with_places { add_elf_sections(&content, data_offset); }	//not for program run directly
 	return to_text(content);
 }
 

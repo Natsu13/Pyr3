@@ -154,8 +154,7 @@ The result is real machine code for 64 bit Windows (default) or Linux. It needs 
 used by `#foreign`, all of them must exist when the program starts. On Windows it also uses `kernel32.dll`, on Linux nothing else.
 After copying to Linux it can need `chmod +x game`.
 
-`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. Copy the program there, or build it directly there by [`pyr`](#linux). All modules work there.
-There are no informations for gdb yet, errors of program built with `--debug` have lines and names as everywhere.
+`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. Copy the program there, or build it directly there by [`pyr`](#linux). All modules work there and also [gdb](#debugging-in-gdb).
 
 `print`, `malloc`, reports of errors and everything else what the program needs is written in Pyr3 in `runtime.pyr`, things different
 for every system are in `windows.pyr` and `linux.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
@@ -186,7 +185,7 @@ The pdb has full paths to the source code.
 Pyr3 --build --debug --no-optimize --target=linux-x64 game.pyr
 gdb ./game
 ```
-Everything is in the program: `break game.pyr:10`, `break main`, `run`, `next`, `step`, `finish`, `bt`, `info locals`, `info args`, `print node->next`. Types have the same names as in Pyr (`s64`).
+It's the same with `--target=linux-arm64`, there run gdb on the computer with ARM64. Everything is in the program: `break game.pyr:10`, `break main`, `run`, `next`, `step`, `finish`, `bt`, `info locals`, `info args`, `print node->next`. Types have the same names as in Pyr (`s64`).
 String in variable is shown with its content, for string in struct use `print *node->name`. Elements of `s64[]` are shown by `print *a.data@a.count`.
 Paths to the source code are for WSL when the program is built on Windows (`/mnt/d/game.pyr` for `D:\game.pyr`), elsewhere use `set substitute-path /mnt/d /new/path`.
 Don't use `strip`, build the program without `--debug` instead. Without `--no-optimize` it's the same as in Visual Studio, only global variables are there.

@@ -14,17 +14,14 @@ static bool build_windows_x64(const Program& program, const fs::path& file, bool
 	return PeWriter().write(image, file, without_console, &pdb);
 }
 
-static bool build_linux_x64(const Program& program, const fs::path& file, bool) {
-	auto image = generate_linux_x64(program, false);
+static bool build_linux(const Program& program, const NativeImage& image, const fs::path& file) {
 	if (!program.is_debug || program.is_testing) return ElfWriter().write(image, file, NULL);
 	DwarfWriter dwarf(program, image);
 	return ElfWriter().write(image, file, &dwarf);
 }
 
-//DwarfWriter knows only x64
-static bool build_linux_arm64(const Program& program, const fs::path& file, bool) {
-	return ElfWriter().write(generate_linux_arm64(program, false), file, NULL);
-}
+static bool build_linux_x64(const Program& program, const fs::path& file, bool) { return build_linux(program, generate_linux_x64(program, false), file); }
+static bool build_linux_arm64(const Program& program, const fs::path& file, bool) { return build_linux(program, generate_linux_arm64(program, false), file); }
 
 static const Target targets[] = {
 	{ "windows-x64", 8, ".exe", "windows.pyr", "Windows", "X64", "user32", "message_loop", generate_windows_x64, build_windows_x64 },
