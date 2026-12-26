@@ -161,6 +161,7 @@ private:
 	Loop build_loop_body(AST_Block* block, size_t break_scope);
 	void build_while(AST_While* ast_while);
 	void build_for(AST_For* ast_for);
+	void build_members_for(AST_For* ast_for);
 	void build_return(AST_Return* ast_return);
 
 	Place new_variable(AST_Declaration* declaration, AST_Type* type);

@@ -1,0 +1,28 @@
+//Struct with own memory, blocks and procedures in the body
+#import "memory";
+Text :: struct { data: *char = 0; }
+new_text2 :: (n: s64) -> Text { t: Text; t.data = malloc(n); return t; }
+Both :: struct { a: Text; b: s64; c: Text; }
+repeat :: (n: s64, body: #block (index: s64)) { for i: 0..n - 1 { body(i); } }
+Shape :: enum { Circle: f64; Empty; }
+Holder :: struct { shape: Shape = .Circle(2.5); call: (s64) -> s64; next: *Holder; view: s64[]; u: U; }
+U :: union { a: s64; b: f64; }
+Call :: (s64) -> s64;
+half :: (x: s64) -> s64 { return x / 2; }
+main :: () {
+	b: Both; b.b = 3; b.a = new_text2(5);
+	for *it, name: membersof(b) {
+		#if typeof(*it) == Text { if it.data != 0 { free(it.data); it.data = 0; println(name); } }
+		defer println("d %s", name);
+		repeat(2) { print(index); print(name); }
+		inside :: (x: s64) -> s64 { return x + 1; }
+		println(inside(4));
+	}
+	h: Holder; h.call = half; h.next = &h;
+	for it, name: membersof(*h.next) {
+		T :: typeof(it);
+		println("%s %d %v %v", name, sizeof(T), T.is_struct, T.is_enum);
+	}
+	for it, name: membersof(h) { #if typeof(it) == Call { println(it(10)); } }
+	for t, i: membersof(Holder) { for u, j: membersof(Both) { if i == "next" { println("%s %s %s", t.name, j, u.name); } } }
+}

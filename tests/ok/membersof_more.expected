@@ -1,0 +1,16 @@
+a
+0a1a5
+d a
+0b1b5
+d b
+0c1c5
+d c
+shape 12 false false
+call 8 false false
+next 8 false false
+view 16 false false
+u 8 false false
+5
+*struct<Holder> a struct<Text>
+*struct<Holder> b s64
+*struct<Holder> c struct<Text>

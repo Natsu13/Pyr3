@@ -1,0 +1,5 @@
+Point :: struct { x: s64; }
+main :: () {
+	p: Point;
+	for it: membersof p { }
+}

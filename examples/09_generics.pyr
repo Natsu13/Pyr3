@@ -44,6 +44,36 @@ main :: () {
 	prices.add({ "pear", 3 });
 	for it: prices { println("%s costs %.2f", it.first, it.second); }
 	prices.free();
+
+	//works for every struct
+	house: House = { name = "Villa", door = { 3, 4 } };
+	write(house);
+	clear(&house);
+	write(house);
+}
+
+House :: struct { name := ""; floors := 2; door: Point; }
+
+//Goes through members of struct, struct inside of it calls the procedure again
+write :: (value: $T, depth := 0) {
+	#if T.is_struct {
+		println("%s", T.name);
+		for it, name: membersof(value) {
+			for 0..depth { print("  "); }
+			print("%s: ", name);
+			write(it, depth + 1);
+		}
+	}
+	else { println(value); }
+}
+
+//for * gives addresses, so the members can be changed
+clear :: (value: *$T) {
+	for *it: membersof(value) {
+		#if typeof(*it) == string { *it = ""; }
+		else #if typeof(*it).is_struct { clear(it); }
+		else { *it = 0; }
+	}
 }
 
 biggest :: (a: $T, b: T) -> T { if a > b { return a; } return b; }

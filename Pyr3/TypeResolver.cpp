@@ -494,12 +494,32 @@ AST_Declaration* TypeResolver::find_enum_member(AST_Binary* binary) {
 	auto name = ((AST_Ident*)binary->right)->name;
 	auto member = find_in_block(name->value, enum_members(type));
 	if (member != NULL) return member;
-	if (name->value == "count") return NULL;
+	if (name->value == "count" || name->value == "name") return NULL; //name of the type
 	interpret->fail(name, "'%s' is not value of the enum", name->value.c_str());
 }
 
-bool TypeResolver::is_enum_count(AST_Binary* binary, long long* count) {
+AST_Type* TypeResolver::type_in_membersof(AST_Expression* expression, bool* is_type, bool* is_pointer) {
+	if (expression->type != AST_TYPESIZEOF || !(expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) return NULL;
+	auto of = ((AST_TypeSizeOf*)expression)->of;
+	AST_Type* type = static_type(of);
+	*is_type = type != NULL;
+	if (type == NULL) type = type_of(of);
+	*is_pointer = !*is_type && type->kind == AST_TYPE_POINTER;
+	if (*is_pointer) type = pointed_type(type);
+	if (type->kind == AST_TYPE_VARIANT) interpret->fail(expression->token, "'membersof' can't be used for enum with values");
+	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_ENUM) interpret->fail(expression->token, "'membersof' needs struct or enum, not '%s'", type_to_string(type).c_str());
+	size_of(type); //check of members
+	return type;
+}
+
+bool TypeResolver::is_known_count(AST_Binary* binary, long long* count) {
 	if (binary->right->type != AST_IDENT || ((AST_Ident*)binary->right)->name->value != "count") return false;
+	bool is_type, is_pointer;
+	auto of = type_in_membersof(binary->left, &is_type, &is_pointer);
+	if (of != NULL) {
+		*count = (long long)(of->kind == AST_TYPE_ENUM ? enum_members(of) : ((AST_Struct*)of)->members)->expressions.size();
+		return true;
+	}
 	AST_Type* type = static_type(binary->left);
 	if (type == NULL || !is_enum(type)) return false;
 
@@ -512,7 +532,7 @@ bool TypeResolver::is_enum_count(AST_Binary* binary, long long* count) {
 bool TypeResolver::is_type_question(AST_Binary* binary, long long* answer) {
 	if (binary->right->type != AST_IDENT) return false;
 	auto& name = ((AST_Ident*)binary->right)->name->value;
-	if (name != "is_enum" && name != "is_integer" && name != "is_signed" && name != "is_type") return false;
+	if (name != "is_enum" && name != "is_struct" && name != "is_integer" && name != "is_signed" && name != "is_type") return false;
 	AST_Type* type = static_type(binary->left);
 	if (type == NULL) return false;
 
@@ -521,6 +541,7 @@ bool TypeResolver::is_type_question(AST_Binary* binary, long long* answer) {
 	bool is_generic = declaration != NULL && (declaration->flags & DECLARATION_IS_GENERIC_TYPE_DEFINTION); //T can be any enum, so its values can't change the meaning
 	if (is_enum && !is_generic) for (auto it : ((AST_Enum*)type)->members->expressions) if (((AST_Declaration*)it)->ident->name->value == name) return false;
 	if (name == "is_enum") *answer = is_enum;
+	else if (name == "is_struct") *answer = type->kind == AST_TYPE_STRUCT;
 	else if (name == "is_integer") *answer = is_integer(type) && !is_enum && !is_basic(type, AST_Type_char) && !is_basic(type, AST_Type_bool);
 	else if (name == "is_signed") *answer = is_signed(type);
 	else *answer = is_basic(type, AST_Type_definition);
@@ -886,7 +907,7 @@ bool TypeResolver::const_int(AST_Expression* expression, long long* result, int 
 	case AST_BINARY: {
 		auto binary = (AST_Binary*)expression;
 		if (binary->operation == BINOP_DOT) {
-			if (is_enum_count(binary, result) || is_type_question(binary, result)) return true;
+			if (is_known_count(binary, result) || is_type_question(binary, result)) return true;
 			auto member = find_enum_member(binary);
 			if (member == NULL || find_variant(binary) != NULL) return false;
 			*result = member->enum_value;
@@ -1082,6 +1103,7 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 		resolve_type(expression);
 		return interpret->type_definition;
 	case AST_TYPESIZEOF:
+		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) interpret->fail(expression->token, "'membersof' can be used only as 'for it, name: membersof(x)' or 'membersof(x).count'");
 		return (expression->flags & AST_TYPESIZEOF_IS_TYPEOF) ? interpret->type_definition : interpret->type_s64;
 	case AST_STORED: {
 		auto stored = (AST_Stored*)expression;
@@ -1223,7 +1245,7 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
 	if (binary->flags & BINOP_FLAG_PAYLOAD) return payload_type(binary);
 	long long count;
-	if (is_enum_count(binary, &count)) return interpret->type_s64;
+	if (is_known_count(binary, &count)) return interpret->type_s64;
 	if (is_type_question(binary, &count)) return interpret->type_bool;
 	auto name = ((AST_Ident*)binary->right)->name;
 	auto value = find_enum_member(binary);

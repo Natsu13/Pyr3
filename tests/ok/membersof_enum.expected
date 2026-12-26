@@ -1,0 +1,17 @@
+RED RED 0
+GREEN GREEN 1
+BLUE BLUE 2
+name 201
+count 200
+is_enum 3
+true r
+only GREEN
+true other
+true other
+3 3 0
+BLUE true
+false
+BLUE 3
+RED GREEN BLUE 
+color: RED GREEN BLUE 
+odd: is_enum count name 

@@ -32,6 +32,14 @@ main :: () {
 	codes: string[Color.count] = { "#F00", "#0F0", "#00F" };
 	for value, index: Color { print(index); print(" "); print(value); print(" "); println(codes[index]); }
 
+	//also with names. The body is placed once for every value, so it is constant there
+	for it, name: membersof(Error) {
+		print("%s = %d", name, cast(s64) it);
+		#if it == Error.NONE { print(" (everything is fine)"); }
+		println();
+	}
+	println(membersof(Error).count);
+
 	found, ok := find_color("BLUE");
 	if ok { print("found "); println(found); }
 

@@ -160,6 +160,7 @@ AsmInstruction :: struct {
 //Flags, numbers can be the same for different kinds of nodes
 IS_TYPEOF :: 1;			//SIZEOF
 IS_SIZEOF :: 2;
+IS_MEMBERSOF :: 4;		//only in for and with .count
 
 IS_MAIN_BLOCK :: 1;		//BLOCK
 IS_VALUES :: 2;			//{ 1, 2, 3 } as value of array or struct

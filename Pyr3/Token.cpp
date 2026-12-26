@@ -35,6 +35,7 @@ string token_to_string(int type) {
 	case TOKEN_KEYWORD_OPERATOR:	return "operator";
 	case TOKEN_KEYWORD_TYPEOF:		return "typeof";
 	case TOKEN_KEYWORD_SIZEOF:		return "sizeof";
+	case TOKEN_KEYWORD_MEMBERSOF:	return "membersof";
 	case TOKEN_KEYWORD_S8:			return "s8";
 	case TOKEN_KEYWORD_S16:			return "s16";
 	case TOKEN_KEYWORD_S32:			return "s32";

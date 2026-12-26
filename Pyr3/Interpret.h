@@ -57,6 +57,7 @@ struct AST_ParamList : public AST_Expression {
 
 const int AST_TYPESIZEOF_IS_TYPEOF = 0x1;
 const int AST_TYPESIZEOF_IS_SIZEOF = 0x2;
+const int AST_TYPESIZEOF_IS_MEMBERSOF = 0x4;	//only in for and with .count
 
 struct AST_TypeSizeOf : public AST_Expression {
 	AST_TypeSizeOf() { type = AST_TYPESIZEOF; }

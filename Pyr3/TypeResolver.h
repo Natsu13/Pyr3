@@ -98,8 +98,9 @@ public:
 	AST_Type* payload_type(AST_Binary* binary);				//type of the variable in case .Circle radius
 	bool is_variable(AST_Expression* expression);			//it stays in memory, so switch doesn't need its copy
 	static bool has_value(AST_Declaration* member, AST_Type* type) { return type->kind != AST_TYPE_VARIANT || member->assigmet_type != NULL; } //values of enum can be without type
-	bool is_enum_count(AST_Binary* binary, long long* count);
-	bool is_type_question(AST_Binary* binary, long long* answer);	//T.is_enum, T.is_integer, T.is_signed, T.is_type	//Color.count, when the enum has no own value with this name
+	bool is_known_count(AST_Binary* binary, long long* count);		//Color.count, when the enum has no own value with this name, and membersof(x).count
+	AST_Type* type_in_membersof(AST_Expression* expression, bool* is_type, bool* is_pointer);	//struct or enum, NULL when it isn't membersof
+	bool is_type_question(AST_Binary* binary, long long* answer);	//T.is_enum, T.is_struct, T.is_integer, T.is_signed, T.is_type
 	AST_Enum* enum_in_for(AST_Expression* each);				//for color: Color, otherwise NULL
 
 	AST_Procedure* resolve_call(AST_Unary* call);

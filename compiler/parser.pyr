@@ -565,7 +565,7 @@ parse_operand :: () -> *Node {
 			return literal;
 		}
 		case TokenType.KEYWORD_CAST { return parse_cast(); }
-		case TokenType.KEYWORD_TYPEOF, TokenType.KEYWORD_SIZEOF { return parse_sizeof(); }
+		case TokenType.KEYWORD_TYPEOF, TokenType.KEYWORD_SIZEOF, TokenType.KEYWORD_MEMBERSOF { return parse_sizeof(); }
 		case TokenType.LEFT_PARENTHESE {
 			if is_procedure_type() { return parse_type(); }
 			if is_next(1, TokenType.RIGHT_PARENTHESE) || (is_next(1, TokenType.IDENT) && is_next(2, TokenType.COLON)) {
@@ -630,12 +630,17 @@ parse_cast :: () -> *Node {
 parse_sizeof :: () -> *Node {
 	start := eat();
 	node := make(NodeKind.SIZEOF, start);
-	if start.type == TokenType.KEYWORD_TYPEOF { node.flags = IS_TYPEOF; } else { node.flags = IS_SIZEOF; }
-	expect(TokenType.LEFT_PARENTHESE, "after typeof or sizeof");
+	switch start.type {
+		case TokenType.KEYWORD_TYPEOF { node.flags = IS_TYPEOF; }
+		case TokenType.KEYWORD_SIZEOF { node.flags = IS_SIZEOF; }
+		else { node.flags = IS_MEMBERSOF; }
+	}
+	place := "after " + token_to_string(start.type);
+	expect(TokenType.LEFT_PARENTHESE, place);
 	//* at the start is pointer to type for *s64 and dereference for *variable, for name of type both mean the same
 	if is(TokenType.MUL) && !is_next(1, TokenType.IDENT) { node.left = parse_type(); }
 	else { node.left = parse_expression(); }
-	expect(TokenType.RIGHT_PARENTHESE, "after typeof or sizeof");
+	expect(TokenType.RIGHT_PARENTHESE, place);
 	return node;
 }
 

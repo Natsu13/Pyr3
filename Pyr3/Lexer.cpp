@@ -22,6 +22,7 @@ static const unordered_map<string, int> keywords = {
 	{ "cast", TOKEN_KEYWORD_CAST },			{ "static", TOKEN_KEYWORD_STATIC },
 	{ "no_check", TOKEN_KEYWORD_NOCHECK },	{ "operator", TOKEN_KEYWORD_OPERATOR },
 	{ "typeof", TOKEN_KEYWORD_TYPEOF },		{ "sizeof", TOKEN_KEYWORD_SIZEOF },
+	{ "membersof", TOKEN_KEYWORD_MEMBERSOF },
 	{ "constructor", TOKEN_KEYWORD_CONSTRUCTOR }, { "destructor", TOKEN_KEYWORD_DESCRUCTOR },
 };
 

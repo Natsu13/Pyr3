@@ -3,7 +3,7 @@
 
 const BASIC_TYPES = ['s8', 'u8', 's16', 'u16', 's32', 'u32', 's64', 'u64', 'int', 'long', 'float', 'f64', 'char', 'bool', 'void', 'string', 'ptr'];
 const KEYWORDS = ['if', 'else', 'for', 'while', 'switch', 'case', 'return', 'defer', 'break', 'continue', 'true', 'false', 'enum', 'struct',
-	'union', 'cast', 'operator', 'typeof', 'sizeof', 'then'];
+	'union', 'cast', 'operator', 'typeof', 'sizeof', 'membersof', 'then'];
 const RESERVED = new Set([...BASIC_TYPES, ...KEYWORDS, 'new', 'static', 'no_check', 'constructor', 'destructor']);
 
 const TOKEN = /\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)|'(?:\\[^]|[^'\\\n])*'|"(?:\\[^]|[^"\\])*(?:"|$)|0[xX][0-9a-fA-F]+l?|0[bB][01]+l?|\d+(?:\.(?!\.)\d*)?l?|[A-Za-z_]\w*|::|:=|->|\.\.\.?|==|!=|<=|>=|&&|\|\||<<=?|>>=?|\+\+|--|[-+*\/%&|^]=|[^\s]/g;

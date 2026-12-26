@@ -1,0 +1,44 @@
+name: Eva
+age: 30
+color: GREEN
+place: 
+  x: 0
+  y: 7
+tall: 1.5
+list: [0, 0, 0]
+name: name
+age: 0
+color: GREEN
+place: 
+  x: 0
+  y: 0
+tall: 1.5
+list: [0, 0, 0]
+name: string 8 false
+age: s64 8 false
+color: enum 4 false
+place: struct<Point> 16 true
+tall: f64 8 false
+list: s32[3] 12 false
+list tall place color age name 
+******18
+age 5
+1
+first: 5
+second: a
+u8
+bool
+0
+16 12 -1
+0 first 5
+0 second a
+1 x 0
+1 y 7
+1 9 0
+0 x
+0 y
+2 x
+2 y
+53
+name
+6

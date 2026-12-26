@@ -1,0 +1,28 @@
+Point :: struct { x: s64; y: s64; }
+Color :: enum { RED; }
+Shape :: enum { Circle: f64; Empty; }
+Bits :: union { a: s64; }
+Loop :: struct { a: Loop; }
+make :: () -> Point { p: Point; return p; }
+show :: (value: $T) { for it: membersof(value) { it.z = 1; } }
+main :: () {
+	p: Point; n := 5;
+	a := membersof(p);
+	print(membersof(p));
+	for it: membersof(n) { }
+	for *it: membersof(Color) { }
+	for it: membersof(Shape) { }
+	for it: membersof(Color) { it = Color.RED; }
+	for it: membersof(Bits) { }
+	for it: membersof("a") { }
+	for *it: membersof(make()) { }
+	for *it: membersof(Point) { }
+	for it: membersof(p) { break; }
+	for it, name: membersof(p) { name = "a"; }
+	for it: membersof(p) { println(name); }
+	for it: membersof(unknown) { }
+	for it: membersof(Loop) { }
+	println(membersof(p).size);
+	println(membersof(n).count);
+	show(p);
+}

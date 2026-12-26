@@ -40,6 +40,7 @@ const SNIPPETS = {
 	cast: 'cast(${1:s64}) $0',
 	sizeof: 'sizeof(${1:s64})$0',
 	typeof: 'typeof(${1:value})$0',
+	membersof: 'membersof(${1:value})$0',
 };
 
 const MAX_LINES = 20;	// of struct in hover
@@ -341,7 +342,7 @@ class Completer {
 		if (v === '#') return { value: basic(['line', 'column'].includes(doc.v(i + 1)) ? 's64' : 'string'), next: i + 2 };
 		if (v === 'true' || v === 'false' || v === '!') return { value: basic('bool'), next: i + 1 };
 		if (v === '-' || v === '~') return this.primary(i + 1, end, ctx);
-		if (v === 'sizeof') return { value: basic('s64'), next: i + 1 };
+		if (v === 'sizeof' || v === 'membersof') return { value: basic('s64'), next: i + 1 };
 		if (v === 'typeof') return { value: basic('string'), next: i + 1 };
 		if (v === '&') {
 			const inner = this.value_of(this.primary(i + 1, end, ctx));
@@ -441,6 +442,7 @@ class Completer {
 		if (symbol.loop) {
 			const [start, end] = symbol.loop;
 			if (symbol.doc.find(start, end, ['..']) < end) return basic('s64');
+			if (symbol.doc.v(start) === 'membersof') return symbol.loop_index > 0 ? basic('string') : null;	// every member has other type
 			const type = symbol.doc.parse_type(start).type;
 			if (type && type.k !== 'array' && this.resolve(type, place)) return symbol.loop_index > 0 ? basic('s64') : { is: 'value', type, ctx: place };
 			const array = this.value_of({ value: this.evaluate(start, end, place) });

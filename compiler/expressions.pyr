@@ -626,7 +626,8 @@ build_callback :: (procedure: *Node, token: *Token) -> s64 {
 }
 
 build_member :: (binary: *Node) -> s64 {
-	if is_enum_count(binary) { return constant(static_type(binary.left).members.items.count); }
+	count, is_count := known_count(binary);
+	if is_count { return constant(count); }
 	answer, is_question := type_question(binary);
 	if is_question { return constant(cast(s64) answer); }
 	member := find_enum_member(binary);

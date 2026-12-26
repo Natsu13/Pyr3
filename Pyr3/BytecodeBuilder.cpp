@@ -621,6 +621,7 @@ void BytecodeBuilder::build_asm(AST_Asm* code) {
 
 void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 	if (declaration->failed) throw CompileError();
+	if (declaration->flags & DECLARATION_IS_GENERIC_TYPE_DEFINTION) return; //for type: membersof(Type)
 
 	if (declaration->ident != NULL && declaration->ident->name->type == TOKEN_KEYWORD_SWITCH) types->type_of_declaration(declaration); //it changes the value to address
 	auto value = declaration->value;
@@ -1205,7 +1206,26 @@ void BytecodeBuilder::build_own_for(AST_For* ast_for, AST_Type* type) {
 	place_procedure(call, original, procedure, block);
 }
 
+//It isn't loop, every member has its own copy of the body
+void BytecodeBuilder::build_members_for(AST_For* ast_for) {
+	bool is_type, is_pointer;
+	auto type = types->type_in_membersof(ast_for->each, &is_type, &is_pointer);
+	if (type->kind == AST_TYPE_ENUM) { //values of the enum, also for variable
+		if (ast_for->flags & AST_FOR_FLAG_ADDRESS) interpret->fail(ast_for->value->token, "'for *' can't be used for enum");
+		build_block(Copier(interpret).copy_members_for(ast_for, type, {}, false));
+		return;
+	}
+	bool is_address = !is_type && !is_pointer && types->has_address(((AST_TypeSizeOf*)ast_for->each)->of);
+	if ((ast_for->flags & AST_FOR_FLAG_ADDRESS) && !is_pointer && !is_address)
+		interpret->fail(ast_for->value->token, "'for *' needs variable in 'membersof'");
+	vector<AST_Type*> member_types;
+	if (is_type) for (auto it : ((AST_Struct*)type)->members->expressions) member_types.push_back(types->type_of_declaration((AST_Declaration*)it));
+	if (is_type && member_types.empty()) return;
+	build_block(Copier(interpret).copy_members_for(ast_for, type, member_types, is_address));
+}
+
 void BytecodeBuilder::build_for(AST_For* ast_for) {
+	if (ast_for->each->type == AST_TYPESIZEOF && (ast_for->each->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) return build_members_for(ast_for);
 	if (ast_for->each->type != AST_RANGE && types->enum_in_for(ast_for->each) == NULL) {
 		AST_Type* each_type = types->type_of(ast_for->each);
 		if (each_type->kind != AST_TYPE_ARRAY) return build_own_for(ast_for, each_type);
@@ -2440,7 +2460,7 @@ int BytecodeBuilder::build_binary(AST_Binary* binary) {
 		return build_logic(binary);
 	case BINOP_DOT: {
 		long long enum_count;
-		if (types->is_enum_count(binary, &enum_count) || types->is_type_question(binary, &enum_count)) return constant(enum_count);
+		if (types->is_known_count(binary, &enum_count) || types->is_type_question(binary, &enum_count)) return constant(enum_count);
 		auto member = types->find_enum_member(binary);
 		if (member != NULL) {
 			AST_Type* type = types->static_type(binary->left);

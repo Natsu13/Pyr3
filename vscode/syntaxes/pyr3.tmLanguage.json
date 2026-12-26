@@ -177,7 +177,7 @@
         { "name": "constant.language.boolean.pyr3", "match": "\\b(?:true|false)\\b" },
         { "name": "storage.type.pyr3", "match": "\\b(?:struct|union|enum)\\b" },
         { "name": "storage.modifier.pyr3", "match": "\\b(?:static|no_check)\\b" },
-        { "name": "keyword.operator.expression.pyr3", "match": "\\b(?:cast|sizeof|typeof|new)\\b" },
+        { "name": "keyword.operator.expression.pyr3", "match": "\\b(?:cast|sizeof|typeof|membersof|new)\\b" },
         { "name": "keyword.other.pyr3", "match": "\\b(?:operator|constructor|destructor)\\b" }
       ]
     },

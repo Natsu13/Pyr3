@@ -1,0 +1,53 @@
+//for through members of struct, everything is known in compilation
+Color :: enum { RED; GREEN; }
+Point :: struct { x: s64; y: s64 = 7; }
+Person :: struct { name := "Eva"; age: s64; color := Color.GREEN; place: Point; tall: f64; list: s32[3]; }
+Pair :: struct ($A, $B) { first: A; second: B; }
+Empty :: struct { }
+
+show :: (value: $T, depth := 0) {
+	#if T.is_struct { for it, name: membersof(value) { for 1..depth { print("  "); } print(name); print(": "); #if typeof(it).is_struct { println(""); } show(it, depth + 1); } }
+	else { println(value); }
+}
+zero :: (value: *$T) {
+	for *it, name: membersof(value) {
+		#if typeof(*it) == s64 { *it = 0; }
+		else #if typeof(*it).is_struct { zero(it); }
+		else #if typeof(*it) == string { *it = name; }
+	}
+}
+calls := 0;
+make :: () -> Person { calls++; p: Person; p.age = 5; return p; }
+find :: (value: $T, wanted: string) -> s64 { for it, name: membersof(value) { if name == wanted { return sizeof(typeof(it)); } } return -1; }
+all :: (args: $T...) { for it, i: args { for m, name: membersof(it) { println("%d %s %v", i, name, m); } } }
+COUNT :: membersof(Person).count;
+AT_COMPILATION :: #run sum();
+sum :: () -> s64 { p: Point; p.x = 5; result := 0; for it: membersof(p) { result += it; } return result; }
+
+main :: () {
+	p: Person; p.age = 30; p.tall = 1.5;
+	show(p);
+	zero(&p);
+	show(p);
+	for type, name: membersof(Person) { println("%s: %s %d %v", name, type.name, sizeof(type), type.is_struct); }
+	for << it, name: membersof(p) { print(name); print(" "); }
+	println("");
+	for membersof(p) { print("*"); }
+	println(membersof(p).count + COUNT + membersof(&p).count);
+	for it, name: membersof(make()) { #if typeof(it) == s64 { println("%s %d", name, it); } }
+	println(calls);
+	pair: Pair(s64, string) = { 5, "a" };
+	show(pair);
+	for type: membersof(Pair(u8, bool)) { value: type; println(typeof(value)); }
+	e: Empty; for it: membersof(e) { } for it: membersof(Empty) { } println(membersof(Empty).count);
+	println("%d %d %d", find(p, "place"), find(p, "list"), find(p, "none"));
+	q: Point; all(pair, q);
+	points: Point[3]; i := 0;
+	for *it: membersof(points[i++]) { *it = 9; }
+	println("%d %d %d", i, points[0].x, points[1].x);
+	for k: 0..2 { for it, name: membersof(q) { if k == 1 { continue k; } for 1..5 { break; } println("%d %s", k, name); } }
+	for *it, name: membersof(p.place) { *it = name.count + 40; }
+	println(p.place.y + AT_COMPILATION);
+	for p: membersof(p) { #if typeof(p) == string { println(p); } }
+	numbers: s64[membersof(Person).count]; println(numbers.count);
+}

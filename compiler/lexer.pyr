@@ -356,6 +356,7 @@ create_keywords :: () -> Keywords.Map {
 	add(&map, "operator", TokenType.KEYWORD_OPERATOR);
 	add(&map, "typeof", TokenType.KEYWORD_TYPEOF);
 	add(&map, "sizeof", TokenType.KEYWORD_SIZEOF);
+	add(&map, "membersof", TokenType.KEYWORD_MEMBERSOF);
 	add(&map, "constructor", TokenType.KEYWORD_CONSTRUCTOR);
 	add(&map, "destructor", TokenType.KEYWORD_DESTRUCTOR);
 	return map;

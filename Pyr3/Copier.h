@@ -28,6 +28,7 @@ private:
 	AST_Block* copy_many_for(AST_For* ast_for);
 	void mark_many(AST_Expression* old, AST_Expression* copy, bool is_reference);
 	AST_Block* copy_loop(AST_Block* block);
+	AST_Block* copy_as_block(AST_Expression* old);
 
 	AST_Block* copy_block(AST_Block* block);
 	AST_Expression* copy_type(AST_Type* type);
@@ -41,6 +42,8 @@ public:
 
 	AST_Expression* copy(AST_Expression* expression);
 	AST_Procedure* copy_procedure(AST_Procedure* procedure);
+	//for it, name: membersof(x). Types of the members are only for membersof(Type), is_address when members are changed in x and not in its copy
+	AST_Block* copy_members_for(AST_For* ast_for, AST_Type* type, const vector<AST_Type*>& types, bool is_address);
 	AST_Struct* copy_struct(AST_Struct* type, AST_Block* scope); //with types which are declared in the scope
 	AST_Procedure* copy_with_count(AST_Procedure* procedure, int count); //args: $T... is changed to count of normal parameters
 };

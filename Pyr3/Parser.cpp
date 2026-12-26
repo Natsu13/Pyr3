@@ -564,6 +564,7 @@ AST_Expression* Parser::parse_operand() {
 	}
 	case TOKEN_KEYWORD_CAST:	return parse_cast();
 	case TOKEN_KEYWORD_TYPEOF:
+	case TOKEN_KEYWORD_MEMBERSOF:
 	case TOKEN_KEYWORD_SIZEOF:	return parse_typesizeof();
 	case '(': {
 		if (is_procedure_type()) return parse_type();
@@ -1193,12 +1194,15 @@ AST_Expression* Parser::parse_cast() {
 AST_Expression* Parser::parse_typesizeof() {
 	Token* start = eat();
 	auto ast = make<AST_TypeSizeOf>(start);
-	ast->flags |= start->type == TOKEN_KEYWORD_TYPEOF ? AST_TYPESIZEOF_IS_TYPEOF : AST_TYPESIZEOF_IS_SIZEOF;
+	if (start->type == TOKEN_KEYWORD_TYPEOF) ast->flags |= AST_TYPESIZEOF_IS_TYPEOF;
+	else if (start->type == TOKEN_KEYWORD_SIZEOF) ast->flags |= AST_TYPESIZEOF_IS_SIZEOF;
+	else ast->flags |= AST_TYPESIZEOF_IS_MEMBERSOF;
 
-	expect('(', "after typeof or sizeof");
+	string where = "after " + token_to_string(start->type);
+	expect('(', where.c_str());
 	//* at the start is pointer to type for *s64 and dereference for *variable, for name of type both mean the same
 	ast->of = is('*') && lexer->peek_token(1)->type != TOKEN_IDENT ? parse_type() : parse_expression();
-	expect(')', "after typeof or sizeof");
+	expect(')', where.c_str());
 	return ast;
 }
 

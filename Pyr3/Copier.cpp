@@ -180,7 +180,7 @@ AST_Expression* Copier::copy(AST_Expression* expression) {
 		return news;
 	}
 	case AST_JUMP: {
-		if (is_in_many_for && ((AST_Jump*)expression)->name == NULL) interpret->fail(expression->token, "'%s' can't be used directly in 'for' over '%s', it isn't a loop but copies of the body", ((AST_Jump*)expression)->is_break ? "break" : "continue", many_name.c_str());
+		if (is_in_many_for && ((AST_Jump*)expression)->name == NULL) interpret->fail(expression->token, "'%s' can't be used directly in 'for' over '%s', it isn't a loop but copies of the body", ((AST_Jump*)expression)->is_break ? "break" : "continue", many_name.empty() ? "membersof" : many_name.c_str());
 		auto news = create_copy<AST_Jump>(expression);
 		news->is_break = ((AST_Jump*)expression)->is_break;
 		news->name = ((AST_Jump*)expression)->name;
@@ -361,6 +361,94 @@ AST_Block* Copier::copy_many_for(AST_For* ast_for) {
 		all->expressions.push_back(block);
 	}
 	current_scope = saved;
+	return all;
+}
+
+AST_Block* Copier::copy_as_block(AST_Expression* old) {
+	auto block = create_copy<AST_Block>(old);
+	block->flags = 0;
+	return block;
+}
+
+//for it, name: membersof(x) { }  is { [members] := &x; { it := [members].a; name :: "a"; { } } { it := [members].b; name :: "b"; { } } }
+//for it, name: membersof(Type) { }  has there type instead of the value
+//for it, name: membersof(Enum) { }  is { [members] :: Enum; { it :: [members].A; name :: "A"; { } } }
+AST_Block* Copier::copy_members_for(AST_For* ast_for, AST_Type* type, const vector<AST_Type*>& types, bool is_address) {
+	bool is_type = !types.empty();
+	bool is_enum = type->kind == AST_TYPE_ENUM;
+	auto of = ((AST_TypeSizeOf*)ast_for->each)->of;
+	auto all = copy_as_block(ast_for);
+	current_scope = all;
+
+	auto hidden = interpret->create<AST_Ident>(of->token, all); //nobody else can use this name
+	hidden->name = interpret->arena.make<Token>();
+	*hidden->name = *of->token;
+	hidden->name->type = TOKEN_IDENT;
+	hidden->name->value = "[members]";
+	if (!is_type) { //the value is computed only once
+		auto declaration = interpret->create<AST_Declaration>(of->token, all);
+		declaration->ident = hidden;
+		if (is_enum) {
+			declaration->value = type;
+			declaration->flags |= AST_DECLARATION_FLAG_CONSTANT;
+		}
+		else declaration->value = copy(of);
+		if (is_address) {
+			auto address = interpret->create<AST_Unary>(of->token, all);
+			address->operation = UNOP_REF;
+			address->left = declaration->value;
+			declaration->value = address;
+		}
+		all->expressions.push_back(declaration);
+	}
+
+	auto& members = (is_enum ? ((AST_Enum*)type)->members : ((AST_Struct*)type)->members)->expressions;
+	int count = (int)members.size();
+	for (int position = 0; position < count; position++) {
+		int index = ast_for->flags & AST_FOR_FLAG_REVERSED ? count - 1 - position : position;
+		auto member = (AST_Declaration*)members[index];
+		current_scope = all;
+		auto block = copy_as_block(ast_for);
+		current_scope = block;
+		if (ast_for->value != NULL) {
+			auto declaration = copy_as(ast_for->value);
+			if (is_type) {
+				declaration->assigmet_type = types[index];
+				declaration->flags |= DECLARATION_IS_GENERIC_TYPE_DEFINTION;
+			}
+			else {
+				auto value = interpret->create<AST_Binary>(ast_for->value->token, block);
+				value->operation = BINOP_DOT;
+				value->left = copy(hidden);
+				value->right = interpret->create<AST_Ident>(ast_for->value->token, block);
+				((AST_Ident*)value->right)->name = member->ident->name;
+				declaration->value = value;
+				if (is_enum) declaration->flags |= AST_DECLARATION_FLAG_CONSTANT;
+				if (ast_for->flags & AST_FOR_FLAG_ADDRESS) {
+					auto address = interpret->create<AST_Unary>(ast_for->value->token, block);
+					address->operation = UNOP_REF;
+					address->left = value;
+					declaration->value = address;
+				}
+			}
+			block->expressions.push_back(declaration);
+		}
+		if (ast_for->key != NULL) {
+			auto declaration = copy_as(ast_for->key);
+			declaration->index = 0;
+			auto literal = interpret->create<AST_Literal>(ast_for->key->token, block);
+			literal->value_type = LITERAL_STRING;
+			literal->string_value = member->ident->name->value;
+			declaration->value = literal;
+			declaration->flags |= AST_DECLARATION_FLAG_CONSTANT;
+			block->expressions.push_back(declaration);
+		}
+		is_in_many_for = true;
+		block->expressions.push_back(copy_block(ast_for->block));
+		is_in_many_for = false;
+		all->expressions.push_back(block);
+	}
+	current_scope = NULL;
 	return all;
 }
 

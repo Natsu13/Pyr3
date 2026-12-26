@@ -389,8 +389,13 @@ pyr --build=pyr2 compiler/pyr3.pyr
   and for members which are missing in the list. They are computed every time again. Memory from `malloc` doesn't have them.
 - List of values can have names, `p: Point = { y = 2, x = 1 };`, the ones without name are first. It can be also in assigment, `return` and arguments:
   `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
-- `T.is_enum`, `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
+- `T.is_enum`, `T.is_struct`, `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
   as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
+- `for it, name: membersof(person) { println("%s = %v", name, it); }` goes through members of struct, `name` is constant string.
+  `for *it: membersof(person) { }` gives addresses, so the members can be changed. It can be also pointer to struct: `membersof(&person)`.
+  - The body is placed once for every member, so `#if typeof(it) == string { }` works there, but `break` and `continue` not.
+  - `for type, name: membersof(Person) { }` is only for the type: `type.name`, `sizeof(type)`, `x: type;`. `membersof(Person).count` is count of members.
+  - `for it, name: membersof(Color) { }` goes through values of enum. `it` is constant, so also `#if it == Color.RED { }` works there.
 - `break` and `continue` work in the nearest `for` or `while`. `break i;` and `continue i;` are for the loop with this variable:
   `for i: 0..9 { for j: 0..9 { if i * j == 42 { break i; } } }`. The name must be on the same line.
 - Procedure with result must have `return` on every way, otherwise it's error. `while true { }` without `break`, `exit`, `assert(false)`

@@ -59,6 +59,12 @@ main :: () {
 	shape.size.radius = 1.5;
 	if shape.is_circle { println(shape.size.radius); }
 	println(sizeof(Point));
+
+	//body is placed once for every member, so each one has its own type
+	for it, name: membersof(center) { println("%s = %v", name, it); }
+	for *it: membersof(center) { *it = 0; }
+	for type, name: membersof(Player) { println("%s: %s", name, type.name); }
+	println(membersof(Player).count);
 }
 
 hit :: (player: *Player, damage: s64) { player.health = max(player.health - damage, 0); }

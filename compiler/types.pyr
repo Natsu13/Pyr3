@@ -513,22 +513,44 @@ find_enum_member :: (binary: *Node) -> *Node {
 	layout_enum(if type.type_kind == TypeKind.VARIANT then type.tag else type);
 	name := binary.right.name;
 	member := find_in_block(name.value, type.members);
-	if member == 0 && name.value != "count" { fail(name, "'%' is not value of the enum", name.value); }
+	if member == 0 && name.value != "count" && name.value != "name" { fail(name, "'%' is not value of the enum", name.value); }
 	return member;
 }
 
-//Color.count, when the enum has no own value with this name
-is_enum_count :: (binary: *Node) -> bool {
-	if binary.right.kind != NodeKind.IDENT || binary.right.name.value != "count" { return false; }
-	type := static_type(binary.left);
-	return type != 0 && is_enum(type) && find_in_block("count", type.members) == 0;
+is_membersof :: (node: *Node) -> bool { return node.kind == NodeKind.SIZEOF && has(node, IS_MEMBERSOF); }
+
+//Returns the struct or enum, if there was only its type and if there was pointer to it
+type_in_membersof :: (node: *Node) -> *Node, bool, bool {
+	type := static_type(node.left);
+	is_type := type != 0;
+	if type == 0 { type = type_of(node.left); }
+	if is_failed { return 0, false, false; }
+	is_pointer := !is_type && type.type_kind == TypeKind.POINTER;
+	if is_pointer { type = type.element; }
+	if type.type_kind == TypeKind.VARIANT { fail(node.token, "'membersof' can't be used for enum with values"); return 0, false, false; }
+	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.ENUM { fail(node.token, "'membersof' needs struct or enum, not '%'", type_to_string(type)); return 0, false, false; }
+	size_of(type);	//check of members
+	if is_failed { return 0, false, false; }
+	return type, is_type, is_pointer;
 }
 
-//T.is_enum, T.is_integer, T.is_signed, T.is_type. Returns the answer and if it was this question
+//Color.count, when the enum has no own value with this name, and membersof(x).count. Returns the count and if it was this question
+known_count :: (binary: *Node) -> s64, bool {
+	if binary.right.kind != NodeKind.IDENT || binary.right.name.value != "count" { return 0, false; }
+	if is_membersof(binary.left) {
+		of := type_in_membersof(binary.left);
+		return if of != 0 then of.members.items.count else 0, true;
+	}
+	type := static_type(binary.left);
+	if type == 0 || !is_enum(type) || find_in_block("count", type.members) != 0 { return 0, false; }
+	return type.members.items.count, true;
+}
+
+//T.is_enum, T.is_struct, T.is_integer, T.is_signed, T.is_type. Returns the answer and if it was this question
 type_question :: (binary: *Node) -> bool, bool {
 	if binary.right.kind != NodeKind.IDENT { return false, false; }
 	name := binary.right.name.value;
-	if name != "is_enum" && name != "is_integer" && name != "is_signed" && name != "is_type" { return false, false; }
+	if name != "is_enum" && name != "is_struct" && name != "is_integer" && name != "is_signed" && name != "is_type" { return false, false; }
 	type := static_type(binary.left);
 	if type == 0 { return false, false; }
 
@@ -539,6 +561,7 @@ type_question :: (binary: *Node) -> bool, bool {
 		if declaration == 0 || !has(declaration, IS_BOUND_TYPE) { return false, false; }	//T can be any enum, so its values can't change the meaning
 	}
 	if name == "is_enum" { return is_enum, true; }
+	if name == "is_struct" { return type.type_kind == TypeKind.STRUCT, true; }
 	if name == "is_integer" { return is_integer(type) && !is_enum && !is_basic(type, Basic.CHAR) && !is_basic(type, Basic.BOOL), true; }
 	if name == "is_signed" { return is_signed(type), true; }
 	return is_basic(type, Basic.TYPE), true;
@@ -916,7 +939,8 @@ const_int :: (node: *Node, depth: s64) -> s64, bool {
 
 const_binary :: (node: *Node, depth: s64) -> s64, bool {
 	if node.operation == MEMBER {
-		if is_enum_count(node) { return static_type(node.left).members.items.count, true; }
+		count, is_count := known_count(node);
+		if is_count { return count, true; }
 		answer, is_question := type_question(node);
 		if is_question { return cast(s64) answer, true; }
 		member := find_enum_member(node);
@@ -1118,6 +1142,7 @@ resolve_type_of :: (node: *Node) -> *Node {
 			return type_type;
 		}
 		case NodeKind.SIZEOF {
+			if is_membersof(node) { fail(node.token, "'membersof' can be used only as 'for it, name: membersof(x)' or 'membersof(x).count'"); return 0; }
 			if has(node, IS_TYPEOF) { return type_type; }
 			return type_s64;
 		}
@@ -1256,7 +1281,8 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 
 resolve_member :: (binary: *Node) -> *Node {
 	if has(binary, IS_PAYLOAD) { return payload_type(binary); }
-	if is_enum_count(binary) { return type_s64; }
+	count, is_count := known_count(binary);
+	if is_count { return type_s64; }
 	answer, is_question := type_question(binary);
 	if is_question { return type_bool; }
 	name := binary.right.name;

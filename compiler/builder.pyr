@@ -683,6 +683,7 @@ find_asm_variable :: (ident: *Node, is_address: bool, used: *AsmUses.Array) -> A
 prelude_modules: Nodes.Array;	//imported in prelude, only used procedures from them are built
 build_declaration :: (declaration: *Node) {
 	if declaration.is_broken { fail_again(); return; }
+	if has(declaration, IS_BOUND_TYPE) { return; }	//for type: membersof(Type)
 	if declaration.name != 0 && declaration.name.type == TokenType.KEYWORD_SWITCH { type_of_declaration(declaration); }	//it changes the value to address
 	if is_failed { return; }
 	value := declaration.value;
@@ -1200,7 +1201,25 @@ build_own_for :: (node: *Node, type: *Node) {
 	place_procedure(call, original, procedure, block);
 }
 
+//It isn't loop, every member has its own copy of the body
+build_members_for :: (node: *Node) {
+	type, is_type, is_pointer := type_in_membersof(node.each);
+	if is_failed { return; }
+	types: Nodes.Array;
+	if type.type_kind == TypeKind.ENUM {	//values of the enum, also for variable
+		if has(node, IS_ADDRESS) { fail(node.item.token, "'for *' can't be used for enum"); return; }
+		build_block(copy_members_for(node, type, types, false));
+		return;
+	}
+	is_address := !is_type && !is_pointer && has_address(node.each.left);
+	if has(node, IS_ADDRESS) && !is_pointer && !is_address { fail(node.item.token, "'for *' needs variable in 'membersof'"); return; }
+	if is_type { for it: Nodes.list(type.members.items) { Nodes.add(&types, type_of_declaration(it)); } }
+	if is_failed || (is_type && types.count == 0) { return; }
+	build_block(copy_members_for(node, type, types, is_address));
+}
+
 build_for :: (node: *Node) {
+	if is_membersof(node.each) { build_members_for(node); return; }
 	if node.each.kind != NodeKind.RANGE && enum_in_for(node.each) == 0 {
 		each_type := type_of(node.each);
 		if is_failed { return; }

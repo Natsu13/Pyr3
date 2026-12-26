@@ -160,7 +160,8 @@ copy :: (old: *Node) -> *Node {
 			if many.is_in_for && old.name == 0 {
 				name := "continue";
 				if old.is_break { name = "break"; }
-				fail(old.token, "'%' can't be used directly in 'for' over '%', it isn't a loop but copies of the body", name, many.name);
+				around := if many.name.count > 0 then many.name else "membersof";
+				fail(old.token, "'%' can't be used directly in 'for' over '%', it isn't a loop but copies of the body", name, around);
 			}
 			node.is_break = old.is_break;
 			node.name = old.name;
@@ -277,6 +278,94 @@ copy_many_for :: (old: *Node) -> *Node {
 		Nodes.add(&all.items, block);
 	}
 	copy_scope = saved;
+	return all;
+}
+
+copy_as_block :: (old: *Node) -> *Node {
+	block := copy_node(old);
+	block.kind = NodeKind.BLOCK;
+	block.flags = 0;
+	return block;
+}
+
+address_of :: (node: *Node) -> *Node {
+	address := create(NodeKind.UNARY, node.token, node.scope);
+	address.operation = REFERENCE;
+	address.left = node;
+	return address;
+}
+
+//for it, name: membersof(x) { }  is { [members] := &x; { it := [members].a; name :: "a"; { } } { it := [members].b; name :: "b"; { } } }
+//for it, name: membersof(Type) { }  has there type instead of the value. Types of the members are only for it
+//for it, name: membersof(Enum) { }  is { [members] :: Enum; { it :: [members].A; name :: "A"; { } } }
+//is_address when members are changed in x and not in its copy
+copy_members_for :: (old: *Node, type: *Node, types: Nodes.Array, is_address: bool) -> *Node {
+	of := old.each.left;
+	is_enum := type.type_kind == TypeKind.ENUM;
+	saved := copy_scope;
+	saved_many := many;
+	many = no_many();
+	copy_scope = 0;
+	all := copy_as_block(old);
+	copy_scope = all;
+
+	hidden: *Token = malloc(sizeof(Token));	//nobody else can use this name
+	*hidden = *of.token;
+	hidden.type = TokenType.IDENT;
+	hidden.value = "[members]";
+	if types.count == 0 {	//the value is computed only once
+		declaration := create(NodeKind.DECLARATION, of.token, all);
+		declaration.name = hidden;
+		if is_enum {
+			declaration.value = type;
+			declaration.flags = declaration.flags | IS_CONSTANT;
+		}
+		else { declaration.value = copy(of); }
+		if is_address { declaration.value = address_of(declaration.value); }
+		Nodes.add(&all.items, declaration);
+	}
+
+	count := type.members.items.count;
+	for position: 0..count - 1 {
+		index := if has(old, IS_REVERSED) then count - 1 - position else position;
+		member := type.members.items[index];
+		copy_scope = all;
+		block := copy_as_block(old);
+		copy_scope = block;
+		if old.item != 0 {
+			item := copy(old.item);
+			if types.count > 0 {
+				item.type = types[index];
+				item.flags = item.flags | IS_BOUND_TYPE;
+			}
+			else {
+				value := create(NodeKind.BINARY, old.item.token, block);
+				value.operation = MEMBER;
+				value.left = create(NodeKind.IDENT, of.token, block);
+				value.left.name = hidden;
+				value.right = create(NodeKind.IDENT, old.item.token, block);
+				value.right.name = member.name;
+				item.value = if has(old, IS_ADDRESS) then address_of(value) else value;
+				if is_enum { item.flags = item.flags | IS_CONSTANT; }
+			}
+			Nodes.add(&block.items, item);
+		}
+		if old.key != 0 {
+			key := copy(old.key);
+			key.index = 0;
+			key.value = create(NodeKind.LITERAL, old.key.token, block);
+			key.value.literal = Literal.TEXT;
+			key.value.text = member.name.value;
+			key.flags = key.flags | IS_CONSTANT;
+			Nodes.add(&block.items, key);
+		}
+		many.is_in_for = true;
+		Nodes.add(&block.items, copy_block(old.body));
+		many.is_in_for = false;
+		Nodes.add(&all.items, block);
+	}
+	copy_scope = saved;
+	many = saved_many;
 	return all;
 }
 

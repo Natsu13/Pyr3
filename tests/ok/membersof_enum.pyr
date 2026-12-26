@@ -1,0 +1,35 @@
+//for through values of enum with their names
+Color :: enum { RED; GREEN; BLUE; }
+Odd :: enum u8 { is_enum :: 3; count :: 200; name; }
+Empty :: enum { }
+size :: (color: Color) -> s64 #inline { return color + 10; }
+
+parse :: (text: string, color: *$T) -> bool {
+	for it, name: membersof(T) { if name == text { *color = it; return true; } }
+	return false;
+}
+all :: (value: $T) { for it, name: membersof(value) { #if T.is_struct { print("%s: ", name); all(it); } else { print("%s ", name); } } println(""); }
+Car :: struct { color: Color; odd := Odd.name; }
+
+main :: () {
+	for it, name: membersof(Color) { println("%s %v %d", name, it, cast(s64) it); }
+	for << it, name: membersof(Odd) { println("%s %d", name, cast(s64) it); }
+	for it: membersof(Empty) { println("never"); }
+	for it, name: membersof(Color) {
+		#if it == Color.GREEN { println("only %s", name); }
+		print(typeof(it) == Color); print(" ");
+		switch it { case Color.RED { println("r"); } else { println("other"); } }
+	}
+	println("%d %d %d", membersof(Color).count, membersof(Odd).count, membersof(Empty).count);
+	color: Color; ok := parse("BLUE", &color);
+	println("%v %v", color, ok);
+	is_none := parse("PINK", &color);
+	println(is_none);
+	color = Color.RED;
+	for it: membersof(color) { color = it; }
+	pointer := &color;
+	println("%v %d", color, membersof(pointer).count);
+	car: Car;
+	all(car.color);
+	for it, name: membersof(car) { print("%s: ", name); all(it); }
+}
