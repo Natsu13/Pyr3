@@ -276,6 +276,11 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `print`, `format`, `malloc` and `free` work everywhere and printed texts aren't mixed. `use_memory` is only for its own thread,
     one `Arena` or `MemoryCheck` can't be used by more threads at once. `GarbageCollector` can and new threads have it from the one which started them.
   - It can't be used in `#run` and with `--memory`. On Linux only the first thread can call libraries as libc.
+- `process` runs other programs: `result := Process.run("git status");`. Result has `is_started` (false when there is no such program), `code`, `output` and `errors`,
+  `result.free()` returns its memory.
+  - `Process.run("git", { "commit", "-m", message })` gives the arguments exactly as they are, without any quotes.
+  - `Process.run("sort", input = "b\na\n")` is what the program reads instead of keyboard. Without it there is nothing to read.
+  - `Process.shell("dir | sort")` runs the command by `cmd` or `sh`. Never put there text from somebody else, it could run anything.
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```

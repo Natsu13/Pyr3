@@ -1,0 +1,12 @@
+compiled
+true 3 [one] []
+true 0 [] [bad]
+false 0 [] []
+false 0 [] []
+false 0 [] []
+true 0 60000 99999 40001
+true 7 [] []
+<><a b><q"x><end\><$HOME *>
+<a b><c\d><x"y><>
+137
+wrong 0

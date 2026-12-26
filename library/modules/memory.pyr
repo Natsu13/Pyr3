@@ -161,6 +161,7 @@ free :: (check: *MemoryCheck) {
 //Every thread has its own supply of free blocks, so it needs the lock only when it's empty
 PAGE_SIZE :: 65536;
 PAGES_AT_ONCE :: 16;
+ROUND_SIZE :: 16777216;			//the start of every 4 GB which isn't used
 SMALL_SIZE :: 16384;		//bigger blocks have their own pages
 SIZE_COUNT :: 64;
 FIRST_LIMIT :: 4194304;		//no cleaning under it, for every thread which uses the collector. It can be changed in use
@@ -482,6 +483,17 @@ remove_big :: (gc: *GarbageCollector, page: *CollectedPage) {
 
 //Address is always divisible by PAGE_SIZE. Windows does it alone, Linux gives more memory and the rest is returned
 map_pages :: (size: s64) -> s64 {
+	for 1..16 {
+		start := map_aligned(size);
+		rest := ROUND_SIZE - (start & 0xFFFFFFFF);
+		if start == 0 || rest <= 0 { return start; }
+		//Two small numbers next to each other look as address like this, so it's better not to use it at all
+		runtime.unmap_memory(start, size);
+		if !runtime.reserve_memory(start, rest) { runtime.reserve_memory(start, min(size, rest)); }
+	}
+	return map_aligned(size);
+}
+map_aligned :: (size: s64) -> s64 {
 	#if OS == Windows { return runtime.map_memory(size); }
 	else {
 		start := runtime.map_memory(size + PAGE_SIZE);
@@ -573,7 +585,7 @@ clean :: (gc: *GarbageCollector) {
 	if is_known {
 		return_supplies(gc);
 		mark_threads(gc, cast(s64) cast(ptr) registers.data);
-		mark_range(gc, runtime.globals_start, runtime.globals_end);
+		mark_variables(gc, runtime.globals_start, runtime.globals_end);
 		mark_waiting(gc);
 		while gc.is_full {
 			gc.is_full = false;
@@ -615,14 +627,22 @@ is_thread_known :: () -> bool {
 	return it != 0;
 }
 
+//Without gc itself, its numbers read from the middle can look as address
+mark_variables :: (gc: *GarbageCollector, start: s64, end: s64) {
+	own := cast(s64) cast(ptr) gc;
+	if own < start || own >= end { mark_range(gc, start, end); return; }
+	mark_range(gc, start, own);
+	mark_range(gc, own + sizeof(GarbageCollector), end);
+}
+
 mark_threads :: (gc: *GarbageCollector, bottom: s64) {
-	if !runtime.is_threaded { mark_range(gc, bottom, runtime.first_stack); return; }
+	if !runtime.is_threaded { mark_variables(gc, bottom, runtime.first_stack); return; }
 	id := runtime.thread_id();
 	it := runtime.threads;
 	while it != 0 {
-		if it.id == id { mark_range(gc, bottom, it.top); }
+		if it.id == id { mark_variables(gc, bottom, it.top); }
 		else if it.id != 0 {
-			mark_range(gc, it.bottom, it.top);
+			mark_variables(gc, it.bottom, it.top);
 			registers := cast(s64) cast(ptr) it.registers.data;
 			#if OS == Windows { mark_range(gc, registers, registers + sizeof(it.registers)); }
 		}

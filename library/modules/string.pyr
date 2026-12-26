@@ -28,7 +28,7 @@ add :: (builder: *Builder, letter: char) {
 	builder.count++;
 }
 
-add :: (builder: *Builder, value: bool) { if value { add(builder, "true"); } else { add(builder, "false"); } }
+add :: (builder: *Builder, value: bool) { add(builder, if value then "true" else "false"); }
 
 //Without this one u8 could be letter and also number
 add :: (builder: *Builder, number: u8) { add(builder, cast(s64) number); }

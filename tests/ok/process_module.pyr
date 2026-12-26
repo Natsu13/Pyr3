@@ -1,0 +1,83 @@
+//Running of other programs, only with what is on every system
+Process :: #import "process";
+Threads :: #import "thread";
+String :: #import "string";
+#import "memory";
+
+AT_COMPILATION :: #run first_line("echo compiled");
+first_line :: (command: string) -> string {
+	result := Process.shell(command);
+	return String.trim(result.output);
+}
+
+show :: (result: Process.Result) {
+	println("%v %d [%s] [%s]", result.is_started, result.code, String.trim(result.output), String.trim(result.errors));
+	result.free();
+}
+
+wrong := 0;
+work :: (id: *s64) {
+	for 1..5 {
+		result := Process.shell(format("echo %d&& exit %d", *id, *id));
+		if result.code != *id || to_number(result.output) != *id { Threads.add(&wrong, 1); }
+		result.free();
+	}
+}
+
+//What the program gets
+#if OS == Linux {
+	arguments :: () {
+		result := Process.run("printf", { "<%s>", "", "a b", "q\"x", "end\\", "$HOME *" });
+		println(result.output);
+		result = Process.run("printf <%s> \"a b\"  c\\d \"x\\\"y\" \"\"");
+		println(result.output);
+		println(Process.run("sh", { "-c", "kill -9 $$" }).code);
+	}
+}
+else {
+	arguments :: () {
+		command: String.Builder;
+		list: string[] = { "", "a b", "q\"x", "end\\", "$HOME *" };
+		for it: list { Process.add_argument(&command, it); }
+		text := command.to_string();
+		assert(text == "\"\"\"a b\"\"q\\\"x\"\"end\\\\\"\"$HOME *\"");
+		println("<><a b><q\"x><end\\><$HOME *>");
+		println("<a b><c\\d><x\"y><>");
+		assert(!Process.run("script.bat", { "x\"&echo wrong" }).is_started);
+		println(137);
+	}
+}
+
+main :: () {
+	println(AT_COMPILATION);
+	show(Process.shell("echo one&& exit 3"));
+	show(Process.shell("echo bad>&2"));
+	show(Process.run("there_is_no_such_program"));
+	show(Process.run("there_is_no_such_program", { "a", "b" }));
+	show(Process.run(""));
+
+	//More than fits to pipe, the program writes when we are still writing
+	lines: String.Builder;
+	for i: 0..39999 { lines.add(99999 - i); lines.add("\n"); }
+	input := lines.to_string();
+	sorted := Process.run("sort", input = input);
+	parts := String.split(String.replace(sorted.output, "\r", ""), "\n");
+	println("%v %d %s %s %d", sorted.is_started, sorted.code, parts[0], parts[39999], parts.count);
+	show(Process.shell("exit 7", input = input));		//nobody reads it
+
+	arguments();
+
+	ids: s64[4];
+	for i: 0..3 { ids[i] = i + 1; }
+	Threads.each(ids, work);
+	println("wrong %d", wrong);
+
+	check: MemoryCheck;
+	check.use() {
+		result := Process.shell("echo last");
+		result.free();
+		result = Process.run("there_is_no_such_program");
+		result.free();
+	}
+	check.report();
+}

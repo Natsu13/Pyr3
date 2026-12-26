@@ -42,7 +42,7 @@ const char* CodeManager::debug_runtime() {
 		"swap :: (word: *s64, value: s64) -> s64 { return 0; } load :: (word: *s64) -> s64 { return *word; } wait_a_bit :: () { }"
 		" thread_id :: () -> s64 { return 1; } lock :: (word: *s64) { } unlock :: (word: *s64) { }"
 		"stop_threads :: () -> bool { return false; } continue_threads :: () { } save_registers :: (place: *s64) { }"
-		"map_memory :: (size: s64) -> s64 { return 0; } unmap_memory :: (address: s64, size: s64) { }";
+		"map_memory :: (size: s64) -> s64 { return 0; } unmap_memory :: (address: s64, size: s64) { } reserve_memory :: (address: s64, size: s64) -> bool { return false; }";
 }
 
 CodeManager::CodeManager(Interpret* interpret) {

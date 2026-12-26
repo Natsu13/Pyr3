@@ -55,6 +55,8 @@ wait_a_bit :: () { SwitchToThread(); }
 
 //Memory from system is always filled with zeros
 map_memory :: (size: s64) -> s64 { return cast(s64) VirtualAlloc(0, size, 0x3000, 4); }
+//Nobody gets this place, but it needs no memory
+reserve_memory :: (address: s64, size: s64) -> bool { return VirtualAlloc(cast(ptr) address, size, 0x2000, 1) != 0; }
 unmap_memory :: (address: s64, size: s64) { VirtualFree(cast(ptr) address, 0, 0x8000); }
 
 // ---------------------------------------- threads

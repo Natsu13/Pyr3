@@ -1,9 +1,10 @@
-//Small examples of modules from the library: sort, math, random, time and folder
+//Small examples of modules from the library: sort, math, random, time, folder and process
 #import "sort";
 Math :: #import "math";
 Random :: #import "random";
 Time :: #import "time";
 Folder :: #import "folder";
+Process :: #import "process";
 
 Person :: struct { name: string; age: s64; }
 
@@ -52,4 +53,9 @@ main :: () {
 	if ok { println("%d things in %s", files.count, Folder.current()); }
 	Folder.free_list(files);
 	println("%s has extension %s", Folder.name_of("notes/text.txt"), Folder.extension("notes/text.txt"));
+
+	//---------------------------------------- process
+	result := Process.shell("echo hello from other program");
+	println("it returned %d and printed: %s", result.code, result.output);
+	result.free();
 }

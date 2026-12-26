@@ -1,0 +1,520 @@
+//Runs other programs and reads what they print:
+//  Process :: #import "process";
+//  result := Process.run("git status");                   program is searched in PATH, "a b" in quotes is one argument
+//  if result.is_started { println("%d %s", result.code, result.output); }
+//  result.free();
+//  Process.run("git", { "commit", "-m", message });       arguments are given exactly as they are, so nothing has to be in quotes
+//  Process.run("sort", input = "b\na\n");                 this is what the program reads instead of keyboard, it's empty without it
+//  Process.shell("dir | sort");                           by cmd or sh, never use it with text from somebody else!
+//It ends when the program and everything what prints to the same place ends
+
+String :: #import "string";
+Files :: #import "file";
+Words :: #import "array" (T = string);
+
+Result :: struct {
+	is_started: bool;		//false when there is no such program or it can't be run
+	code: s64;				//what the program returned, 0 is mostly success. On Linux it's 128 + signal which ended it
+	output: string;			//exactly as it was printed, on Windows lines mostly end with \r\n
+	errors: string;			//what was printed to the error output
+}
+free :: (result: *Result) {
+	free(result.output.data);
+	free(result.errors.data);
+	result.output = "";
+	result.errors = "";
+}
+
+// ----------------------------------------
+IN :: 0;
+OUT :: 1;
+ERRORS :: 2;
+PART_SIZE :: 65536;
+
+#if OS == Linux {
+	sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
+	sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 1";
+	sys_close :: (file: s64) -> s64 #foreign "syscall 3";
+	sys_poll :: (files: ptr, count: s64, milliseconds: s64) -> s64 #foreign "syscall 7";
+	sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 14";
+	sys_wait :: (process: s64, status: *s64, options: s64, usage: ptr) -> s64 #foreign "syscall 61";
+	sys_fcntl :: (file: s64, command: s64, value: s64) -> s64 #foreign "syscall 72";
+	sys_sigtimedwait :: (mask: *u64, info: ptr, time: ptr, size: s64) -> s64 #foreign "syscall 128";
+	sys_pipe :: (files: *s32, flags: s64) -> s64 #foreign "syscall 293";
+
+	INTERRUPTED :: -4;
+	SIGPIPE_MASK :: 4096;
+
+	run :: (command: string, input: string = "") -> Result {
+		words: Words.Array;
+		split_command(command, &words);
+		result := run_words(Words.list(words), input);
+		for it: Words.list(words) { free(it.data); }
+		Words.free(&words);
+		return result;
+	}
+	run :: (program: string, arguments: string[..], input: string = "") -> Result {
+		words: Words.Array;
+		Words.add(&words, program);
+		for it: arguments { Words.add(&words, it); }
+		result := run_words(Words.list(words), input);
+		Words.free(&words);
+		return result;
+	}
+	shell :: (command: string, input: string = "") -> Result { return run("/bin/sh", { "-c", command }, input); }
+
+	//By the same rules as programs in Windows do it
+	split_command :: (command: string, words: *Words.Array) {
+		word: String.Builder;
+		position := 0;
+		while true {
+			while position < command.count && is_blank(command[position]) { position++; }
+			if position >= command.count { break; }
+
+			String.clear(&word);
+			in_quotes := false;
+			while position < command.count && (in_quotes || !is_blank(command[position])) {
+				backslashes := 0;
+				while position < command.count && command[position] == '\\' { backslashes++; position++; }
+				if position < command.count && command[position] == '"' { //two backslashes before quote are one, the last one belongs to the quote
+					for 1..backslashes / 2 { String.add(&word, "\\"); }
+					if backslashes % 2 == 1 { String.add(&word, "\""); }
+					else if in_quotes && position + 1 < command.count && command[position + 1] == '"' { String.add(&word, "\""); position++; }
+					else { in_quotes = !in_quotes; }
+					position++;
+					continue;
+				}
+				for 1..backslashes { String.add(&word, "\\"); }
+				if backslashes == 0 { String.add(&word, command[position]); position++; }
+			}
+			Words.add(words, String.to_string(&word));
+		}
+		String.free(&word);
+	}
+	is_blank :: (letter: char) -> bool { return letter == ' ' || letter == '\t'; }
+
+	run_words :: (words: string[..], input: string) -> Result {
+		result: Result;
+		result.output = new_text(0);
+		result.errors = new_text(0);
+		if words.count == 0 || words[0].count == 0 { return result; }
+
+		ours: s64[3];
+		theirs: s64[3];
+		for i: 0..2 {
+			if open_pipe(i, &ours[i], &theirs[i]) { continue; }
+			for q: 0..i - 1 { sys_close(ours[q]); sys_close(theirs[q]); }
+			return result;
+		}
+		process := start(words, theirs);
+		for i: 0..2 { sys_close(theirs[i]); }
+		if process <= 0 {
+			for i: 0..2 { sys_close(ours[i]); }
+			return result;
+		}
+
+		free(&result);
+		result.is_started = true;
+		exchange(ours, input, &result);
+		status := 0;
+		while sys_wait(process, &status, 0, 0) == INTERRUPTED { }
+		result.code = if status & 127 == 0 then status >> 8 & 255 else 128 + (status & 127);
+		return result;
+	}
+
+	//Numbers 0, 1 and 2 are replaced in the new process, so its ends can't have them
+	open_pipe :: (index: s64, our: *s64, their: *s64) -> bool {
+		files: s32[2];
+		if sys_pipe(files.data, 0x80000) < 0 { return false; }		//O_CLOEXEC, other programs don't get it
+		first := cast(s64) files[if index == IN then 1 else 0];
+		second := cast(s64) files[if index == IN then 0 else 1];
+		moved := sys_fcntl(second, 1030, 3);						//F_DUPFD_CLOEXEC
+		sys_close(second);
+		if moved < 0 { sys_close(first); return false; }
+		sys_fcntl(first, 4, 0x800);									//O_NONBLOCK
+		*our = first;
+		*their = moved;
+		return true;
+	}
+
+	//Id of the process or 0
+	start :: (words: string[..], files: s64[]) -> s64 {
+		arguments: *ptr = malloc((words.count + 1) * 8);
+		for it, i: words { arguments[i] = zero_ended(it); }
+		environment, ok := Files.read("/proc/self/environ");
+		count := 0;
+		for i: 0..environment.count - 1 { if environment[i] == 0 { count++; } }
+		variables: *ptr = malloc((count + 1) * 8);
+		path := copy("/usr/local/bin:/usr/bin:/bin");
+		count = 0;
+		begin := 0;
+		for i: 0..environment.count - 1 {
+			if environment[i] != 0 { continue; }
+			variables[count] = environment.data + begin;
+			count++;
+			if i - begin >= 5 && starts_with_path(environment.data + begin) {
+				free(path.data);
+				path = substring(environment, begin + 5, i - begin - 5);
+			}
+			begin = i + 1;
+		}
+
+		//All places where the program can be
+		places: Words.Array;
+		if find(words[0], "/") >= 0 { Words.add(&places, copy(words[0])); }
+		else {
+			begin = 0;
+			for i: 0..path.count {
+				if i < path.count && path[i] != ':' { continue; }
+				folder := if i == begin then copy(".") else substring(path, begin, i - begin);
+				Words.add(&places, folder + "/" + words[0]);
+				free(folder.data);
+				begin = i + 1;
+			}
+		}
+		addresses: *ptr = malloc((places.count + 1) * 8);
+		for it, i: Words.list(places) { addresses[i] = it.data; }
+
+		process := start_process(addresses, arguments, variables, files[IN], files[OUT], files[ERRORS]);
+
+		for i: 0..words.count - 1 { free(arguments[i]); }
+		for it: Words.list(places) { free(it.data); }
+		Words.free(&places);
+		free(path.data);
+		free(addresses);
+		free(arguments);
+		free(variables);
+		if ok { //text from Files.read has data and the string itself in two pieces
+			whole: *ptr = cast(ptr) &environment;
+			free(environment.data);
+			free(*whole);
+		}
+		return process;
+	}
+	starts_with_path :: (text: *char) -> bool { return text[0] == 'P' && text[1] == 'A' && text[2] == 'T' && text[3] == 'H' && text[4] == '='; }
+	copy :: (text: string) -> string { return substring(text, 0, text.count); }
+	zero_ended :: (text: string) -> ptr {
+		result: *char = malloc(text.count + 1);
+		copy_memory(result, text.data, text.count);
+		return result;
+	}
+
+	//The new process uses memory and stack of this one and this thread waits until it runs the program, so nothing can be called there
+	start_process :: (addresses: ptr, arguments: ptr, variables: ptr, input: s64, output: s64, errors: s64) -> s64 {
+		process := 0;
+		is_failed := 0;
+		#asm {
+			mov rax, 58			//vfork
+			syscall
+			test rax, rax
+			jnz started
+
+			mov rdi, input
+			xor rsi, rsi
+			mov rax, 33			//dup2
+			syscall
+			mov rdi, output
+			mov rsi, 1
+			mov rax, 33
+			syscall
+			mov rdi, errors
+			mov rsi, 2
+			mov rax, 33
+			syscall
+
+			mov r8, addresses
+		next:
+			mov rdi, [r8]
+			test rdi, rdi
+			jz failed
+			mov rsi, arguments
+			mov rdx, variables
+			mov rax, 59			//execve, it returns only when it isn't possible
+			syscall
+			add r8, 8
+			jmp next
+		failed:
+			mov rax, 1
+			mov is_failed, rax
+			mov rax, 60
+			mov rdi, 127
+			syscall
+		started:
+			mov process, rax
+		}
+		if process > 0 && is_failed != 0 {
+			status := 0;
+			while sys_wait(process, &status, 0, 0) == INTERRUPTED { }
+			return 0;
+		}
+		return process;
+	}
+
+	//Everything at once, otherwise the program could wait for us and we for it
+	exchange :: (files: s64[], input: string, result: *Result) {
+		//Writing to program which doesn't read would end also this one
+		mask: u64 = SIGPIPE_MASK;
+		old: u64 = 0;
+		is_broken := false;
+		sys_sigprocmask(0, &mask, &old, 8);
+
+		texts: String.Builder[3];
+		part: *char = malloc(PART_SIZE);
+		written := 0;
+		if input.count == 0 { sys_close(files[IN]); files[IN] = -1; }
+		while files[IN] >= 0 || files[OUT] >= 0 || files[ERRORS] >= 0 {
+			states: s64[3];			//file, events and what happened. File -1 is skipped
+			for i: 0..2 { states[i] = (files[i] & 0xFFFFFFFF) | (if i == IN then 4 else 1) << 32; }
+			if sys_poll(states.data, 3, -1) < 0 { continue; }
+			for i: 0..2 {
+				if files[i] < 0 || states[i] >> 48 & 0xFFFF == 0 { continue; }
+				count := 0;
+				if i == IN {
+					count = sys_write(files[IN], input.data + written, min(input.count - written, PART_SIZE));
+					if count > 0 { written += count; }
+					if count == -32 { is_broken = true; }
+					if written == input.count { count = 0; }
+				}
+				else {
+					count = sys_read(files[i], part, PART_SIZE);
+					if count > 0 { add_part(&texts[i], part, count); }
+				}
+				if count > 0 || count == INTERRUPTED || count == -11 { continue; }	//-11 is not ready
+				sys_close(files[i]);
+				files[i] = -1;
+			}
+		}
+		free(part);
+
+		if is_broken {
+			time: s64[2];
+			sys_sigtimedwait(&mask, 0, time.data, 8);
+		}
+		sys_sigprocmask(2, &old, 0, 8);
+		finish(texts, result);
+	}
+}
+else {
+	Security :: struct #c_struct { size: s64; descriptor: ptr; is_inherited: s64; }
+	Channel :: struct #c_struct {
+		status: s64;		//these two are changed by the system
+		count: s64;
+		file: ptr;			//0 when it's closed
+		event: ptr;
+		data: *char;
+	}
+	CreateNamedPipeW :: (name: ptr, mode: u32, type: u32, count: u32, out_size: u32, in_size: u32, time: u32, security: ptr) -> ptr #foreign "kernel32.dll";
+	CreateFileW :: (name: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr #foreign "kernel32.dll";
+	CreateEventW :: (security: ptr, is_manual: s32, state: s32, name: ptr) -> ptr #foreign "kernel32.dll";
+	CreateProcessW :: (name: ptr, command: ptr, process: ptr, thread: ptr, inherit: s32, flags: u32, environment: ptr, folder: ptr, info: ptr, result: ptr) -> s32 #foreign "kernel32.dll";
+	InitializeProcThreadAttributeList :: (list: ptr, count: u32, flags: u32, size: *s64) -> s32 #foreign "kernel32.dll";
+	UpdateProcThreadAttribute :: (list: ptr, flags: u32, attribute: s64, value: ptr, size: s64, old: ptr, old_size: ptr) -> s32 #foreign "kernel32.dll";
+	DeleteProcThreadAttributeList :: (list: ptr) #foreign "kernel32.dll";
+	WaitForMultipleObjects :: (count: u32, handles: ptr, is_all: s32, milliseconds: u32) -> u32 #foreign "kernel32.dll";
+	WaitForSingleObject :: (handle: ptr, milliseconds: u32) -> u32 #foreign "kernel32.dll";
+	GetExitCodeProcess :: (process: ptr, code: *s32) -> s32 #foreign "kernel32.dll";
+	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
+	GetCurrentThreadId :: () -> u32 #foreign "kernel32.dll";
+	QueryPerformanceCounter :: (time: *s64) -> s32 #foreign "kernel32.dll";
+	GetConsoleCP :: () -> u32 #foreign "kernel32.dll";
+	CloseHandle :: (handle: ptr) -> s32 #foreign "kernel32.dll";
+	//ReadFile says only by GetLastError whether it's still working and that can be changed before we ask
+	NtReadFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
+	NtWriteFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
+
+	run :: (command: string, input: string = "") -> Result { return run_command(command, input); }
+	run :: (program: string, arguments: string[..], input: string = "") -> Result {
+		command: String.Builder;
+		is_script := is_batch(program);
+		is_right := program.count > 0 && find(program, "\"") < 0 && !(is_script && has_special(program));
+		if is_script { String.add(&command, "cmd.exe /d /s /c \""); }
+		String.add(&command, "\"");
+		String.add(&command, program);
+		String.add(&command, "\"");
+		for it: arguments {
+			String.add(&command, " ");
+			add_argument(&command, it);
+			if is_script && has_special(it) { is_right = false; }
+		}
+		if is_script { String.add(&command, "\""); }
+		text := String.to_string(&command);
+		result := run_command(if is_right then text else "", input);
+		free(text.data);
+		String.free(&command);
+		return result;
+	}
+	shell :: (command: string, input: string = "") -> Result {
+		text := "cmd.exe /d /s /c \"" + command + "\"";
+		result := run_command(text, input);
+		free(text.data);
+		return result;
+	}
+
+	//Windows has only one text, so the program must find there the same arguments
+	add_argument :: (command: *String.Builder, argument: string) {
+		String.add(command, "\"");
+		backslashes := 0;
+		for i: 0..argument.count - 1 {
+			if argument[i] == '\\' { backslashes++; }
+			else {
+				if argument[i] == '"' { for 0..backslashes { String.add(command, "\\"); } }		//every backslash before quote must be there twice
+				backslashes = 0;
+			}
+			String.add(command, argument[i]);
+		}
+		for 1..backslashes { String.add(command, "\\"); }
+		String.add(command, "\"");
+	}
+	//They are run by cmd and it has other rules, these letters could run something else
+	is_batch :: (program: string) -> bool {
+		end := program.count;
+		while end > 0 && (program[end - 1] == ' ' || program[end - 1] == '.') { end--; }
+		if end < 4 { return false; }
+		last := substring(program, end - 4, 4);
+		lower := String.to_lower(last);
+		result := lower == ".bat" || lower == ".cmd";
+		free(last.data);
+		free(lower.data);
+		return result;
+	}
+	has_special :: (argument: string) -> bool {
+		special := "\"%&|<>^!\r\n";
+		for i: 0..argument.count - 1 {
+			for q: 0..special.count - 1 { if argument[i] == special[q] { return true; } }
+		}
+		return false;
+	}
+
+	run_command :: (command: string, input: string) -> Result {
+		result: Result;
+		result.output = new_text(0);
+		result.errors = new_text(0);
+
+		channels: Channel[3];
+		theirs: ptr[3];
+		is_ready := command.count > 0;
+		for i: 0..2 { if is_ready && !open_pipe(i, &channels[i], &theirs[i]) { is_ready = false; } }
+		process: ptr = 0;
+		if is_ready { process = start(command, theirs); }
+		for i: 0..2 { if theirs[i] != 0 { CloseHandle(theirs[i]); } }
+		if process != 0 {
+			free(&result);
+			result.is_started = true;
+			exchange(channels, input, &result);
+			WaitForSingleObject(process, 0xFFFFFFFF);
+			code: s32 = 0;
+			GetExitCodeProcess(process, &code);
+			result.code = code;
+			CloseHandle(process);
+		}
+		for *it: channels {
+			if it.file != 0 { CloseHandle(it.file); }
+			if it.event != 0 { CloseHandle(it.event); }
+		}
+		return result;
+	}
+
+	//Normal pipe can't be read and written at once from one thread
+	open_pipe :: (index: s64, channel: *Channel, their: *ptr) -> bool {
+		time := 0;
+		QueryPerformanceCounter(&time);
+		name := format("\\\\.\\pipe\\pyr3-%d-%d-%d-%d", cast(s64) GetCurrentProcessId(), cast(s64) GetCurrentThreadId(), time, index);
+		wide := Files.wide_name(name);
+		free(name.data);
+		defer free(wide);
+
+		mode: u32 = if index == IN then 2 else 1;		//only one direction
+		file := CreateNamedPipeW(wide, mode | 0x40080000, 8, 1, PART_SIZE, PART_SIZE, 0, 0);	//asynchronous, the first with this name, not from network
+		if file == -1 { return false; }
+		channel.file = file;
+		channel.event = CreateEventW(0, 1, 0, 0);
+
+		security: Security = { sizeof(Security), 0, 1 };
+		access: u32 = if index == IN then 0x80000100 else 0x40000080;
+		file = CreateFileW(wide, access, 0, &security, 3, 0, 0);
+		if file == -1 { return false; }
+		*their = file;
+		return channel.event != 0;
+	}
+
+	//The new process gets only these three handles, otherwise it could keep pipes of other one started at the same time
+	start :: (command: string, files: ptr[]) -> ptr {
+		size := 0;
+		InitializeProcThreadAttributeList(0, 1, 0, &size);
+		list: ptr = malloc(size);
+		InitializeProcThreadAttributeList(list, 1, 0, &size);
+		UpdateProcThreadAttribute(list, 0, 0x20002, files.data, 24, 0, 0);
+
+		info: s64[14];				//STARTUPINFOEXW
+		info[0] = 112;
+		info[7] = 0x100 << 32;		//STARTF_USESTDHANDLES
+		for i: 0..2 { info[10 + i] = cast(s64) files[i]; }
+		info[13] = cast(s64) list;
+		flags: u32 = 0x80000;
+		if GetConsoleCP() == 0 { flags |= 0x08000000; }		//program without console doesn't open a window with it
+
+		wide := Files.wide_name(command);
+		process: ptr[3];
+		ok := CreateProcessW(0, wide, 0, 0, 1, flags, 0, 0, info.data, process.data) != 0;
+		free(wide);
+		DeleteProcThreadAttributeList(list);
+		free(list);
+		if !ok { return 0; }
+		CloseHandle(process[1]);
+		return process[0];
+	}
+
+	//Everything at once, otherwise the program could wait for us and we for it
+	exchange :: (channels: Channel[], input: string, result: *Result) {
+		texts: String.Builder[3];
+		written := 0;
+		for i: 0..2 {
+			if i != IN { channels[i].data = malloc(PART_SIZE); }
+			next_part(channels, i, input, written);
+		}
+		while true {
+			events: ptr[3];
+			indexes: s64[3];
+			count := 0;
+			for i: 0..2 { if channels[i].file != 0 { events[count] = channels[i].event; indexes[count] = i; count++; } }
+			if count == 0 { break; }
+			ready := cast(s64) WaitForMultipleObjects(cast(u32) count, events.data, 0, 0xFFFFFFFF);
+			assert(ready < count);
+			i := indexes[ready];
+			channel := &channels[i];
+			if cast(s32) channel.status < 0 { close(channel); continue; }		//the other side is closed
+			if i == IN { written += channel.count; }
+			else { add_part(&texts[i], channel.data, channel.count); }
+			next_part(channels, i, input, written);
+		}
+		free(channels[OUT].data);
+		free(channels[ERRORS].data);
+		finish(texts, result);
+	}
+	next_part :: (channels: Channel[], index: s64, input: string, written: s64) {
+		channel := &channels[index];
+		if index == IN && written == input.count { close(channel); return; }
+		status: s32 = 0;
+		channel.status = 0;
+		channel.count = 0;
+		if index == IN {
+			size := cast(u32) min(input.count - written, PART_SIZE);
+			status = NtWriteFile(channel.file, channel.event, 0, 0, channel, input.data + written, size, 0, 0);
+		}
+		else { status = NtReadFile(channel.file, channel.event, 0, 0, channel, channel.data, PART_SIZE, 0, 0); }
+		if status < 0 { close(channel); }
+	}
+	close :: (channel: *Channel) { CloseHandle(channel.file); channel.file = 0; }
+}
+
+add_part :: (text: *String.Builder, data: *char, count: s64) {
+	String.grow(text, count);
+	copy_memory(text.data + text.count, data, count);
+	text.count += count;
+}
+
+finish :: (texts: String.Builder[], result: *Result) {
+	result.output = String.to_string(&texts[OUT]);
+	result.errors = String.to_string(&texts[ERRORS]);
+	for *it: texts { String.free(it); }
+}
