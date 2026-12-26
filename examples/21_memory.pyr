@@ -23,6 +23,13 @@ operator = :: (to: *Buffer, from: *Buffer) {
 	copy_memory(to.data, from.data, from.size);
 }
 
+//Nothing has to be given here, it's the collector from the block where was it called
+print_used :: () {
+	collect();
+	gc := current_collector();
+	println("collector has less than 1 MB: %v", gc.used < 1000000);
+}
+
 numbers :: (count: s64) -> Array(s64) {
 	result: Array(s64);
 	for i: 1..count { result.add(i); }
@@ -59,6 +66,7 @@ main :: () {
 		important := numbers(1000);
 		for i: 1..5000 { numbers(1000); }	//40 MB, but only a part of it at once
 		println("%d numbers, less than 10 MB: %v", important.count, gc.used < 10000000);
+		print_used();
 	}
 	gc.free();
 

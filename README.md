@@ -253,7 +253,9 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   The report has the line of your program, also when the memory is from `+`, `format`, `Array.add` or something else from the library
   - `GarbageCollector` frees alone everything what can't be used anymore: `gc: GarbageCollector; gc.use() { } gc.free();`. Threads started inside of the block use it too.
     When the memory grows twice, all threads are stopped for a moment and it searches addresses in global variables, in stacks and in its own memory. `gc.collect()` does it now,
-    `gc.used` is how many bytes it has and `gc.collections` how many times was it cleaned
+    Nothing is cleaned under 4 MB for every thread, `gc.use(first_limit = 64 << 20) { }` changes it to 64 MB.
+    `gc.used` is how many bytes it has and `gc.collections` how many times was it cleaned.
+    In everything called from the block is enough `collect()`, `gc` doesn't have to be a parameter. `current_collector()` returns it, `0` when there is none
   - It doesn't see addresses which are only in other memory: from `malloc` before the block, from `Arena` or in library. What is used from there must be also in some variable.
     Number which looks as address can keep something longer, `operator free` isn't called and threads must be from module `thread`
 - `owners` has types which free their memory alone: `List(T)` is array which is copied whole, `Owned(T)` is one value which can be only moved
@@ -506,7 +508,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `use_memory(&memory) { }` changes `malloc`, `free` and `copy_memory` in the block and in everything called from it. `use_memory(&memory) #below;`
   is for the rest of the current block. `Memory` is struct with procedures, `0` means the normal way:
   `allocate: (state: ptr, size: s64) -> ptr`, `release: (state: ptr, address: ptr, size: s64)`, `copy: (to: ptr, from: ptr, size: s64)` and `state: ptr`.
-  With `is_shared = 1` use it also threads started inside, so it must have own lock.
+  Threads started inside have the normal memory. With `enter: (state: ptr) -> *Memory` they use what it returns and `leave: (state: ptr)` is called at their end.
   - `free` always returns memory to the allocator from which it is, so it works also behind the block. `Memory` must exist as long as its memory.
   - Inside of these procedures is the normal `malloc`. With `--memory` is used only `copy`, other memory is watched by the compiler.
 - `#below` can be used for every procedure with `#block`: the block is everything to the end of the current one. `break`, `continue` and `return` there

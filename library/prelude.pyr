@@ -79,7 +79,7 @@ clamp :: (x: $T, low: T, high: T) -> T #inline {
 // ---------------------------------------- memory
 //Own allocator for malloc, free and copy_memory in the block and in everything what is called from it:
 //  use_memory(&memory) { }      or use_memory(&memory) #below; for the rest of this block
-//Memory has allocate, release, copy and state which they get, any of them can be missing. New memory is always filled with zeros.
+//Memory has allocate, release, copy, enter and leave for threads and state which they get, any of them can be missing. New memory is always filled with zeros.
 //Block is always released by the allocator from which it is, so free works also behind the block. Ready ones are in module memory
 Memory :: runtime.Memory;
 use_memory :: (memory: *Memory, body: #block) {
@@ -99,7 +99,7 @@ take :: (from: *$T) -> T {
 }
 
 copy_memory :: (to: ptr, from: ptr, size: s64) {
-	if (runtime.current_memory != 0 || runtime.own_memories != 0) && runtime.copy_own(to, from, size) { return; }
+	if (runtime.current_memory != 0 || runtime.own_memory_count != 0) && runtime.copy_own(to, from, size) { return; }
 	target: *u8 = to;
 	source: *u8 = from;
 	i := 0;

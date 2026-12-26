@@ -26,11 +26,11 @@ const char* CodeManager::debug_runtime() {
 		"catch_text :: (address: s64) -> s64 #intrinsic; start_text :: () { catch_text(-1); }"
 		"text_size :: () -> s64 { return catch_text(0); } end_text :: (to: *u8) { catch_text(cast(s64) to); }"
 		//Allocator of the program isn't used there, only its copy
-		"Memory :: struct { allocate: (state: ptr, size: s64) -> ptr; release: (state: ptr, address: ptr, size: s64); copy: (to: ptr, from: ptr, size: s64); state: ptr; is_shared: s64; }"
+		"Memory :: struct { allocate: (state: ptr, size: s64) -> ptr; release: (state: ptr, address: ptr, size: s64); copy: (to: ptr, from: ptr, size: s64); state: ptr; enter: (state: ptr) -> *Memory; leave: (state: ptr); }"
 		"OWN_HEADER_SIZE :: 32; current_memory: *Memory = 0; allocated_at: string; user_place :: () -> string { return allocated_at; }"
 		"copy_own :: (to: ptr, from: ptr, size: s64) -> bool { memory := current_memory; if memory == 0 || memory.copy == 0 { return false; }"
 		" current_memory = 0; memory.copy(to, from, size); current_memory = memory; return true; }"
-		"Own_Memory :: struct { memory: *Memory; } own_memories: ptr = 0;"
+		"Own_Memory :: struct { memory: *Memory; } own_memory_count := 0;"
 		"start_memory :: (own: *Own_Memory, memory: *Memory) { own.memory = current_memory; current_memory = memory; }"
 		"end_memory :: (own: *Own_Memory) { current_memory = own.memory; }"
 		"start_print :: () { } end_print :: () { } start_threads :: () { }"
@@ -38,7 +38,9 @@ const char* CodeManager::debug_runtime() {
 		"code_size := 0; is_threaded := false; globals_start := 0; globals_end := 0; first_stack := 0;"
 		"Running_Thread :: struct { id: s64; handle: ptr; top: s64; bottom: s64; value: ptr; next: *Running_Thread; registers: s64[1]; } threads: *Running_Thread = 0;"
 		"add_thread :: (it: *Running_Thread) { } begin_thread :: (it: *Running_Thread, top: s64) { } remove_thread :: (it: *Running_Thread) { }"
-		"shared_memory :: () -> *Memory { return 0; } thread_id :: () -> s64 { return 1; } lock :: (word: *s64) { } unlock :: (word: *s64) { }"
+		"memory_place :: () -> **Memory { return &current_memory; } memory_for_thread :: () -> *Memory { return 0; } change_number :: (word: *s64, value: s64) { }"
+		"swap :: (word: *s64, value: s64) -> s64 { return 0; } load :: (word: *s64) -> s64 { return *word; } wait_a_bit :: () { }"
+		" thread_id :: () -> s64 { return 1; } lock :: (word: *s64) { } unlock :: (word: *s64) { }"
 		"stop_threads :: () -> bool { return false; } continue_threads :: () { } save_registers :: (place: *s64) { }"
 		"map_memory :: (size: s64) -> s64 { return 0; } unmap_memory :: (address: s64, size: s64) { }";
 }

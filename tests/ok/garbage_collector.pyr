@@ -54,6 +54,18 @@ sizes :: () {
 	}
 }
 
+many_blocks :: () -> s64 {
+	many: ***s64 = malloc(200000 * 8);		//more blocks than can wait at once
+	for i: 0..199999 { many[i] = malloc(8); *many[i] = malloc(8); **many[i] = i; }
+	gc.collect();
+	list(50000, 0);
+	sum := 0;
+	for i: 0..199999 { sum += **many[i]; }
+	return sum;
+}
+//Old addresses can be still there
+clear_stack :: () { x: s64[4000]; for i: 0..3999 { x[i] = 0; } if x[5] != 0 { println(x[6]); } }
+
 work :: (id: *s64) {
 	mine := list(500, *id * 1000000);
 	numbers: Array(s64);
@@ -76,10 +88,29 @@ lock: Threads.Lock;
 only_here :: (first: *Node) { Time.sleep(30); lock.use() { check(first, 400, 9); } }	//nobody else has the address
 second_collector :: (id: *s64) { other_gc.use() { work(id); } }
 
+Tree :: struct { left: *Tree; right: *Tree; }
+tree :: (depth: s64) -> *Tree {
+	it: *Tree = malloc(sizeof(Tree));
+	if depth > 0 { it.left = tree(depth - 1); it.right = tree(depth - 1); }
+	return it;
+}
+count :: (it: *Tree) -> s64 { return if it == 0 then 0 else count(it.left) + count(it.right) + 1; }
+//Threads take blocks and return them all the time, collector isn't a parameter here
+clean_inside :: (id: *s64) {
+	big := tree(9);
+	for i: 1..40 {
+		if count(tree(6)) != 127 { Threads.add(&wrong, 1); }
+		if i % 10 == *id { collect(); }
+		text := format("%d", i);
+		free(text.data);
+	}
+	if count(big) != 1023 || current_collector() != &gc { Threads.add(&wrong, 1); }
+}
+
 in_run :: () -> s64 {
 	inside: GarbageCollector;
 	result := 0;
-	inside.use() { first := list(50, 0); inside.collect(); check(first, 50, 0); result = first.value; free(first); }
+	inside.use() { first := list(50, 0); collect(); check(first, 50, 0); result = first.value; free(first); }
 	inside.free();
 	return result;
 }
@@ -97,13 +128,10 @@ main :: () {
 		check(here, 1000, 5);
 		println("%d %d %v %v", *inside, inside[499], gc.collections > 1, gc.used < 1000000);
 
-		many: ***s64 = malloc(200000 * 8);		//more blocks than can wait at once
-		for i: 0..199999 { many[i] = malloc(8); *many[i] = malloc(8); **many[i] = i; }
-		gc.collect();
-		list(50000, 0);
-		sum := 0;
-		for i: 0..199999 { sum += **many[i]; }
-		println(sum);
+		println(many_blocks());
+		clear_stack();
+		collect();
+		println(gc.used < 1000000);
 		sizes();
 		println(wrong);
 	}
@@ -120,7 +148,9 @@ main :: () {
 			lock.enter();
 		}
 		check(kept, 2000, 7);
-		println("%d %v", wrong, gc.collections > 5);
+		before := gc.collections;
+		Threads.each(ids, clean_inside);
+		println("%d %v", wrong, gc.collections >= before + 24);
 	}
 
 	ids: s64[6];
@@ -135,8 +165,26 @@ main :: () {
 	other_gc.free();
 
 	kept = 0;
+	clear_stack();
 	gc.collect();
 	println(gc.used < 3000000);
+	println(current_collector() == 0);
+	collect();			//nothing happens
+	{
+		big: GarbageCollector;
+		big.use(first_limit = 64 << 20) { for 1..200 { list(1000, 1); } }		//38 MB
+		print("%d ", big.collections);
+		big.use() { for 1..200 { list(1000, 1); } }		//it stays
+		print("%d ", big.collections);
+		big.use(1 << 20) #below;
+		for 1..200 { list(1000, 1); }
+		println(big.collections > 5);
+	}
+	arena: Arena;
+	gc.use() {
+		arena.use() { println(current_collector() == 0); }
+		println(current_collector() == &gc);
+	}
 	gc.free();
 	println("%d %d", gc.used, gc.page_count);
 	gc.use() { check(list(100, 1), 100, 1); }

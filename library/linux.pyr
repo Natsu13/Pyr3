@@ -152,6 +152,58 @@ on_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
 	fail_in_code(context[21], context[20], message);	//rip, rsp
 }
 
+// ---------------------------------------- threads
+//Thread is recognized by its stack, asking the system is slow. Stacks from module thread are always inside of one part of this size
+STACK_PART :: 134217728;
+KNOWN_STACKS :: 1024;
+stack_parts: s64[KNOWN_STACKS];			//address / STACK_PART, it stays there also after the end of the thread
+stack_threads: s64[KNOWN_STACKS];		//Running_Thread or 0
+
+prepare_threads :: () {
+	it := cast(s64) cast(ptr) &main_thread;
+	remember_stack(first_stack / STACK_PART, it);
+	remember_stack((first_stack - STACK_SIZE) / STACK_PART, it);
+}
+remember_thread :: (it: *Running_Thread) {
+	here := 0;
+	remember_stack((cast(s64) cast(ptr) &here) / STACK_PART, cast(s64) it);
+}
+remember_stack :: (part: s64, thread: s64) {
+	i := part % KNOWN_STACKS;
+	for 1..KNOWN_STACKS / 2 {	//there must be always some empty one, others are found by the slow way
+		if stack_parts[i] == part { swap(&stack_threads[i], thread); return; }
+		if stack_parts[i] == 0 {
+			if known_stack_count >= KNOWN_STACKS / 2 { return; }
+			known_stack_count++;
+			swap(&stack_threads[i], thread);
+			swap(&stack_parts[i], part);
+			return;
+		}
+		i = (i + 1) % KNOWN_STACKS;
+	}
+}
+known_stack_count := 0;
+
+this_thread :: () -> *Running_Thread {
+	here := 0;
+	part := (cast(s64) cast(ptr) &here) / STACK_PART;
+	i := part % KNOWN_STACKS;
+	while stack_parts[i] != 0 {
+		if stack_parts[i] == part && stack_threads[i] != 0 { return cast(ptr) stack_threads[i]; }
+		if stack_parts[i] == part { break; }
+		i = (i + 1) % KNOWN_STACKS;
+	}
+	return find_thread();
+}
+find_thread :: () -> *Running_Thread {
+	id := thread_id();
+	lock(&threads_lock);
+	it := threads;
+	while it != 0 && it.id != id { it = it.next; }
+	unlock(&threads_lock);
+	return it;
+}
+
 // ---------------------------------------- stopping of threads
 //Thread waits in the signal handler, the system saved there all its registers to the stack
 STOP_SIGNAL :: 23;		//SIGURG, nobody needs it and debugger doesn't stop there

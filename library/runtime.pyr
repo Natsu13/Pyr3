@@ -11,6 +11,7 @@
 //  wait_a_bit    :: ()                        other threads can run
 //  map_memory    :: (size: s64) -> s64        whole pages directly from the system, only for GarbageCollector
 //  unmap_memory  :: (address: s64, size: s64)
+//  prepare_threads, remember_thread, this_thread   fast way to Running_Thread, 0 for unknown thread
 //  prepare_stop, stop_thread, wait_for_stop, continue_thread, continue_all   for stop_threads
 //Compiler has its own versions of all of them for #run, there runs the bytecode directly in the compiler
 
@@ -339,7 +340,7 @@ print_number :: (mantissa: s64, first_power: s64, precision: s64) {
 // ---------------------------------------- memory and strings
 allocate :: (size: s64) -> ptr {
 	if size < 0 { fail_with_number("Invalid size ", size, " for malloc"); }
-	if current_memory != 0 || own_memories != 0 {
+	if current_memory != 0 || own_memory_count != 0 {
 		place := memory_place();
 		if place != 0 && *place != 0 && (*place).allocate != 0 { return allocate_own(size, place); }
 	}
@@ -371,7 +372,9 @@ Memory :: struct {
 	release: (state: ptr, address: ptr, size: s64);
 	copy: (to: ptr, from: ptr, size: s64);			//for copy_memory
 	state: ptr;
-	is_shared: s64;			//with 1 threads started inside of use_memory use it too, so it must work for more of them at once
+	//Threads started inside of use_memory use the memory from enter, it can be the same one. Without it they have the normal way
+	enter: (state: ptr) -> *Memory;
+	leave: (state: ptr);							//at the end of the thread, state is from its memory
 }
 current_memory: *Memory = 0;
 allocated_at: string;		//where was malloc called, for allocate from Memory
@@ -428,18 +431,26 @@ copy_own :: (to: ptr, from: ptr, size: s64) -> bool {
 	return true;
 }
 
-//Every thread has its own current memory. The first one has it in current_memory, others are in list, they are on stacks of use_memory
+//Every thread has its own current memory. The first one has it in current_memory, others in their Running_Thread.
+//Threads which weren't started by module thread are in list, it's on stacks of use_memory
 Own_Memory :: struct {
-	memory: *Memory;		//the previous one for the first thread
-	thread: s64;			//0 is the first one
+	memory: *Memory;		//the previous one, in the list the current one
+	thread: s64;			//only in the list
 	next: *Own_Memory;
 }
 own_memories: *Own_Memory = 0;
 own_memories_lock := 0;
+own_memory_count := 0;		//how many times is use_memory in other threads than the first one, mostly nobody has to ask for the thread
 
 start_memory :: (own: *Own_Memory, memory: *Memory) {
-	if is_threaded { own.thread = other_thread(); }
-	if own.thread == 0 { own.memory = current_memory; current_memory = memory; return; }
+	place := &current_memory;
+	if is_threaded {
+		place = place_of_thread();
+		if place != &current_memory { change_number(&own_memory_count, 1); }
+	}
+	if place != 0 { own.memory = *place; *place = memory; return; }
+
+	own.thread = thread_id();
 	own.memory = memory;
 	lock(&own_memories_lock);
 	own.next = own_memories;
@@ -447,7 +458,13 @@ start_memory :: (own: *Own_Memory, memory: *Memory) {
 	unlock(&own_memories_lock);
 }
 end_memory :: (own: *Own_Memory) {
-	if own.thread == 0 { current_memory = own.memory; return; }
+	place := &current_memory;
+	if is_threaded {
+		place = place_of_thread();
+		if place != &current_memory { change_number(&own_memory_count, -1); }
+	}
+	if place != 0 { *place = own.memory; return; }
+
 	lock(&own_memories_lock);
 	if own_memories == own { own_memories = own.next; }
 	else {
@@ -458,11 +475,19 @@ end_memory :: (own: *Own_Memory) {
 	unlock(&own_memories_lock);
 }
 
+//0 when the thread wasn't started by module thread
+place_of_thread :: () -> **Memory {
+	it := this_thread();
+	if it == &main_thread { return &current_memory; }
+	return if it == 0 then 0 else &it.memory;
+}
+
 //Where is written which memory uses this thread, 0 when it uses the normal one
 memory_place :: () -> **Memory {
-	thread := 0;
-	if is_threaded { thread = other_thread(); }
-	if thread == 0 { return &current_memory; }
+	if !is_threaded { return &current_memory; }
+	place := place_of_thread();
+	if place != 0 { return place; }
+	thread := thread_id();
 	lock(&own_memories_lock);
 	it := own_memories;
 	while it != 0 && it.thread != thread { it = it.next; }
@@ -471,9 +496,14 @@ memory_place :: () -> **Memory {
 }
 
 //Memory for new thread, 0 is the normal one
-shared_memory :: () -> *Memory {
+memory_for_thread :: () -> *Memory {
 	place := memory_place();
-	return if place != 0 && *place != 0 && (*place).is_shared != 0 then *place else 0;
+	if place == 0 || *place == 0 || (*place).enter == 0 { return 0; }
+	memory := *place;
+	*place = 0;
+	result := memory.enter(memory.state);
+	*place = memory;
+	return result;
 }
 
 // ---------------------------------------- threads
@@ -490,9 +520,12 @@ start_threads :: () {
 	if is_threaded { return; }
 	if code_size == 0 { fail_here("Thread can't be started in #run"); }
 	first_thread = thread_id();
+	main_thread.id = first_thread;
+	main_thread.top = first_stack;
+	threads = &main_thread;
+	prepare_threads();
 	is_threaded = true;
 }
-other_thread :: () -> s64 { id := thread_id(); return if id == first_thread then 0 else id; }
 
 //Everything printed between them stays together
 start_print :: () { if is_threaded { enter(); } }
@@ -531,6 +564,14 @@ swap :: (lock_word: *s64, lock_value: s64) -> s64 {
 	return old;
 }
 
+change_number :: (lock_word: *s64, lock_value: s64) {
+	#asm {
+		mov rcx, lock_word
+		mov rax, lock_value
+		lock xadd [rcx], rax
+	}
+}
+
 //The value is really read from the memory, other thread can change it
 load :: (lock_word: *s64) -> s64 {
 	old: s64;
@@ -557,7 +598,7 @@ save_registers :: (saved_registers: *s64) {
 	}
 }
 
-//All threads started by module thread. The first thread is there since somebody wants to stop them
+//The first thread and all threads started by module thread
 Running_Thread :: struct {
 	id: s64;				//0 before it really runs
 	handle: ptr;			//only for Windows
@@ -565,6 +606,7 @@ Running_Thread :: struct {
 	bottom: s64;			//used part of the stack starts here when the thread is stopped
 	value: ptr;				//parameter of its procedure
 	next: *Running_Thread;
+	memory: *Memory;		//the current one, not for the first thread
 	registers: s64[156];	//only for Windows, on Linux they are on the stack
 	is_stopped: bool;
 }
@@ -583,10 +625,12 @@ begin_thread :: (it: *Running_Thread, top: s64) {
 	lock(&threads_lock);
 	it.top = top;
 	it.id = thread_id();
+	remember_thread(it);
 	unlock(&threads_lock);
 }
 remove_thread :: (it: *Running_Thread) {
 	lock(&threads_lock);
+	remember_thread(0);
 	if threads == it { threads = it.next; }
 	else {
 		previous := threads;
@@ -601,12 +645,6 @@ remove_thread :: (it: *Running_Thread) {
 stop_threads :: () -> bool {
 	if !is_threaded { return true; }
 	lock(&threads_lock);
-	if main_thread.id == 0 {
-		main_thread.id = first_thread;
-		main_thread.top = first_stack;
-		main_thread.next = threads;
-		threads = &main_thread;
-	}
 	prepare_stop();
 	id := thread_id();
 	is_done := true;

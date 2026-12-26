@@ -16,6 +16,9 @@ SetUnhandledExceptionFilter :: (handler: ptr) -> ptr #foreign "kernel32.dll";
 VirtualAlloc :: (address: ptr, size: s64, kind: u32, protection: u32) -> ptr #foreign "kernel32.dll";
 VirtualFree :: (address: ptr, size: s64, kind: u32) -> s32 #foreign "kernel32.dll";
 VirtualQuery :: (address: ptr, info: ptr, size: s64) -> s64 #foreign "kernel32.dll";
+TlsAlloc :: () -> u32 #foreign "kernel32.dll";
+TlsSetValue :: (index: u32, value: ptr) -> s32 #foreign "kernel32.dll";
+TlsGetValue :: (index: u32) -> ptr #foreign "kernel32.dll";
 OpenThread :: (rights: u32, inherit: s32, id: u32) -> ptr #foreign "kernel32.dll";
 SuspendThread :: (thread: ptr) -> u32 #foreign "kernel32.dll";
 ResumeThread :: (thread: ptr) -> u32 #foreign "kernel32.dll";
@@ -54,7 +57,12 @@ wait_a_bit :: () { SwitchToThread(); }
 map_memory :: (size: s64) -> s64 { return cast(s64) VirtualAlloc(0, size, 0x3000, 4); }
 unmap_memory :: (address: s64, size: s64) { VirtualFree(cast(ptr) address, 0, 0x8000); }
 
-// ---------------------------------------- stopping of threads
+// ---------------------------------------- threads
+thread_place: u32 = 0;		//every thread has there its own value
+prepare_threads :: () { thread_place = TlsAlloc(); remember_thread(&main_thread); }
+remember_thread :: (it: *Running_Thread) { TlsSetValue(thread_place, it); }
+this_thread :: () -> *Running_Thread { return TlsGetValue(thread_place); }
+
 prepare_stop :: () { if main_thread.handle == 0 { main_thread.handle = OpenThread(0x4A, 0, cast(u32) main_thread.id); } }
 stop_thread :: (it: *Running_Thread) -> bool { return SuspendThread(it.handle) != 0xFFFFFFFF; }
 

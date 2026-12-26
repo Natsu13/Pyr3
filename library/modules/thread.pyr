@@ -122,7 +122,7 @@ Task :: struct {
 	id: s64;				//on Linux it's 0 after the end
 	handle: ptr;			//stack on Linux
 	is_done: s64;
-	memory: *Memory;		//the same as in the thread which started it, when it can be shared
+	memory: *Memory;		//from the memory of the thread which started it
 	body: (value: ptr);
 	value: ptr;
 	info: runtime.Running_Thread;
@@ -131,7 +131,7 @@ Task :: struct {
 start_task :: (body: ptr, value: ptr) -> Thread #caller {
 	runtime.start_threads();
 	result: Thread;
-	memory := runtime.shared_memory();
+	memory := runtime.memory_for_thread();
 	use_memory(0) { result.task = malloc(sizeof(Task)); }	//it's in the list of threads and it's freed by wait
 	result.task.memory = memory;
 	result.task.info.value = value;
@@ -147,7 +147,10 @@ run_body :: (task: *Task) {
 	top: s64[1];		//everything what the procedure uses is under it
 	runtime.begin_thread(&task.info, cast(s64) cast(ptr) top.data);
 	if task.memory == 0 { task.body(task.value); }
-	else { use_memory(task.memory) { task.body(task.value); } }
+	else {
+		use_memory(task.memory) { task.body(task.value); }
+		if task.memory.leave != 0 { task.memory.leave(task.memory.state); }
+	}
 	runtime.remove_thread(&task.info);
 	write(&task.is_done, 1);
 }
@@ -167,8 +170,13 @@ run_body :: (task: *Task) {
 
 	run_task :: (task: *Task) -> bool {
 		size := GUARD_SIZE + STACK_SIZE + SIGNAL_STACK_SIZE;
-		memory := sys_mmap(0, size, 3, 0x4022, -1, 0);
-		if memory < 0 && memory > -4096 { return false; }
+		//The whole stack must be inside of one part, by it runtime recognizes the thread
+		part := runtime.STACK_PART;
+		start := sys_mmap(0, part * 2, 3, 0x4022, -1, 0);
+		if start < 0 && start > -4096 { return false; }
+		memory := (start + part - 1) / part * part;
+		if memory > start { sys_munmap(cast(ptr) start, memory - start); }
+		sys_munmap(cast(ptr) (memory + size), start + part * 2 - memory - size);
 		task.handle = cast(ptr) memory;
 		sys_mprotect(task.handle, GUARD_SIZE, 0);
 		top := memory + GUARD_SIZE + STACK_SIZE;
