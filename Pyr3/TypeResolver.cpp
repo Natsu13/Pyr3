@@ -1,4 +1,5 @@
 #include "TypeResolver.h"
+#include "ModuleResolver.h"
 
 TypeResolver::TypeResolver(Interpret* interpret) : copier(interpret) {
 	this->interpret = interpret;
@@ -987,7 +988,9 @@ AST_Block* TypeResolver::static_branch(AST_Condition* condition) {
 	type_of(condition->condition); //reports unknown names
 	long long value;
 	if (!const_int(condition->condition, &value)) interpret->fail(condition->token, "Condition of #if must be known in compilation");
-	return (AST_Block*)(value != 0 ? condition->body_pass : condition->body_fail);
+	auto branch = (AST_Block*)(value != 0 ? condition->body_pass : condition->body_fail);
+	if (are_modules_resolved) ModuleResolver(interpret, this).resolve_branch(branch);
+	return branch;
 }
 
 //The other branch disappears, so it can contain things which are wrong for this type

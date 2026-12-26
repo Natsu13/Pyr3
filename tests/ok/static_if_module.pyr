@@ -1,0 +1,32 @@
+//The branch of #if in procedure which isn't used can have names which the module doesn't have
+math :: #import "module/math" (SIZE = 2);
+Folder :: #import "folder";
+IS_BIG :: false;
+
+size :: (value: $T) -> s64 {
+	#if T == s64 { return math.SIZE; } else { return math.nothing(value); }
+}
+
+main :: () {
+	#if IS_BIG {
+		x: math.Missing;
+		println(math.missing(x) + math.MISSING);
+	}
+	else { println(math.SIZE); }
+
+	#if !IS_BIG {
+		#if math.SIZE == 3 { math.nothing(); }
+		else #if math.SIZE == 2 { println("nested %d", math.SIZE); }
+		else { math.nothing(); }
+	}
+	else #if math.MISSING { }
+
+	if math.SIZE == 2 #if IS_BIG { math.nothing(); } else { println("without block"); }
+	for i: 1..2 { #if IS_BIG { math.nothing(i); } else { print("%d ", i * math.SIZE); } }
+	println(size(5));
+
+	//These are only for one system
+	#if OS == Linux { println(Folder.sys_rmdir("there_is_no_such_folder") < 0); }
+	else { println(Folder.RemoveDirectoryW(0) == 0); }
+	#if OS == Windows { free(Folder.from_wide(0).data); }
+}

@@ -1029,8 +1029,9 @@ static_branch :: (condition: *Node) -> *Node {
 	type_of(condition.condition);		//reports unknown names
 	value, ok := const_int(condition.condition);
 	if !ok { fail(condition.token, "Condition of #if must be known in compilation"); return 0; }
-	if value != 0 { return condition.pass; }
-	return condition.failed;
+	branch := if value != 0 then condition.pass else condition.failed;
+	if are_modules_resolved { resolve_items(branch); }		//reports what is missing there
+	return branch;
 }
 
 //The other branch disappears, so it can contain things which are wrong for this type

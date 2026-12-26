@@ -23,6 +23,7 @@ void ModuleResolver::expand_conditions(const vector<AST_Block*>& modules) {
 
 void ModuleResolver::resolve(const vector<AST_Block*>& modules) {
 	for (auto module : modules) resolve_block(module);
+	types->are_modules_resolved = true;
 }
 
 void ModuleResolver::resolve_static(AST_Condition* condition) {
@@ -79,8 +80,11 @@ AST_Expression* ModuleResolver::resolve_expression(AST_Expression* expression) {
 	case AST_CONDITION: {
 		auto condition = (AST_Condition*)expression;
 		resolve(condition->condition);
+		bool old = report_unknown;
+		if (condition->flags & AST_CONDITION_FLAG_STATIC) report_unknown = false; //it isn't known yet which branch is used
 		resolve(condition->body_pass);
 		resolve(condition->body_fail);
+		report_unknown = old;
 		break;
 	}
 	case AST_STORED:	resolve(((AST_Stored*)expression)->value); break;

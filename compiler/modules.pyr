@@ -24,6 +24,7 @@ runtime: *Node = 0;
 runtime_uses: Nodes.Array;	//runtime :: #runtime;
 program_used := false;
 report_unknown := true;
+are_modules_resolved := false;	//then only #if in procedures are left
 
 //System for which is the exe built
 target_system := "Windows";
@@ -52,6 +53,7 @@ load_modules :: (main_block: *Node, main_file: string, prelude_file: string) {
 	expand_modules();
 	add_empty_main();
 	for i: 0..modules.count - 1 { resolve_items(modules[i]); }
+	are_modules_resolved = true;
 }
 
 add_module :: (path: string, arguments: string, block: *Node) {
@@ -301,6 +303,7 @@ argument_key :: (value: *Node, is_default: bool) -> string {
 // ---------------------------------------- names from modules
 expand_modules :: () {
 	//Conditions of #if can use constants from modules, but not everything exists yet
+	are_modules_resolved = false;
 	report_unknown = false;
 	for i: 0..modules.count - 1 {
 		module := modules[i];
@@ -372,8 +375,11 @@ resolve :: (node: *Node) -> *Node {
 		}
 		case NodeKind.CONDITION {
 			node.condition = resolve(node.condition);
+			old := report_unknown;
+			if has(node, IS_STATIC) { report_unknown = false; }	//it isn't known yet which branch is used
 			node.pass = resolve(node.pass);
 			node.failed = resolve(node.failed);
+			report_unknown = old;
 		}
 		case NodeKind.STORED { node.value = resolve(node.value); }
 		case NodeKind.CAST {

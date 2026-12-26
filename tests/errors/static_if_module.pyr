@@ -1,0 +1,8 @@
+m :: #import "import/param" (SIZE = 1);
+size :: (value: $T) { #if T == s64 { m.unknown(value); } }
+main :: () {
+	#if m.SIZE == 1 { m.nothing(); } else { m.other(); }
+	#if m.SIZE == 1 { x: m.Missing; }
+	if true #if m.SIZE == 1 { println(m.MISSING); }
+	size(5);
+}

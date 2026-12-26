@@ -22,4 +22,5 @@ public:
 	void expand_conditions(const vector<AST_Block*>& modules);	//#if outside of procedures
 	void resolve(const vector<AST_Block*>& modules);
 	void resolve(AST_Procedure* procedure) { resolve_expression(procedure); }
+	void resolve_branch(AST_Block* branch) { resolve_block(branch); }	//used one from #if in procedure, reports what is missing there
 };

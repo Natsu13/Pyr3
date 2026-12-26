@@ -1,0 +1,8 @@
+static_if_module.pyr:4
+Module 'm' has no 'nothing'
+static_if_module.pyr:5
+Module 'm' has no 'Missing'
+static_if_module.pyr:6
+Module 'm' has no 'MISSING'
+static_if_module.pyr:2
+Module 'm' has no 'unknown'
