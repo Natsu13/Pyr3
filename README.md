@@ -360,6 +360,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-x64
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Pyr
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Debugger
 ```
+More tests run at the same time, one for every core of the processor (`-Jobs 4` changes it). They are printed as they end and names of the failed ones are once more at the end.
 With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64`. With `-Debugger` they are built with `--debug --no-optimize`.
 Options for Pyr3 are on the first line, `//run: --memory`, or there can be arguments of the program, `//arguments: one two`.
 Programs in `tests\testing` have `#test`, times aren't compared. Programs in `tests\ok` must print exactly the content of `.expected`, programs in `tests\errors` must end with error
