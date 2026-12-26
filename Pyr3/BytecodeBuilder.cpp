@@ -203,6 +203,7 @@ Program& BytecodeBuilder::build(const vector<AST_Block*>& modules) {
 	program.procedures[0].address = 0;
 	prelude = modules[0]->scope;
 	program.is_debug = interpret->is_debug;
+	program.is_testing = interpret->is_testing;
 	auto library_folder = Utils::exe_path() / "modules";
 	for (auto module : modules) {
 		const char* last = NULL;

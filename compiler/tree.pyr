@@ -190,6 +190,7 @@ IS_GENERIC :: 8;		//x: $T
 IS_PARAM :: 16;			//#param
 IS_BLOCK_PARAMETER :: 32;
 IS_MANY :: 64;			//args: $T...
+IS_TEST_CASE :: 128;	//#test "name" { }, value is its procedure
 
 WITH_BLOCK :: 1;		//UNARY, call of BLOCK_CALL
 IS_METHOD :: 2;			//it was p.length(), changed to length(p), left is name of procedure and not of variable

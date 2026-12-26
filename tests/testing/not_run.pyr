@@ -1,0 +1,3 @@
+//run: --test --run
+#test "wrong" { assert(1 == 2); }
+main :: () { println("this can't run"); }

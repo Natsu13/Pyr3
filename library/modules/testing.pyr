@@ -1,0 +1,171 @@
+//Runs tests written as #test "name" { }. Compiler with --test imports it and calls these procedures from main:
+//  start();  run("name") { }  for every test  finish();
+//Every test runs in its own process of the same exe, so the others run also after an error and global variables are always new.
+//The exe is started with its own path and names of tests, nothing means all of them. The process for one test gets "" and its number
+
+Arguments :: #import "arguments";
+Process :: #import "process";
+String :: #import "string";
+Time :: #import "time";
+
+RESULT :: "\0pyr3-test:";	//behind the output of the test: 1 when it got to its end, space and time in thousandths of ms
+MAX_BLOCKS :: 10;
+
+count := 0;				//all tests in the file
+used := 0;
+passed := 0;
+start_time: f64 = 0;
+is_child := false;
+wanted := 0;
+
+start :: () {
+	assert(Arguments.count > 0);
+	start_time = Time.clock();
+	is_child = Arguments.get(0) == "";
+	if is_child { for i: 0..Arguments.get(1).count - 1 { wanted = wanted * 10 + (cast(s64) Arguments.get(1)[i] - '0'); } }
+}
+
+run :: (name: string, body: #block) {
+	count++;
+	if is_child {
+		if count == wanted {
+			runtime.after_error = show_failed;
+			start_time = Time.clock();
+			use_memory(&tracked) { body(); }
+			show_result(1);
+			end(0);
+		}
+	}
+	else if is_selected(name) { run_process(name); }
+}
+
+finish :: () {
+	if used == 0 {
+		if Arguments.count == 1 { println("There are no tests, write them as #test \"name\" { }"); }
+		else { println("There is no test with this name"); }
+		end(1);
+	}
+	println();
+	println("%d of %d tests passed in %.0f ms", passed, used, (Time.clock() - start_time) * 1000.0);
+	end(if passed == used then 0 else 1);
+}
+
+end :: (code: s64) { runtime.flush(); runtime.exit_program(cast(s32) code); }
+
+is_selected :: (name: string) -> bool {
+	for i: 1..Arguments.count - 1 { if Arguments.get(i) == name { return true; } }
+	return Arguments.count == 1;
+}
+
+// ---------------------------------------- all tests
+run_process :: (name: string) {
+	used++;
+	number := to_string(count);
+	begin := Time.clock();
+	result := Process.run(Arguments.get(0), { "", number });
+	time := (Time.clock() - begin) * 1000.0;
+
+	//The last one, the test could print the same
+	end := result.output.count - RESULT.count;
+	while end >= 0 && !is_result(result.output, end) { end--; }
+	is_done := false;
+	if end >= 0 {
+		position := end + RESULT.count;
+		is_done = result.output[position] == '1';
+		microseconds := 0;
+		for i: position + 2..result.output.count - 1 { microseconds = microseconds * 10 + (cast(s64) result.output[i] - '0'); }
+		time = cast(f64) microseconds / 1000.0;
+	}
+	is_ok := is_done && result.code == 0;
+	if is_ok { passed++; }
+	println("%s %9.2f ms  %s", if is_ok then "ok  " else "FAIL", time, name);
+	if !is_ok {
+		show_inside(result.output, if end >= 0 then end else result.output.count);
+		show_inside(result.errors, result.errors.count);
+		if !result.is_started { println("    Test can't be started"); }
+		else if end < 0 { println("    Program ended with code %d before the end of the test", result.code); }
+	}
+	runtime.flush();		//the log is seen also when the next test is slow
+	free(number.data);
+	result.free();
+}
+
+is_result :: (text: string, start: s64) -> bool {
+	for i: 0..RESULT.count - 1 { if text[start + i] != RESULT[i] { return false; } }
+	return start + RESULT.count + 2 < text.count;
+}
+
+//Output of the test is moved to the right, so it can't be mixed with results
+show_inside :: (text: string, size: s64) {
+	is_start := true;
+	for i: 0..size - 1 {
+		if text[i] == '\r' { continue; }
+		if text[i] == '\n' { if !is_start { println(); } is_start = true; continue; }	//without empty lines
+		if is_start { print("    "); is_start = false; }
+		print(text[i]);
+	}
+	if !is_start { println(); }
+}
+
+// ---------------------------------------- one test
+//Memory of the test is counted, it's printed only after an error
+Block :: struct {			//the memory is behind it
+	next: *Block;
+	previous: *Block;
+	size: s64;
+	place: string;
+}
+
+tracked: Memory = { allocate = allocate, release = release };
+blocks: *Block = 0;			//used now, the last one is first
+blocks_lock := 0;			//they can be freed by other threads
+block_count := 0;
+block_bytes := 0;
+most_bytes := 0;
+allocations := 0;
+
+allocate :: (state: ptr, size: s64) -> ptr {
+	place := runtime.user_place();
+	block: *Block = malloc(sizeof(Block) + size);
+	block.size = size - runtime.OWN_HEADER_SIZE;
+	block.place = place;
+	runtime.lock(&blocks_lock);
+	block.next = blocks;
+	if blocks != 0 { blocks.previous = block; }
+	blocks = block;
+	block_count++;
+	allocations++;
+	block_bytes += block.size;
+	most_bytes = max(most_bytes, block_bytes);
+	runtime.unlock(&blocks_lock);
+	return cast(ptr) (cast(s64) block + sizeof(Block));
+}
+
+release :: (state: ptr, address: ptr, size: s64) {
+	block: *Block = address - sizeof(Block);
+	runtime.lock(&blocks_lock);
+	if block.previous != 0 { block.previous.next = block.next; } else { blocks = block.next; }
+	if block.next != 0 { block.next.previous = block.previous; }
+	block_count--;
+	block_bytes -= block.size;
+	runtime.unlock(&blocks_lock);
+	free(cast(ptr) block);
+}
+
+show_failed :: () {
+	runtime.after_error = 0;
+	if allocations == 0 { println("memory: nothing was allocated"); }
+	else { print("memory: %d bytes in %d blocks at the end, %d bytes at most, malloc was called %d times\n", block_bytes, block_count, most_bytes, allocations); }
+	block := blocks;
+	for i: 1..min(block_count, MAX_BLOCKS) {
+		print("  %s%d bytes\n", block.place, block.size);
+		block = block.next;
+	}
+	if block_count > MAX_BLOCKS { print("  and %d more blocks\n", block_count - MAX_BLOCKS); }
+	show_result(0);
+}
+
+show_result :: (is_done: s64) {
+	time := cast(s64) ((Time.clock() - start_time) * 1000000.0);
+	print("%s%d %d", RESULT, is_done, time);
+}

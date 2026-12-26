@@ -1,0 +1,41 @@
+//run: --test
+//Tests see everything in the file, main doesn't run and tests from imported files neither
+Helper :: #import "../testing/failed";
+#import "memory";
+
+count := 5;
+limit :: #run compute();
+compute :: () -> s64 { return 42; }
+
+double :: (x: s64) -> s64 { return x * 2; }
+Point :: struct { x: s64; y: s64; }
+make :: (x: s64, y: s64) -> Point { return { x, y }; }
+operator + :: (a: Point, b: Point) -> Point { return { a.x + b.x, a.y + b.y }; }
+
+#test "double" {
+	assert(double(4) == 8);
+	println("this isn't printed");
+}
+
+#test "name with \"quotes\" and \\ and ž" {
+	point := make(1, 2) + make(3, 4);
+	assert(point.x == 4 && point.y == 6);
+}
+
+//Every test starts with new variables
+#test "variables are new" { count += limit; assert(count == 47); }
+#test "and here again" { count += limit; assert(count == 47); }
+
+#if OS == Windows || OS == Linux { #test "inside of #if" { assert(true); } }
+#if OS != Windows && OS != Linux { #test "this doesn't exist" { assert(false); } }
+
+#test "own memory" {
+	check: MemoryCheck;
+	check.use() { free(malloc(100)); }
+	for 1..1000 { free(malloc(50)); }
+	return;
+}
+#test "helper" { assert(Helper.half(8) == 4); }
+
+println("code outside of procedures doesn't run");
+main :: () { println("main doesn't run"); }

@@ -213,6 +213,7 @@ struct Program {
 	int fail_index_procedure = -1;	//gets place, index, count and if it was string
 	set<string> runtime_files;
 	bool is_debug = true;		//lines and names of procedures are in the exe
+	bool is_testing = false;	//errors show also the code and there is no file for debugger
 	set<string> library_files;	//prelude and modules next to the compiler, places in them don't say anything to the user
 
 	//For BytecodeOptimizer, -1 when prelude doesn't have them

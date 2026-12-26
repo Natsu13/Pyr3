@@ -10,6 +10,7 @@
 #import "stored";
 #import "runner";
 #import "run";
+Arguments :: #import "array" (T = string);
 
 to_number :: (text: string) -> s64 {
 	number := 0;
@@ -60,6 +61,8 @@ print_address :: (address: s64) -> bool {
 print_help :: () {
 	println("Usage: pyr [options] file.pyr [arguments of the program]");
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
+	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
+	println("  --run               with --test, run the program when all tests passed. The same way works --build");
 	println("  --target=name       platform for --build, windows-x64 or linux-x64");
 	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
 	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
@@ -83,6 +86,33 @@ find_file :: (name: string) -> string {
 	exit(2);
 }
 
+//Only the tests, in own process with the same options
+run_tests_first :: (file_index: s64) {
+	used: Arguments.Array;
+	for i: 0..file_index {
+		it := System.get(i);
+		is_skipped := starts_with(it, "--build") || starts_with(it, "--target=") || it == "--run" || it == "--no-console";
+		if i == file_index || !is_skipped { Arguments.add(&used, it); }
+	}
+	code, ok := Process.run_here(exe_file(), Arguments.list(used));
+	if !ok { println("Tests can't be started"); exit(2); }
+	if code != 0 { exit(code); }
+}
+
+//Exe with tests is only temporary, it runs itself again for every test. Names are the tests which run, nothing means all of them
+run_tests :: (names: Arguments.Array) {
+	exe := temporary_file();
+	written := if target_system == "Linux" then write_elf(exe) else write_exe(exe, false);
+	if !written { println("File '%s' can't be written", exe); exit(2); }
+	used: Arguments.Array;
+	Arguments.add(&used, exe);
+	for it: Arguments.list(names) { Arguments.add(&used, it); }
+	code, ok := Process.run_here(exe, Arguments.list(used));
+	if !ok { println("Tests can't be started"); code = 2; }
+	for 1..20 { if File.delete(exe) { break; } wait(50); }	//antivirus can still read it
+	exit(code);
+}
+
 main :: () {
 	source := "";
 	build_name := "";
@@ -91,6 +121,8 @@ main :: () {
 	with_optimizer := true;
 	without_console := false;
 	is_build := false;
+	is_run := false;
+	test_names: Arguments.Array;
 	addresses: Numbers.Array;
 	if OS == Linux { set_target("linux-x64"); }
 
@@ -98,6 +130,9 @@ main :: () {
 		argument := System.get(i);
 		if starts_with(argument, "--build=") { is_build = true; build_name = option_value(argument, "--build="); }
 		else if argument == "--build" { is_build = true; }
+		else if argument == "--test" { is_testing = true; }
+		else if starts_with(argument, "--test=") { is_testing = true; Arguments.add(&test_names, option_value(argument, "--test=")); }
+		else if argument == "--run" { is_run = true; }
 		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); }
 		else if argument == "--debug" { is_debug = true; }
 		else if starts_with(argument, "--address=") { Numbers.add(&addresses, to_address(option_value(argument, "--address="))); }
@@ -114,10 +149,20 @@ main :: () {
 			break;
 		}
 	}
+	if is_testing && (addresses.count > 0 || (is_build && is_run)) {
+		println("--test can be used only with one of --build and --run and without --address, --memory and --tokens");
+		exit(2);
+	}
+	if is_testing && source.count > 0 && (is_build || is_run) { run_tests_first(first_argument - 2); is_testing = false; }
 	if addresses.count > 0 {
 		if is_debug { println("--address is only for exe without --debug and --memory"); exit(2); }
 		is_build = true;	//everything is the same, only the file isn't written
 		with_places = true;
+	}
+	if is_testing {
+		is_build = true;
+		is_debug = true;
+		if OS == Linux { set_target("linux-x64"); } else { set_target("windows-x64"); }
 	}
 	if source.count == 0 || (without_console && !is_build) { print_help(); }
 	if is_build {
@@ -133,7 +178,7 @@ main :: () {
 		if OS == Linux { set_target("linux-x64"); } else { set_target("windows-x64"); }
 	}
 
-	if is_debug && is_build { //for debugger
+	if is_debug && is_build && !is_testing { //for debugger
 		with_places = true;
 		with_variables = !with_optimizer;
 	}
@@ -165,6 +210,7 @@ main :: () {
 
 	if target_system == "Linux" { use_linux_calls(); }
 	generate();
+	if is_testing { run_tests(test_names); }
 	if is_direct_run { run_program(); }
 	if addresses.count > 0 {
 		is_found := true;
@@ -185,7 +231,10 @@ main :: () {
 }
 
 compile :: (path: string, text: string, prelude_file: string) {
-	load_modules(parse_code(path, text, 0), path, prelude_file);
+	keeps_tests = is_testing;
+	main_block := parse_code(path, text, 0);
+	keeps_tests = false;
+	load_modules(main_block, path, prelude_file);
 	build();
 }
 

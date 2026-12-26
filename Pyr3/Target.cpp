@@ -8,14 +8,14 @@ static NativeImage generate_linux_x64(const Program& program, bool is_direct_run
 
 static bool build_windows_x64(const Program& program, const fs::path& file, bool without_console) {
 	auto image = generate_windows_x64(program, false);
-	if (!program.is_debug) return PeWriter().write(image, file, without_console, NULL);
+	if (!program.is_debug || program.is_testing) return PeWriter().write(image, file, without_console, NULL);
 	PdbWriter pdb(program, image);
 	return PeWriter().write(image, file, without_console, &pdb);
 }
 
 static bool build_linux_x64(const Program& program, const fs::path& file, bool) {
 	auto image = generate_linux_x64(program, false);
-	if (!program.is_debug) return ElfWriter().write(image, file, NULL);
+	if (!program.is_debug || program.is_testing) return ElfWriter().write(image, file, NULL);
 	DwarfWriter dwarf(program, image);
 	return ElfWriter().write(image, file, &dwarf);
 }

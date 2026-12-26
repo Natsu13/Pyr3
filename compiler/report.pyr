@@ -171,6 +171,15 @@ marked_code :: (token: *Token, color: s64) -> string {
 	return Texts.to_string(&text);
 }
 
+//Without colors, it's printed by other program
+plain_code :: (token: *Token) -> string {
+	saved := Colors.is_enabled();
+	Colors.are_enabled = false;
+	text := marked_code(token, Colors.RED);
+	Colors.are_enabled = saved;
+	return text;
+}
+
 is_rest_of_letter :: (letter: u8) -> bool #inline { return (letter & 0xC0) == 0x80; }
 spaces :: (count: s64) { for 1..count { print(" "); } }
 add_spaces :: (text: *Texts.Builder, count: s64) { for 1..count { Texts.add(text, " "); } }

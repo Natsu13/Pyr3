@@ -69,6 +69,18 @@ main :: () {
 
 	ids: s64[4];
 	for i: 0..3 { ids[i] = i + 1; }
+	print("output and code of this one: ");
+	#if OS == Linux {
+		Process.run_here("echo", { "here" });
+		code, ok := Process.run_here("false", { });
+	}
+	else {
+		Process.run_here("cmd", { "/c", "echo", "here" });
+		code, ok := Process.run_here("where", { "/q", "there_is_no_such_program" });
+	}
+	println("%d %v", code, ok);
+	code, ok = Process.run_here("there_is_no_such_program", { });
+	println("%d %v", code, ok);
 	Threads.each(ids, work);
 	println("wrong %d", wrong);
 

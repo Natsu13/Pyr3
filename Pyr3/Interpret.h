@@ -232,6 +232,7 @@ const int TYPE_DEFINITION_GENERIC = 0x8;				// x: $T
 const int DECLARATION_IS_MANY = 0x40;					// args: $T...
 const int AST_DECLARATION_FLAG_PARAM = 0x10;			// #param x: s64 = 5, value can be changed by the import
 
+const int AST_DECLARATION_FLAG_TEST = 0x80;			// #test "name" { }, value is its procedure
 const int AST_DECLARATION_FLAG_BLOCK = 0x20;			// block: #block (index: s64)
 
 struct AST_Declaration : public AST_Expression {
@@ -569,6 +570,7 @@ private:
 public:
 	const Target* const target;	//platform of the machine code or NULL when the bytecode is run by BytecodeRunner
 	const bool is_direct_run;	//without exe
+	bool is_testing = false;	//--test, main runs tests of the main file
 	bool is_debug = true;		//errors show calls with lines and names, otherwise only addresses
 	const int pointer_size;
 

@@ -38,6 +38,7 @@ load_modules :: (main_block: *Node, main_file: string, prelude_file: string) {
 	program = main_block;
 	program.scope = load_prelude(prelude_file);
 
+	if is_testing { parse_code(tests_file(), "__testing :: #import \"testing\";", program); }
 	path := full_path(main_file);
 	mark_imported(program, path);
 	add_module(path, set_params(program, 0), program);
@@ -51,7 +52,7 @@ load_modules :: (main_block: *Node, main_file: string, prelude_file: string) {
 
 	for i: 0..loaded.count - 1 { Nodes.add(&modules, loaded[i].block); }
 	expand_modules();
-	add_empty_main();
+	if is_testing { add_tests(); } else { add_empty_main(); }
 	for i: 0..modules.count - 1 { resolve_items(modules[i]); }
 	are_modules_resolved = true;
 }
@@ -106,6 +107,7 @@ load_prelude :: (path: string) -> *Node {
 	code = add_builtin(code, "OS", format("OS :: System.%;", target_system, "", ""));
 	code = add_builtin(code, "FIRST_ARGUMENT", format("FIRST_ARGUMENT :: %;", to_string(first_argument), "", ""));
 	code = add_builtin(code, "IS_DIRECT_RUN", format("IS_DIRECT_RUN :: %;", to_string(is_direct_run), "", ""));
+	code = add_builtin(code, "IS_TEST", format("IS_TEST :: %;", to_string(is_testing), "", ""));
 	code = add_builtin(code, "IS_DEBUG", format("IS_DEBUG :: %;", to_string(is_debug), "", ""));
 	code = add_builtin(code, "IS_MEMORY_RUN", "IS_MEMORY_RUN :: false;");	//--memory is only in the compiler in C++
 	parse_code("builtins", code, prelude);
@@ -128,6 +130,46 @@ load_runtime :: () {
 	runtime = parse_code(path, code, 0);
 	set_params(runtime, 0);
 	resolve_directives(runtime);
+}
+
+//Module testing is searched next to it and it isn't shown in errors
+tests_file :: () -> string { return join(join(folder_of(exe_file()), "modules"), "tests"); }
+
+//Main which runs all tests. Code outside of procedures doesn't run there, only values of variables are made
+add_tests :: () {
+	list: Nodes.Array;
+	names: Names.Map;
+	code := "main :: () { __testing.start();";
+	for i: 0..program.items.count - 1 {
+		node := program.items[i];
+		is_declaration := node.kind == NodeKind.DECLARATION;
+		if !is_declaration && node.kind != NodeKind.OPERATOR && node.kind != NodeKind.STORED { continue; }
+		if is_declaration && node.list == 0 && node.name.value == "main" { continue; }
+		Nodes.add(&list, node);
+		if !is_declaration || !has(node, IS_TEST_CASE) { continue; }
+
+		name := node.token.value;
+		if Names.contains(&names, name) { report_error(node.token, "Test '" + name + "' is already defined"); }
+		Names.set(&names, name, true);
+		code = code + " __testing.run(\"" + escaped(name) + "\") { " + node.name.value + "(); }";
+	}
+	program.items = list;
+	parse_code(tests_file(), code + " __testing.finish(); }", program);
+	forget_index(program);
+}
+escaped :: (text: string) -> string {
+	result := "";
+	for i: 0..text.count - 1 {
+		switch text[i] {
+			case '\n' { result = concat(result, "\\n"); }
+			case '\r' { result = concat(result, "\\r"); }
+			case '\t' { result = concat(result, "\\t"); }
+			case '\0' { result = concat(result, "\\0"); }
+			case '"', '\\' { result = result + "\\" + substring(text, i, 1); }
+			else { result = concat(result, substring(text, i, 1)); }
+		}
+	}
+	return result;
 }
 
 //Program can be only code outside of procedures, but prelude always calls main

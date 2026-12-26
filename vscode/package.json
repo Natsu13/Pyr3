@@ -1,8 +1,8 @@
 {
   "name": "pyr3",
   "displayName": "Pyr3",
-  "description": "Syntax highlighting and code completion for the Pyr3 language",
-  "version": "0.3.17",
+  "description": "Syntax highlighting, code completion and tests for the Pyr3 language",
+  "version": "0.3.18",
   "publisher": "natsu13",
   "private": true,
   "engines": { "vscode": "^1.75.0" },
@@ -32,6 +32,12 @@
           "default": "",
           "scope": "machine-overridable",
           "markdownDescription": "Folder with `prelude.pyr` and `modules` (next to `Pyr3.exe`). When empty, it's searched in the folders above the file, then the copy inside of the extension is used."
+        },
+        "pyr3.compiler": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Path to `Pyr3.exe` which runs tests. When empty, it's searched in `#pyr3.path#`, in the folders above the file (also in their `Release` and `Debug`) and in PATH."
         }
       }
     }

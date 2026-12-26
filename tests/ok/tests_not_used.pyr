@@ -1,0 +1,11 @@
+//Tests aren't in normal program, so unknown names in them aren't errors
+double :: (x: s64) -> s64 { return x * 2; }
+#test "double" { assert(double(2) == 5); }
+#test "unknown" { nothing: Missing = missing(); }
+#if OS == Windows || OS == Linux { #test "in condition" { assert(false); } }
+#test "double" { }
+#test "operator" { operator - :: (a: Missing, b: s64) -> s64 { return 1; } }
+main :: () {
+	println(double(4));
+	println(IS_TEST);
+}

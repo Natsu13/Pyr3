@@ -1,0 +1,7 @@
+FAIL  wrong
+    not_run.pyr:2,17 runtime error: Assert failed
+        2 | #test "wrong" { assert(1 == 2); }
+          |                 ^~~~~~
+    memory: nothing was allocated
+
+0 of 1 tests passed

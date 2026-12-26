@@ -26,7 +26,8 @@ Token* Parser::expect(int type, const char* where) {
 	return eat();
 }
 
-AST_Block* Parser::parse(AST_Block* main_block) {
+AST_Block* Parser::parse(AST_Block* main_block, bool with_tests) {
+	keeps_tests = with_tests;
 	main_scope = main_block != NULL ? main_block : make<AST_Block>(token());
 	main_scope->flags |= AST_BLOCK_FLAG_MAIN_BLOCK;
 	current_scope = main_scope;
@@ -55,7 +56,7 @@ void Parser::parse_statements(AST_Block* block) {
 	AST_Expression* jump = NULL;	//nothing behind it can run
 
 	while (!is(TOKEN_EOF) && !is('}')) {
-		if (eat_if(';')) continue;
+		if (eat_if(';') || parse_test(block->expressions)) continue;
 
 		Token* start = token();
 		AST_Expression* expression = parse_statement();
@@ -71,6 +72,52 @@ void Parser::parse_statements(AST_Block* block) {
 	}
 
 	current_scope = saved;
+}
+
+// #test "name" { }   is procedure without parameters, main made for --test calls it. Otherwise nothing stays from it
+bool Parser::parse_test(vector<AST_Expression*>& list) {
+	if (!is(TOKEN_DIRECTIVE) || lexer->peek_token(1)->value != "test") return false;
+	Token* start = eat();
+	eat();
+	if (current_scope != main_scope) interpret->fail(start, "#test can be used only outside of blocks");
+	if (!is(TOKEN_STRING) || token()->value.empty()) interpret->fail(token(), "Expected name of the test in quotes after #test");
+	Token* name = eat();
+
+	auto changed = interpret->changed_names;
+	auto addresses = interpret->address_taken;
+	bool outer = interpret->outer_address_taken;
+	size_t count = main_scope->expressions.size();
+	string saved_name = procedure_name;
+	procedure_name = "test \"" + name->value + "\"";
+
+	auto procedure = make<AST_Procedure>(start);
+	procedure->name = interpret->arena.make<Token>();
+	*procedure->name = *start;
+	procedure->name->value = procedure_name;
+	procedure->header = make<AST_Block>(start);
+	AST_Block* saved = current_scope;
+	current_scope = procedure->header;
+	procedure->body = parse_block();
+	procedure->body->belongs_to_procedure = procedure;
+	current_scope = saved;
+	procedure_name = saved_name;
+
+	if (!keeps_tests) {
+		interpret->changed_names.swap(changed);
+		interpret->address_taken.swap(addresses);
+		interpret->outer_address_taken = outer;
+		main_scope->expressions.resize(count);	//operators from the test are there
+		return true;
+	}
+	auto declaration = make<AST_Declaration>(name);
+	declaration->flags |= AST_DECLARATION_FLAG_CONSTANT | AST_DECLARATION_FLAG_TEST;
+	declaration->ident = make<AST_Ident>(name);
+	declaration->ident->name = interpret->arena.make<Token>();
+	*declaration->ident->name = *start;
+	declaration->ident->name->value = "__test_" + to_string(start->row) + "_" + to_string(start->column);
+	declaration->value = procedure;
+	list.push_back(declaration);
+	return true;
 }
 
 AST_Block* Parser::parse_block() {
@@ -991,7 +1038,7 @@ AST_Block* Parser::parse_static_body() {
 	expect('{', "after condition of #if");
 	static_depth++;
 	while (!is(TOKEN_EOF) && !is('}')) {
-		if (eat_if(';')) continue;
+		if (eat_if(';') || parse_test(block->expressions)) continue;
 		AST_Expression* expression = parse_statement();
 		bool is_operator_in_procedure = expression->type == AST_OPERATOR && current_scope != main_scope;
 		(is_operator_in_procedure ? main_scope : block)->expressions.push_back(expression);

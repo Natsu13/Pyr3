@@ -1,0 +1,3 @@
+//run: --test
+#test "one" { missing(); }
+main :: () { }

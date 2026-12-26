@@ -1,0 +1,5 @@
+//run: --test=two --test=three
+#test "one" { assert(false); }
+#test "two" { }
+#test "three" { }
+main :: () { }

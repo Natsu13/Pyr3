@@ -740,11 +740,13 @@ fail_with_number :: (before: string, number: s64, after: string) {
 	end_error(*current_place);
 }
 
+#if IS_TEST { after_error: () = 0; }	//module testing prints memory there
 end_error :: (place: string) {
 	print_char(10);
-	#if IS_DIRECT_RUN { print_code(place); }
+	#if IS_DIRECT_RUN || IS_TEST { print_code(place); }
 	flush();			//the stack can be damaged
 	print_calls(place);
+	#if IS_TEST { if after_error != 0 { after_error(); } }
 	flush();
 	exit_program(1);
 }

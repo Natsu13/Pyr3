@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const { Completer } = require('./completer');
+const testing = require('./testing');
 
 const Kind = vscode.CompletionItemKind;
 const KINDS = {
@@ -93,6 +94,7 @@ function activate(context) {
 			},
 		}, '(', ','),
 	);
+	testing.register(context);
 }
 
 module.exports = { activate };

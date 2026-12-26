@@ -1,0 +1,43 @@
+ok    half
+FAIL  odd number
+    first line
+    second line of 5 and more
+    without end
+    failed.pyr:4,21 runtime error: Assert failed
+        4 | check :: (x: s64) { assert(half(x) * 2 == x); }
+          |                     ^~~~~~
+      in check
+      called from test "odd number", failed.pyr:11,2
+    memory: 32 bytes in 1 blocks at the end, 32 bytes at most, malloc was called 1 times
+      failed.pyr:8,10 32 bytes
+FAIL  index
+    failed.pyr:15,24 runtime error: Index 3 is out of array with 3 elements
+       15 |     for i: 0..3 { numbers[i] = i; }
+          |                           ^
+    memory: nothing was allocated
+FAIL  many blocks
+    failed.pyr:20,2 runtime error: Assert failed
+       20 |     assert(false);
+          |     ^~~~~~
+    memory: 780 bytes in 12 blocks at the end, 1000 bytes at most, malloc was called 13 times
+      failed.pyr:19,22 120 bytes
+      failed.pyr:19,22 110 bytes
+      failed.pyr:19,22 100 bytes
+      failed.pyr:19,22 90 bytes
+      failed.pyr:19,22 80 bytes
+      failed.pyr:19,22 70 bytes
+      failed.pyr:19,22 60 bytes
+      failed.pyr:19,22 50 bytes
+      failed.pyr:19,22 40 bytes
+      failed.pyr:19,22 30 bytes
+      and 2 more blocks
+FAIL  address
+    failed.pyr:22,33 runtime error: Access to invalid memory
+       22 | #test "address" { p: *s64 = 0; *p = 1; }
+          |                                 ^
+    memory: nothing was allocated
+FAIL  end of program
+    Program ended with code 3 before the end of the test
+ok    last
+
+2 of 7 tests passed

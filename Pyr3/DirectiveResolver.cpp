@@ -14,10 +14,14 @@ static fs::path full_path(const fs::path& path) {
 	return fs::canonical(path, error);
 }
 
+//Module testing is searched next to it and it isn't shown in errors
+static fs::path tests_file() { return Utils::exe_path() / "modules" / "tests"; }
+
 vector<AST_Block*> DirectiveResolver::resolve(AST_Block* main_block, const fs::path& main_file, const fs::path& prelude_file) {
 	program = main_block;
 	main_block->scope = load_prelude(prelude_file);
 
+	if (interpret->is_testing) parse(tests_file(), "__testing :: #import \"testing\";", main_block);
 	auto path = full_path(main_file);
 	imported[main_block].insert(path);
 	modules.push_back({ path, set_params(main_block, NULL), main_block });
@@ -32,6 +36,35 @@ vector<AST_Block*> DirectiveResolver::resolve(AST_Block* main_block, const fs::p
 	vector<AST_Block*> blocks;
 	for (auto& module : modules) blocks.push_back(module.block);
 	return blocks;
+}
+
+//Code outside of procedures doesn't run there, only values of variables are made
+void DirectiveResolver::add_tests() {
+	vector<AST_Expression*> list;
+	map<string, Token*> names;
+	string code = "main :: () { __testing.start();";
+	for (auto it : program->expressions) {
+		bool is_declaration = it->type == AST_DECLARATION;
+		if (!is_declaration && it->type != AST_OPERATOR && it->type != AST_STORED) continue;
+		if (is_declaration && ((AST_Declaration*)it)->param_list == NULL && ((AST_Declaration*)it)->ident->name->value == "main") continue;
+		list.push_back(it);
+		if (!is_declaration || !(it->flags & AST_DECLARATION_FLAG_TEST)) continue;
+
+		auto& name = it->token->value;
+		if (!names.insert({ name, it->token }).second) interpret->report_error(it->token, "Test '%s' is already defined", name.c_str());
+		code += " __testing.run(\"";
+		for (char letter : name) {
+			if (letter == '\n') code += "\\n";
+			else if (letter == '\r') code += "\\r";
+			else if (letter == '\t') code += "\\t";
+			else if (letter == 0) code += "\\0";
+			else code += letter == '"' || letter == '\\' ? string("\\") + letter : string(1, letter);
+		}
+		code += "\") { " + ((AST_Declaration*)it)->ident->name->value + "(); }";
+	}
+	program->expressions.swap(list);
+	parse(tests_file(), code + " __testing.finish(); }", program);
+	program->index.reset();
 }
 
 //Program can be only code outside of procedures, but prelude always calls main

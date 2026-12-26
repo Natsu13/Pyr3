@@ -28,6 +28,7 @@ const DIRECTIVES = {
 	below: 'Block for the procedure is everything to the end of this block',
 	compare: 'Struct can be compared by == and !=, all members must be the same',
 	run: 'Everything behind it runs in compilation, only the result is in the program',
+	test: 'Test of the code, `#test "name" { assert(double(2) == 4); }`. It runs only with option --test, in normal program is nothing from it',
 	embed: 'Content of the file is in the program as `u8[..]`, `DATA :: #embed "file";`',
 	embed_text: 'Content of the file is in the program as string',
 	compile_error: 'Error with own text in compilation, `#if !T.is_struct { #compile_error("%s is not struct", T.name); }`. In unused branch of #if it does nothing',

@@ -1,6 +1,7 @@
 //What the compiler needs from the system besides files
 
 File :: #import "file";
+Process :: #import "process";
 System :: #import "arguments";		//has procedures for texts in UTF-16
 
 SEPARATOR :: "\\";					//only for Windows, Linux has /
@@ -56,6 +57,17 @@ join :: (folder: string, file: string) -> string {
 	}
 
 	make_executable :: (path: string) { }
+
+	GetTempPathW :: (size: u32, name: ptr) -> u32 #foreign "kernel32.dll";
+	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
+	Sleep :: (milliseconds: u32) #foreign "kernel32.dll";
+	//Name for exe which nobody else uses
+	temporary_file :: () -> string {
+		name: *u16 = malloc(MAX_NAME * 2);
+		defer free(name);
+		return System.to_utf8(name, GetTempPathW(MAX_NAME, name)) + "pyr3-test-" + to_string(cast(s64) GetCurrentProcessId()) + ".exe";
+	}
+	wait :: (milliseconds: s64) { Sleep(cast(u32) milliseconds); }
 }
 else {
 	readlink :: (name: string, target: ptr, size: s64) -> s64 #foreign "syscall 89";
@@ -78,4 +90,8 @@ else {
 	}
 
 	make_executable :: (path: string) { chmod(path, 493); }
+
+	getpid :: () -> s64 #foreign "syscall 39";
+	temporary_file :: () -> string { return "/tmp/pyr3-test-" + to_string(getpid()); }
+	wait :: (milliseconds: s64) { }
 }

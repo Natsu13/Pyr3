@@ -34,5 +34,6 @@ public:
 	DirectiveResolver(Interpret* interpret);
 	//Returns main block and all modules, runtime is the last one. Block with prelude is scope of all of them, path can be empty
 	vector<AST_Block*> resolve(AST_Block* main_block, const fs::path& main_file, const fs::path& prelude_file);
+	void add_tests();			//main which runs all #test instead of it
 	void add_empty_main(); //must be called when #if are already resolved
 };

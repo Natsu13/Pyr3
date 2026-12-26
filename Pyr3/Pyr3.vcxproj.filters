@@ -221,5 +221,6 @@
     <CopyFileToFolders Include="..\library\modules\thread.pyr" />
     <CopyFileToFolders Include="..\library\modules\process.pyr" />
     <CopyFileToFolders Include="..\library\modules\json.pyr" />
+    <CopyFileToFolders Include="..\library\modules\testing.pyr" />
   </ItemGroup>
 </Project>

@@ -224,6 +224,17 @@ system :: () {
 }
 
 
+//#test is test of the code, it runs only with option --test: Pyr3 --test examples/20_directives.pyr
+//In normal program is nothing from it. With --test --build is the exe created only when all tests passed
+#test "count_ones" {
+	assert(count_ones(0) == 0);
+	assert(count_ones(255) == 8);
+}
+#test "area" {
+	r: Rectangle = { 4, 5 };
+	assert(area(r) == 20);
+}
+
 title :: (text: string) { print("\n--- %s\n", text); }
 
 main :: () {

@@ -17,6 +17,7 @@ private:
 	AST_Block* main_scope = NULL;
 	string declared_name;	//of declaration whose value is parsed
 	string procedure_name;	//which is parsed, for #procedure
+	bool keeps_tests = false;	//only in the main file with --test
 	int static_depth = 0; //how many #if are around
 
 	Token* token() { return lexer->peek_next_token(); }
@@ -28,6 +29,7 @@ private:
 	template<class T> T* make(Token* at) { return interpret->create<T>(at, current_scope); }
 
 	void parse_statements(AST_Block* block);
+	bool parse_test(vector<AST_Expression*>& list);	//false when there is something else
 	AST_Block* parse_block();
 	AST_Block* parse_body();
 	AST_Expression* parse_statement();
@@ -83,5 +85,5 @@ private:
 	AST_Directive* parse_import(Token* start);
 public:
 	Parser(Interpret* interpret, Lexer* lexer);
-	AST_Block* parse(AST_Block* main_block = NULL); //adds to the main block or creates new one
+	AST_Block* parse(AST_Block* main_block = NULL, bool with_tests = false); //adds to the main block or creates new one
 };

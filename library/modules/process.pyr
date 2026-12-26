@@ -6,6 +6,7 @@
 //  Process.run("git", { "commit", "-m", message });       arguments are given exactly as they are, so nothing has to be in quotes
 //  Process.run("sort", input = "b\na\n");                 this is what the program reads instead of keyboard, it's empty without it
 //  Process.shell("dir | sort");                           by cmd or sh, never use it with text from somebody else!
+//  code, ok := Process.run_here("git", { "status" });      the program uses keyboard and output of this one, nothing is returned as text
 //It ends when the program and everything what prints to the same place ends
 
 String :: #import "string";
@@ -62,6 +63,22 @@ PART_SIZE :: 65536;
 		return result;
 	}
 	shell :: (command: string, input: string = "") -> Result { return run("/bin/sh", { "-c", command }, input); }
+	run_here :: (program: string, arguments: string[..]) -> s64, bool {
+		runtime.flush();
+		words: Words.Array;
+		Words.add(&words, program);
+		for it: arguments { Words.add(&words, it); }
+		files: s64[3] = { 0, 1, 2 };
+		process := if program.count > 0 then start(Words.list(words), files) else 0;
+		Words.free(&words);
+		if process <= 0 { return 0, false; }
+		return wait_for(process), true;
+	}
+	wait_for :: (process: s64) -> s64 {
+		status := 0;
+		while sys_wait(process, &status, 0, 0) == INTERRUPTED { }
+		return if status & 127 == 0 then status >> 8 & 255 else 128 + (status & 127);
+	}
 
 	//By the same rules as programs in Windows do it
 	split_command :: (command: string, words: *Words.Array) {
@@ -116,9 +133,7 @@ PART_SIZE :: 65536;
 		free(&result);
 		result.is_started = true;
 		exchange(ours, input, &result);
-		status := 0;
-		while sys_wait(process, &status, 0, 0) == INTERRUPTED { }
-		result.code = if status & 127 == 0 then status >> 8 & 255 else 128 + (status & 127);
+		result.code = wait_for(process);
 		return result;
 	}
 
@@ -324,6 +339,36 @@ else {
 
 	run :: (command: string, input: string = "") -> Result { return run_command(command, input); }
 	run :: (program: string, arguments: string[..], input: string = "") -> Result {
+		text := make_command(program, arguments);
+		result := run_command(text, input);
+		free(text.data);
+		return result;
+	}
+	run_here :: (program: string, arguments: string[..]) -> s64, bool {
+		runtime.flush();
+		info: s64[13];				//STARTUPINFOW
+		info[0] = 104;
+		process: ptr[3];
+		text := make_command(program, arguments);
+		wide := Files.wide_name(text);
+		is_started := text.count > 0 && CreateProcessW(0, wide, 0, 0, 1, console_flags(), 0, 0, info.data, process.data) != 0;
+		free(text.data);
+		free(wide);
+		if !is_started { return 0, false; }
+		CloseHandle(process[1]);
+		return wait_for(process[0]), true;
+	}
+	wait_for :: (process: ptr) -> s64 {
+		WaitForSingleObject(process, 0xFFFFFFFF);
+		code: s32 = 0;
+		GetExitCodeProcess(process, &code);
+		CloseHandle(process);
+		return code;
+	}
+	console_flags :: () -> u32 { return if GetConsoleCP() == 0 then 0x08000000 else 0; }	//program without console doesn't open a window with it
+
+	//Empty when it can't be run
+	make_command :: (program: string, arguments: string[..]) -> string {
 		command: String.Builder;
 		is_script := is_batch(program);
 		is_right := program.count > 0 && find(program, "\"") < 0 && !(is_script && has_special(program));
@@ -337,11 +382,10 @@ else {
 			if is_script && has_special(it) { is_right = false; }
 		}
 		if is_script { String.add(&command, "\""); }
+		if !is_right { String.clear(&command); }
 		text := String.to_string(&command);
-		result := run_command(if is_right then text else "", input);
-		free(text.data);
 		String.free(&command);
-		return result;
+		return text;
 	}
 	shell :: (command: string, input: string = "") -> Result {
 		text := "cmd.exe /d /s /c \"" + command + "\"";
@@ -401,11 +445,7 @@ else {
 			free(&result);
 			result.is_started = true;
 			exchange(channels, input, &result);
-			WaitForSingleObject(process, 0xFFFFFFFF);
-			code: s32 = 0;
-			GetExitCodeProcess(process, &code);
-			result.code = code;
-			CloseHandle(process);
+			result.code = wait_for(process);
 		}
 		for *it: channels {
 			if it.file != 0 { CloseHandle(it.file); }
@@ -450,8 +490,7 @@ else {
 		info[7] = 0x100 << 32;		//STARTF_USESTDHANDLES
 		for i: 0..2 { info[10 + i] = cast(s64) files[i]; }
 		info[13] = cast(s64) list;
-		flags: u32 = 0x80000;
-		if GetConsoleCP() == 0 { flags |= 0x08000000; }		//program without console doesn't open a window with it
+		flags := 0x80000 | console_flags();
 
 		wide := Files.wide_name(command);
 		process: ptr[3];

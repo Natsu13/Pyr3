@@ -60,6 +60,7 @@ void CodeManager::add_builtins(AST_Block* block) {
 	if (!declared.count("OS")) code += string("OS :: System.") + (interpret->target != NULL ? interpret->target->system : "Windows") + ";";
 	if (!declared.count("FIRST_ARGUMENT")) code += "FIRST_ARGUMENT :: " + to_string(interpret->first_argument) + ";";
 	if (!declared.count("IS_DIRECT_RUN")) code += string("IS_DIRECT_RUN :: ") + (interpret->is_direct_run ? "true;" : "false;");
+	if (!declared.count("IS_TEST")) code += string("IS_TEST :: ") + (interpret->is_testing ? "true;" : "false;");
 	if (!declared.count("IS_DEBUG")) code += string("IS_DEBUG :: ") + (interpret->is_debug ? "true;" : "false;");
 	if (!declared.count("IS_MEMORY_RUN")) code += string("IS_MEMORY_RUN :: ") + (interpret->target == NULL ? "true;" : "false;");
 

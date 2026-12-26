@@ -4,6 +4,7 @@
 #   ok\*.pyr       output must be same as in .expected and exit code 0
 #   .input         this is what the program reads from keyboard
 #   first line "//run: --memory" are options for Pyr3
+#   testing\*.pyr  programs with #test, output without times must be same as in .expected and exit code 1 when there is FAIL
 #   errors\*.pyr   output must contain every line of .expected and exit code 1
 #   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
 #   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first
@@ -75,9 +76,11 @@ if ($Pyr) {
 $failed = 0
 $count = 0
 $folders = @("$PSScriptRoot\ok\*.pyr", "$PSScriptRoot\errors\*.pyr")
+if (-not $Build -or ($Pyr -and $isLinux)) { $folders += "$PSScriptRoot\testing\*.pyr" } #tests always run where the compiler is
 if ($isLinux) { $folders += "$PSScriptRoot\linux\*.pyr" }
 foreach ($test in Get-ChildItem $folders) {
     $isError = $test.Directory.Name -eq 'errors'
+    $isTesting = $test.Directory.Name -eq 'testing'
 
     $options = if ((Get-Content $test.FullName -TotalCount 1) -match '^//run: (.+)$') { $Matches[1].Replace('=tests/', "=$root/tests/") } else { '' }
     $arguments = if ((Get-Content $test.FullName -TotalCount 1 -Encoding UTF8) -match '^//arguments: (.+)$') { $Matches[1] } else { '' }
@@ -110,7 +113,8 @@ foreach ($test in Get-ChildItem $folders) {
     else {
         $output = $result.Output
         $expected = Read-Text ([IO.Path]::ChangeExtension($test.FullName, '.expected'))
-        $code = if ($isError) { 1 } else { 0 }
+        $code = if ($isError -or ($isTesting -and $expected -match '(?m)^FAIL')) { 1 } else { 0 }
+        if ($isTesting) { $output = $output -replace '(?m)^(ok  |FAIL) +\d+\.\d\d ms', '$1' -replace 'passed in \d+ ms', 'passed' }
 
         $problem = $null
         if ($result.Code -ne $code) { $problem = "exit code $($result.Code), expected $code" }

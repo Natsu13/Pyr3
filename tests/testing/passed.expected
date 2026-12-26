@@ -1,0 +1,9 @@
+ok    double
+ok    name with "quotes" and \ and ž
+ok    variables are new
+ok    and here again
+ok    inside of #if
+ok    own memory
+ok    helper
+
+7 of 7 tests passed

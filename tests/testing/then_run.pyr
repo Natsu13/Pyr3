@@ -1,0 +1,8 @@
+//run: --test --run
+Arguments :: #import "arguments";
+double :: (x: s64) -> s64 { return x * 2; }
+#test "double" { assert(double(2) == 4); }
+main :: () {
+	println("program has %d arguments", Arguments.count);
+	#if IS_TEST { println("wrong"); }
+}

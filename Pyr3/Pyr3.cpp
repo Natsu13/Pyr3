@@ -18,6 +18,8 @@
 static void print_help() {
 	printf("Usage: Pyr3 [options] file.pyr [arguments of the program]\n\n"
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
+		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
+		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
 		"  --target=name       platform for --build, default is windows-x64\n"
 		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
 		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
@@ -31,6 +33,33 @@ static void print_help() {
 		"  --tokens            print only tokens of the file, nothing runs\n"
 		"  --memory            print variables and memory at the end or after runtime error\n"
 		"  --memory=12         the same always before line 12\n");
+}
+
+//Only the tests, in own process with the same options
+static bool run_tests_first(const vector<wstring>& arguments, int first_argument, int* code) {
+	vector<wstring> used = { Utils::exe_file().wstring() };
+	for (int i = 1; i < first_argument; i++) {
+		auto& it = arguments[i];
+		auto is_option = [&](const wchar_t* name) { return it.compare(0, wcslen(name), name) == 0; };
+		if (i == first_argument - 1 || !(is_option(L"--build") || is_option(L"--target=") || it == L"--run" || it == L"--no-console")) used.push_back(it);
+	}
+	return Utils::run_program(used, code);
+}
+
+//Exe with tests is only temporary, it runs itself again for every test. Names are the tests which run, nothing means all of them
+static int run_tests(const Program& program, const vector<wstring>& names) {
+	error_code error;
+	auto exe = fs::temp_directory_path(error) / ("pyr3-test-" + to_string(GetCurrentProcessId()) + ".exe");
+	if (error || !find_target("")->build(program, exe, false)) {
+		printf("File '%s' can't be written\n", exe.u8string().c_str());
+		return 2;
+	}
+	vector<wstring> arguments = { exe.wstring(), exe.wstring() };
+	arguments.insert(arguments.end(), names.begin(), names.end());
+	int code = 2;
+	if (!Utils::run_program(arguments, &code)) printf("Tests can't be started\n");
+	for (int i = 0; i < 20 && !fs::remove(exe, error) && error; i++) Sleep(50); //antivirus can still read it
+	return code;
 }
 
 static int build_exe(const Program& program, const Target* target, const fs::path& source, const string& name, bool without_console) {
@@ -115,14 +144,15 @@ struct Compilation {
 				lexer.lex();
 				if (only_tokens) return;
 
-				AST_Block* main_block = Parser(&interpret, &lexer).parse();
+				AST_Block* main_block = Parser(&interpret, &lexer).parse(NULL, interpret.is_testing);
 				DirectiveResolver directive_resolver(&interpret);
 				auto modules = directive_resolver.resolve(main_block, path, prelude);
 
 				type_resolver.set_modules(modules);
 				ModuleResolver module_resolver(&interpret, &type_resolver);
 				module_resolver.expand_conditions(modules);
-				directive_resolver.add_empty_main();
+				if (interpret.is_testing) directive_resolver.add_tests();
+				else directive_resolver.add_empty_main();
 				module_resolver.resolve(modules);
 				program = &builder.build(modules);
 			}
@@ -144,6 +174,9 @@ int main(int argc, char* argv[])
 	bool use_checks = true;
 	bool optimize = true;
 	bool build = false;
+	bool test = false;
+	bool run = false;
+	vector<wstring> test_names;
 	bool without_console = false;
 	string build_name;
 	bool is_debug = false;
@@ -152,12 +185,23 @@ int main(int argc, char* argv[])
 	string prelude_name;
 	vector<int> memory_lines;
 
+	int wide_count = 0;		//names can have any letters, argv is only in encoding of the system
+	wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &wide_count);
+	vector<wstring> arguments(wide, wide + wide_count);
+	LocalFree(wide);
+
 	int first_argument = argc;
 	for (int i = 1; i < argc; i++) {
 		string argument = argv[i];
 		if (argument == "--time") print_time = true;
 		else if (argument == "--bytecode") print_bytecode = true;
 		else if (argument == "--tokens") print_tokens = true;
+		else if (argument == "--test") test = true;
+		else if (argument.compare(0, 7, "--test=") == 0) {
+			test = true;
+			test_names.push_back(arguments[i].substr(7));
+		}
+		else if (argument == "--run") run = true;
 		else if (argument == "--build") build = true;
 		else if (argument.compare(0, 8, "--build=") == 0) {
 			build = true;
@@ -197,6 +241,10 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	if (test && (!addresses.empty() || print_memory || !memory_lines.empty() || print_tokens || (build && run))) {
+		printf("--test can be used only with one of --build and --run and without --address, --memory and --tokens\n");
+		return 2;
+	}
 	if (!addresses.empty()) {
 		if (is_debug || print_memory || !memory_lines.empty()) {
 			printf("--address is only for exe without --debug and --memory\n");
@@ -213,6 +261,16 @@ int main(int argc, char* argv[])
 		return 2;
 	}
 
+	if (test && file_name != NULL && (build || run)) {
+		int code = 2;
+		if (!run_tests_first(arguments, first_argument, &code)) printf("Tests can't be started\n");
+		if (code != 0) return code;
+		test = false;
+	}
+	if (test) {
+		build = true;
+		target = find_target("");
+	}
 	if (build && first_argument < argc) {
 		printf("Options must be before the file and arguments of the program are used when the exe is started\n");
 		return 2;
@@ -252,8 +310,9 @@ int main(int argc, char* argv[])
 	auto& builder = compilation.builder;
 	auto& type_resolver = compilation.type_resolver;
 	if (!build) interpret.first_argument = first_argument;
-	interpret.is_debug = !build || is_debug;
-	bool with_variables = build && is_debug && !optimize;
+	interpret.is_debug = !build || is_debug || test;
+	interpret.is_testing = test;
+	bool with_variables = build && is_debug && !optimize && !test;
 	if (with_variables) builder.show_variables();
 	if (!use_checks) builder.disable_checks();
 	if (print_memory) builder.print_memory_at_end();
@@ -304,6 +363,7 @@ int main(int argc, char* argv[])
 		for (auto address : addresses) is_found &= print_address(*program, image, address);
 		return is_found ? 0 : 1;
 	}
+	if (test) return run_tests(*program, test_names);
 	if (build) return build_exe(*program, target, path, build_name, without_console);
 
 	auto print_times = [&]() {

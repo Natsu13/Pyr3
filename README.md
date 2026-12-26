@@ -55,6 +55,8 @@ The file is searched in the current folder and then next to the exe. Options mus
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
+- `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
+- `--test --build` creates the exe only when all tests passed and `--test --run` runs the program then
 - `--address=0x1A3F` prints the line for address from error of exe without `--debug`, it can be used more times. It needs the same source code, compiler and options as `--build` had
 - `--no-console` is for `--build`, the exe opens no console window
 - `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
@@ -87,6 +89,37 @@ test.pyr:1,57 runtime error: Index 5 is out of array with 2 elements
 ```
 There are at most 10 calls and then only their count. Procedure with `#inline` or `#caller` has no own line there and nothing is known about calls through system or other library.
 It isn't there for errors in `#run` and with `--memory`, which prints all procedures with their variables.
+
+### Tests in the program
+Tests are written next to the code which they check, outside of procedures. The name must be there only once in the file:
+```
+half :: (x: s64) -> s64 { return x / 2; }
+
+#test "half" { assert(half(8) == 4); }
+#test "odd number" {
+    text := format("%d", 5);
+    println(half(5));
+    assert(half(5) * 2 == 5);
+}
+```
+`Pyr3 --test half.pyr` runs them. The program ends with 1 when something failed:
+```
+ok        0.01 ms  half
+FAIL      0.06 ms  odd number
+    2
+    half.pyr:7,5 runtime error: Assert failed
+        7 |     assert(half(5) * 2 == 5);
+          |     ^~~~~~
+    memory: 24 bytes in 1 blocks at the end, 24 bytes at most, malloc was called 1 times
+      half.pyr:5,13 24 bytes
+
+1 of 2 tests passed in 25 ms
+```
+- Every test runs in its own process, so the others run also after an error and global variables are always new. `main` isn't needed and it doesn't run, code outside of procedures neither.
+- What the test printed and its memory are shown only when it failed. Under memory are places of blocks which weren't freed at the moment of the error.
+- In normal program is nothing from tests, only their syntax is checked. Tests in imported files don't run, use `--test` on that file.
+- Constant `IS_TEST` is `true` only with `--test`. Tests always run on this computer, also with `--build --target=linux-x64`.
+- VS Code has a button next to every test and shows the error directly in the code, see [vscode](vscode/README.md).
 
 Exe has no source code inside. With `--debug` its errors have the place and the calls. Without it are there no names and instead of calls are addresses in the code:
 ```
@@ -278,6 +311,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - It can't be used in `#run` and with `--memory`. On Linux only the first thread can call libraries as libc.
 - `process` runs other programs: `result := Process.run("git status");`. Result has `is_started` (false when there is no such program), `code`, `output` and `errors`,
   `result.free()` returns its memory.
+  - `code, ok := Process.run_here("git", { "status" });` lets the program use the same console, so its output isn't returned.
   - `Process.run("git", { "commit", "-m", message })` gives the arguments exactly as they are, without any quotes.
   - `Process.run("sort", input = "b\na\n")` is what the program reads instead of keyboard. Without it there is nothing to read.
   - `Process.shell("dir | sort")` runs the command by `cmd` or `sh`. Never put there text from somebody else, it could run anything.
@@ -321,7 +355,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Debugger
 ```
 With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64`. With `-Debugger` they are built with `--debug --no-optimize`.
 Options for Pyr3 are on the first line, `//run: --memory`, or there can be arguments of the program, `//arguments: one two`.
-Programs in `tests\ok` must print exactly the content of `.expected`, programs in `tests\errors` must end with error
+Programs in `tests\testing` have `#test`, times aren't compared. Programs in `tests\ok` must print exactly the content of `.expected`, programs in `tests\errors` must end with error
 which contains every line of `.expected`. File `.input` is what the program reads from keyboard.
 
 ## Compiler in Pyr

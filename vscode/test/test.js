@@ -5,7 +5,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { fork } = require('child_process');
+const { Analyzer } = require('../src/analyzer');
 const { Completer } = require('../src/completer');
+const { find_tests, find_compiler, find_error, LogReader } = require('../src/tests');
 
 // Files are divided between more processes, the result is printed by the main one
 const PARTS = Math.min(8, os.cpus().length);
@@ -184,6 +186,37 @@ complete(TYPES + 'make :: (type: typeof($T), n := 1) -> T, bool { }\nmain :: () 
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { | }', 'type: typeof(T)', 'T');
 complete('show :: (value: $T) { #if T.| { } }', 'is_view: bool', 'is_array', 'is_struct', 'is_enum', 'name: string');
 complete('main :: () { #| }', 'compile_error: #compile_error', 'if');
+// ---------------------------------------- tests
+complete('double :: (x: s64) -> s64 { return x * 2; }\n#test "double" { result := double(2); | }', 'result: s64', 'double');
+complete('#test "a" { inner := 1; }\nmain :: () { | }', '!inner', '!a');
+complete('#| ', 'test: #test');
+{
+	const same = (name, found, wanted) => check(name, JSON.stringify(found) === JSON.stringify(wanted), JSON.stringify(found));
+	const code = '// #test "no" { }\n#test "one" { if true { } }\nx := "#test";\n#if OS == Windows { #test "with \\"quotes\\" \\\\" { } }\n#test "" { }\n#test "not finished" {';
+	same('find_tests', find_tests(new Analyzer(code, main)).map((it) => [it.name, code.slice(it.start, it.end).length]), [['one', 27], ['with "quotes" \\', 30], ['not finished', 20]]);
+
+	const log = 'ok        0.03 ms  double\r\nFAIL     10.50 ms  half one\r\n    ok        1.00 ms  printed\n    math.pyr:18,2 runtime error: Assert failed\n       18 |     assert(1 == 2);\n    memory: 0 bytes\nok        0.00 ms  last\n\n2 of 3 tests passed in 5 ms\n';
+	for (const size of [1, 7, log.length]) {
+		const tests = [], reader = new LogReader((it) => tests.push(it));
+		for (let i = 0; i < log.length; i += size) reader.add(log.slice(i, i + size));
+		reader.end();
+		same('LogReader ' + size, tests.map((it) => [it.name, it.is_ok, it.time, it.details.length]), [['double', true, 0.03, 0], ['half one', false, 10.5, 4], ['last', true, 0, 0]]);
+		same('find_error ' + size, find_error(tests[1].details, 'math.pyr'), { message: 'Assert failed', file: 'math.pyr', line: 17, column: 1 });
+	}
+	same('error of compilation', find_error(['', 'math.pyr:3,5 error: Unknown procedure \'a\''], 'math.pyr'), { message: 'Unknown procedure \'a\'', file: 'math.pyr', line: 2, column: 4 });
+	same('error in other file', find_error(['list.pyr:9,1 runtime error: Bad', '  in add', '  called from test "a", math.pyr:4,2'], 'math.pyr'), { message: 'Bad', file: 'math.pyr', line: 3, column: 1 });
+	same('error only in other file', find_error(['list.pyr:9,1 error: Bad'], 'math.pyr'), { message: 'Bad', file: 'list.pyr', line: 8, column: 0 });
+	same('no error', find_error(['Program ended with code 0'], 'math.pyr'), null);
+	same('compiler from settings', find_compiler(main, 'C:/my.exe', ''), 'C:/my.exe');
+
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pyr3-find-'));
+	const exe = path.join(folder, 'Release', process.platform === 'win32' ? 'Pyr3.exe' : 'pyr');
+	fs.mkdirSync(path.join(folder, 'Release'));
+	fs.mkdirSync(path.join(folder, 'code'));
+	fs.writeFileSync(exe, '');
+	same('compiler above the file', find_compiler(path.join(folder, 'code', 'a.pyr'), '', ''), exe);
+	fs.rmSync(folder, { recursive: true });
+}
 complete('show :: (value: $T) { #if T.is_view { #compile_error("%s", T.|); } }', 'name: string');
 complete('show :: (value: $T) { #compile_error("a"); x := 5; | }', 'x: s64');
 complete('make :: (type: typeof($T)) { #if type.| { } }', 'is_view: bool', 'name: string', '!count');

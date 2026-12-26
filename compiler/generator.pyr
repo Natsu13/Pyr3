@@ -218,7 +218,8 @@ place_of_token :: (token: *Token) -> s64 {
 	if token == last_token { return last_place; }
 	last_token = token;
 	place := concat(format("%:%,%", name_of(token.code.name), to_string(token.row), to_string(token.column)), " ");
-	if is_direct_run && token.position >= 0 { //runtime prints it with error
+	if is_testing { last_place = add_string(place + "\0" + (if token.position >= 0 then plain_code(token) else ""), place.count); }
+	else if is_direct_run && token.position >= 0 { //runtime prints it with error
 		place = Colors.start(Colors.WHITE) + place + Colors.start(Colors.RED);
 		last_place = add_string(place + "\0" + Colors.end() + marked_code(token, Colors.RED), place.count);
 	}

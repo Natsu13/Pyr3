@@ -136,7 +136,7 @@ Symbol X64Generator::add_block(const DataBlock* block) {
 Symbol X64Generator::place_of(Token* token) {
 	if (token == NULL || program.runtime_files.count(token->file_name) != 0) return add_string("");
 	string place = place_text(token);
-	if (!is_direct_run) return add_string(place);
+	if (!is_direct_run && !program.is_testing) return add_string(place);
 	if (with_colors) place = "\x1b[97m" + place + "\x1b[91m";
 	return add_string(place + '\0' + (with_colors ? "\x1b[0m" : "") + marked_text(token, with_colors), place.size());	//runtime prints the code with error
 }

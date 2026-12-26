@@ -24,6 +24,12 @@ is_address_taken :: (name: *Token) -> bool {
 }
 outer_address_taken := false;	//is there any &@name, its file isn't known, so it's saved without it
 
+is_name_forgotten := false;		//inside of #test which isn't used
+mark_name :: (names: *Names.Map, name: string) { if !is_name_forgotten { Names.set(names, name, true); } }
+
+is_testing := false;			//--test, main runs tests of the main file
+keeps_tests := false;			//only in the main file with --test
+
 //Adds to the main block or creates new one
 parse :: (all: Tokens.Array, main_block: *Node) -> *Node {
 	saved_tokens := tokens;
@@ -91,7 +97,7 @@ parse_statements :: (block: *Node) {
 	current_scope = block;
 	jump: *Node = 0;	//nothing behind it can run
 	while !is(TokenType.END_OF_FILE) && !is(TokenType.RIGHT_BLOCK) {
-		if eat_if(TokenType.SEMICOLON) { continue; }
+		if eat_if(TokenType.SEMICOLON) || parse_test(block) { continue; }
 		start := token();
 		statement := parse_statement();
 		if jump != 0 && is_code(statement) {
@@ -105,6 +111,49 @@ parse_statements :: (block: *Node) {
 		else if !is_old_intrinsic(statement) { Nodes.add(&block.items, statement); }
 	}
 	current_scope = saved;
+}
+
+// #test "name" { }   is procedure without parameters, main made for --test calls it. Otherwise nothing stays from it
+parse_test :: (block: *Node) -> bool {
+	if !is_directive("test") { return false; }
+	start := eat();
+	eat();
+	if current_scope != main_scope { fail(start, "#test can be used only outside of blocks"); }
+	if !is(TokenType.STRING) || token().value.count == 0 { fail(token(), "Expected name of the test in quotes after #test"); }
+	name := eat();
+
+	saved_outer := outer_address_taken;
+	saved_count := main_scope.items.count;
+	saved_name := procedure_name;
+	is_name_forgotten = !keeps_tests;
+	procedure_name = "test \"" + name.value + "\"";
+
+	procedure := make(NodeKind.PROCEDURE, start);
+	procedure.name = malloc(sizeof(Token));
+	*procedure.name = *start;
+	procedure.name.value = procedure_name;
+	procedure.header = make(NodeKind.BLOCK, start);
+	saved := current_scope;
+	current_scope = procedure.header;
+	procedure.body = parse_block();
+	procedure.body.of_procedure = procedure;
+	current_scope = saved;
+	procedure_name = saved_name;
+	is_name_forgotten = false;
+	if !keeps_tests {
+		outer_address_taken = saved_outer;
+		main_scope.items.count = saved_count;	//operators from the test are there
+		return true;
+	}
+
+	declaration := make(NodeKind.DECLARATION, name);
+	declaration.flags = declaration.flags | IS_CONSTANT | IS_TEST_CASE;
+	declaration.name = malloc(sizeof(Token));
+	*declaration.name = *start;
+	declaration.name.value = "__test_" + to_string(start.row) + "_" + to_string(start.column);
+	declaration.value = procedure;
+	Nodes.add(&block.items, declaration);
+	return true;
 }
 
 //Constants, procedures and types can be also behind return
@@ -439,14 +488,14 @@ parse_prefix :: () -> *Node {
 	if operation == INCREMENT || operation == DECREMENT { mark_changed(unary.left); }
 	if operation == REFERENCE && unary.left.kind == NodeKind.IDENT && has(unary.left, IS_OUTER) {
 		outer_address_taken = true;
-		Names.set(&address_taken, "|" + unary.left.name.value, true);
+		mark_name(&address_taken, "|" + unary.left.name.value);
 	}
-	else if operation == REFERENCE && unary.left.kind == NodeKind.IDENT { Names.set(&address_taken, unary.left.name.code.name + "|" + unary.left.name.value, true); }
+	else if operation == REFERENCE && unary.left.kind == NodeKind.IDENT { mark_name(&address_taken, unary.left.name.code.name + "|" + unary.left.name.value); }
 	return unary;
 }
 
 mark_changed :: (node: *Node) {
-	if node.kind == NodeKind.IDENT { Names.set(&changed_names, node.name.value, true); }
+	if node.kind == NodeKind.IDENT { mark_name(&changed_names, node.name.value); }
 }
 
 // a.b.c, a[0], a(), a++
@@ -1155,7 +1204,7 @@ parse_static_body :: () -> *Node {
 	expect(TokenType.LEFT_BLOCK, "after condition of #if");
 	static_depth++;
 	while !is(TokenType.END_OF_FILE) && !is(TokenType.RIGHT_BLOCK) {
-		if eat_if(TokenType.SEMICOLON) { continue; }
+		if eat_if(TokenType.SEMICOLON) || parse_test(block) { continue; }
 		statement := parse_statement();
 		if statement.kind == NodeKind.OPERATOR && current_scope != main_scope { Nodes.add(&main_scope.items, statement); }
 		else { Nodes.add(&block.items, statement); }
@@ -1386,7 +1435,7 @@ is_asm_prefix :: (name: string) -> bool {
 add_asm_variable :: (node: *Node, is_address: bool) -> s64 {
 	ident := make(NodeKind.IDENT, token());
 	ident.name = parse_name();
-	if is_address { Names.set(&address_taken, ident.name.code.name + "|" + ident.name.value, true); Numbers.add(&node.addresses, 1); }
+	if is_address { mark_name(&address_taken, ident.name.code.name + "|" + ident.name.value); Numbers.add(&node.addresses, 1); }
 	else { mark_changed(ident); Numbers.add(&node.addresses, 0); }
 	Nodes.add(&node.items, ident);
 	return node.items.count - 1;

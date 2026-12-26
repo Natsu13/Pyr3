@@ -1,0 +1,24 @@
+//run: --test
+//The others run also after an error. Memory is only for the failed ones
+half :: (x: s64) -> s64 { return x / 2; }
+check :: (x: s64) { assert(half(x) * 2 == x); }
+
+#test "half" { assert(half(8) == 4); }
+#test "odd number" {
+	text := format("%d and more", 5);
+	println("first line\n\nsecond line of %s", text);
+	print("without end");
+	check(5);
+}
+#test "index" {
+	numbers: s64[3];
+	for i: 0..3 { numbers[i] = i; }
+}
+#test "many blocks" {
+	free(malloc(1000));
+	for i: 1..12 { p := malloc(i * 10); }
+	assert(false);
+}
+#test "address" { p: *s64 = 0; *p = 1; }
+#test "end of program" { runtime.exit_program(3); }
+#test "last" { free(malloc(5)); }
