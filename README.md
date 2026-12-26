@@ -1,17 +1,19 @@
 # Pyr3
-New programming language which makes real machine code for 64 bit Windows and Linux.
+New programming language which makes real machine code for 64 bit Windows and Linux, on Linux for x64 and also ARM64 (Raspberry Pi).
+Every program can be built for all of them from one computer, see [targets](#targets).
 
 It has two compilers and both make exactly the same exe:
 - `Pyr3` in `Pyr3/` is written in C++, it runs only on Windows
-- `pyr` in `compiler/` is written in Pyr3 itself, it runs on Windows and also on Linux
+- `pyr` in `compiler/` is written in Pyr3 itself, it runs on Windows and also on Linux (x64 and ARM64)
 
 ## Download
-Finished compiler `pyr` for Windows and Linux is in [releases](https://github.com/Natsu13/Pyr3/releases/latest), with everything what it needs and with examples:
+Finished compiler `pyr` for Windows and Linux x64 is in [releases](https://github.com/Natsu13/Pyr3/releases/latest), with everything what it needs and with examples:
 ```
 tar xzf pyr-linux-x64.tar.gz
 cd pyr-linux-x64
 ./pyr examples/01_variables.pyr
 ```
+For ARM64 it isn't there yet, [build it](#linux) by any of the other ones.
 
 ## Build
 ### Windows
@@ -34,7 +36,11 @@ or made on Windows, by any of the two compilers:
 ```
 Release\Pyr3.exe --build=library\pyr --target=linux-x64 compiler\pyr3.pyr
 ```
-Copy `library/pyr` to the folder `library` of the repository on Linux (x64, glibc 2.34 or newer). For ARM64, for example Raspberry Pi with 64 bit system, build it with `--target=linux-arm64`, everything else is the same there. In WSL it's enough to go to the same folder:
+For ARM64, for example Raspberry Pi with 64 bit system, only the target is different and everything else is the same there:
+```
+Release\Pyr3.exe --build=library\pyr --target=linux-arm64 compiler\pyr3.pyr
+```
+Copy `library/pyr` to the folder `library` of the repository on Linux (glibc 2.34 or newer). In WSL it's enough to go to the same folder:
 ```
 chmod +x library/pyr
 ./library/pyr examples/01_variables.pyr            runs the program
@@ -45,7 +51,7 @@ From now on Windows isn't needed, the compiler builds also itself. Running file 
 ./library/pyr --build=library/pyr2 compiler/pyr3.pyr
 mv library/pyr2 library/pyr
 ```
-Programs for Windows can be made there too, with `--target=windows-x64`. More about this compiler is in [Compiler in Pyr](#compiler-in-pyr-1).
+Programs for Windows and for the other processor can be made there too, with [`--target`](#targets). More about this compiler is in [Compiler in Pyr](#compiler-in-pyr-1).
 
 ## Run
 ```
@@ -54,11 +60,12 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
+- `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64` or `linux-arm64`, see [targets](#targets)
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
 - `--test --build` creates the exe only when all tests passed and prints only the failed ones. `--test --run` runs the program then
 - `--address=0x1A3F` prints the line for address from error of exe without `--debug`, it can be used more times. It needs the same source code, compiler and options as `--build` had
-- `--no-console` is for `--build`, the exe opens no console window
+- `--no-console` is for `--build`, the exe opens no console window. On Linux it changes nothing
 - `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
 - `--no-prelude` runs `main` directly, only `print`, `assert`, `malloc` and `free` are defined
 - `--no-checks` doesn't check indexes of arrays and strings, it's a bit faster but wrong index can read or damage other memory
@@ -148,13 +155,27 @@ Exit code is 0 when everything is ok, 1 for error in the program and 2 for wrong
 ```
 Pyr3 --build game.pyr
 Pyr3 --build --target=linux-x64 game.pyr
-Pyr3 --build --target=linux-arm64 game.pyr
+Pyr3 --build=game-arm --target=linux-arm64 game.pyr
 ```
-The result is real machine code for 64 bit Windows (default) or Linux. It needs no other files and no C runtime, only libraries
-used by `#foreign`, all of them must exist when the program starts. On Windows it also uses `kernel32.dll`, on Linux nothing else.
-After copying to Linux it can need `chmod +x game`.
+The result is real machine code. It needs no other files and no C runtime, only libraries used by `#foreign`, all of them must exist when the program starts.
+On Windows it also uses `kernel32.dll`, on Linux nothing else.
 
-`linux-arm64` is for ARM processors, for example Raspberry Pi with 64 bit system. Copy the program there, or build it directly there by [`pyr`](#linux). All modules work there and also [gdb](#debugging-in-gdb).
+### Targets
+| `--target` | System and processor | Result | Debugger with `--debug` |
+|---|---|---|---|
+| `windows-x64` | 64 bit Windows | `game.exe` | [Visual Studio](#debugging-in-visual-studio), `game.pdb` is next to it |
+| `linux-x64` | 64 bit Linux, also WSL | `game` | [gdb](#debugging-in-gdb), everything is in the program |
+| `linux-arm64` | 64 bit Linux on ARM, for example Raspberry Pi | `game` | [gdb](#debugging-in-gdb), everything is in the program |
+
+- All of them can be made on every system and both compilers make the same file. `Pyr3` makes `windows-x64` without `--target`, `pyr` makes programs for the computer where it runs.
+- Both programs for Linux have the same name, so use `--build=name` when you need both of them.
+- After copying to Linux it can need `chmod +x game`:
+```
+scp game-arm name@address:/tmp/game
+ssh -t name@address "chmod +x /tmp/game && /tmp/game"
+```
+- `--target` is only for `--build`. Run without it, `#run` and [tests](#tests-in-the-program) always work on this computer, also when the exe is for other one.
+- Modules work everywhere the same way. When the program needs something special for the system or processor, `OS` and `ARCH` choose it, see below. Also instructions in [`#asm`](#assembler) are different for x64 and ARM64.
 
 `print`, `malloc`, reports of errors and everything else what the program needs is written in Pyr3 in `runtime.pyr`, things different
 for every system are in `windows.pyr` and `linux.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
@@ -163,7 +184,8 @@ Without `--build` is the program the same machine code, only it's placed directl
 Constant `IS_DIRECT_RUN` is `false` in the exe and `true` when the program is run without it. `IS_DEBUG` is `false` only in the exe without `--debug`.
 Libraries are different in every system, constant `OS` can choose, it's `Windows` or `Linux` from enum `System`. Constant `ARCH` is the processor, `X64` or `ARM64` from enum `Processor`, numbers of system calls are different there. Library `"syscall 39"` is direct call of Linux:
 ```
-#if OS == Linux { process_id :: () -> s64 #foreign "syscall 39"; }
+#if OS == Linux && ARCH == ARM64 { process_id :: () -> s64 #foreign "syscall 172"; }
+else #if OS == Linux { process_id :: () -> s64 #foreign "syscall 39"; }
 else {
     GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
     process_id :: () -> s64 { return GetCurrentProcessId(); }
@@ -289,7 +311,7 @@ With `--target=linux-arm64` are there instructions of ARM64:
 - The list of instructions is in the beginning of `Arm64Encoder.cpp`.
 
 ## Modules
-Files for import in folder `library/modules`, the build copies them to `modules` next to the exe. They are written in Pyr3 and work on Windows and Linux.
+Files for import in folder `library/modules`, the build copies them to `modules` next to the exe. They are written in Pyr3 and work on all [targets](#targets).
 
 - `arrays` is growing array of any type: `#import "arrays"; numbers: Array(s64); numbers.add(5);`. It has `add`, `insert`, `set`, `remove`, `pop`, `clear`, `reserve`, `free`, `list` and `a[index]`,
   `for value, index: numbers { }` works also with `*`, `<<` and `<< *`. Elements can't be added or removed inside of the loop
@@ -312,7 +334,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   and what was written behind the end. `arena: Arena; arena.use() { } arena.free();`, `check: MemoryCheck; check.use() { } check.report();`.
   The report has the line of your program, also when the memory is from `+`, `format`, `Array.add` or something else from the library
   - `GarbageCollector` frees alone everything what can't be used anymore: `gc: GarbageCollector; gc.use() { } gc.free();`. Threads started inside of the block use it too.
-    When the memory grows twice, all threads are stopped for a moment and it searches addresses in global variables, in stacks and in its own memory. `gc.collect()` does it now,
+    When the memory grows twice, all threads are stopped for a moment and it searches addresses in global variables, in stacks and in its own memory. `gc.collect()` does it now.
     Nothing is cleaned under 4 MB for every thread, `gc.use(first_limit = 64 << 20) { }` changes it to 64 MB.
     `gc.used` is how many bytes it has and `gc.collections` how many times was it cleaned.
     In everything called from the block is enough `collect()`, `gc` doesn't have to be a parameter. `current_collector()` returns it, `0` when there is none
@@ -390,12 +412,13 @@ Programs in `tests\testing` have `#test`, times aren't compared. Programs in `te
 which contains every line of `.expected`. File `.input` is what the program reads from keyboard.
 
 ## Compiler in Pyr
-In `compiler/` is the compiler written in Pyr itself. It creates the same exe as `Pyr3 --build`, byte for byte, for Windows and Linux, and it can also run programs directly.
+In `compiler/` is the compiler written in Pyr itself. It creates the same exe as `Pyr3 --build`, byte for byte, for all [targets](#targets), and it can also run programs directly.
 How to build it is in the beginning.
 ```
 pyr program.pyr one two                 runs the program
 pyr --build program.pyr                 creates program.exe
 pyr --build --target=linux-x64 program.pyr
+pyr --build --target=linux-arm64 program.pyr
 ```
 It has the same options as `Pyr3` except `--memory`, `--time` and `--tokens`, and it prints the same errors.
 
@@ -581,7 +604,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - The block can have any count and types of values, for example key and value in `Map`. `break`, `continue`, `return` and `break value` work.
     Code behind the loop in the operator doesn't run after `break`, put it to `defer`.
   - `operator for *`, `operator for <<` and `operator for << *` are for `for *value: range`, `for << value: range` and `for << *value: range`.
-  - The parameter can be `Range` (copy) or `*Range` (the original one), the loop is written the same way for both.
+  - The parameter can be `Range` (copy) or `*Range` (the original one), the loop is written the same way for both. Type with `operator free` needs `*Range` or `operator =`, also in `for value: &range`.
 - `operator []= :: (list: *List, index: s64, value: T) { }` is `list[0] = 5;`. With `operator []` it's also for `list[0] += 5;`, `list[0]++;`
   and `a[0], a[1] = a[1], a[0];`. The assigment has no value.
 - `operator + :: (a: Vector, b: Vector) -> Vector { }` defines operator, at least one side must be struct, union, array or string.
