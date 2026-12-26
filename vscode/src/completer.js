@@ -876,12 +876,12 @@ class Completer {
 	}
 
 	// { 1, 2 } and not block of code
-	is_list(doc, open) { return open !== undefined && ['=', '(', ',', '{'].includes(doc.v(open - 1)); }
+	is_list(doc, open) { return open !== undefined && ['=', '(', ',', '{', ':'].includes(doc.v(open - 1)); }
 
 	// Values of the enum for .Pear, null when there is something before the dot
 	short_members(doc, dot, position) {
 		const before = doc.v(dot - 1);
-		if (![...SHORT_AFTER, ...COMPARISON, 'case', 'return', '=', '(', ',', '{', '..'].includes(before)) return null;
+		if (![...SHORT_AFTER, ...COMPARISON, 'case', 'return', '=', ':', '(', ',', '{', '..'].includes(before)) return null;
 		let type = this.guard(() => this.short_type(doc, dot, position));
 		if (type && type.type.k === 'pointer') type = this.resolve(type.type.to, type.ctx);	// switch node { case .Add }
 		if (!type || type.type.k !== 'enum') return [];
@@ -921,11 +921,23 @@ class Completer {
 		return this.list_type(doc, dot, position, ['enum']);
 	}
 
-	// Type for { 1, 2 } from the place where it's written
+	// Type for { 1, 2 } or .RED from the place where it's written
 	list_type(doc, open, position, kinds = ['struct', 'array']) {
 		const ctx = { doc, pos: position, subst: EMPTY };
 		const before = doc.v(open - 1);
+		if (before === ':') {	// ORIGIN : Point : { }
+			for (let i = open - 2; i > 0 && ![';', '{', '}', '('].includes(doc.v(i)); i--) {
+				if (doc.open.has(i)) i = doc.open.get(i);
+				else if (doc.v(i) === ':') return this.resolve(doc.parse_type(i + 1).type, ctx);
+			}
+			return null;
+		}
 		if (before === '=') {
+			if (doc.is_name(open - 2) && ['{', '(', ','].includes(doc.v(open - 3))) {	// { color = .RED } and show(color = .RED)
+				const name = doc.v(open - 2), place = doc.tokens[open - 2].s;
+				const found = [...this.named_params(doc, open - 2, place), ...this.list_members(doc, open - 2, place)].find((it) => it.symbol.name === name);
+				if (found && found.symbol.type) return this.resolve(found.symbol.type, found.ctx);
+			}
 			const start = doc.chain_start(open - 2);
 			const value = start === -1 ? null : this.value_of({ value: this.evaluate(start, open - 1, ctx) });
 			if (value) return this.resolve(value.type, value.ctx);

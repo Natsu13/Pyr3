@@ -1,0 +1,4 @@
+O :: struct { x: s64; }
+operator free :: (o: *O) { }
+A : O : { 1 };
+main :: () { println(A.x); }

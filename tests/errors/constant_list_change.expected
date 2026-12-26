@@ -1,0 +1,5 @@
+constant_list_change.pyr:5,3 error: This memory is only for reading
+constant_list_change.pyr:6,3 error: This memory is only for reading
+constant_list_change.pyr:7,3 error: This memory is only for reading
+constant_list_change.pyr:8,2 error: 'A' is constant
+constant_list_change.pyr:10,8 error: This memory is only for reading

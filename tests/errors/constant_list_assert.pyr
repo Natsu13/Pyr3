@@ -1,0 +1,4 @@
+P :: struct { x: s64; y: s64; }
+A : P : { 1, 2 };
+#assert(A.x == 2, "x is %d", A.x);
+main :: () { }

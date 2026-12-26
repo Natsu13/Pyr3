@@ -1,0 +1,2 @@
+constant_list_array.pyr:3,14 error: No procedure 'change' matches arguments (s64[3])
+constant_list_array.pyr:1,11 info: change :: (list: s64[])

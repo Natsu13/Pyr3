@@ -1,0 +1,1 @@
+constant_list_owner.pyr:3,9 error: Value of constant can't be 'struct<O>', it has operator free

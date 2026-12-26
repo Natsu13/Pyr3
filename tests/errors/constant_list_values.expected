@@ -1,0 +1,5 @@
+constant_list_values.pyr:2,14 error: 'struct<P>' has no member 'z'
+constant_list_values.pyr:3,14 error: Type 'string' can't be converted to 's64'
+constant_list_values.pyr:4,11 error: List of values can be used only for array or struct
+constant_list_values.pyr:5,14 error: Too many values, 's64[2]' has only 2
+constant_list_values.pyr:6,15 error: 's64[..]' has no memory for values, save them to array with size first

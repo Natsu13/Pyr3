@@ -442,6 +442,7 @@ struct AST_Stored : public AST_Expression {
 
 	StoredKind kind = STORED_RUN;
 	AST_Expression* value = NULL;	//expression, name of the file or text of the error
+	AST_Type* list_type = NULL;		//constant from list of values, origin: Point : { 1, 2 };
 	vector<AST_Expression*> arguments;	//of #compile_error
 	int index = -1;					//in BytecodeBuilder, -1 when it wasn't used yet
 	bool is_known = false;			//value of #run for text of the error, it's in one of these

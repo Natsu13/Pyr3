@@ -1,0 +1,11 @@
+P :: struct { x: s64; y: s64; }
+A : P : { 1, 2 };
+B : s64[] : { 1, 2 };
+main :: () {
+	A.x = 5;
+	B[0] = 5;
+	B.count = 1;
+	A = { 1, 2 };
+	INSIDE : P : { 3, 4 };
+	INSIDE.y = 1;
+}

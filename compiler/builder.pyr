@@ -808,7 +808,7 @@ check_constant :: (declaration: *Node) {
 	if generic_struct(value) != 0 { return; }		//it's checked for the used types
 	type := static_type(value);
 	if type != 0 { size_of(type); return; }		//check of members
-	if value.kind == NodeKind.BLOCK { fail(declaration.token, "List of values can't be constant"); }
+	if value.kind == NodeKind.BLOCK { fail(declaration.token, "Type of '%' must be specified for list of values", declaration.name.value); }
 	if value.kind == NodeKind.IDENT {
 		target := find_declaration(value.name.value, value.scope);
 		if target != 0 && target.value != 0 && target.value.kind == NodeKind.PROCEDURE { return; }	//other name of procedure
@@ -816,6 +816,7 @@ check_constant :: (declaration: *Node) {
 	type = type_of_declaration(declaration);
 	if !is_constant(value) { fail(value.token, "You must pass only constant values to constant declaration"); }
 	if can_convert_alone(type_of(value), type, value, false) == NO_CONVERSION { fail(value.token, "Value can't be converted to '%'", type_to_string(type)); }
+	if is_stored_list(value) && !is_failed { add_run(value); }		//values are checked also when nobody uses it
 	if with_variables && !is_failed { show_constant(declaration, type); }
 }
 

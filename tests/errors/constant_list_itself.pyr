@@ -1,0 +1,4 @@
+P :: struct { x: s64; y: s64; }
+A : P[] : { { B.x, 1 } };
+B : P : { A[0].x, 1 };
+main :: () { println(A); }

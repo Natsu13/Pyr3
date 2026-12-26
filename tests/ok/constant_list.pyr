@@ -1,0 +1,32 @@
+Kind :: enum { One, Two, Three }
+aa :: struct { a: s64; b: enum { One, Two, Three }; c: struct { x: s64; y: s64 = 7; }; d: string; }
+te : aa : { a = 10, b = .Two, c = { x = 100, y = 200 }, d = "Hello" };
+unused : aa : { a = 1 };
+CODES : string[] : { "#F00", "#0F0", "#00F" };
+FIXED : s64[5] : { 1, 2 };
+KINDS : Kind[] : { .Three, .One };
+MORE : aa[] : { te, { 5, d = "five" } };
+SUM : aa : { a = te.a + compute(4), c = { y = CODES.count } };
+EMPTY : aa : { };
+NONE : string[] : { };
+copy_of := te;
+#assert(te.a == 10, "it is %d", te.a);
+compute :: (x: s64) -> s64 { return x * x; }
+size :: (list: string[..]) -> s64 { return list.count; }
+total :: (value: $T) -> T { HELP : T[] : { 1, 2, 3 }; sum: T = value; for it: HELP { sum += it; } return sum; }
+main :: () {
+	println(te); println(te.c.y); println(CODES[1]); println(CODES.count); println(FIXED); println(KINDS); println(MORE); println(SUM); println(EMPTY); println(NONE.count);
+	for it, i: CODES { print("%d %s ", i, it); } println(); println(size(CODES));
+	inside : aa : { a = 3, c = { 1 } }; println(inside);
+	changed := inside; changed.a = 50; println(changed.a); println(inside.a); println(copy_of);
+	println(total(5)); println(total(1.5));
+	other :: te; println(other.d);
+	println("%s", te.d);
+	println(PAIR); println(GRID[1][0]); println(N);
+	switch te.a { case 10 { println("ten"); } }
+	if te.b == .Two { println("two"); }
+}
+Pair :: struct ($T) { a: T; b: T; }
+PAIR : Pair(float) : { 1.5, 2 };
+GRID : s64[2][2] : { { 1, 2 }, { 3, 4 } };
+N :: #run te.a + GRID[1][1];

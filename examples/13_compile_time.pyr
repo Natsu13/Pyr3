@@ -13,6 +13,12 @@ else { NEW_LINE :: "\n"; }
 
 //#run runs procedure in compilation, the exe has only finished table
 PRIMES :: #run find_primes();
+
+//struct and array can be constant also with values written here, they are only for reading
+Size :: struct { width: s64; height: s64; }
+WINDOW : Size : { width = 800, height = 600 };
+COLORS : string[] : { "#F00", "#0F0", "#00F" };
+
 find_primes :: () -> s64[10] {
 	result: s64[10];
 	count := 0;
@@ -32,5 +38,7 @@ main :: () {
 	print("bits "); println(BITS);
 	print("end of line has bytes: "); println(NEW_LINE.count);
 	print("primes "); println(PRIMES);
+	print("window "); println(WINDOW);
+	for it: COLORS { print("%s ", it); } println();
 	log("end");
 }

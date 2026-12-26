@@ -102,7 +102,7 @@ Node :: struct {
 	place_procedure: s64;	//index of procedure where it lives
 	expansion: ptr;			//for #block parameter
 	code_index: s64;		//PROCEDURE, index of its code or 0
-	stored_kind: StoredKind;	//STORED, value is the expression, name of the file or text of the error with values in items
+	stored_kind: StoredKind;	//STORED, value is the expression, name of the file or text of the error with values in items. Constant from list of values has here type
 	stored_index: s64;		//in stored.pyr, 0 when it wasn't used yet
 	is_known: bool;			//value of #run for text of the error, it's in integer or text
 	own_type: *Node;		//PROCEDURE, its type when it is used as value

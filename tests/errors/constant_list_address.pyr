@@ -1,0 +1,4 @@
+P :: struct { x: s64; y: s64; }
+change :: (p: *P) { p.x = 1; }
+A : P : { 1, 2 };
+main :: () { change(&A); }

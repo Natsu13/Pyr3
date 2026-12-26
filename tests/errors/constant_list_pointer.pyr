@@ -1,0 +1,3 @@
+H :: struct { p: ptr; }
+A : H : { 0 };
+main :: () { println(A.p == 0); }

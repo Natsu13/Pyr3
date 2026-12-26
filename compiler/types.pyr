@@ -514,6 +514,10 @@ find_enum_member :: (binary: *Node) -> *Node {
 	return member;
 }
 
+//origin: Point : { 1, 2 };
+is_stored_list :: (node: *Node) -> bool { return node.kind == NodeKind.STORED && node.stored_kind == StoredKind.RUN && is_list(node.value); }
+stored_name :: (node: *Node) -> string { return if is_stored_list(node) then "constant" else "#run"; }
+
 is_membersof :: (node: *Node) -> bool { return node.kind == NodeKind.SIZEOF && has(node, IS_MEMBERSOF); }
 
 //Returns the struct or enum, if there was only its type and if there was pointer to it
@@ -1307,13 +1311,17 @@ resolve_type_of :: (node: *Node) -> *Node {
 		case NodeKind.STORED {
 			if node.stored_kind == StoredKind.TEXT { return type_string; }
 			if node.stored_kind == StoredKind.FILE { return make_array(type_u8, READ_ONLY_VIEW); }
-			type := type_of(node.value);
+			type := if node.type != 0 then node.type else type_of(node.value);
 			if is_failed { return type_failed; }
 			checked: Array(*Node);
 			is_right := can_be_stored(type, &checked);
 			checked.free();
 			if is_failed { return type_failed; }
-			if !is_right { fail(node.token, "Value of type '%' can't be result of #run", type_to_string(type)); return type_failed; }
+			if !is_right {
+				if is_stored_list(node) { fail(node.token, "Value of type '%' can't be constant", type_to_string(type)); }
+				else { fail(node.token, "Value of type '%' can't be result of #run", type_to_string(type)); }
+				return type_failed;
+			}
 			if is_view(type) { return make_array(type.element, READ_ONLY_VIEW); }
 			return type;
 		}
@@ -1409,12 +1417,16 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 		if is_basic(type, Basic.VOID) { fail(declaration.token, "'%' can't be void", name); }
 
 		//size of s64[] is from the list of values
-		if type.type_kind == TypeKind.ARRAY && type.count == -1 && value != 0 && value.kind == NodeKind.BLOCK && has(value, IS_VALUES) && value.items.count > 0 {
+		is_stored := value != 0 && is_stored_list(value);
+		list := if is_stored then value.value else value;
+		if type.type_kind == TypeKind.ARRAY && type.count == -1 && list != 0 && is_list(list) && (is_stored || list.items.count > 0) {
 			array := create_type(TypeKind.ARRAY, type.token, 0);
 			array.element = type.element;
-			array.count = value.items.count;
-			return array;
+			array.count = list.items.count;
+			type = array;
+			if !is_stored { return type; }
 		}
+		if is_stored { value.type = type; return type; }
 		if type.type_kind == TypeKind.ARRAY && type.count == -1 && value != 0 && is_membersof(value) {
 			values := type_of(value);
 			if is_failed { return type_failed; }

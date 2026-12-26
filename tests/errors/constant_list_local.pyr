@@ -1,0 +1,6 @@
+P :: struct { x: s64; y: s64; }
+main :: () {
+	a := 5;
+	A : P : { a, 1 };
+	println(A);
+}

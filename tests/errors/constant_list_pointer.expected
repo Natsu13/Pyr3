@@ -1,0 +1,1 @@
+constant_list_pointer.pyr:2,9 error: Value of type 'struct<H>' can't be constant

@@ -1,0 +1,25 @@
+{ a = 10, b = Two, c = { x = 100, y = 200 }, d = "Hello" }
+200
+#0F0
+3
+[1, 2, 0, 0, 0]
+[Three, One]
+[{ a = 10, b = Two, c = { x = 100, y = 200 }, d = "Hello" }, { a = 5, b = One, c = { x = 0, y = 7 }, d = "five" }]
+{ a = 26, b = One, c = { x = 0, y = 3 }, d = "" }
+{ a = 0, b = One, c = { x = 0, y = 7 }, d = "" }
+0
+0 #F00 1 #0F0 2 #00F 
+3
+{ a = 3, b = One, c = { x = 1, y = 7 }, d = "" }
+50
+3
+{ a = 10, b = Two, c = { x = 100, y = 200 }, d = "Hello" }
+11
+7.5
+Hello
+Hello
+{ a = 1.5, b = 2 }
+3
+14
+ten
+two

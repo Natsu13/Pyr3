@@ -811,6 +811,10 @@ bool TypeResolver::is_list(AST_Expression* expression) {
 	return expression->type == AST_BLOCK && (expression->flags & AST_BLOCK_FLAG_LIST);
 }
 
+bool TypeResolver::is_stored_list(AST_Expression* expression) {
+	return expression->type == AST_STORED && ((AST_Stored*)expression)->kind == STORED_RUN && is_list(((AST_Stored*)expression)->value);
+}
+
 bool TypeResolver::arrange_list(AST_Block* list, AST_Struct* type, vector<AST_Expression*>& values, bool with_error) {
 	size_of(type);
 	auto& members = type->members->expressions;
@@ -1255,8 +1259,8 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 		auto stored = (AST_Stored*)expression;
 		if (stored->kind == STORED_TEXT) return interpret->type_string;
 		if (stored->kind == STORED_FILE) return make_array(interpret->type_u8, READ_ONLY_VIEW);
-		AST_Type* type = type_of(stored->value);
-		if (!can_be_stored(type)) interpret->fail(stored->token, "Value of type '%s' can't be result of #run", type_to_string(type).c_str());
+		AST_Type* type = stored->list_type != NULL ? stored->list_type : type_of(stored->value);
+		if (!can_be_stored(type)) interpret->fail(stored->token, is_stored_list(stored) ? "Value of type '%s' can't be constant" : "Value of type '%s' can't be result of #run", type_to_string(type).c_str());
 		return is_view(type) ? make_array(((AST_Array*)type)->element, READ_ONLY_VIEW) : type;
 	}
 	case AST_CAST:		return resolve_type(((AST_Cast*)expression)->cast_to);
@@ -1355,13 +1359,19 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 		if (is_basic(type, AST_Type_void)) interpret->fail(declaration->token, "'%s' can't be void", name);
 
 		//size of s64[] is from the list of values
-		if (type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count == -1 && declaration->value != NULL && (declaration->value->flags & AST_BLOCK_FLAG_LIST)
-			&& declaration->value->type == AST_BLOCK && !((AST_Block*)declaration->value)->expressions.empty()) {
+		auto stored = declaration->value != NULL && is_stored_list(declaration->value) ? (AST_Stored*)declaration->value : NULL;
+		auto list = stored != NULL ? stored->value : declaration->value;
+		if (type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count == -1 && list != NULL && is_list(list) && (stored != NULL || !((AST_Block*)list)->expressions.empty())) {
 			auto array = interpret->arena.make<AST_Array>();
 			array->token = type->token;
 			array->element = ((AST_Array*)type)->element;
-			array->count = (long long)((AST_Block*)declaration->value)->expressions.size();
-			return array;
+			array->count = (long long)((AST_Block*)list)->expressions.size();
+			type = array;
+			if (stored == NULL) return type;
+		}
+		if (stored != NULL) {
+			stored->list_type = type;
+			return type;
 		}
 		if (type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count == -1 && declaration->value != NULL
 			&& declaration->value->type == AST_TYPESIZEOF && (declaration->value->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) {

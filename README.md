@@ -485,7 +485,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `#assert(sizeof(Point) == 16, "Point has %d bytes", sizeof(Point));` is checked in compilation and nothing from it is in the program, `assert` without `#` is checked when it runs.
   - The text doesn't have to be there and it has the same rules as in `#compile_error`. In generic procedure is the error reported on the line which called it with this type.
   - The condition must be known in compilation: constants, `sizeof`, `T.is_integer`, `Color.count`. Variables can't be there.
-  - Results of `#run` can be in the condition and in the text too: `#assert(#run double(2) == 4);` or `#assert(TABLE[3] == 9, "there is %d", TABLE[3]);` with `TABLE :: #run make_table();`. It's checked after everything else is compiled.
+  - Results of `#run` can be in the condition and in the text too: `#assert(#run double(2) == 4);` or `#assert(TABLE[3] == 9, "there is %d", TABLE[3]);` with `TABLE :: #run make_table();` or `TABLE : s64[] : { 1, 2 };`. It's checked after everything else is compiled.
 - `create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }` has type as argument: `point := create(Point);`. Every type has its own copy of the procedure.
   - Inside is `type` the same as `T`. `typeof(*$T)` takes only pointers and `typeof(Pair($A, $B))` only this struct. It can have default type: `type: typeof($T) = s64`.
 - `for it, name: membersof(person) { println("%s = %v", name, it); }` goes through members of struct, `name` is constant string.
@@ -534,6 +534,14 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - Member of struct with the same name is first, so `button.click(1)` still calls procedure from the member.
   - Procedures are searched first in the file or module where is the type declared and then as for normal call. So `numbers.add(5)` is enough for `Numbers.add(&numbers, 5)`.
     Strings and numbers have no module, for them must be the procedure visible: `#import "string";`.
+- Struct and array can be constant with values written right there, the type must be there too. It can be also in procedure:
+  ```
+  ORIGIN : Point : { x = 1, y = 2 };
+  COLORS : string[] : { "#F00", "#0F0" };	//size is from the values
+  ```
+  The value is made in compilation as by `#run`, so values can also call procedures and use other constants, but not local variables.
+  Global variable has there its value from the start of the program. The constant is only for reading, `p := ORIGIN;` makes copy which can be changed.
+  It can have the same types as result of `#run`, so not `ptr` and types with `operator free`, and it isn't known for `#if` and for size of array.
 - `TABLE :: #run make_table();` runs everything behind `#run` in compilation, also reading of files, and only the result is in the exe.
   The result can be number, `bool`, `char`, enum (also with values), `string`, struct, `s64[3]` and also `s64[]` with all elements (it's then `s64[..]`), but not procedure or `ptr`.
   It can't be changed, only its copy: `table := TABLE;`.

@@ -716,7 +716,7 @@ void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 			types->size_of(type); //check of members
 			return;
 		}
-		if (value->type == AST_BLOCK) interpret->fail(declaration->token, "List of values can't be constant");
+		if (value->type == AST_BLOCK) interpret->fail(declaration->token, "Type of '%s' must be specified for list of values", declaration->ident->name->value.c_str());
 		if (value->type == AST_IDENT) {
 			auto target = types->find_declaration(((AST_Ident*)value)->name->value, value->scope);
 			if (target != NULL && target->value != NULL && target->value->type == AST_PROCEDURE) return; //other name of procedure
@@ -725,6 +725,7 @@ void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 		if (!types->is_constant(value)) interpret->fail(value->token, "You must pass only constant values to constant declaration");
 		if (types->can_convert_alone(types->type_of(value), type, value) == CONVERSION_NONE)
 			interpret->fail(value->token, "Value can't be converted to '%s'", types->type_to_string(type).c_str());
+		if (types->is_stored_list(value)) add_run((AST_Stored*)value); //values are checked also when nobody uses it
 		if (program.with_variables) show_constant(declaration, type);
 		return;
 	}
@@ -1650,7 +1651,7 @@ bool BytecodeBuilder::is_new_value(AST_Expression* expression) {
 void BytecodeBuilder::check_owner(AST_Expression* expression, AST_Type* type) {
 	if (!types->has_owners) return;
 	if (expression->type == AST_STORED && types->needs_free(type))
-		interpret->fail(expression->token, "Value of #run can't be '%s', it has operator free", types->type_to_string(type).c_str());
+		interpret->fail(expression->token, "Value of %s can't be '%s', it has operator free", types->stored_name((AST_Stored*)expression), types->type_to_string(type).c_str());
 	bool is_stored = expression == stored_value;
 	stored_value = NULL;
 	if (is_stored || !is_new_value(expression) || (expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_CALL && ((AST_Unary*)expression)->used_values == 0)) return;
@@ -1853,7 +1854,7 @@ void BytecodeBuilder::evaluate_runs() {
 void BytecodeBuilder::evaluate_run(int index) {
 	auto& run = runs[index];
 	if (run.is_ready) return;
-	if (run.is_running) runner->error_at(run.node->token, "Value of #run needs itself");
+	if (run.is_running) runner->error_at(run.node->token, types->is_stored_list(run.node) ? "Value of constant needs itself" : "Value of #run needs itself");
 	run.is_running = true;
 	Token* last = runner->change_run(run.node->token);
 

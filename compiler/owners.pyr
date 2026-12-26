@@ -53,7 +53,7 @@ is_new_value :: (node: *Node) -> bool {
 
 check_owner :: (node: *Node, type: *Node) {
 	if !has_owners { return; }
-	if node.kind == NodeKind.STORED && needs_free(type) { fail(node.token, "Value of #run can't be '%', it has operator free", type_to_string(type)); }
+	if node.kind == NodeKind.STORED && needs_free(type) { fail(node.token, "Value of % can't be '%', it has operator free", stored_name(node), type_to_string(type)); }
 	is_stored := node == stored_value;
 	stored_value = 0;
 	if is_stored || !is_new_value(node) || (is_unary(node, CALL) && node.used_values == 0) { return; }
