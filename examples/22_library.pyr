@@ -1,10 +1,11 @@
-//Small examples of modules from the library: sort, math, random, time, folder and process
+//Small examples of modules from the library: sort, math, random, time, folder, process and json
 #import "sort";
 Math :: #import "math";
 Random :: #import "random";
 Time :: #import "time";
 Folder :: #import "folder";
 Process :: #import "process";
+Json :: #import "json";
 
 Person :: struct { name: string; age: s64; }
 
@@ -58,4 +59,15 @@ main :: () {
 	result := Process.shell("echo hello from other program");
 	println("it returned %d and printed: %s", result.code, result.output);
 	result.free();
+
+	//---------------------------------------- json
+	data, is_right, error := Json.parse("{ \"name\": \"Eva\", \"scores\": [3, 4.5, 8] }");
+	if !is_right { println("line %d: %s", error.line, error.text); }
+	for score, index: data["scores"] { println("%s has %v in round %d", data["name"].text, score.number, index + 1); }
+	data.set("age", 30);
+	data.find("scores").add(10);
+	text := Json.write(data);
+	println(text);
+	free(text.data);
+	data.free();
 }

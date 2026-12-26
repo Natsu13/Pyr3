@@ -1,0 +1,716 @@
+//Reading and writing of JSON:
+//  Json :: #import "json";
+//  data, ok, error := Json.parse(text);
+//  if !ok { println("line %d: %s", error.line, error.text); }
+//  println(data["people"][0]["name"].text);          what isn't there is NULL with empty text and zeros, so nothing ends with error
+//  for person: data["people"] { println(person["age"].integer); }
+//  data.free();
+//
+//  person: Json.Value;
+//  person.set("name", "Eva");  person.set("age", 30);
+//  tags: Json.Value;
+//  tags.add("red");  tags.add(1.5);
+//  person.set("tags", tags);                         it belongs to person now, so only person.free() is needed
+//  text := Json.write(person);                       write(person, "  ") has every value on its own line
+//data["name"] is the same value without copy of its memory. To change something inside use data.find("name"), it's address or 0
+
+String :: #import "string";
+
+Kind :: enum { NULL; BOOL; NUMBER; TEXT; LIST; OBJECT; }
+
+Value :: struct {
+	text := "";			//it's own copy
+	number: f64;
+	integer: s64;		//the same number without decimals, 0 when it's too big
+	items: *Value;		//of LIST and OBJECT
+	names: *string;		//of OBJECT, in the same order as in the text
+	count: s64;
+	capacity: s64;
+	kind: Kind;
+	is_integer: bool;	//it was written without decimals and integer is exact
+	is_true: bool;
+}
+
+Error :: struct {
+	text := "";
+	line: s64;			//both from 1
+	column: s64;		//in bytes
+}
+
+//The second value is false when it isn't right JSON
+parse :: (text: string) -> Value, bool, Error {
+	reader: Reader;
+	reader.text = text;
+	if text.count >= 3 && cast(u8) text[0] == 0xEF && cast(u8) text[1] == 0xBB && cast(u8) text[2] == 0xBF { reader.position = 3; }	//some editors write it to the start
+	result: Value;
+	if read_value(&reader, &result, 0) {
+		skip_spaces(&reader);
+		if reader.position < text.count { fail(&reader, "There is something behind the end"); }
+	}
+	error: Error;
+	if reader.error.count == 0 { return result, true, error; }
+
+	free(&result);
+	error.text = reader.error;
+	error.line = 1;
+	error.column = 1;
+	for i: 0..min(reader.position, text.count) - 1 {
+		if text[i] == '\n' { error.line++; error.column = 1; } else { error.column++; }
+	}
+	return result, false, error;
+}
+
+//Every level starts with indent, everything is on one line when it's empty
+write :: (value: Value, indent: string = "") -> string {
+	text: String.Builder;
+	write_value(&text, value, indent, 0);
+	result := String.to_string(&text);
+	String.free(&text);
+	return result;
+}
+
+//Also with everything inside
+free :: (value: *Value) {
+	if value.kind == Kind.TEXT { free(value.text.data); }
+	for i: 0..value.count - 1 {
+		free(value.items + i);
+		if value.kind == Kind.OBJECT { free(value.names[i].data); }
+	}
+	free(cast(ptr) value.items);		//only the array
+	free(value.names);
+	nothing: Value;
+	*value = nothing;
+}
+
+// ---------------------------------------- reading of values
+operator [] :: (value: Value, name: string) -> Value {
+	found := find(&value, name);
+	if found != 0 { return *found; }
+	nothing: Value;
+	return nothing;
+}
+operator [] :: (value: Value, index: s64) -> Value {
+	if index >= 0 && index < value.count { return value.items[index]; }
+	nothing: Value;
+	return nothing;
+}
+//Name is value.names[index] for OBJECT
+operator for :: (value: Value, body: #block (item: Value, index: s64)) { for i: 0..value.count - 1 { body(value.items[i], i); } }
+
+//Address is valid until something is added. When there are more same names, the last one is used
+find :: (value: *Value, name: string) -> *Value {
+	if value.kind != Kind.OBJECT { return 0; }
+	for << i: 0..value.count - 1 { if value.names[i] == name { return value.items + i; } }
+	return 0;
+}
+
+// ---------------------------------------- making of values
+//They are needed only for empty ones, set and add make it alone from value where nothing is
+object :: () -> Value { result: Value; result.kind = Kind.OBJECT; return result; }
+list :: () -> Value { result: Value; result.kind = Kind.LIST; return result; }
+
+//Old value with this name is freed
+set :: (value: *Value, name: string, item: $T) {
+	if value.kind == Kind.NULL { value.kind = Kind.OBJECT; }
+	assert(value.kind == Kind.OBJECT);
+	made := from(item);
+	old := find(value, name);
+	if old != 0 { free(old); *old = made; return; }
+	add_item(value, made, substring(name, 0, name.count));
+}
+add :: (value: *Value, item: $T) {
+	if value.kind == Kind.NULL { value.kind = Kind.LIST; }
+	assert(value.kind == Kind.LIST);
+	add_item(value, from(item), "");
+}
+remove :: (value: *Value, name: string) -> bool {
+	found := find(value, name);
+	if found == 0 { return false; }
+	remove(value, (cast(s64) cast(ptr) found - cast(s64) cast(ptr) value.items) / sizeof(Value));
+	return true;
+}
+remove :: (value: *Value, index: s64) {
+	assert(index >= 0 && index < value.count);
+	free(value.items + index);
+	if value.kind == Kind.OBJECT { free(value.names[index].data); }
+	value.count--;
+	for i: index..value.count - 1 {
+		value.items[i] = value.items[i + 1];
+		if value.kind == Kind.OBJECT { value.names[i] = value.names[i + 1]; }
+	}
+}
+
+//string, bool, numbers, enum (its name) and Value, which isn't copied
+from :: (value: $T) -> Value {
+	#if T == Value { return value; }
+	else {
+		result: Value;
+		#if T == string { result.kind = Kind.TEXT; result.text = substring(value, 0, value.count); }
+		else #if T == bool { result.kind = Kind.BOOL; result.is_true = value; }
+		else #if T.is_enum { return from(value.name); }
+		else #if T == float { set_number(&result, from_float(value)); }
+		else #if T == f64 { set_number(&result, value); }
+		else #if T == u64 {
+			if value > 0x7FFFFFFFFFFFFFFF { set_number(&result, cast(f64) value); }
+			else { set_integer(&result, cast(s64) value); }
+		}
+		else { set_integer(&result, value); }
+		return result;
+	}
+}
+
+// ----------------------------------------
+set_integer :: (value: *Value, number: s64) {
+	value.kind = Kind.NUMBER;
+	value.is_integer = true;
+	value.integer = number;
+	value.number = cast(f64) number;
+}
+set_number :: (value: *Value, number: f64) {
+	value.kind = Kind.NUMBER;
+	value.number = number;
+	if number > -9223372036854775808.0 && number < 9223372036854775808.0 { value.integer = cast(s64) number; }
+}
+
+add_item :: (value: *Value, item: Value, name: string) {
+	if value.count == value.capacity {
+		value.capacity = max(value.capacity * 2, 4);
+		items: *Value = malloc(value.capacity * sizeof(Value));
+		copy_memory(items, value.items, value.count * sizeof(Value));
+		free(cast(ptr) value.items);		//only the array
+		value.items = items;
+		if value.kind == Kind.OBJECT {
+			names: *string = malloc(value.capacity * sizeof(string));
+			copy_memory(names, value.names, value.count * sizeof(string));
+			free(value.names);
+			value.names = names;
+		}
+	}
+	value.items[value.count] = item;
+	if value.kind == Kind.OBJECT { value.names[value.count] = name; }
+	value.count++;
+}
+
+// ---------------------------------------- parser
+MAX_DEPTH :: 1000;		//so bad text can't use the whole stack
+
+Reader :: struct {
+	text := "";
+	error := "";
+	position: s64;		//also of the error
+}
+
+fail :: (reader: *Reader, error: string) -> bool {
+	if reader.error.count == 0 { reader.error = error; }
+	return false;
+}
+//0 at the end
+next :: (reader: *Reader) -> char {
+	if reader.position >= reader.text.count { return '\0'; }
+	return reader.text[reader.position];
+}
+skip_spaces :: (reader: *Reader) {
+	while reader.position < reader.text.count {
+		letter := reader.text[reader.position];
+		if letter != ' ' && letter != '\n' && letter != '\r' && letter != '\t' { return; }
+		reader.position++;
+	}
+}
+skip :: (reader: *Reader, letter: char) -> bool {
+	skip_spaces(reader);
+	if reader.position >= reader.text.count || reader.text[reader.position] != letter { return false; }
+	reader.position++;
+	return true;
+}
+
+//What was already read is in result also after error
+read_value :: (reader: *Reader, result: *Value, depth: s64) -> bool {
+	skip_spaces(reader);
+	if reader.position >= reader.text.count { return fail(reader, "Value is missing"); }
+	if depth > MAX_DEPTH { return fail(reader, "There are too many lists and objects inside of each other"); }
+
+	letter := next(reader);
+	if letter == '{' {
+		reader.position++;
+		result.kind = Kind.OBJECT;
+		if skip(reader, '}') { return true; }
+		while true {
+			skip_spaces(reader);
+			if next(reader) != '"' { return fail(reader, "Name in quotes is missing"); }
+			name, ok := read_text(reader);
+			if !ok { return false; }
+			nothing: Value;
+			add_item(result, nothing, name);
+			if !skip(reader, ':') { return fail(reader, "':' is missing"); }
+			if !read_value(reader, result.items + result.count - 1, depth + 1) { return false; }
+			if skip(reader, '}') { return true; }
+			if !skip(reader, ',') { return fail(reader, "',' or '}' is missing"); }
+		}
+	}
+	if letter == '[' {
+		reader.position++;
+		result.kind = Kind.LIST;
+		if skip(reader, ']') { return true; }
+		while true {
+			nothing: Value;
+			add_item(result, nothing, "");
+			if !read_value(reader, result.items + result.count - 1, depth + 1) { return false; }
+			if skip(reader, ']') { return true; }
+			if !skip(reader, ',') { return fail(reader, "',' or ']' is missing"); }
+		}
+	}
+	if letter == '"' {
+		text, ok := read_text(reader);
+		if !ok { return false; }
+		result.kind = Kind.TEXT;
+		result.text = text;
+		return true;
+	}
+	if letter == '-' || is_digit(letter) { return read_number(reader, result); }
+	if read_word(reader, "null") { return true; }
+	if read_word(reader, "true") { result.kind = Kind.BOOL; result.is_true = true; return true; }
+	if read_word(reader, "false") { result.kind = Kind.BOOL; return true; }
+	return fail(reader, "Unknown value");
+}
+
+read_word :: (reader: *Reader, word: string) -> bool {
+	if reader.position + word.count > reader.text.count { return false; }
+	for i: 0..word.count - 1 { if reader.text[reader.position + i] != word[i] { return false; } }
+	reader.position += word.count;
+	return true;
+}
+
+//Result is new string
+read_text :: (reader: *Reader) -> string, bool {
+	text := reader.text;
+	start := reader.position + 1;
+	end := start;
+	is_simple := true;
+	while true {
+		if end >= text.count { reader.position = start - 1; return "", fail(reader, "Text has no end"); }
+		if text[end] == '"' { break; }
+		if cast(u8) text[end] < 32 { reader.position = end; return "", fail(reader, "Special letters must be written as \\n or \\u001F"); }
+		if text[end] == '\\' { is_simple = false; end++; }
+		end++;
+	}
+	reader.position = end + 1;
+	if is_simple { return substring(text, start, end - start), true; }
+
+	data: *char = malloc(end - start);		//the result is always shorter
+	defer free(data);
+	count := 0;
+	i := start;
+	while i < end {
+		if text[i] != '\\' { data[count] = text[i]; count++; i++; continue; }
+		letter := text[i + 1];
+		i += 2;
+		if letter == 'u' {
+			code := read_code(text, i, end);
+			if code < 0 { reader.position = i - 2; return "", fail(reader, "Four hexadecimal digits must be behind \\u"); }
+			i += 4;
+			if code >= 0xD800 && code < 0xE000 { //bigger letters are written as two codes
+				second := if code < 0xDC00 && i + 1 < end && text[i] == '\\' && text[i + 1] == 'u' then read_code(text, i + 2, end) else -1;
+				if second >= 0xDC00 && second < 0xE000 {
+					code = 0x10000 + (code - 0xD800) * 1024 + second - 0xDC00;
+					i += 6;
+				}
+				else { code = 0xFFFD; }		//the other one is missing
+			}
+			count += write_letter(data + count, code);
+			continue;
+		}
+		if letter == 'n' { letter = '\n'; }
+		else if letter == 't' { letter = '\t'; }
+		else if letter == 'r' { letter = '\r'; }
+		else if letter == 'b' { letter = cast(char) 8; }
+		else if letter == 'f' { letter = cast(char) 12; }
+		else if letter != '"' && letter != '\\' && letter != '/' { reader.position = i - 2; return "", fail(reader, "Unknown letter behind \\"); }
+		data[count] = letter;
+		count++;
+	}
+	result := new_text(count);
+	copy_memory(result.data, data, count);
+	return result, true;
+}
+
+//-1 when they aren't there
+read_code :: (text: string, start: s64, end: s64) -> s64 {
+	if start + 4 > end { return -1; }
+	result := 0;
+	for i: start..start + 3 {
+		letter := text[i];
+		digit := 0;
+		if is_digit(letter) { digit = cast(s64) (letter - '0'); }
+		else if letter >= 'a' && letter <= 'f' { digit = cast(s64) (letter - 'a') + 10; }
+		else if letter >= 'A' && letter <= 'F' { digit = cast(s64) (letter - 'A') + 10; }
+		else { return -1; }
+		result = result * 16 + digit;
+	}
+	return result;
+}
+
+//In UTF-8, returns count of bytes
+write_letter :: (data: *char, code: s64) -> s64 {
+	if code < 0x80 { data[0] = cast(char) code; return 1; }
+	size := if code < 0x800 then 2 else if code < 0x10000 then 3 else 4;
+	rest := code;
+	for << i: 1..size - 1 { data[i] = cast(char) (0x80 | rest & 63); rest = rest >> 6; }
+	first := if size == 2 then 0xC0 else if size == 3 then 0xE0 else 0xF0;
+	data[0] = cast(char) (first | rest);
+	return size;
+}
+
+skip_digits :: (reader: *Reader) -> bool {
+	start := reader.position;
+	while is_digit(next(reader)) { reader.position++; }
+	return reader.position > start || fail(reader, "Digit is missing");
+}
+
+read_number :: (reader: *Reader, result: *Value) -> bool {
+	start := reader.position;
+	is_negative := next(reader) == '-';
+	if is_negative { reader.position++; }
+	first := reader.position;
+	if !skip_digits(reader) { return false; }
+	if reader.text[first] == '0' && reader.position > first + 1 { reader.position = first; return fail(reader, "Number can't start with zero"); }
+	end := reader.position;
+
+	is_whole := true;
+	if next(reader) == '.' {
+		is_whole = false;
+		reader.position++;
+		if !skip_digits(reader) { return false; }
+		end = reader.position;
+	}
+	exponent := 0;
+	if next(reader) == 'e' || next(reader) == 'E' {
+		is_whole = false;
+		reader.position++;
+		is_small := next(reader) == '-';
+		if is_small || next(reader) == '+' { reader.position++; }
+		digits := reader.position;
+		if !skip_digits(reader) { return false; }
+		for i: digits..reader.position - 1 { exponent = min(exponent * 10 + cast(s64) (reader.text[i] - '0'), 1000000000000); }
+		if is_small { exponent = -exponent; }
+	}
+
+	if is_whole && end - first <= 19 && !(is_negative && reader.text[first] == '0') { //also 19 digits can be too many
+		number := 0;
+		is_right := true;
+		for i: first..end - 1 {	//negative, because there is one more of them
+			digit := cast(s64) (reader.text[i] - '0');
+			if number < (-0x7FFFFFFFFFFFFFFF - 1 + digit) / 10 { is_right = false; break; }
+			number = number * 10 - digit;
+		}
+		if !is_negative && number == -0x7FFFFFFFFFFFFFFF - 1 { is_right = false; }
+		if is_right { set_integer(result, if is_negative then number else -number); return true; }
+	}
+	number := to_real(reader.text, first, end, exponent);
+	if number - number != 0 { reader.position = start; return fail(reader, "Number is too big"); }
+	if is_negative { //-0 must stay negative
+		bits: *u64 = cast(ptr) &number;
+		*bits |= 0x8000000000000000;
+	}
+	set_number(result, number);
+	return true;
+}
+
+// ---------------------------------------- writer
+write_value :: (text: *String.Builder, value: Value, indent: string, depth: s64) {
+	if value.kind == Kind.NULL { String.add(text, "null"); }
+	else if value.kind == Kind.BOOL { String.add(text, value.is_true); }
+	else if value.kind == Kind.TEXT { write_text(text, value.text); }
+	else if value.kind == Kind.NUMBER {
+		if value.is_integer { String.add(text, value.integer); } else { write_real(text, value.number); }
+	}
+	else {
+		is_object := value.kind == Kind.OBJECT;
+		String.add(text, if is_object then "{" else "[");
+		for i: 0..value.count - 1 {
+			if i > 0 { String.add(text, ","); }
+			new_line(text, indent, depth + 1);
+			if is_object {
+				write_text(text, value.names[i]);
+				String.add(text, if indent.count > 0 then ": " else ":");
+			}
+			write_value(text, value.items[i], indent, depth + 1);
+		}
+		if value.count > 0 { new_line(text, indent, depth); }
+		String.add(text, if is_object then "}" else "]");
+	}
+}
+new_line :: (text: *String.Builder, indent: string, depth: s64) {
+	if indent.count == 0 { return; }
+	String.add(text, "\n");
+	for 1..depth { String.add(text, indent); }
+}
+
+write_text :: (text: *String.Builder, value: string) {
+	String.add(text, "\"");
+	for i: 0..value.count - 1 {
+		letter := value[i];
+		if letter == '"' { String.add(text, "\\\""); }
+		else if letter == '\\' { String.add(text, "\\\\"); }
+		else if letter == '\n' { String.add(text, "\\n"); }
+		else if letter == '\r' { String.add(text, "\\r"); }
+		else if letter == '\t' { String.add(text, "\\t"); }
+		else if cast(u8) letter < 32 {
+			String.add(text, "\\u00");
+			String.add(text, if cast(u8) letter < 16 then "0" else "1");
+			digits := "0123456789abcdef";
+			String.add(text, digits[cast(s64) letter % 16]);
+		}
+		else { String.add(text, letter); }
+	}
+	String.add(text, "\"");
+}
+
+//The same number is always read back. Infinity and nan aren't in JSON, so null is there
+write_real :: (text: *String.Builder, value: f64) {
+	if value != value || value - value != value - value { String.add(text, "null"); return; }
+	copy := value;
+	bits: *u64 = cast(ptr) &copy;
+	if *bits >= 0x8000000000000000 { String.add(text, "-"); }
+	number := if value < 0 then -value else value;
+	if number == 0 { String.add(text, "0.0"); return; }
+
+	//Mostly it's integer divided by small power of ten and one division is always exact
+	if number < 1000000000000000.0 && number >= 0.00001 {
+		for decimals: 1..15 {
+			power := power_of_ten(decimals);
+			whole := number * power;
+			if whole > 9007199254740992.0 { break; }
+			digits := cast(s64) (whole + 0.5);
+			if cast(f64) digits / power != number { continue; }
+			unit := 1;
+			for 1..decimals { unit *= 10; }
+			String.add(text, digits / unit);
+			String.add(text, ".");
+			rest := digits % unit;
+			while unit > 10 && rest < unit / 10 { String.add(text, "0"); unit /= 10; }
+			String.add(text, rest);
+			return;
+		}
+	}
+
+	data: u8[1200];
+	exact: Decimal = { data.data, 0, 0 };
+	from_real(&exact, number);
+	for size: 15..17 {
+		part: u8[20];
+		short: Decimal = { part.data, 0, 0 };
+		round(&exact, size, &short);
+		letters: char[20];
+		for i: 0..short.count - 1 { letters[i] = cast(char) (48 + short.digits[i]); }
+		digits := to_text(letters.data, short.count);
+		is_same := to_real(digits, 0, digits.count, short.point - digits.count) == number;
+		if is_same || size == 17 { write_digits(text, digits, short.point); }
+		free(digits.data);
+		if is_same { return; }
+	}
+}
+//0.digits * 10^point
+write_digits :: (text: *String.Builder, digits: string, point: s64) {
+	is_short := point > -5 && point <= 17;
+	dot := if is_short then point else 1;
+	if dot <= 0 { String.add(text, "0."); for 1..-dot { String.add(text, "0"); } }
+	for i: 0..max(digits.count, dot + 1) - 1 {
+		if i == dot && dot > 0 { String.add(text, "."); }
+		String.add(text, if i < digits.count then digits[i] else '0');
+	}
+	if !is_short { String.add(text, "e"); String.add(text, point - 1); }
+}
+to_text :: (data: *char, count: s64) -> string {
+	result := new_text(count);
+	copy_memory(result.data, data, count);
+	return result;
+}
+
+// ---------------------------------------- numbers
+//0.digits * 10^point
+Decimal :: struct {
+	digits: *u8;
+	count: s64;
+	point: s64;
+}
+MAX_DIGITS :: 800;		//more of them can't change the result, only if there is something
+MAX_SHIFT :: 50;		//rest and one digit must fit to 64 bits
+SMALLEST :: 1 << 52;	//f64 is number from SMALLEST to 2 * SMALLEST - 1 multiplied by 2^exponent
+
+//Exact only to 22
+power_of_ten :: (count: s64) -> f64 {
+	result: f64 = 1;
+	for 1..count { result *= 10; }
+	return result;
+}
+
+//Digits with one dot multiplied by 10^exponent. The result is the nearest possible f64
+to_real :: (text: string, start: s64, end: s64, exponent: s64) -> f64 {
+	data: u8[2100];		//every bit of shift_right adds one digit
+	number: Decimal = { data.data, 0, 0 };
+	has_dot := false;
+	is_more := false;
+	for i: start..end - 1 {
+		if text[i] == '.' { has_dot = true; continue; }
+		digit := cast(u8) (text[i] - '0');
+		if number.count == 0 && digit == 0 { if has_dot { number.point--; } continue; }		//zeros at the start
+		if !has_dot { number.point++; }
+		if number.count == MAX_DIGITS { if digit != 0 { is_more = true; } continue; }
+		number.digits[number.count] = digit;
+		number.count++;
+	}
+	if is_more { number.digits[number.count] = 1; number.count++; }
+	number.point += exponent;
+	trim(&number);
+	if number.count == 0 || number.point < -330 { return 0; }
+
+	//Small numbers can be counted directly, both parts are exact and one operation has the right rounding
+	decimals := number.count - number.point;
+	if number.count <= 15 && decimals >= -22 && decimals <= 22 {
+		digits := 0;
+		for i: 0..number.count - 1 { digits = digits * 10 + number.digits[i]; }
+		if decimals < 0 { return cast(f64) digits * power_of_ten(-decimals); }
+		return cast(f64) digits / power_of_ten(decimals);
+	}
+
+	INFINITY: u64 = 0x7FF0000000000000;
+	if number.point > 310 { return bits_to_real(INFINITY); }
+	power := 0;
+	while number.point > 17 {
+		step := min((number.point - 17) * 3, MAX_SHIFT);	//it's at least three bits for digit
+		shift_right(&number, step);
+		power += step;
+	}
+	while whole_part(&number) >= SMALLEST * 2 { shift_right(&number, 1); power++; }
+	while power > -1074 && number.point < 15 {
+		step := min(min((15 - number.point) * 3, MAX_SHIFT), power + 1074);
+		shift_left(&number, step);
+		power -= step;
+	}
+	while power > -1074 && whole_part(&number) < SMALLEST { shift_left(&number, 1); power--; }
+
+	whole := whole_part(&number);
+	if is_rounded_up(&number, number.point, whole % 2 == 1) { whole++; }
+	if whole == SMALLEST * 2 { whole = SMALLEST; power++; }
+	if whole < SMALLEST { return bits_to_real(cast(u64) whole); }	//very small numbers have less digits
+	if power > 971 { return bits_to_real(INFINITY); }
+	return bits_to_real(cast(u64) (power + 1075) << 52 | cast(u64) (whole & (SMALLEST - 1)));
+}
+
+//All digits of positive number, there can be almost 800 of them
+from_real :: (number: *Decimal, value: f64) {
+	copy := value;
+	bits: *u64 = cast(ptr) &copy;
+	power := cast(s64) (*bits >> 52 & 2047);
+	mantissa := cast(s64) (*bits & 0xFFFFFFFFFFFFF);
+	if power == 0 { power = 1; } else { mantissa += SMALLEST; }
+	power -= 1075;
+
+	rest := mantissa;
+	while rest > 0 { number.count++; rest /= 10; }
+	number.point = number.count;
+	rest = mantissa;
+	for << i: 0..number.count - 1 { number.digits[i] = cast(u8) (rest % 10); rest /= 10; }
+	trim(number);
+	while power > 0 { step := min(power, MAX_SHIFT); shift_left(number, step); power -= step; }
+	while power < 0 { step := min(-power, MAX_SHIFT); shift_right(number, step); power += step; }
+}
+
+//0.1 as float is 0.100000001490116, but 0.1 is what was meant
+from_float :: (value: float) -> f64 {
+	if value == 0 || value - value != 0 { return value; }
+	number: f64 = if value < 0 then -value else value;
+	data: u8[1200];
+	exact: Decimal = { data.data, 0, 0 };
+	from_real(&exact, number);
+	for size: 1..9 {
+		part: u8[20];
+		short: Decimal = { part.data, 0, 0 };
+		round(&exact, size, &short);
+		letters: char[20];
+		for i: 0..short.count - 1 { letters[i] = cast(char) (48 + short.digits[i]); }
+		digits := to_text(letters.data, short.count);
+		result := to_real(digits, 0, digits.count, short.point - digits.count);
+		free(digits.data);
+		if cast(float) result == cast(float) number { return if value < 0 then -result else result; }
+	}
+	return value;
+}
+
+round :: (number: *Decimal, size: s64, result: *Decimal) {
+	result.count = min(number.count, size);
+	result.point = number.point;
+	for i: 0..result.count - 1 { result.digits[i] = number.digits[i]; }
+	if number.count > size && is_rounded_up(number, size, number.digits[size - 1] % 2 == 1) {
+		i := size - 1;
+		while i >= 0 && result.digits[i] == 9 { result.digits[i] = 0; i--; }
+		if i >= 0 { result.digits[i] = result.digits[i] + 1; }
+		else { result.digits[0] = 1; result.point++; }		//there were only nines
+	}
+	trim(result);
+}
+
+bits_to_real :: (bits: u64) -> f64 {
+	copy := bits;
+	place: *f64 = cast(ptr) &copy;
+	return *place;
+}
+
+whole_part :: (number: *Decimal) -> s64 {
+	result := 0;
+	for i: 0..number.point - 1 {
+		result *= 10;
+		if i < number.count { result += number.digits[i]; }
+	}
+	return result;
+}
+
+//By the digits from the position, exactly half goes to the even number
+is_rounded_up :: (number: *Decimal, position: s64, is_odd: bool) -> bool {
+	if position < 0 || position >= number.count { return false; }
+	digit := number.digits[position];
+	if digit != 5 { return digit > 5; }
+	return position + 1 < number.count || is_odd;
+}
+
+trim :: (number: *Decimal) { while number.count > 0 && number.digits[number.count - 1] == 0 { number.count--; } }
+
+//Division by 2^bits, exact
+shift_right :: (number: *Decimal, bits: s64) {
+	rest := 0;
+	count := 0;
+	start := 0;
+	i := 0;
+	while i < number.count || rest != 0 {
+		rest = rest * 10;
+		if i < number.count { rest += number.digits[i]; }
+		i++;
+		digit := rest >> bits;
+		rest = rest & ((1 << bits) - 1);
+		if count == 0 && digit == 0 { start++; continue; }		//the result has less digits before the dot
+		number.digits[count] = cast(u8) digit;
+		count++;
+	}
+	number.count = count;
+	number.point -= start;
+}
+
+//Multiplication by 2^bits
+shift_left :: (number: *Decimal, bits: s64) {
+	carry := 0;
+	for << i: 0..number.count - 1 {
+		carry += cast(s64) number.digits[i] << bits;
+		number.digits[i] = cast(u8) (carry % 10);
+		carry /= 10;
+	}
+	size := 0;
+	rest := carry;
+	while rest > 0 { size++; rest /= 10; }
+	if size > 0 {
+		for << i: 0..number.count - 1 { number.digits[i + size] = number.digits[i]; }
+		for << i: 0..size - 1 { number.digits[i] = cast(u8) (carry % 10); carry /= 10; }
+		number.count += size;
+		number.point += size;
+	}
+	trim(number);
+}

@@ -1,0 +1,72 @@
+//Reading and writing of JSON
+Json :: #import "json";
+#import "memory";
+Color :: enum { RED; GREEN; }
+
+AT_COMPILATION :: #run size_of_list("[1, 2, 3]");
+size_of_list :: (text: string) -> s64 { return Json.parse(text).count; }
+
+//Every text is written back or its error is printed
+again :: (text: string) {
+	data, ok, error := Json.parse(text);
+	if !ok { println("%d:%d %s", error.line, error.column, error.text); return; }
+	written := Json.write(data);
+	println(written);
+	free(written.data);
+	data.free();
+}
+
+main :: () {
+	println(AT_COMPILATION);
+	data, ok := Json.parse("{ \"people\": [ { \"name\": \"Eva\", \"age\": 30, \"tall\": 1.72 }, { \"name\": \"Ota\", \"ok\": true } ], \"empty\": [], \"none\": null }");
+	println("%v %v %d", ok, data.kind, data.count);
+	for person, i: data["people"] { println("%d %s %d %.2f %v", i, person["name"].text, person["age"].integer, person["tall"].number, person["ok"].is_true); }
+	for value, i: data { println("%s %v", data.names[i], value.kind); }
+	println("%v [%s] %d", data["nothing"][7]["x"].kind, data["none"].text, data["people"][5].integer);
+	data.find("people").items[0].set("age", 31);
+	pretty := Json.write(data, "  ");
+	println(pretty);
+	println(data.remove("people") && !data.remove("people"));
+	println(Json.write(data));
+
+	person: Json.Value;
+	person.set("name", "Eva \"\\\n\t");
+	person.set("age", 1);
+	person.set("age", 30);
+	person.set("color", Color.GREEN);
+	list: Json.Value;
+	list.add(0.1); list.add(true); list.add(cast(u8) 7); list.add(cast(u64) 0xFFFFFFFFFFFFFFFF);
+	list.remove(1);
+	person.set("list", list);
+	person.set("object", Json.object());
+	println(Json.write(person));
+
+	println("numbers");
+	again("[0, -0, -5, 1.0, 0.5, 1e2, 1E-7, 123.456, 0.1, 0.30000000000000004, 1e22, 1e23, 5e-324, 1.7976931348623157e308, 2.2250738585072011e-308]");
+	again("[9223372036854775807, 9223372036854775808, -9223372036854775808, -9223372036854775809, 9007199254740993, 9007199254740993.0]");
+	println("texts");
+	again("[\"\\u010dau \\ud83d\\ude00\", \"\\ud800\", \"\\/\\b\\f\\u0000\", \"ž\"]");
+	println("errors");
+	again(""); again("[1,]"); again("[1 2]"); again("{\n  \"a\": 1\n  \"b\": 2 }"); again("{a: 1}"); again("{\"a\" 1}"); again("01"); again("-"); again("1."); again("1e");
+	again("1e400"); again("nul"); again("[1]]"); again("\"abc"); again("\"a\nb\""); again("\"\\x\""); again("\"\\u12\"");
+	deep := new_text(5000);
+	for i: 0..4999 { deep.data[i] = '['; }
+	again(deep);
+
+	check: MemoryCheck;
+	check.use() {
+		a, a_ok := Json.parse("{\"a\": [1, \"\\n\", {\"b\": 0.1}], \"c\": 2}");
+		a.set("a", "other");
+		a.remove("c");
+		b: Json.Value;
+		b.add(a);
+		b.add(1.5);
+		b.remove(0);
+		text := Json.write(b);
+		free(text.data);
+		b.free();
+		c, c_ok := Json.parse("{\"a\": [1, \"x\", {\"b\": \"y");
+	}
+	check.report();
+	println("end");
+}

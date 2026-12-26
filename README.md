@@ -281,6 +281,11 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `Process.run("git", { "commit", "-m", message })` gives the arguments exactly as they are, without any quotes.
   - `Process.run("sort", input = "b\na\n")` is what the program reads instead of keyboard. Without it there is nothing to read.
   - `Process.shell("dir | sort")` runs the command by `cmd` or `sh`. Never put there text from somebody else, it could run anything.
+- `json` reads and writes JSON: `data, ok, error := Json.parse(text);`. `error` has `text`, `line` and `column`
+  - `data["people"][0]["name"].text` is value from it, others are `number`, `integer`, `is_true`, `kind` and `count`. What isn't there is `NULL` with empty text and zeros.
+    `for person: data["people"] { }` goes through list or object, where `names[index]` are the names
+  - `person: Json.Value; person.set("name", "Eva"); person.add(5);` makes object or list, value given there belongs to it. `data.find("name")` is address for changes inside
+  - `Json.write(data)` is on one line, `Json.write(data, "  ")` has every value on its own. The same number is always read back. `data.free()` frees everything inside
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```
