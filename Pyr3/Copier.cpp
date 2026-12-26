@@ -149,6 +149,7 @@ AST_Expression* Copier::copy(AST_Expression* expression) {
 	case AST_STORED: {
 		auto news = create_copy<AST_Stored>(expression);
 		news->kind = ((AST_Stored*)expression)->kind;
+		for (auto it : ((AST_Stored*)expression)->arguments) news->arguments.push_back(copy(it));
 		news->value = copy(((AST_Stored*)expression)->value);
 		return news;
 	}
@@ -493,6 +494,8 @@ AST_Procedure* Copier::copy_procedure(AST_Procedure* procedure) {
 	auto news = create_copy<AST_Procedure>(procedure);
 	news->name = procedure->name;
 	news->must = procedure->must;
+	news->used_at = procedure->used_at;
+	news->used_in = procedure->used_in;
 	AST_Block* saved_outer = outer_scope;
 	outer_scope = current_scope;
 	news->header = copy_block(procedure->header);

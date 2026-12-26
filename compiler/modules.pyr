@@ -381,7 +381,10 @@ resolve :: (node: *Node) -> *Node {
 			node.failed = resolve(node.failed);
 			report_unknown = old;
 		}
-		case NodeKind.STORED { node.value = resolve(node.value); }
+		case NodeKind.STORED {
+			node.value = resolve(node.value);
+			for i: 0..node.items.count - 1 { node.items.data[i] = resolve(node.items[i]); }
+		}
 		case NodeKind.CAST {
 			node.type = resolve(node.type);
 			node.left = resolve(node.left);

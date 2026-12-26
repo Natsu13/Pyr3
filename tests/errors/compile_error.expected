@@ -1,0 +1,18 @@
+compile_error.pyr:12,23
+Not ready yet 100%
+compile_error.pyr:20,2
+Only structs
+compile_error.pyr:11,49
+#compile_error is here
+compile_error.pyr:22,11
+Member b is text
+compile_error.pyr:13,86
+#compile_error is here
+compile_error.pyr:18,10
+Can't use struct<Point>, it has 8 bytes, 100 % BLUE false Text here
+compile_error.pyr:7,9
+#compile_error is here
+compile_error.pyr:19,10
+Can't use *struct<Point>, it has 8 bytes, 100 % BLUE false Text here
+compile_error.pyr:7,9
+#compile_error is here

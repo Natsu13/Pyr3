@@ -567,6 +567,7 @@ AST_Expression* Parser::parse_operand() {
 		else if (name->value == "line") literal->location = LOCATION_LINE;
 		else if (name->value == "column") literal->location = LOCATION_COLUMN;
 		else if (name->value == "procedure") literal->location = LOCATION_PROCEDURE;
+		else if (name->value == "compile_error") interpret->fail(name, "#compile_error has no value, it can be only on its own");
 		else interpret->fail(name, "Unknown directive '%s'", name->value.c_str());
 		literal->set_place({ start, procedure_name });
 		return literal;
@@ -1305,6 +1306,15 @@ AST_Expression* Parser::parse_directive() {
 	Token* name = expect(TOKEN_IDENT, "after '#'");
 	if (name->value == "import") return parse_import(start);
 	if (name->value == "asm") return parse_asm(start);
+	if (name->value == "compile_error") { // #compile_error("text %s", T.name)
+		auto stored = make<AST_Stored>(start);
+		stored->kind = STORED_ERROR;
+		expect('(', "after #compile_error");
+		stored->value = parse_expression();
+		while (eat_if(',')) stored->arguments.push_back(parse_expression());
+		expect(')', "after arguments");
+		return stored;
+	}
 	if (name->value != "param") interpret->fail(name, "Unknown directive '%s'", name->value.c_str());
 
 	// #param name: type = default;

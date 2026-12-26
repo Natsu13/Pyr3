@@ -183,6 +183,9 @@ complete(TYPES + 'main :: () { p: Point; n := membersof(p).count; for it, name: 
 complete(TYPES + 'make :: (type: typeof($T), n := 1) -> T, bool { }\nmain :: () { p, ok := make(Point, 2); p.| }', 'x: s64');
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { | }', 'type: typeof(T)', 'T');
 complete('show :: (value: $T) { #if T.| { } }', 'is_view: bool', 'is_array', 'is_struct', 'is_enum', 'name: string');
+complete('main :: () { #| }', 'compile_error: #compile_error', 'if');
+complete('show :: (value: $T) { #if T.is_view { #compile_error("%s", T.|); } }', 'name: string');
+complete('show :: (value: $T) { #compile_error("a"); x := 5; | }', 'x: s64');
 complete('make :: (type: typeof($T)) { #if type.| { } }', 'is_view: bool', 'name: string', '!count');
 complete('main :: () { x := 5; #if typeof(x).| { } }', 'is_view: bool', 'is_struct', 'name: string', '!data');
 complete('main :: () { x := 5; name := typeof(x).name; name.| }', 'count: s64', '!is_view');

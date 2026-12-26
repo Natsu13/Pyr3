@@ -1,0 +1,22 @@
+compile_error_text.pyr:1,45
+Value for #compile_error must be known in compilation
+compile_error_text.pyr:2,35
+Value for '%d' has different type
+compile_error_text.pyr:3,38
+There are more values than places with % in the text
+compile_error_text.pyr:4,29
+Only %s, %d and %v can be in text of #compile_error, for % itself write %%
+compile_error_text.pyr:5,29
+Value for '%s' is missing
+compile_error_text.pyr:6,70
+in defer
+compile_error_text.pyr:7,42
+-9 x y 97
+compile_error_text.pyr:8,26
+Text of #compile_error must be known in compilation
+compile_error_text.pyr:9,11
+as64 compile_error_text.pyr
+compile_error_text.pyr:10,37
+nested s64
+compile_error_text.pyr:11,28
+one

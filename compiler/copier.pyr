@@ -139,6 +139,7 @@ copy :: (old: *Node) -> *Node {
 		case NodeKind.RETURN { node.value = copy(old.value); }
 		case NodeKind.STORED {
 			node.stored_kind = old.stored_kind;
+			for i: 0..old.items.count - 1 { Nodes.add(&node.items, copy(old.items[i])); }
 			node.value = copy(old.value);
 		}
 		case NodeKind.CAST {
@@ -485,6 +486,8 @@ copy_procedure :: (old: *Node) -> *Node {
 	node := copy_node(old);
 	node.name = old.name;
 	node.musts = old.musts;
+	node.used_at = old.used_at;
+	node.used_in = old.used_in;
 	saved_outer := outer_scope;
 	outer_scope = copy_scope;
 	node.header = copy_block(old.header);

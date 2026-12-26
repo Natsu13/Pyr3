@@ -963,6 +963,79 @@ bool TypeResolver::const_int(AST_Expression* expression, long long* result, int 
 	return false;
 }
 
+bool TypeResolver::const_text(AST_Expression* expression, string* result, int depth) {
+	if (depth > 200) interpret->fail(expression->token, "Constant depends on itself");
+	if (expression->type == AST_LITERAL && ((AST_Literal*)expression)->value_type == LITERAL_STRING) {
+		*result = ((AST_Literal*)expression)->string_value;
+		return true;
+	}
+	AST_Type* type = static_type(expression);
+	if (type != NULL) {
+		*result = type_to_string(type);
+		return true;
+	}
+	if (expression->type == AST_IDENT) {
+		auto declaration = find_declaration(((AST_Ident*)expression)->name->value, expression->scope);
+		return declaration != NULL && declaration->value != NULL && (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) && const_text(declaration->value, result, depth + 1);
+	}
+	if (expression->type != AST_BINARY) return false;
+
+	auto binary = (AST_Binary*)expression;
+	if (binary->operation == BINOP_PLUS) {
+		string right;
+		if (!const_text(binary->left, result, depth + 1) || !const_text(binary->right, &right, depth + 1)) return false;
+		*result += right;
+		return true;
+	}
+	if (binary->operation != BINOP_DOT || binary->right->type != AST_IDENT || ((AST_Ident*)binary->right)->name->value != "name" || find_enum_member(binary) != NULL) return false;
+	if (static_type(binary->left) != NULL) return const_text(binary->left, result, depth + 1);	//T.name
+	return enum_name(binary->left, result);
+}
+
+//Name of constant Color.RED
+bool TypeResolver::enum_name(AST_Expression* expression, string* result) {
+	AST_Type* type = type_of(expression);
+	long long number;
+	if (type == NULL || type->kind != AST_TYPE_ENUM || !const_int(expression, &number)) return false;
+	size_of(type);	//values must be ready
+	for (auto it : ((AST_Enum*)type)->members->expressions) {
+		if (((AST_Declaration*)it)->enum_value != number) continue;
+		*result = ((AST_Declaration*)it)->ident->name->value;
+		return true;
+	}
+	return false;
+}
+
+//Places are the same as in format, but only %s, %d and %v
+string TypeResolver::error_text(AST_Stored* error) {
+	string text, result;
+	if (!const_text(error->value, &text)) interpret->fail(error->value->token, "Text of #compile_error must be known in compilation");
+	if (error->arguments.empty()) return text;
+
+	size_t used = 0;
+	for (size_t i = 0; i < text.size(); i++) {
+		if (text[i] != '%') { result += text[i]; continue; }
+		char letter = ++i < text.size() ? text[i] : 0;
+		if (letter == '%') { result += '%'; continue; }
+		if (letter != 's' && letter != 'd' && letter != 'v') interpret->fail(error->value->token, "Only %%s, %%d and %%v can be in text of #compile_error, for %% itself write %%%%");
+		if (used == error->arguments.size()) interpret->fail(error->value->token, "Value for '%%%c' is missing", letter);
+
+		AST_Expression* value = error->arguments[used++];
+		string part;
+		long long number;
+		bool is_text = const_text(value, &part);
+		if (!is_text && !const_int(value, &number)) interpret->fail(value->token, "Value for #compile_error must be known in compilation");
+		AST_Type* type = is_text ? NULL : type_of(value);
+		if (letter == 'd' && (is_text || is_basic(type, AST_Type_bool))) interpret->fail(value->token, "Value for '%%d' has different type");
+		if (is_text || (letter != 'd' && enum_name(value, &part))) result += part;
+		else if (is_basic(type, AST_Type_bool)) result += number != 0 ? "true" : "false";
+		else if (letter != 'd' && is_basic(type, AST_Type_char)) result += (char)number;
+		else result += is_signed(type) ? to_string(number) : to_string((unsigned long long)number);
+	}
+	if (used < error->arguments.size()) interpret->fail(error->arguments[used]->token, "There are more values than places with %% in the text");
+	return result;
+}
+
 //0.1 is float, but as value for f64 it must not lose its precision
 bool TypeResolver::const_float(AST_Expression* expression, double* result) {
 	AST_Type* type = type_of(expression);
@@ -2085,8 +2158,19 @@ AST_Procedure* TypeResolver::resolve_call(AST_Unary* call) {
 		if (best_values[i] == best_params[i]->default_value) best_values[i] = defaults.copy(best_values[i]);
 	call->values = best_values;
 	if (is_method) call->arguments->expressions[0] = best_values[0];
-	if (best->flags & AST_PROCEDURE_FLAG_GENERIC) best = instantiate(best, best_bindings);
+	if (best->flags & AST_PROCEDURE_FLAG_GENERIC) {
+		best = instantiate(best, best_bindings);
+		if (best->used_at == NULL) {
+			best->used_at = place_of(call).token;
+			best->used_in = procedure_around(call->scope);
+		}
+	}
 	return call->procedure = best;
+}
+
+AST_Procedure* TypeResolver::procedure_around(AST_Block* scope) {
+	for (; scope != NULL; scope = scope->scope) if (scope->belongs_to_procedure != NULL && scope->belongs_to_procedure->used_at != NULL) return scope->belongs_to_procedure;
+	return NULL;
 }
 
 Place TypeResolver::place_of(AST_Unary* call) {

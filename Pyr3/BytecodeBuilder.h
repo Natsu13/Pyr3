@@ -158,6 +158,7 @@ private:
 	void check_return(AST_Procedure* procedure, int errors);
 	bool always_ends(AST_Expression* expression, bool is_complete = false);
 	void build_asm(AST_Asm* code);
+	void build_error(AST_Stored* error);
 	Loop build_loop_body(AST_Block* block, size_t break_scope);
 	void build_while(AST_While* ast_while);
 	void build_for(AST_For* ast_for);
@@ -188,6 +189,7 @@ private:
 	vector<Embedded> embedded;
 	map<string, int> run_counts;
 	int built_procedures = 1;
+	bool is_stopped = false;	//#compile_error was in this procedure, the rest of it isn't built
 
 	//Copying of the value from memory of the program to data of the exe
 	struct CopiedBlock {

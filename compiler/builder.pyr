@@ -65,6 +65,7 @@ built_procedures := 1;
 //State of procedure which is just now building
 current := 0;
 where: *Token = 0;
+is_stopped := false;			//#compile_error was in this procedure, the rest of it isn't built
 caller: *Token = 0;				//call of procedure with #caller, it's used instead of where
 
 //Value written elsewhere (constant, default value) belongs to the line where it's used
@@ -392,6 +393,7 @@ check_return :: (procedure: *Node, errors: s64) {
 always_ends :: (node: *Node, is_complete: bool) -> bool {
 	switch node.kind {
 		case NodeKind.RETURN, NodeKind.JUMP { return true; }
+		case NodeKind.STORED { return node.stored_kind == StoredKind.ERROR; }
 		case NodeKind.BLOCK {
 			for it: Nodes.list(node.items) { if always_ends(it, has(node, IS_COMPLETE)) { return true; } }
 		}
@@ -443,6 +445,7 @@ build_procedure :: (index: s64) {
 	next_memory = 0;
 	where = 0;
 	caller = 0;
+	is_stopped = false;
 	info.address = code.count;
 	where = procedure.token;
 
@@ -546,6 +549,7 @@ build_statements :: (block: *Node) {
 		start_catching();
 		build_statement(block.items[i]);
 		if stop_catching() && block.items[i].kind == NodeKind.DECLARATION { block.items[i].is_broken = true; }
+		if is_stopped { return; }
 		if block.items[i].kind == NodeKind.DECLARATION { continue; }
 		close_variables(saved_variables);
 		next_register = saved_register;
@@ -567,6 +571,7 @@ build_statement :: (node: *Node) {
 		case NodeKind.DEFER { build_defer(node); return; }
 		case NodeKind.JUMP { build_jump(node); return; }
 		case NodeKind.ASM { build_asm(node); return; }
+		case NodeKind.STORED { build_error(node); return; }
 		case NodeKind.OPERATOR, NodeKind.DIRECTIVE { return; }
 		case NodeKind.UNARY { node.used_values = 0; }
 	}
@@ -583,6 +588,23 @@ has_effect :: (node: *Node) -> bool {
 		case NodeKind.STORED { return true; }
 	}
 	return false;
+}
+
+//#compile_error is reported on the call which isn't in generic procedure, there was the type chosen
+build_error :: (error: *Node) {
+	text := error_text(error);
+	if is_failed { return; }
+	place := error.token;
+	procedure := procedure_around(error.scope);
+	while procedure != 0 {
+		place = procedure.used_at;
+		procedure = if procedure.used_in != 0 then procedure_around(procedure.used_in.body) else 0;
+	}
+	block := error.scope;
+	while block != 0 { if block.of_procedure != 0 { is_stopped = true; } block = block.scope; }
+	is_new := report_error(place, text);
+	if is_new && place != error.token { report("info", error.token, "#compile_error is here"); }
+	fail_again();
 }
 
 //Variables are copied to registers in one row, the changed ones are first and they are copied back

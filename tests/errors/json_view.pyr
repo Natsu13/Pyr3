@@ -1,3 +1,9 @@
 Json :: #import "json";
+Bad :: struct { n: s64; to: *s64; }
 View :: struct { numbers: s64[]; }
-main :: () { view, ok := Json.parse(View, "{}"); }
+main :: () {
+	view, ok := Json.parse(View, "{}");
+	bad: Bad;
+	println(Json.write(bad));
+	b, ok2 := Json.parse(Bad, "{}");
+}

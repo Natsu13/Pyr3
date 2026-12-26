@@ -1,0 +1,22 @@
+//In branch which isn't used does #compile_error nothing
+Color :: enum { RED; BLUE; }
+
+#if sizeof(s64) != 8 { #compile_error("Only for 64 bits"); }
+
+double :: (value: $T) -> T {
+	#if T.is_integer { return value * 2; }
+	else { #compile_error("Can't double %s", T.name); }
+}
+
+only_struct :: (type: typeof($T)) -> string {
+	#if !T.is_struct { #compile_error("%s isn't struct", T.name); }
+	return "struct";
+}
+
+Point :: struct { x: s64; }
+
+main :: () {
+	println(double(4));
+	println(double(cast(u8) 5));
+	println(only_struct(Point));
+}

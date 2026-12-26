@@ -200,7 +200,7 @@ from :: (value: $T) -> Value {
 			result.kind = Kind.OBJECT;
 			for it, name: membersof(value) { add_item(&result, from_member(it), substring(name, 0, name.count)); }
 		}
-		else { json_cant_use_this_type(value); }
+		else { #compile_error("Json can't write %s", T.name); }
 		return result;
 	}
 }
@@ -262,7 +262,7 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 			if value.kind != Kind.NUMBER { return fail(reader, "Number is needed"); }
 			*to = cast(T) value.number;
 		}
-		else #if T.is_view { json_needs_array_with_own_memory(to); }	//use Array(s64) or s64[3] instead of s64[]
+		else #if T.is_view { #compile_error("Json can't read %s, it has no own memory. Use Array or array with size", T.name); }
 		else #if T.is_array {	//rest of the array isn't changed when the list is shorter
 			if value.kind != Kind.LIST { return fail(reader, "List is needed"); }
 			count := value.count;
@@ -279,7 +279,7 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 				}
 			}
 		}
-		else { json_cant_use_this_type(to); }
+		else { #compile_error("Json can't read %s", T.name); }
 		return true;
 	}
 }

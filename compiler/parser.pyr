@@ -565,6 +565,7 @@ parse_operand :: () -> *Node {
 				case "line" { literal.location = Location.LINE; }
 				case "column" { literal.location = Location.COLUMN; }
 				case "procedure" { literal.location = Location.PROCEDURE; }
+				case "compile_error" { fail(name, "#compile_error has no value, it can be only on its own"); }
 				else { fail(name, "Unknown directive '%'", name.value); }
 			}
 			place: CallPlace;
@@ -1327,6 +1328,15 @@ parse_directive :: () -> *Node {
 	name := expect(TokenType.IDENT, "after '#'");
 	if name.value == "import" { return parse_import(start); }
 	if name.value == "asm" { return parse_asm(start); }
+	if name.value == "compile_error" {	// #compile_error("text %s", T.name)
+		stored := make(NodeKind.STORED, start);
+		stored.stored_kind = StoredKind.ERROR;
+		expect(TokenType.LEFT_PARENTHESE, "after #compile_error");
+		stored.value = parse_expression();
+		while eat_if(TokenType.COMMA) { Nodes.add(&stored.items, parse_expression()); }
+		expect(TokenType.RIGHT_PARENTHESE, "after arguments");
+		return stored;
+	}
 	if name.value != "param" { fail(name, "Unknown directive '%'", name.value); }
 
 	// #param name: type = default;

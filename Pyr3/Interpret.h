@@ -431,14 +431,15 @@ struct AST_Asm : public AST_Expression {
 };
 
 //Runs at the end of the block where it is
-enum StoredKind { STORED_RUN, STORED_FILE, STORED_TEXT };
+enum StoredKind { STORED_RUN, STORED_FILE, STORED_TEXT, STORED_ERROR };
 
-//Value which is known after compilation: #run expression, #embed "file", #embed_text "file"
+//Value which is known after compilation: #run expression, #embed "file", #embed_text "file". #compile_error("text %s", T.name) is only statement
 struct AST_Stored : public AST_Expression {
 	AST_Stored() { type = AST_STORED; }
 
 	StoredKind kind = STORED_RUN;
-	AST_Expression* value = NULL;	//expression or name of the file
+	AST_Expression* value = NULL;	//expression, name of the file or text of the error
+	vector<AST_Expression*> arguments;	//of #compile_error
 	int index = -1;					//in BytecodeBuilder, -1 when it wasn't used yet
 };
 
@@ -498,6 +499,8 @@ struct AST_Procedure : public AST_Expression {
 
 	AST_Expression* foreign_library_expression = NULL;
 	AST_Type* value_type = NULL;	//type of the procedure used as value
+	Token* used_at = NULL;			//copy of generic procedure, the first call of it
+	AST_Procedure* used_in = NULL;	//and procedure with this call
 };
 
 // (s64, string) -> bool, shape is procedure without body with the same parameters

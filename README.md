@@ -393,6 +393,9 @@ pyr --build=pyr2 compiler/pyr3.pyr
   `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
 - `T.is_enum`, `T.is_struct`, `T.is_array` (`s64[3]` and `s64[]`), `T.is_view` (only `s64[]` and `s64[..]`), `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
   as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
+- `#compile_error("Can't use %s", T.name);` is error with own text in compilation, but only when its branch of `#if` is used: `#if !T.is_struct { #compile_error("Only for structs"); }`.
+  - In generic procedure it's reported on the line which called it with this type. It can be also outside of procedures: `#if OS == Linux { #compile_error("Only for Windows"); }`.
+  - Text can have `%s`, `%d` and `%v` with values known in compilation: name of type, constant, `sizeof(T)`, value of enum, name from `membersof`. Result of `#run` or decimal number can't be there.
 - `create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }` has type as argument: `point := create(Point);`. Every type has its own copy of the procedure.
   - Inside is `type` the same as `T`. `typeof(*$T)` takes only pointers and `typeof(Pair($A, $B))` only this struct. It can have default type: `type: typeof($T) = s64`.
 - `for it, name: membersof(person) { println("%s = %v", name, it); }` goes through members of struct, `name` is constant string.

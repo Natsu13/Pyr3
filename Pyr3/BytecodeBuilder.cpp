@@ -340,6 +340,7 @@ static bool has_break(AST_Expression* expression) {
 bool BytecodeBuilder::always_ends(AST_Expression* expression, bool is_complete) {
 	long long value;
 	switch (expression->type) {
+	case AST_STORED: return ((AST_Stored*)expression)->kind == STORED_ERROR;
 	case AST_RETURN:
 	case AST_JUMP:	return true;
 	case AST_BLOCK:
@@ -380,6 +381,7 @@ void BytecodeBuilder::build_procedure(int index) {
 	last_line = -1;
 	where = procedure != NULL ? procedure->token : NULL;
 	caller = NULL;
+	is_stopped = false;
 	code.address = (int)program.code.size();
 
 	try {
@@ -495,6 +497,7 @@ void BytecodeBuilder::build_statements(AST_Block* block) {
 		catch (CompileError&) { //continue with next statement, so we can report more errors at once
 			if (it->type == AST_DECLARATION) ((AST_Declaration*)it)->failed = true;
 		}
+		if (is_stopped) return;
 
 		if (it->type != AST_DECLARATION) {
 			close_variables(saved_variables);
@@ -531,6 +534,7 @@ void BytecodeBuilder::build_statement(AST_Expression* expression) {
 	case AST_DEFER:			build_defer((AST_Defer*)expression); return;
 	case AST_JUMP:			build_jump((AST_Jump*)expression); return;
 	case AST_ASM:			build_asm((AST_Asm*)expression); return;
+	case AST_STORED:		build_error((AST_Stored*)expression); return;
 	case AST_OPERATOR:
 	case AST_DIRECTIVE:		return;
 	}
@@ -539,6 +543,17 @@ void BytecodeBuilder::build_statement(AST_Expression* expression) {
 	if (block != NULL) { build_given_block((AST_Unary*)expression, block); return; }
 	build_expression(expression);
 	if (!has_effect(expression)) interpret->fail(expression->token, "This does nothing, its value isn't used");
+}
+
+//#compile_error is reported on the call which isn't in generic procedure, there was the type chosen
+void BytecodeBuilder::build_error(AST_Stored* error) {
+	string text = types->error_text(error);
+	Token* place = error->token;
+	for (auto it = types->procedure_around(error->scope); it != NULL; it = types->procedure_around(it->used_in != NULL ? it->used_in->body : NULL)) place = it->used_at;
+	for (AST_Block* it = error->scope; it != NULL; it = it->scope) if (it->belongs_to_procedure != NULL) is_stopped = true;
+	interpret->report_error(place, "%s", text.c_str());
+	if (place != error->token) interpret->report_info(error->token, "#compile_error is here");
+	throw CompileError();
 }
 
 //Variables are copied to registers in one row, the changed ones are first and they are copied back

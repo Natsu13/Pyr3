@@ -87,7 +87,10 @@ AST_Expression* ModuleResolver::resolve_expression(AST_Expression* expression) {
 		report_unknown = old;
 		break;
 	}
-	case AST_STORED:	resolve(((AST_Stored*)expression)->value); break;
+	case AST_STORED:
+		resolve(((AST_Stored*)expression)->value);
+		for (auto& it : ((AST_Stored*)expression)->arguments) resolve(it);
+		break;
 	case AST_CAST:
 		resolve(((AST_Cast*)expression)->cast_to);
 		resolve(((AST_Cast*)expression)->cast_expression);

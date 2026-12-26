@@ -79,6 +79,10 @@ public:
 	AST_Struct* generic_struct(AST_Expression* expression);		//struct ($T) behind the name, NULL when it's anything else
 	AST_Type* static_type(AST_Expression* expression);			//type known in compilation or NULL when it's not type
 	bool const_int(AST_Expression* expression, long long* result, int depth = 0);
+	bool const_text(AST_Expression* expression, string* result, int depth = 0);	//also type, it's its name
+	bool enum_name(AST_Expression* expression, string* result);
+	string error_text(AST_Stored* error);	//of #compile_error
+	static AST_Procedure* procedure_around(AST_Block* scope);
 	bool const_float(AST_Expression* expression, double* result);	//in the full precision for f64
 	bool is_constant(AST_Expression* expression);
 	void expand_conditions(AST_Block* block);					//changes every #if to content of its branch

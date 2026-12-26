@@ -1,0 +1,11 @@
+bad :: (n: s64) { #compile_error("n is %d", n); }
+bad2 :: () { #compile_error("%d", "a"); }
+bad3 :: () { #compile_error("%d", 1, 2); }
+bad4 :: () { #compile_error("%d %f", 1, 2); }
+bad5 :: () { #compile_error("%d %s", 1); }
+main :: () { more(); bad(1); bad2(); bad3(); bad4(); bad5(); defer { #compile_error("in defer"); } }
+more :: () { x: u64; a(); b(); c(); d(); #compile_error("%d %v %s %d", ~sizeof(x), 'x', 'y', 'a'); }
+a :: () { #compile_error(5); }
+b :: () { #compile_error("a" + typeof(1).name + " %s", #file); }
+c :: () { #if typeof(1).is_signed { #compile_error("nested %s", typeof(1)); } }
+d :: () -> s64 { if true { #compile_error("one"); } #compile_error("two"); }

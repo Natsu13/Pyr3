@@ -1,0 +1,23 @@
+Point :: struct { x: s64; }
+Color :: enum { RED; BLUE; }
+LIMIT :: 8;
+WHAT :: "Text here";
+inner :: (value: $T) -> s64 {
+	#if T == s64 { return value; }
+	else { #compile_error("Can't use %s, it has %d bytes, 100 %% %v %s %s", T.name, sizeof(T), Color.BLUE, sizeof(T) > LIMIT, WHAT); }
+	#if T != s64 { unknown_thing(value); }
+}
+outer :: (value: $T) -> s64 { return inner(value); }
+kind :: (type: typeof($T)) { #if !T.is_struct { #compile_error("Only structs"); } for it, name: membersof(T) { print(name); } }
+simple :: () -> s64 { #compile_error("Not ready yet 100%"); }
+members :: (value: $T) { for it, name: membersof(value) { #if typeof(it) == string { #compile_error("Member %s is text", name); } } }
+Text :: struct { a: s64; b: string; }
+main :: () {
+	p: Point;
+	println(outer(5));
+	println(outer(p));
+	println(outer(&p));
+	kind(s64); kind(Point);
+	simple();
+	t: Text; members(t);
+}

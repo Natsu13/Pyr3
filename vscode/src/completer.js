@@ -30,6 +30,7 @@ const DIRECTIVES = {
 	run: 'Everything behind it runs in compilation, only the result is in the program',
 	embed: 'Content of the file is in the program as `u8[..]`, `DATA :: #embed "file";`',
 	embed_text: 'Content of the file is in the program as string',
+	compile_error: 'Error with own text in compilation, `#if !T.is_struct { #compile_error("%s is not struct", T.name); }`. In unused branch of #if it does nothing',
 };
 
 const SNIPPETS = {

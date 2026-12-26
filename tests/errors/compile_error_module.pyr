@@ -1,0 +1,3 @@
+#if sizeof(s64) == 8 { #compile_error("Module is only for %s", System.Linux); }
+#if false { #compile_error("Unused branch"); }
+main :: () { }

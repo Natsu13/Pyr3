@@ -1001,6 +1001,98 @@ const_binary :: (node: *Node, depth: s64) -> s64, bool {
 	return 0, false;
 }
 
+//Also type, it's its name
+const_text :: (node: *Node, depth: s64) -> string, bool {
+	if depth > 200 { fail(node.token, "Constant depends on itself"); }
+	if is_failed { return "", false; }
+	if node.kind == NodeKind.LITERAL && node.literal == Literal.TEXT { return node.text, true; }
+	type := static_type(node);
+	if type != 0 { return type_to_string(type), true; }
+	if node.kind == NodeKind.IDENT {
+		declaration := find_declaration(node.name.value, node.scope);
+		if declaration == 0 || declaration.value == 0 || !has(declaration, IS_CONSTANT) { return "", false; }
+		text, ok := const_text(declaration.value, depth + 1);
+		return text, ok;
+	}
+	if node.kind != NodeKind.BINARY { return "", false; }
+
+	if node.operation == ADD {
+		left, left_ok := const_text(node.left, depth + 1);
+		if !left_ok { return "", false; }
+		right, right_ok := const_text(node.right, depth + 1);
+		return concat(left, right), right_ok;
+	}
+	if node.operation != MEMBER || node.right.kind != NodeKind.IDENT || node.right.name.value != "name" || find_enum_member(node) != 0 { return "", false; }
+	if static_type(node.left) != 0 { name, ok := const_text(node.left, depth + 1); return name, ok; }	//T.name
+	name, ok := enum_name(node.left);
+	return name, ok;
+}
+
+//Name of constant Color.RED
+enum_name :: (node: *Node) -> string, bool {
+	type := type_of(node);
+	if is_failed || type == 0 || type.type_kind != TypeKind.ENUM { return "", false; }
+	number, ok := const_int(node);
+	if !ok { return "", false; }
+	size_of(type);		//values must be ready
+	for it: Nodes.list(type.members.items) { if it.enum_value == number { return it.name.value, true; } }
+	return "", false;
+}
+
+//Text of #compile_error, places are the same as in format, but only %s, %d and %v
+error_text :: (error: *Node) -> string {
+	text, is_known := const_text(error.value, 0);
+	if !is_known { fail(error.value.token, "Text of #compile_error must be known in compilation"); return ""; }
+	if error.items.count == 0 { return text; }
+
+	result := "";
+	used := 0;
+	start := 0;
+	i := 0;
+	while i < text.count {
+		if text[i] != 37 { i++; continue; }
+		result = concat(result, substring(text, start, i - start));
+		letter := if i + 1 < text.count then text[i + 1] else cast(char) 0;
+		i += 2;
+		start = i;
+		if letter == 37 { result = concat(result, "%"); continue; }
+		if letter != 115 && letter != 100 && letter != 118 {	//s, d, v
+			fail(error.value.token, "Only %s, %d and %v can be in text of #compile_error, for % itself write %%");
+			return "";
+		}
+		if used == error.items.count { fail(error.value.token, "Value for '%' is missing", substring(text, i - 2, 2)); return ""; }
+		result = concat(result, error_value(error.items[used], letter == 100));
+		if is_failed { return ""; }
+		used++;
+	}
+	if used < error.items.count { fail(error.items[used].token, "There are more values than places with % in the text"); }
+	if start < text.count { result = concat(result, substring(text, start, text.count - start)); }
+	return result;
+}
+
+error_value :: (node: *Node, is_number: bool) -> string {
+	text, is_text := const_text(node, 0);
+	number := 0;
+	if !is_text {
+		value, ok := const_int(node);
+		if !ok { fail(node.token, "Value for #compile_error must be known in compilation"); }
+		number = value;
+	}
+	if is_failed { return ""; }
+	type := if is_text then type_string else type_of(node);
+	if is_number && (is_text || is_basic(type, Basic.BOOL)) { fail(node.token, "Value for '%' has different type", "%d"); return ""; }
+	if is_text { return text; }
+	if !is_number {
+		name, ok := enum_name(node);
+		if ok { return name; }
+		if is_basic(type, Basic.BOOL) { return if number != 0 then "true" else "false"; }
+		if is_basic(type, Basic.CHAR) { letter := new_text(1); letter.data[0] = cast(char) number; return letter; }
+	}
+	if number >= 0 || is_signed(type) { return to_string(number); }
+	tens := cast(s64) (cast(u64) number / 10);	//big u64
+	return concat(to_string(tens), to_string(number - tens * 10));
+}
+
 //0.1 is float, but as value for f64 it must not lose its precision
 const_float :: (node: *Node) -> f64, bool {
 	if is_failed { return 0, false; }
@@ -2359,10 +2451,25 @@ resolve_call :: (call: *Node) -> *Node {
 	Nodes.free(&params);
 	call.values = best_values;
 	if is_method { call.arguments.items.data[0] = best_values[0]; }
-	if has(procedure, IS_GENERIC_PROCEDURE) { procedure = instantiate(procedure, best_bindings); }
+	is_generic := has(procedure, IS_GENERIC_PROCEDURE);
+	if is_generic { procedure = instantiate(procedure, best_bindings); }
 	if is_failed { return procedure_failed; }
+	if is_generic && procedure.used_at == 0 {
+		procedure.used_at = called_at(call).token;
+		procedure.used_in = procedure_around(call.scope);
+	}
 	call.procedure = procedure;
 	return procedure;
+}
+
+//Copy of generic procedure around, 0 when there is none
+procedure_around :: (scope: *Node) -> *Node {
+	block := scope;
+	while block != 0 {
+		if block.of_procedure != 0 && block.of_procedure.used_at != 0 { return block.of_procedure; }
+		block = block.scope;
+	}
+	return 0;
 }
 
 called_at :: (call: *Node) -> CallPlace {

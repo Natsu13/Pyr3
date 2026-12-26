@@ -90,7 +90,10 @@ reversed :: (it: Pair($A, $B)) -> Pair(B, A) {
 }
 
 create :: (target: **$T) { *target = malloc(sizeof(T)); }
-create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }
+create :: (type: typeof($T)) -> *T {
+	#if T == string { #compile_error("Use new_text instead of create(%s)", T.name); }	//only for create(string)
+	return malloc(sizeof(T));
+}
 
 swap :: (a: *$T, b: *T) { old := *a; *a = *b; *b = old; }
 
