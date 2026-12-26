@@ -1,0 +1,6 @@
+//run: --test --build
+//The exe is created only when all tests passed, so there are only the failed ones
+#test "good" { }
+#test "bad" { assert(false); }
+#test "good too" { println("not shown"); }
+main :: () { }

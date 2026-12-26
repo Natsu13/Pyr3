@@ -1,0 +1,6 @@
+//run: --failed-tests --test=one --test=two
+//The first option is given by the compiler with --build
+#test "one" { }
+#test "two" { }
+#test "three" { assert(false); }
+main :: () { }

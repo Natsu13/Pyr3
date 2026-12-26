@@ -2,7 +2,8 @@
 //  start();  run("name") { }  for every test  finish();
 //Every test runs in its own process of the same exe, so the others run also after an error and global variables are always new.
 //More of them run at the same time, one for every core. Every one is printed when it ends and the failed ones are once more at the end.
-//The exe is started with its own path and names of tests, nothing means all of them. The process for one test gets "" and its number
+//The exe is started with its own path and names of tests, nothing means all of them. "\n" before the names prints only the failed ones.
+//The process for one test gets "" and its number
 
 Arguments :: #import "arguments";
 Process :: #import "process";
@@ -27,12 +28,16 @@ printing: Threads.Lock;
 passed := 0;
 start_time: f64 = 0;
 is_child := false;
+only_failed := false;	//with --build, so the result of the build isn't lost between them
+first_name := 1;		//in arguments
 wanted := 0;
 
 start :: () {
 	assert(Arguments.count > 0);
 	start_time = Time.clock();
 	is_child = Arguments.get(0) == "";
+	only_failed = Arguments.count > 1 && Arguments.get(1) == "\n";
+	if only_failed { first_name = 2; }
 	if is_child { for i: 0..Arguments.get(1).count - 1 { wanted = wanted * 10 + (cast(s64) Arguments.get(1)[i] - '0'); } }
 }
 
@@ -59,14 +64,16 @@ run :: (name: string, check_memory := false, timeout := 60000, alone := false, b
 
 finish :: () {
 	if tests.count == 0 {
-		if Arguments.count == 1 { println("There are no tests, write them as #test \"name\" { }"); }
+		if Arguments.count == first_name { println("There are no tests, write them as #test \"name\" { }"); }
 		else { println("There is no test with this name"); }
 		end(1);
 	}
 	Threads.each(tests.list(), (test: *Test) { if !test.alone { run_process(test); } });
 	for *test: tests.list() { if test.alone { run_process(test); } }
-	println();
-	for *test: tests.list() { if !test.is_ok { println("failed: %s", test.name); } }
+	if !only_failed {
+		println();
+		for *test: tests.list() { if !test.is_ok { println("failed: %s", test.name); } }
+	}
 	println("%d of %d tests passed in %.0f ms", passed, tests.count, (Time.clock() - start_time) * 1000.0);
 	end(if passed == tests.count then 0 else 1);
 }
@@ -74,8 +81,8 @@ finish :: () {
 end :: (code: s64) { runtime.flush(); runtime.exit_program(cast(s32) code); }
 
 is_selected :: (name: string) -> bool {
-	for i: 1..Arguments.count - 1 { if Arguments.get(i) == name { return true; } }
-	return Arguments.count == 1;
+	for i: first_name..Arguments.count - 1 { if Arguments.get(i) == name { return true; } }
+	return Arguments.count == first_name;
 }
 
 // ---------------------------------------- all tests
@@ -108,7 +115,10 @@ show_test :: (test: *Test, result: *Process.Result, measured: f64) {
 	}
 	is_ok := is_done && result.code == 0;
 	test.is_ok = is_ok;
-	if is_ok { passed++; }
+	if is_ok {
+		passed++;
+		if only_failed { return; }
+	}
 	println("%s %9.2f ms  %s", if is_ok then "ok  " else "FAIL", time, test.name);
 	if !is_ok {
 		show_inside(result.output, if end >= 0 then end else result.output.count);

@@ -36,8 +36,9 @@ static void print_help() {
 }
 
 //Only the tests, in own process with the same options
-static bool run_tests_first(const vector<wstring>& arguments, int first_argument, int* code) {
+static bool run_tests_first(const vector<wstring>& arguments, int first_argument, bool only_failed, int* code) {
 	vector<wstring> used = { Utils::exe_file().wstring() };
+	if (only_failed) used.push_back(L"--failed-tests");
 	for (int i = 1; i < first_argument; i++) {
 		auto& it = arguments[i];
 		auto is_option = [&](const wchar_t* name) { return it.compare(0, wcslen(name), name) == 0; };
@@ -47,7 +48,7 @@ static bool run_tests_first(const vector<wstring>& arguments, int first_argument
 }
 
 //Exe with tests is only temporary, it runs itself again for every test. Names are the tests which run, nothing means all of them
-static int run_tests(const Program& program, const vector<wstring>& names) {
+static int run_tests(const Program& program, const vector<wstring>& names, bool only_failed) {
 	error_code error;
 	auto exe = fs::temp_directory_path(error) / ("pyr3-test-" + to_string(GetCurrentProcessId()) + ".exe");
 	if (error || !find_target("")->build(program, exe, false)) {
@@ -55,6 +56,7 @@ static int run_tests(const Program& program, const vector<wstring>& names) {
 		return 2;
 	}
 	vector<wstring> arguments = { exe.wstring(), exe.wstring() };
+	if (only_failed) arguments.push_back(L"\n");
 	arguments.insert(arguments.end(), names.begin(), names.end());
 	int code = 2;
 	if (!Utils::run_program(arguments, &code)) printf("Tests can't be started\n");
@@ -174,7 +176,7 @@ int main(int argc, char* argv[])
 	bool use_checks = true;
 	bool optimize = true;
 	bool build = false;
-	bool test = false;
+	bool test = false, only_failed = false;
 	bool run = false;
 	vector<wstring> test_names;
 	bool without_console = false;
@@ -201,6 +203,7 @@ int main(int argc, char* argv[])
 			test = true;
 			test_names.push_back(arguments[i].substr(7));
 		}
+		else if (argument == "--failed-tests") only_failed = true;	//only for tests before --build
 		else if (argument == "--run") run = true;
 		else if (argument == "--build") build = true;
 		else if (argument.compare(0, 8, "--build=") == 0) {
@@ -263,7 +266,7 @@ int main(int argc, char* argv[])
 
 	if (test && file_name != NULL && (build || run)) {
 		int code = 2;
-		if (!run_tests_first(arguments, first_argument, &code)) printf("Tests can't be started\n");
+		if (!run_tests_first(arguments, first_argument, build, &code)) printf("Tests can't be started\n");
 		if (code != 0) return code;
 		test = false;
 	}
@@ -363,7 +366,7 @@ int main(int argc, char* argv[])
 		for (auto address : addresses) is_found &= print_address(*program, image, address);
 		return is_found ? 0 : 1;
 	}
-	if (test) return run_tests(*program, test_names);
+	if (test) return run_tests(*program, test_names, only_failed);
 	if (build) return build_exe(*program, target, path, build_name, without_console);
 
 	auto print_times = [&]() {

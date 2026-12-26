@@ -87,8 +87,9 @@ find_file :: (name: string) -> string {
 }
 
 //Only the tests, in own process with the same options
-run_tests_first :: (file_index: s64) {
+run_tests_first :: (file_index: s64, only_failed: bool) {
 	used: Array(string);
+	if only_failed { used.add("--failed-tests"); }
 	for i: 0..file_index {
 		it := Arguments.get(i);
 		is_skipped := starts_with(it, "--build") || starts_with(it, "--target=") || it == "--run" || it == "--no-console";
@@ -100,12 +101,13 @@ run_tests_first :: (file_index: s64) {
 }
 
 //Exe with tests is only temporary, it runs itself again for every test. Names are the tests which run, nothing means all of them
-run_tests :: (names: Array(string)) {
+run_tests :: (names: Array(string), only_failed: bool) {
 	exe := temporary_file();
 	written := if target_system == "Linux" then write_elf(exe) else write_exe(exe, false);
 	if !written { println("File '%s' can't be written", exe); exit(2); }
 	used: Array(string);
 	used.add(exe);
+	if only_failed { used.add("\n"); }
 	for it: names.list() { used.add(it); }
 	code, ok := Process.run_here(exe, used.list());
 	if !ok { println("Tests can't be started"); code = 2; }
@@ -122,6 +124,7 @@ main :: () {
 	without_console := false;
 	is_build := false;
 	is_run := false;
+	only_failed := false;
 	test_names: Array(string);
 	addresses: Array(s64);
 	set_target(HOST_TARGET);
@@ -132,6 +135,7 @@ main :: () {
 		else if argument == "--build" { is_build = true; }
 		else if argument == "--test" { is_testing = true; }
 		else if starts_with(argument, "--test=") { is_testing = true; test_names.add(option_value(argument, "--test=")); }
+		else if argument == "--failed-tests" { only_failed = true; }	//only for tests before --build
 		else if argument == "--run" { is_run = true; }
 		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); }
 		else if argument == "--debug" { is_debug = true; }
@@ -153,7 +157,7 @@ main :: () {
 		println("--test can be used only with one of --build and --run and without --address, --memory and --tokens");
 		exit(2);
 	}
-	if is_testing && source.count > 0 && (is_build || is_run) { run_tests_first(first_argument - 2); is_testing = false; }
+	if is_testing && source.count > 0 && (is_build || is_run) { run_tests_first(first_argument - 2, is_build); is_testing = false; }
 	if addresses.count > 0 {
 		if is_debug { println("--address is only for exe without --debug and --memory"); exit(2); }
 		is_build = true;	//everything is the same, only the file isn't written
@@ -210,7 +214,7 @@ main :: () {
 
 	if target_system == "Linux" { use_linux_calls(); }
 	generate();
-	if is_testing { run_tests(test_names); }
+	if is_testing { run_tests(test_names, only_failed); }
 	if is_direct_run { run_program(); }
 	if addresses.count > 0 {
 		is_found := true;

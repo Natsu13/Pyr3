@@ -1,0 +1,6 @@
+FAIL  bad
+    failed_build.pyr:4,15 runtime error: Assert failed
+        4 | #test "bad" { assert(false); }
+          |               ^~~~~~
+    memory: nothing was allocated
+2 of 3 tests passed

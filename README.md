@@ -56,7 +56,7 @@ The file is searched in the current folder and then next to the exe. Options mus
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
-- `--test --build` creates the exe only when all tests passed and `--test --run` runs the program then
+- `--test --build` creates the exe only when all tests passed and prints only the failed ones. `--test --run` runs the program then
 - `--address=0x1A3F` prints the line for address from error of exe without `--debug`, it can be used more times. It needs the same source code, compiler and options as `--build` had
 - `--no-console` is for `--build`, the exe opens no console window
 - `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
