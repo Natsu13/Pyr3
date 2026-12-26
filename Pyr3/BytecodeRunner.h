@@ -78,6 +78,7 @@ public:
 	void enable_memory_debug() { memory_debug = true; }	//memory is printed also after runtime error
 
 	[[noreturn]] void error(const char* message, ...);
+	[[noreturn]] void error_at(Token* token, const char* message);
 	int report_exception(unsigned int code);
 	void report_asm_exception(const EXCEPTION_POINTERS* info);
 	intptr_t call_from_native(int procedure, const uintptr_t* arguments);

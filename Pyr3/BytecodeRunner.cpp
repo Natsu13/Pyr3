@@ -39,10 +39,12 @@ void BytecodeRunner::error(const char* message, ...) {
 	va_start(args, message);
 	vsnprintf(buffer, sizeof(buffer), message, args);
 	va_end(args);
+	error_at(place(), buffer);
+}
 
-	Token* token = place();
+void BytecodeRunner::error_at(Token* token, const char* message) {
 	if (is_run) flush();
-	print_report("runtime error", token, buffer, true);
+	print_report("runtime error", token, message, true);
 	if (memory_debug) print_memory();
 	if (is_run) printf("\nCan't run because #run failed\n");
 

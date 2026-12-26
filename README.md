@@ -131,9 +131,10 @@ else {
 ```
 Pyr3 --build --debug --no-optimize game.pyr
 ```
-Next to `game.exe` is created `game.pdb` with lines and names of procedures. Open the exe as project in Visual Studio (`File > Open > Project/Solution`),
-open the `.pyr` file and add breakpoints. Stepping and call stack work, values of variables aren't there yet.
-It works also without `--no-optimize`, but some lines can be joined or skipped. Code from library which is inlined to your procedure belongs to your line.
+Next to `game.exe` is created `game.pdb` with lines, procedures, variables and types. Open the exe as project in Visual Studio (`File > Open > Project/Solution`),
+open the `.pyr` file and add breakpoints. Local variables and constants are in `Locals`, global ones can be added to `Watch`. Visual Studio shows types by their names in C++ (`s64` is `__int64`)
+and expressions are written as in C++ too: `node->next->name`. `s64[]` is there `view<s64>` and enum with values has number of the used one in `tag`.
+Without `--no-optimize` are there only global variables and some lines can be joined or skipped. Code from library which is inlined to your procedure belongs to your line.
 The pdb has full paths to the source code and it's created only for Windows.
 
 How it's made and what is needed for next platform:
@@ -145,7 +146,7 @@ How it's made and what is needed for next platform:
 - `NativeCode` prepares it (removes useless instructions, finds which values are needed at the same time), it's same for all processors
 - `X64Generator` changes it to machine code for x64, differences between systems are in `X64Platform`
 - `AsmEncoder` changes instructions from `#asm` to machine code
-- `PeWriter` writes exe for Windows, `PdbWriter` file for its debugger, `ElfWriter` file for Linux
+- `PeWriter` writes exe for Windows, `PdbWriter` and `PdbTypes` file for its debugger, `ElfWriter` file for Linux
 - `Target.cpp` has list of platforms for `--target=name`
 
 ## Prelude
@@ -287,8 +288,9 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Build
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-x64
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Pyr
+powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Debugger
 ```
-With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64`.
+With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64`. With `-Debugger` they are built with `--debug --no-optimize`.
 Options for Pyr3 are on the first line, `//run: --memory`, or there can be arguments of the program, `//arguments: one two`.
 Programs in `tests\ok` must print exactly the content of `.expected`, programs in `tests\errors` must end with error
 which contains every line of `.expected`. File `.input` is what the program reads from keyboard.
@@ -316,7 +318,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `owners.pyr` calls `operator free` and `operator =`
 - `stored.pyr` prepares values of `#run` and `#embed`, `runner.pyr` runs the bytecode for them as `BytecodeRunner` in C++
 - `optimizer.pyr` makes them shorter, it's the same as `BytecodeOptimizer` in C++
-- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code, `asm.pyr` is for `#asm`, `files.pyr` writes the exe, `pdb.pyr` file for debugger and `run.pyr` runs it without file
+- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code, `asm.pyr` is for `#asm`, `files.pyr` writes the exe, `pdb.pyr` and `pdb_types.pyr` file for debugger and `run.pyr` runs it without file
 - `.\tests\compiler.ps1` builds the compiler by itself and compares it with the one in C++ on all programs in tests, examples and `compiler/`
 - `.\tests\lexer.ps1` compares only lexers, tokens are printed by `compiler/tokens.pyr`
 

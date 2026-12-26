@@ -87,6 +87,7 @@ stack_size := 0;
 memory_offset := 0;
 asm_offset := 0;					//variables for #asm
 instruction_labels: Numbers.Array;
+instruction_positions: Numbers.Array;	//from the start of the function
 native_errors: Errors.Array;
 condition := IF_EQUAL;				//for the next jump
 
@@ -324,8 +325,10 @@ generate_procedure :: (index: s64) {
 	add_line(function.start, add_string(name), line_frame | LINE_START | (if is_ours then 0 else LINE_LIBRARY));
 	add_code_place(function.start, last, index, false);
 	generate_prologue(function);
-	add_line(function.start + function.prologue_size, last);
+	function.body = if with_variables then image_code.count - function.start else function.prologue_size;
+	add_line(function.start + function.body, last);
 
+	Numbers.clear(&instruction_positions);
 	Numbers.clear(&instruction_labels);
 	for i: 0..native.count - 1 {
 		label := -1;
@@ -336,6 +339,7 @@ generate_procedure :: (index: s64) {
 	for i: 0..native.count - 2 {
 		it := native[i];
 		if it.is_target { set_label(instruction_labels[i]); }
+		Numbers.add(&instruction_positions, image_code.count - function.start);
 		if it.is_removed { continue; }
 		if it.token != last {
 			last = it.token;
@@ -343,6 +347,15 @@ generate_procedure :: (index: s64) {
 		}
 		generate_instruction(it);
 		if it.op == Op.ASM { last = 0; }	//it has its own lines
+	}
+	Numbers.add(&instruction_positions, image_code.count - function.start);
+	if with_variables {
+		for i: 0..info.variables.count - 1 {
+			it := info.variables[i];
+			offset := if it.in_register then homes[it.index].offset else memory_offset + it.index;
+			variable: NativeVariable = { it, offset, instruction_positions[it.ready - info.address], instruction_positions[it.to - info.address] };
+			NativeVariables.add(&function.variables, variable);
+		}
 	}
 	generate_errors();
 	finish_function(function);
@@ -390,6 +403,7 @@ choose_homes :: (has_calls: bool, has_foreign: bool, argument_count: s64, asm_re
 		range := ranges + reg;
 		is_placed := false;
 		for home: 0..7 {
+			if is_kept(reg) { break; }
 			place := home_registers[home];
 			if is_saved(place, forbidden_count) { continue; }
 			position := free_position(home, range.first, range.last);

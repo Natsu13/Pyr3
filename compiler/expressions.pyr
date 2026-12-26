@@ -588,7 +588,10 @@ build_ident :: (ident: *Node) -> s64 {
 	}
 	if has(declaration, IS_CONSTANT) {
 		const_int(ident);		//reports a: s64 : a;
-		return build_value(declaration.value, type_of_declaration(declaration), false);
+		line := keep_line();
+		result := build_value(declaration.value, type_of_declaration(declaration), false);
+		end_line(line);
+		return result;
 	}
 	place := place_of(ident);
 	return load(&place);
@@ -1240,6 +1243,15 @@ build_call :: (call: *Node) -> s64 {
 	return free_unused(call, procedure, build_call_procedure(procedure, call.values, call));
 }
 
+build_argument :: (parameter: *Node, type: *Node, value: *Node, is_foreign: bool) -> s64 {
+	default := parameter.default_value;		//its copy has the same token
+	if default == 0 || value.token != default.token { return build_value(value, type, is_foreign); }
+	line := keep_line();
+	result := build_value(value, type, is_foreign);
+	end_line(line);
+	return result;
+}
+
 //Address of the procedure is behind the arguments
 build_value_call :: (call: *Node) -> s64 {
 	call_token := where;
@@ -1248,7 +1260,7 @@ build_value_call :: (call: *Node) -> s64 {
 	address := new_register();
 	emit(Op.MOVE, address, build_expression(call.left));
 	first := new_registers(max(params.count + 1, returned.count));
-	for i: 0..params.count - 1 { emit(Op.MOVE, first + i, build_value(call.values[i], type_of_declaration(params[i]), false)); }
+	for i: 0..params.count - 1 { emit(Op.MOVE, first + i, build_argument(params[i], type_of_declaration(params[i]), call.values[i], false)); }
 	emit(Op.MOVE, first + params.count, address);
 	if is_failed { return 0; }
 	where = call_token;
@@ -1459,7 +1471,7 @@ build_call_procedure :: (procedure: *Node, arguments: Nodes.Array, call: *Node =
 	first := new_registers(max(arguments.count, returned.count));
 	for i: 0..arguments.count - 1 {
 		type := type_of_declaration(params[i]);
-		value := build_value(arguments[i], type, is_foreign);
+		value := build_argument(params[i], type, arguments[i], is_foreign);
 		if is_foreign && is_basic(type, Basic.STRING) { value = load_string_part(value, STRING_DATA); }	//system library knows only char*
 		emit(Op.MOVE, first + i, value);
 	}

@@ -1,45 +1,27 @@
 #include "PdbWriter.h"
+using namespace Pdb;
 
 //Format is described in LLVM documentation (The PDB File Format). The file has more streams, every one is divided to blocks
 static const size_t BLOCK = 4096;
 enum Stream {
 	STREAM_OLD, STREAM_INFO, STREAM_TYPES, STREAM_DEBUG, STREAM_IDS, STREAM_TYPES_HASH, STREAM_IDS_HASH, STREAM_NAMES,
-	STREAM_MODULE, STREAM_GLOBALS, STREAM_PUBLICS, STREAM_REFERENCES, STREAM_SECTIONS, STREAM_COUNT
+	STREAM_MODULE, STREAM_GLOBALS, STREAM_PUBLICS, STREAM_REFERENCES, STREAM_SECTIONS,
+	STREAM_VIEWS, STREAM_VIEWS_HEADER, STREAM_COUNT
 };
 static const int NO_STREAM = 0xFFFF;
-static const int PROCEDURE_TYPE = 0x1001;
 static const size_t HASH_BUCKETS = 4096;
 
-static size_t align(size_t value, size_t size) { return (value + size - 1) / size * size; }
-static void add_number(string& text, uint64_t value, size_t size) { text.append((const char*)&value, size); }
-static void set_number(string& text, size_t offset, uint64_t value, size_t size) { memcpy(&text[offset], &value, size); }
-static void fill_to(string& text, size_t size) { if (text.size() < size) text.resize(size); }
+//How Visual Studio shows our types, it reads this file from PDB
+static const string VIEWS_NAME = "pyr.natvis";
+static const size_t VIEWS_OFFSET = 1;	//of the name in names
+static const string VIEWS =
+	"<?xml version='1.0' encoding='utf-8'?>\n"
+	"<AutoVisualizer xmlns='http://schemas.microsoft.com/vstudio/debugger/natvis/2010'>\n"
+	"<Type Name='string'><DisplayString>{data,[count]s8}</DisplayString><StringView>data,[count]s8</StringView></Type>\n"
+	"<Type Name='view&lt;*&gt;'><DisplayString>{{ count={count} }}</DisplayString>"
+	"<Expand><ArrayItems><Size>count</Size><ValuePointer>data</ValuePointer></ArrayItems></Expand></Type>\n"
+	"</AutoVisualizer>\n";
 
-static uint32_t checksum(const string& text) {
-	uint32_t result = 0;
-	for (unsigned char c : text) {
-		result ^= c;
-		for (int i = 0; i < 8; i++) result = result & 1 ? result >> 1 ^ 0xEDB88320 : result >> 1;
-	}
-	return result;
-}
-
-static uint32_t name_hash(const string& name) {
-	uint32_t result = 0;
-	size_t i = 0;
-	auto add = [&](size_t size) {
-		uint32_t part = 0;
-		memcpy(&part, &name[i], size);
-		result ^= part;
-		i += size;
-	};
-	while (i + 4 <= name.size()) add(4);
-	if (i + 2 <= name.size()) add(2);
-	if (i < name.size()) add(1);
-	result |= 0x20202020;
-	result ^= result >> 11;
-	return result ^ result >> 16;
-}
 
 //Order of names with the same hash, shorter are first and size of letters doesn't matter
 static bool is_before(const string& a, const string& b) {
@@ -78,7 +60,9 @@ static string full_path(const string& name) {
 	return path;
 }
 
-PdbWriter::PdbWriter(const Program& program, const NativeImage& image) : program(program), image(image), names(1, 0) {
+PdbWriter::PdbWriter(const Program& program, const NativeImage& image) : program(program), image(image), types(program.types), names(1, 0) {
+	names += VIEWS_NAME + '\0';
+	types.add_procedure();
 	add_number(symbols, 4, 4); //version
 	string object, compiler;
 	add_number(object, 0, 4);
@@ -93,6 +77,8 @@ PdbWriter::PdbWriter(const Program& program, const NativeImage& image) : program
 
 	size_t place = 0;
 	for (auto& function : image.functions) add_function(function, place);
+	add_globals();
+	types.finish();
 }
 
 bool PdbWriter::is_library(Token* token) const {
@@ -118,10 +104,11 @@ void PdbWriter::add_function(const NativeFunction& function, size_t& place) {
 	int index = places[place].procedure;
 	string name = function.start == image.entry ? "entry" : "callback";
 	vector<Line> added;
+	bool is_ours = true;
 	if (index >= 0) {
 		auto& info = program.procedures[index];
 		name = info.name.empty() ? "procedure" : info.name;
-		bool is_ours = info.procedure == NULL || !is_library(info.procedure->token);
+		is_ours = info.procedure == NULL || !is_library(info.procedure->token);
 		for (bool is_first = true; place < places.size() && places[place].position < function.end; place++, is_first = false) {
 			auto& it = places[place];
 			Token* token = is_first && info.procedure != NULL ? info.procedure->token : it.token;
@@ -139,7 +126,7 @@ void PdbWriter::add_function(const NativeFunction& function, size_t& place) {
 	add_number(content, 0, 4);	//here will be the end
 	add_number(content, 0, 4);
 	add_number(content, function.end - function.start, 4);
-	add_number(content, function.prologue_size, 4);
+	add_number(content, max(function.body, function.prologue_size), 4);
 	add_number(content, function.end - function.start - 1, 4);
 	add_number(content, PROCEDURE_TYPE, 4);
 	add_number(content, function.start, 4);
@@ -147,6 +134,7 @@ void PdbWriter::add_function(const NativeFunction& function, size_t& place) {
 	add_number(content, 0, 1);
 	content += name + '\0';
 	add_symbol(symbols, 0x1110, content);
+	add_variables(function, start, is_ours);
 	set_number(symbols, start + 8, symbols.size(), 4);
 	add_symbol(symbols, 6, "");
 
@@ -155,9 +143,60 @@ void PdbWriter::add_function(const NativeFunction& function, size_t& place) {
 	add_number(reference, start, 4);
 	add_number(reference, 1, 2);	//module
 	reference += name + '\0';
-	procedures.push_back({ name, references.size() });
+	globals.push_back({ name, references.size() });
 	add_symbol(references, 0x1125, reference);
 	if (!added.empty()) add_lines(function, added);
+}
+
+void PdbWriter::add_globals() {
+	for (auto& it : program.globals) {
+		if (it.name->value[0] == ' ') continue;
+		string content;
+		add_number(content, types.index_of(it.type), 4);
+		add_number(content, image.globals + it.index, 4);
+		add_number(content, SECTION_ZERO + 1, 2);
+		content += it.name->value + '\0';
+		globals.push_back({ it.name->value, references.size() });
+		add_symbol(references, 0x110D, content);
+	}
+}
+
+//Variable is visible only from the place where it has its value, so there are blocks inside of blocks
+void PdbWriter::add_variables(const NativeFunction& function, size_t start, bool is_ours) {
+	vector<NativeVariable> sorted;
+	for (auto& it : function.variables)	//hidden ones have space in the name
+		if (it.from < it.to && it.info->name->value[0] != ' ' && !(is_ours && is_library(it.info->name))) sorted.push_back(it);
+	stable_sort(sorted.begin(), sorted.end(), [](const NativeVariable& a, const NativeVariable& b) { return a.from != b.from ? a.from < b.from : a.to > b.to; });
+
+	struct Block { size_t from, to, symbol; };
+	vector<Block> blocks = { { 0, function.end - function.start, start } };
+	auto close = [&]() {
+		set_number(symbols, blocks.back().symbol + 8, symbols.size(), 4);
+		add_symbol(symbols, 6, "");
+		blocks.pop_back();
+	};
+	for (auto& it : sorted) {
+		while (blocks.back().to <= it.from) close();
+		size_t to = min(it.to, blocks.back().to);
+		if (blocks.back().from != it.from || blocks.back().to != to) {
+			string block;
+			add_number(block, blocks.back().symbol, 4);
+			add_number(block, 0, 4);
+			add_number(block, to - it.from, 4);
+			add_number(block, function.start + it.from, 4);
+			add_number(block, 1, 2);
+			block += '\0';
+			blocks.push_back({ it.from, to, symbols.size() });
+			add_symbol(symbols, 0x1103, block);
+		}
+		string content;
+		add_number(content, it.offset, 4);
+		add_number(content, types.index_of(it.info->type), 4);
+		add_number(content, 335, 2);	//rsp
+		content += it.info->name->value + '\0';
+		add_symbol(symbols, 0x1111, content);
+	}
+	while (blocks.size() > 1) close();
 }
 
 void PdbWriter::add_lines(const NativeFunction& function, const vector<Line>& added) {
@@ -184,29 +223,28 @@ void PdbWriter::add_lines(const NativeFunction& function, const vector<Line>& ad
 
 string PdbWriter::identity(const string& code, const string& data) const {
 	string result;
-	for (auto it : { &code, &data, &lines, &names }) add_number(result, checksum(*it), 4);
+	for (auto it : { &code, &data, &lines, &symbols }) add_number(result, checksum(*it), 4);
 	return result;
 }
 
-string PdbWriter::types_stream(const string& records, int count, int hash_stream) const {
+string PdbWriter::types_stream(const PdbTypes& types, int hash_stream) const {
 	string stream;
 	add_number(stream, 20040203, 4);
 	add_number(stream, 56, 4);
 	add_number(stream, 0x1000, 4);
-	add_number(stream, 0x1000 + count, 4);
-	add_number(stream, records.size(), 4);
+	add_number(stream, 0x1000 + types.count, 4);
+	add_number(stream, types.records.size(), 4);
 	add_number(stream, hash_stream, 2);
 	add_number(stream, NO_STREAM, 2);
 	add_number(stream, 4, 4);
 	add_number(stream, 0x3FFFF, 4);
-	int offsets = count > 0 ? 8 : 0;
-	add_number(stream, 0, 4);					//hashes of all types
-	add_number(stream, count * 4, 4);
-	add_number(stream, count * 4, 4);			//where are types in the stream
-	add_number(stream, offsets, 4);
-	add_number(stream, count * 4 + offsets, 4);	//changes, there are none
+	add_number(stream, 0, 4);						//hashes of all types
+	add_number(stream, types.hashes.size(), 4);
+	add_number(stream, types.hashes.size(), 4);		//where are types in the stream
+	add_number(stream, types.offsets.size(), 4);
+	add_number(stream, types.hashes.size() + types.offsets.size(), 4);	//changes, there are none
 	add_number(stream, 0, 4);
-	return stream + records;
+	return stream + types.records;
 }
 
 //Texts with table for searching by hash
@@ -230,22 +268,61 @@ string PdbWriter::names_stream(const string& text, const vector<size_t>& offsets
 }
 
 string PdbWriter::info_stream(const string& identity) const {
-	string name = string("/names") + '\0';
+	const pair<string, int> named[] = { { "/names", STREAM_NAMES }, { "/src/files/" + VIEWS_NAME, STREAM_VIEWS }, { "/src/headerblock", STREAM_VIEWS_HEADER } };
+	const size_t SLOTS = 8;
+	pair<size_t, int> slots[SLOTS] = {};	//offset of name and stream
+	string texts;
+	for (auto& it : named) {
+		size_t slot = (name_hash(it.first) & 0xFFFF) % SLOTS;
+		while (slots[slot].second != 0) slot = (slot + 1) % SLOTS;
+		slots[slot] = { texts.size(), it.second };
+		texts += it.first + '\0';
+	}
+
 	string stream;
 	add_number(stream, 20000404, 4);
 	stream += identity.substr(0, 4);
 	add_number(stream, 1, 4);
 	stream += identity;
-	add_number(stream, name.size(), 4);
-	stream += name;
-	add_number(stream, 1, 4);	//hash table with one name
-	add_number(stream, 8, 4);
+	add_number(stream, texts.size(), 4);
+	stream += texts;
+	add_number(stream, 3, 4);	//hash table
+	add_number(stream, SLOTS, 4);
 	add_number(stream, 1, 4);
-	add_number(stream, 1ull << (name_hash("/names") & 0xFFFF) % 8, 4);
+	int used = 0;
+	for (size_t i = 0; i < SLOTS; i++) if (slots[i].second != 0) used |= 1 << i;
+	add_number(stream, used, 4);
 	add_number(stream, 0, 4);
-	add_number(stream, 0, 4);
-	add_number(stream, STREAM_NAMES, 4);
+	for (auto& it : slots) {
+		if (it.second == 0) continue;
+		add_number(stream, it.first, 4);
+		add_number(stream, it.second, 4);
+	}
 	add_number(stream, 20140508, 4);
+	return stream;
+}
+
+//List of files inside of PDB
+string PdbWriter::views_header() {
+	const size_t SIZE = 64 + 20 + 4 + 40;
+	string stream;
+	add_number(stream, 19980827, 4);
+	add_number(stream, SIZE, 4);
+	add_number(stream, 0, 8);
+	add_number(stream, 1, 4);
+	fill_to(stream, 64);
+	add_number(stream, 1, 4);	//hash table with one file
+	add_number(stream, 2, 4);
+	add_number(stream, 1, 4);
+	add_number(stream, 1 << (name_hash(VIEWS_NAME) & 0xFFFF) % 2, 4);
+	add_number(stream, 0, 4);
+	add_number(stream, VIEWS_OFFSET, 4);
+	add_number(stream, 40, 4);
+	add_number(stream, 19980827, 4);
+	add_number(stream, checksum(VIEWS), 4);
+	add_number(stream, VIEWS.size(), 4);
+	for (int i = 0; i < 3; i++) add_number(stream, VIEWS_OFFSET, 4);
+	fill_to(stream, SIZE);
 	return stream;
 }
 
@@ -404,25 +481,16 @@ bool PdbWriter::write(const fs::path& file, const string& identity, const string
 	streams.assign(STREAM_COUNT, "");
 	streams[STREAM_INFO] = info_stream(identity);
 
-	//Every procedure is only void (), types are not known yet
-	string arguments, procedure;
-	add_number(arguments, 6, 2);
-	add_number(arguments, 0x1201, 2);
-	add_number(arguments, 0, 4);
-	add_number(procedure, 14, 2);
-	add_number(procedure, 0x1008, 2);
-	add_number(procedure, 3, 4);
-	add_number(procedure, 0, 4);
-	add_number(procedure, 0x1000, 4);
-	streams[STREAM_TYPES] = types_stream(arguments + procedure, 2, STREAM_TYPES_HASH);
-	streams[STREAM_IDS] = types_stream("", 0, STREAM_IDS_HASH);
-	string& hashes = streams[STREAM_TYPES_HASH];
-	add_number(hashes, checksum(arguments) % 0x3FFFF, 4);
-	add_number(hashes, checksum(procedure) % 0x3FFFF, 4);
-	add_number(hashes, 0x1000, 4);
-	add_number(hashes, 0, 4);
+	PdbTypes ids(NULL);	//procedures would be here, but they have only one type
+	streams[STREAM_TYPES] = types_stream(types, STREAM_TYPES_HASH);
+	streams[STREAM_TYPES_HASH] = types.hashes + types.offsets;
+	streams[STREAM_IDS] = types_stream(ids, STREAM_IDS_HASH);
+	streams[STREAM_VIEWS] = VIEWS;
+	streams[STREAM_VIEWS_HEADER] = views_header();
 
-	streams[STREAM_NAMES] = names_stream(names, file_names);
+	auto all_names = file_names;
+	all_names.insert(all_names.begin(), VIEWS_OFFSET);
+	streams[STREAM_NAMES] = names_stream(names, all_names);
 	streams[STREAM_DEBUG] = module_info(sections);
 
 	string& module = streams[STREAM_MODULE];
@@ -436,7 +504,7 @@ bool PdbWriter::write(const fs::path& file, const string& identity, const string
 	module += lines;
 	add_number(module, 0, 4);
 
-	streams[STREAM_GLOBALS] = hash_table(procedures);
+	streams[STREAM_GLOBALS] = hash_table(globals);
 	string publics = hash_table({});
 	string& stream = streams[STREAM_PUBLICS];
 	add_number(stream, publics.size(), 4);

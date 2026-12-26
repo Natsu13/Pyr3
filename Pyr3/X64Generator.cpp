@@ -36,6 +36,7 @@ NativeImage X64Generator::generate() {
 
 	find_used(ends);
 	globals = zero_memory(program.globals_size);
+	image.globals = globals.offset;
 	more_results = zero_memory(64 * 8);
 	auto empty = add_string("");
 	image.data.append(8, 0);
@@ -228,15 +229,18 @@ void X64Generator::generate_procedure(int index, int end) {
 	lines.push_back({ function.start, add_string(is_ours && info.procedure != NULL && program.is_debug ? info.name : ""), frame | LINE_START | (is_ours ? 0 : LINE_LIBRARY) });
 	image.places.push_back({ function.start, native.code[0].token, index, false });
 	generate_prologue(function);
-	add_line(function.start + function.prologue_size, native.code[0].token);
+	function.body = program.with_variables ? (int)(code.position() - function.start) : function.prologue_size;
+	add_line(function.start + function.body, native.code[0].token);
 
 	instruction_labels.clear();
 	for (size_t i = 0; i <= native.code.size(); i++) instruction_labels.push_back(native.is_target[i] ? code.new_label() : -1);
 
+	vector<size_t> positions;	//of instructions
 	Token* last = native.code[0].token;
 	for (size_t i = 0; i < native.code.size(); i++) {
 		auto& it = native.code[i];
 		if (native.is_target[i]) code.set_label(instruction_labels[i]);
+		positions.push_back(code.position() - function.start);
 		if (it.removed) continue;
 		if (it.token != last) {
 			last = it.token;
@@ -245,6 +249,12 @@ void X64Generator::generate_procedure(int index, int end) {
 		generate_instruction(it);
 		if (it.instruction == OP_ASM) last = NULL;	//it has its own lines
 	}
+	positions.push_back(code.position() - function.start);
+	if (program.with_variables)
+		for (auto& it : info.variables) {
+			int offset = it.in_register ? homes[it.index].offset : memory_offset + it.index;
+			function.variables.push_back({ &it, offset, positions[it.ready - info.address], positions[it.to - info.address] });
+		}
 	generate_errors();
 	function.end = code.position();
 	image.functions.push_back(function);
@@ -271,6 +281,7 @@ void X64Generator::choose_homes(bool has_calls, bool has_foreign, int arguments,
 	for (int reg : order) {
 		bool placed = false;
 		for (Reg home : HOME_REGISTERS) {
+			if (procedure->kept[reg]) break;
 			if (find(forbidden.begin(), forbidden.end(), home) != forbidden.end()) continue;
 			auto& others = used[home];
 			auto next = others.upper_bound(ranges[reg].last);

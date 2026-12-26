@@ -1,0 +1,309 @@
+//Changes types of the program to records in PDB. Types which know other ones are always behind them,
+//only struct behind pointer is written by name and its content is added later. The same is in Pyr3/PdbTypes.cpp
+
+#import "types";
+#import "assembler";
+RecordIndexes :: #import "map" (K = string, V = s64);
+TypeIndexes :: #import "map" (K = s64, V = s64);	//by address of the type
+TypeNames :: #import "map" (K = s64, V = string);
+
+PROCEDURE_TYPE :: 0x1001;
+MAX_RECORD :: 0xF000;
+RECORD_PART :: 8192;		//the debugger wants offset for every part
+STRUCT_RECORD :: 0x1505;
+UNION_RECORD :: 0x1506;
+
+//Types known by every debugger, pointer to some of them has own number
+PDB_VOID :: 0x03;
+PDB_S64 :: 0x13;
+PDB_U64 :: 0x23;
+PDB_CHAR :: 0x70;
+PDB_POINTER :: 0x600;
+
+pdb_records: Bytes.Array;
+pdb_type_hashes: Bytes.Array;
+pdb_type_offsets: Bytes.Array;		//where are some of the types in records
+pdb_type_count := 0;
+known_records: RecordIndexes.Map;	//index by content of the record
+struct_indexes: TypeIndexes.Map;	//finished ones and only their names
+forward_indexes: TypeIndexes.Map;
+struct_names: TypeNames.Map;
+used_struct_names: RecordIndexes.Map;
+waiting_structs: Nodes.Array;		//somebody has only pointer to them
+
+checksum :: (bytes: Bytes.Array) -> s64 {
+	result := 0;
+	for i: 0..bytes.count - 1 {
+		result = result ^ bytes.data[i];
+		for q: 0..7 { if (result & 1) != 0 { result = (result >> 1) ^ 0xEDB88320; } else { result = result >> 1; } }
+	}
+	return result;
+}
+
+name_hash :: (name: string) -> s64 {
+	result := 0;
+	i := 0;
+	while i < name.count {
+		size := 4;
+		if i + 4 > name.count { size = 2; }
+		if i + 2 > name.count { size = 1; }
+		for q: 0..size - 1 { result = result ^ ((cast(s64) name[i + q] & 255) << q * 8); }
+		i += size;
+	}
+	result = result | 0x20202020;
+	result = result ^ (result >> 11);
+	return result ^ (result >> 16);
+}
+
+//Text with zero at the end
+add_ended_text :: (bytes: *Bytes.Array, text: string) {
+	add_text(bytes, text);
+	Bytes.add(bytes, 0);
+}
+
+//Bigger numbers have mark before them
+add_value :: (bytes: *Bytes.Array, value: s64) {
+	if value >= 0 && value < 0x8000 { add_number(bytes, value, 2); return; }
+	add_number(bytes, 0x8009, 2);
+	add_number(bytes, value, 8);
+}
+
+align_record :: (bytes: *Bytes.Array, before: s64) {
+	while (bytes.count + before) % 4 != 0 { Bytes.add(bytes, cast(u8) (0xF0 | (4 - (bytes.count + before) % 4))); }
+}
+
+//The same record is there only once. Structs with content are searched by name
+add_record :: (content: *Bytes.Array, name: string) -> s64 {
+	align_record(content, 2);
+	key := to_string(cast(ptr) content.data, content.count);
+	if RecordIndexes.contains(&known_records, key) { return RecordIndexes.get(&known_records, key); }
+
+	index := 0x1000 + pdb_type_count;
+	RecordIndexes.set(&known_records, key, index);
+	record: Bytes.Array;
+	defer Bytes.free(&record);
+	add_number(&record, content.count, 2);
+	add_bytes(&record, *content);
+
+	if pdb_type_count == 0 || (pdb_records.count + record.count) / RECORD_PART > pdb_records.count / RECORD_PART {
+		add_number(&pdb_type_offsets, index, 4);
+		add_number(&pdb_type_offsets, pdb_records.count, 4);
+	}
+	hash := if name.count == 0 then checksum(record) else name_hash(name);
+	add_number(&pdb_type_hashes, hash % 0x3FFFF, 4);
+	add_bytes(&pdb_records, record);
+	pdb_type_count++;
+	return index;
+}
+
+//Without parameters
+add_procedure_type :: () -> s64 {
+	arguments: Bytes.Array;
+	add_number(&arguments, 0x1201, 2);
+	add_number(&arguments, 0, 4);
+	list := add_record(&arguments, "");
+	procedure: Bytes.Array;
+	add_number(&procedure, 0x1008, 2);
+	add_number(&procedure, PDB_VOID, 4);
+	add_number(&procedure, 0, 4);
+	add_number(&procedure, list, 4);
+	return add_record(&procedure, "");
+}
+
+pointer_to :: (type: s64) -> s64 {
+	if type < 0x100 { return PDB_POINTER | type; }
+	content: Bytes.Array;
+	add_number(&content, 0x1002, 2);
+	add_number(&content, type, 4);
+	add_number(&content, 0x1000C, 4);	//64 bits
+	return add_record(&content, "");
+}
+
+add_member :: (fields: *Bytes.Array, name: string, type: s64, offset: s64) {
+	add_number(fields, 0x150D, 2);
+	add_number(fields, 3, 2);			//public
+	add_number(fields, type, 4);
+	add_value(fields, offset);
+	add_ended_text(fields, name);
+	align_record(fields, 0);
+}
+
+add_fields :: (members: Bytes.Array) -> s64 {
+	fields: Bytes.Array;
+	add_number(&fields, 0x1203, 2);
+	add_bytes(&fields, members);
+	return add_record(&fields, "");
+}
+
+struct_record :: (kind: s64, members: s64, flags: s64, fields: s64, size: s64, name: string) -> Bytes.Array {
+	content: Bytes.Array;
+	add_number(&content, kind, 2);
+	add_number(&content, members, 2);
+	add_number(&content, flags, 2);
+	add_number(&content, fields, 4);
+	if kind == STRUCT_RECORD { add_number(&content, 0, 8); }
+	add_value(&content, size);
+	add_ended_text(&content, name);
+	return content;
+}
+
+//Address and count: string and s64[]
+add_view :: (name: string, data: s64) -> s64 {
+	members: Bytes.Array;
+	add_member(&members, "data", data, 0);
+	add_member(&members, "count", PDB_S64, 8);
+	content := struct_record(STRUCT_RECORD, 2, 0, add_fields(members), VIEW_SIZE, name);
+	return add_record(&content, name);
+}
+
+address_of_type :: (type: *Node) -> s64 { return cast(s64) cast(ptr) type; }
+
+//Two different structs can't have the same name
+struct_name :: (type: *Node) -> string {
+	address := address_of_type(type);
+	if TypeNames.contains(&struct_names, address) { return TypeNames.get(&struct_names, address); }
+	name := "enum";
+	if type.name != 0 { name = type.name.value; }
+	else if type.type_kind == TypeKind.UNION { name = "union"; }
+	else if type.type_kind == TypeKind.STRUCT { name = "struct"; }
+	count := 1;
+	if RecordIndexes.contains(&used_struct_names, name) { count = RecordIndexes.get(&used_struct_names, name) + 1; }
+	RecordIndexes.set(&used_struct_names, name, count);
+	if count > 1 { name = name + "$" + to_string(count); }
+	TypeNames.set(&struct_names, address, name);
+	return name;
+}
+
+debug_name :: (type: *Node) -> string {
+	switch type.type_kind {
+		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT, TypeKind.ENUM { return struct_name(type); }
+		case TypeKind.PROCEDURE { return "procedure"; }
+		case TypeKind.POINTER {
+			if type.element == 0 { return "ptr"; }
+			return debug_name(type.element) + "*";
+		}
+		case TypeKind.ARRAY {
+			if type.count < 0 { return "view<" + debug_name(type.element) + ">"; }
+			return debug_name(type.element) + "[" + to_string(type.count) + "]";
+		}
+	}
+	return type_to_string(type);
+}
+
+record_kind :: (type: *Node) -> s64 { return if type.type_kind == TypeKind.UNION then UNION_RECORD else STRUCT_RECORD; }
+
+type_behind_pointer :: (type: *Node) -> s64 {
+	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.UNION && type.type_kind != TypeKind.VARIANT { return type_index(type); }
+	address := address_of_type(type);
+	if TypeIndexes.contains(&forward_indexes, address) { return TypeIndexes.get(&forward_indexes, address); }
+	Nodes.add(&waiting_structs, type);
+	content := struct_record(record_kind(type), 0, 0x80, 0, 0, struct_name(type));
+	index := add_record(&content, "");
+	TypeIndexes.set(&forward_indexes, address, index);
+	return index;
+}
+
+struct_index :: (type: *Node) -> s64 {
+	address := address_of_type(type);
+	if TypeIndexes.contains(&struct_indexes, address) { return TypeIndexes.get(&struct_indexes, address); }
+	size := size_of(type);
+	members: Bytes.Array;
+	count := 0;
+	if type.type_kind == TypeKind.VARIANT {
+		add_member(&members, "tag", type_index(type.tag), 0);
+		count++;
+	}
+	for i: 0..type.members.items.count - 1 {
+		member := type.members.items[i];
+		if !has_value(member, type) { continue; }
+		index := type_index(type_of_declaration(member));
+		if members.count > MAX_RECORD { continue; }
+		add_member(&members, member.name.value, index, member.offset);
+		count++;
+	}
+	list := add_fields(members);
+	name := struct_name(type);
+	content := struct_record(record_kind(type), count, 0, list, size, name);
+	result := add_record(&content, name);
+	TypeIndexes.set(&struct_indexes, address, result);
+	return result;
+}
+
+enum_index :: (type: *Node) -> s64 {
+	address := address_of_type(type);
+	if TypeIndexes.contains(&struct_indexes, address) { return TypeIndexes.get(&struct_indexes, address); }
+	size_of(type);		//values must be ready
+	members: Bytes.Array;
+	count := 0;
+	for i: 0..type.members.items.count - 1 {
+		if members.count > MAX_RECORD { break; }
+		member := type.members.items[i];
+		add_number(&members, 0x1502, 2);
+		add_number(&members, 3, 2);
+		add_value(&members, member.enum_value);
+		add_ended_text(&members, member.name.value);
+		align_record(&members, 0);
+		count++;
+	}
+	list := add_fields(members);
+	name := struct_name(type);
+	content: Bytes.Array;
+	add_number(&content, 0x1507, 2);
+	add_number(&content, count, 2);
+	add_number(&content, 0, 2);
+	add_number(&content, type_index(base_type(type)), 4);
+	add_number(&content, list, 4);
+	add_ended_text(&content, name);
+	result := add_record(&content, name);
+	TypeIndexes.set(&struct_indexes, address, result);
+	return result;
+}
+
+type_index :: (type: *Node) -> s64 {
+	switch type.type_kind {
+		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT { return struct_index(type); }
+		case TypeKind.ENUM { return enum_index(type); }
+		case TypeKind.PROCEDURE { return pointer_to(PROCEDURE_TYPE); }
+		case TypeKind.POINTER {
+			if type.element == 0 { return PDB_POINTER | PDB_VOID; }
+			return pointer_to(type_behind_pointer(type.element));
+		}
+		case TypeKind.ARRAY {
+			if type.count < 0 {
+				data := pointer_to(type_behind_pointer(type.element));
+				return add_view(debug_name(type), data);
+			}
+			element := type_index(type.element);
+			content: Bytes.Array;
+			add_number(&content, 0x1503, 2);
+			add_number(&content, element, 4);
+			add_number(&content, PDB_U64, 4);
+			add_value(&content, size_of(type));
+			Bytes.add(&content, 0);
+			return add_record(&content, "");
+		}
+	}
+	switch #complete type.basic {
+		case Basic.S8 { return 0x68; }
+		case Basic.S16 { return 0x11; }
+		case Basic.S32 { return 0x74; }
+		case Basic.S64 { return PDB_S64; }
+		case Basic.U8 { return 0x69; }
+		case Basic.U16 { return 0x21; }
+		case Basic.U32 { return 0x75; }
+		case Basic.U64 { return PDB_U64; }
+		case Basic.CHAR { return PDB_CHAR; }
+		case Basic.BOOL { return 0x30; }
+		case Basic.FLOAT { return 0x40; }
+		case Basic.F64 { return 0x41; }
+		case Basic.POINTER { return PDB_POINTER | PDB_VOID; }
+		case Basic.STRING, Basic.TYPE { return pointer_to(add_view("string", PDB_POINTER | PDB_CHAR)); }
+		case Basic.VOID { return PDB_VOID; }
+	}
+	return PDB_VOID;
+}
+
+finish_types :: () {
+	i := 0;
+	while i < waiting_structs.count { struct_index(waiting_structs[i]); i++; }
+}

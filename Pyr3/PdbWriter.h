@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeImage.h"
+#include "PdbTypes.h"
 
 //Writes PDB, from this file Visual Studio knows lines and procedures of the exe. The same is in compiler/pdb.pyr
 class PdbWriter {
@@ -13,20 +14,24 @@ private:
 
 	const Program& program;
 	const NativeImage& image;
+	PdbTypes types;
 	vector<string> streams;
 	map<string, int> file_indexes;		//by name in token
 	vector<string> files;				//full paths
 	vector<size_t> file_names;			//where are they in names
-	string names;						//all paths
+	string names;						//all paths, name of file with views is the first
 	string symbols, lines;				//of module, the whole program is one
-	string references;					//global list of procedures
-	vector<pair<string, size_t>> procedures;	//name and position in references
+	string references;					//list of procedures and global variables
+	vector<pair<string, size_t>> globals;	//name and position in references
 
 	bool is_library(Token* token) const;
 	int file_index(Token* token);
+	void add_globals();
+	void add_variables(const NativeFunction& function, size_t start, bool is_ours);
 	void add_function(const NativeFunction& function, size_t& place);
 	void add_lines(const NativeFunction& function, const vector<Line>& added);
-	string types_stream(const string& records, int count, int hash_stream) const;
+	static string views_header();
+	string types_stream(const PdbTypes& types, int hash_stream) const;
 	string names_stream(const string& text, const vector<size_t>& offsets) const;
 	string info_stream(const string& identity) const;
 	string module_info(const string& sections) const;

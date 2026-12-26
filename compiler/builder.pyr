@@ -66,6 +66,19 @@ built_procedures := 1;
 current := 0;
 where: *Token = 0;
 caller: *Token = 0;				//call of procedure with #caller, it's used instead of where
+
+//Value written elsewhere (constant, default value) belongs to the line where it's used
+SavedLine :: struct { where: *Token; caller: *Token; }
+keep_line :: () -> SavedLine {
+	saved: SavedLine = { where, caller };
+	if caller == 0 { caller = where; }
+	return saved;
+}
+end_line :: (saved: SavedLine) {
+	where = saved.where;
+	caller = saved.caller;
+}
+
 next_register := 0;
 next_memory := 0;
 loops: Loops.Array;
@@ -165,8 +178,20 @@ add_variable_info :: (declaration: *Node) {
 	info.index = declaration.place;
 	info.from = code.count;
 	info.to = -1;
+	info.ready = code.count;
+	info.declaration = declaration;
 	if declaration.storage == Storage.GLOBAL { Variables.add(&globals, info); }
 	else { Variables.add(&procedures[current].variables, info); }
+}
+
+set_ready :: (declaration: *Node) {
+	if caller != 0 || declaration.storage == Storage.GLOBAL { return; }
+	list := procedures[current].variables;
+	i := list.count - 1;
+	while i >= 0 {
+		if list[i].declaration == declaration { list[i].ready = code.count; return; }
+		i--;
+	}
 }
 
 close_variables :: (first: s64) {
@@ -705,6 +730,7 @@ build_declaration :: (declaration: *Node) {
 	next_register = saved_register;
 	next_memory = saved_memory;
 	declaration.storage = storage;
+	set_ready(declaration);
 	own(declaration);
 }
 
@@ -728,6 +754,21 @@ check_constant :: (declaration: *Node) {
 	type = type_of_declaration(declaration);
 	if !is_constant(value) { fail(value.token, "You must pass only constant values to constant declaration"); }
 	if can_convert_alone(type_of(value), type, value, false) == NO_CONVERSION { fail(value.token, "Value can't be converted to '%'", type_to_string(type)); }
+	if with_variables && !is_failed { show_constant(declaration, type); }
+}
+
+MAX_SHOWN_CONSTANT :: 4096;		//the copy is on the stack
+//Constant has no place in the program, so debugger gets copy of the value
+show_constant :: (declaration: *Node, type: *Node) {
+	if caller != 0 || has(declaration.scope, IS_MAIN_BLOCK) || size_of(type) > MAX_SHOWN_CONSTANT { return; }
+	place := new_variable(declaration, type);
+	hide_variable(declaration);
+	saved_register := next_register;
+	saved_memory := next_memory;
+	store(&place, build_value(declaration.value, type, false));
+	next_register = saved_register;
+	next_memory = saved_memory;
+	set_ready(declaration);
 }
 
 // a, b := call();
@@ -762,7 +803,7 @@ build_param_list :: (declaration: *Node) {
 
 	next_register = saved_register;
 	next_memory = saved_memory;
-	for i: 0..items.count - 1 { items[i].storage = cast(Storage) storages[i]; own(items[i]); }
+	for i: 0..items.count - 1 { items[i].storage = cast(Storage) storages[i]; set_ready(items[i]); own(items[i]); }
 	Places.free(&places);
 	Numbers.free(&storages);
 }
@@ -791,7 +832,7 @@ build_list :: (list: *Node, type: *Node, address: s64, offset: s64) {
 		member := type.members.items[i];
 		member_type := type_of_declaration(member);
 		if values[i] != 0 { build_struct_member(member_type, address, offset + member.offset, values[i]); }
-		else if member.value != 0 { build_struct_member(member_type, address, offset + member.offset, member.value); }
+		else if member.value != 0 { build_member_default(member, member_type, address, offset + member.offset); }
 		else if has_defaults(member_type) { build_defaults(member_type, address, offset + member.offset, 0); }
 	}
 }
@@ -804,6 +845,12 @@ build_struct_member :: (type: *Node, address: s64, offset: s64, value: *Node) {
 	store(&place, build_value(value, type, false));
 }
 
+build_member_default :: (member: *Node, type: *Node, address: s64, offset: s64) {
+	line := keep_line();
+	build_struct_member(type, address, offset, member.value);
+	end_line(line);
+}
+
 //Default values of members, for array from the element first
 build_defaults :: (type: *Node, address: s64, offset: s64, first: s64) {
 	if is_failed { return; }
@@ -811,7 +858,7 @@ build_defaults :: (type: *Node, address: s64, offset: s64, first: s64) {
 		for i: 0..type.members.items.count - 1 {
 			member := type.members.items[i];
 			member_type := type_of_declaration(member);
-			if member.value != 0 { build_struct_member(member_type, address, offset + member.offset, member.value); }
+			if member.value != 0 { build_member_default(member, member_type, address, offset + member.offset); }
 			else if has_defaults(member_type) { build_defaults(member_type, address, offset + member.offset, 0); }
 		}
 		return;
@@ -1145,6 +1192,7 @@ build_own_for :: (node: *Node, type: *Node) {
 		if is_failed { return; }
 		place := new_variable(parameter, need);
 		store(&place, address);
+		set_ready(parameter);
 	}
 
 	call := create(NodeKind.BLOCK_CALL, node.token, node.scope);
@@ -1283,11 +1331,12 @@ build_range :: (node: *Node, key: *Place) {
 
 // ---------------------------------------- procedures placed directly where they are called
 build_parameter :: (parameter: *Node, type: *Node, value: *Node) {
-	reg := build_value(value, type, false);
+	reg := build_argument(parameter, type, value, false);
 	if is_failed { return; }
 	parameter.value_type = type;
 	place := new_variable(parameter, type);
 	store(&place, reg);
+	set_ready(parameter);
 }
 
 new_expansion :: (call: *Node, procedure: *Node) -> *Expansion {
@@ -1447,7 +1496,7 @@ build_inline_call :: (original: *Node, arguments: Nodes.Array, call: *Node) -> s
 		param := params[i];
 		name := param.name.value;
 		type := type_of_declaration(param);
-		value := build_value(arguments[i], type, false);
+		value := build_argument(param, type, arguments[i], false);
 		if is_failed { return 0; }
 		if caller == 0 && has(procedure, IS_CALLER) { caller = call_token; }
 
@@ -1463,7 +1512,10 @@ build_inline_call :: (original: *Node, arguments: Nodes.Array, call: *Node) -> s
 		}
 		Numbers.add(&values, value);
 	}
-	for i: 0..params.count - 1 { if is_aggregate(places[i].type) { store(places.data + i, values[i]); } }
+	for i: 0..params.count - 1 {
+		if is_aggregate(places[i].type) { store(places.data + i, values[i]); }
+		set_ready(params[i]);
+	}
 
 	if caller == 0 && has(procedure, IS_CALLER) { caller = call_token; }
 	expansion = inside;

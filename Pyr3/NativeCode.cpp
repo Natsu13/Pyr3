@@ -107,12 +107,29 @@ NativeCode::NativeCode(const Program& program, int index, int end, const vector<
 	find_blocks(); //some jumps are gone
 	remove_unreachable();
 	find_live();
-	use_originals();
-	do find_live(); while (remove_useless());
-	split_registers();
+	kept.assign(procedure.register_count, false);
+	if (program.with_variables) {
+		for (auto& it : procedure.variables) if (it.in_register) kept[it.index] = true;
+	}
+	else {
+		use_originals();
+		do find_live(); while (remove_useless());
+		split_registers();
+	}
 	fuse_jumps();
 	find_live();
 	find_ranges();
+	keep_registers();
+}
+
+//Debugger can read them any time
+void NativeCode::keep_registers() {
+	for (int i = 0; i < (int)kept.size(); i++) {
+		if (!kept[i]) continue;
+		ranges[i].first = i < parameter_count ? -1 : 0;
+		ranges[i].last = (int)code.size();
+	}
+	kept.resize(ranges.size(), false);
 }
 
 void NativeCode::find_blocks() {
@@ -347,6 +364,7 @@ void NativeCode::fuse_jumps() {
 		int last = block.end - 1;
 		auto& jump = code[last];
 		if (jump.removed || jump.typed >= 0 || (jump.instruction != OP_JUMP_IF && jump.instruction != OP_JUMP_IF_NOT) || is_live_after(block, jump.a)) continue;
+		if (jump.a < (int)kept.size() && kept[jump.a]) continue;
 		int previous = last - 1;
 		while (previous >= block.start && code[previous].removed) previous--;
 		if (previous < block.start || !is_comparison(code[previous]) || code[previous].r != jump.a) continue;

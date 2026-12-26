@@ -57,6 +57,9 @@
     <ClCompile Include="PdbWriter.cpp">
       <Filter>Zdrojové soubory</Filter>
     </ClCompile>
+    <ClCompile Include="PdbTypes.cpp">
+      <Filter>Zdrojové soubory</Filter>
+    </ClCompile>
     <ClCompile Include="AsmEncoder.cpp">
       <Filter>Zdrojové soubory</Filter>
     </ClCompile>
@@ -135,6 +138,9 @@
       <Filter>Hlavičkové soubory</Filter>
     </ClInclude>
     <ClInclude Include="PdbWriter.h">
+      <Filter>Hlavičkové soubory</Filter>
+    </ClInclude>
+    <ClInclude Include="PdbTypes.h">
       <Filter>Hlavičkové soubory</Filter>
     </ClInclude>
     <ClInclude Include="AsmEncoder.h">

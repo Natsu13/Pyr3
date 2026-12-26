@@ -1,4 +1,4 @@
-# Runs all tests: .\tests\run.ps1 [-Exe path\to\Pyr3.exe] [-Build] [-Target linux-x64] [-Pyr]
+# Runs all tests: .\tests\run.ps1 [-Exe path\to\Pyr3.exe] [-Build] [-Target linux-x64] [-Pyr] [-Debugger]
 #   -Build         every program is built to exe first and then the exe is tested, programs from errors with --debug
 #                  .addresses are lines which must be printed by --address for addresses from the exe without --debug
 #   ok\*.pyr       output must be same as in .expected and exit code 0
@@ -7,9 +7,11 @@
 #   errors\*.pyr   output must contain every line of .expected and exit code 1
 #   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
 #   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first
-param([string]$Exe, [switch]$Build, [string]$Target, [switch]$Pyr)
+#   -Debugger      as -Build, but every exe is built for debugger with --debug --no-optimize
+param([string]$Exe, [switch]$Build, [string]$Target, [switch]$Pyr, [switch]$Debugger)
 
 $ErrorActionPreference = 'Stop'
+if ($Debugger) { $Build = $true }
 if ($Target) { $Build = $true } else { $Target = 'windows-x64' }
 if ($Pyr) { $Build = $false }
 $isLinux = $Target -like 'linux*'
@@ -95,7 +97,7 @@ foreach ($test in Get-ChildItem $folders) {
     elseif ($Pyr) { $result = Start-Program $compiler "$options `"$($test.FullName)`" $arguments" $keyboard }
     elseif ($Build) {
         $built = Join-Path $folder "$($test.BaseName).exe"
-        $debug = if ($isError) { '--debug' } else { '' }
+        $debug = if ($Debugger) { '--debug --no-optimize' } elseif ($isError) { '--debug' } else { '' }
         $result = Start-Program $Exe "$options $debug --target=$Target `"--build=$built`" `"$($test.FullName)`""
         if ($result.Code -eq 0) {
             if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }

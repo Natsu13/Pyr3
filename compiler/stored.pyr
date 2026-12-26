@@ -146,7 +146,7 @@ evaluate_runs :: () {
 //Called for every #run and also when the code comes to its value sooner
 evaluate_run :: (run: *Run) {
 	if run.is_ready { return; }
-	if run.is_running { run_error("Value of #run needs itself"); }
+	if run.is_running { run_error(run.node.token, "Value of #run needs itself"); }
 	run.is_running = true;
 	last_token := run_token;
 	run_token = run.node.token;

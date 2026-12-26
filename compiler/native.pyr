@@ -42,6 +42,7 @@ Range :: struct {		//of register
 native: NativeInstructions.Array;	//the last one is empty, only something can jump there
 spare: NativeInstructions.Array;		//for next procedures
 native_parameters := 0;
+kept: *bool = 0;						//registers with variables for debugger, they are always on the stack
 ranges: *Range = 0;
 range_count := 0;
 blocks: Blocks.Array;
@@ -148,16 +149,35 @@ prepare_native :: (procedure: *ProcedureCode, end: s64, results: Numbers.Array) 
 	find_blocks();		//some jumps are gone
 	remove_unreachable();
 	find_live();
-	use_originals();
-	find_live();
-	while remove_useless() { find_live(); }
-	find_live();
-	split_registers();
-	find_live();
+	free(kept);
+	kept = malloc(shared_count + 1);
+	if with_variables {
+		for i: 0..procedure.variables.count - 1 { if procedure.variables[i].in_register { kept[procedure.variables[i].index] = true; } }
+	}
+	else {
+		use_originals();
+		find_live();
+		while remove_useless() { find_live(); }
+		find_live();
+		split_registers();
+		find_live();
+	}
 	fuse_jumps();
 	find_live();
 	find_ranges();
+	keep_registers();
 }
+
+//Debugger can read them any time
+keep_registers :: () {
+	for i: 0..shared_count - 1 {
+		if !kept[i] { continue; }
+		ranges[i].first = if i < native_parameters then -1 else 0;
+		ranges[i].last = native.count;
+		ranges[i].is_used = true;
+	}
+}
+is_kept :: (reg: s64) -> bool { return reg < shared_count && kept[reg]; }
 
 //Memory from the previous procedure is used again
 new_instruction :: () -> *NativeInstruction {
@@ -482,6 +502,7 @@ fuse_jumps :: () {
 		jump := native[block.end - 1];
 		if jump.is_removed || (jump.op != Op.JUMP_IF && jump.op != Op.JUMP_IF_NOT) { continue; }
 		if jump.a < shared_count && block.live[jump.a] { continue; }
+		if is_kept(jump.a) { continue; }
 		previous := previous_instruction(block, block.end - 1);
 		if previous == -1 { continue; }
 		it := native[previous];

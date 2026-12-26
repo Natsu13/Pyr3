@@ -42,12 +42,14 @@ private:
 	bool is_live_after(const Block& block, int reg) { return reg < shared_count && block.live[reg]; }
 	void fuse_jumps();
 	void find_ranges();
+	void keep_registers();
 	Set live_before(const Block& block);
 public:
 	vector<NativeInstruction> code;		//imm of jumps is index here
 	vector<bool> is_target;				//something jumps here
 	vector<RegisterRange> ranges;		//for every register
 	int parameter_count;
+	vector<bool> kept;					//registers with variables for debugger, they are always on the stack
 
 	//results are counts of returned values for all procedures
 	NativeCode(const Program& program, int procedure, int end, const vector<int>& results);

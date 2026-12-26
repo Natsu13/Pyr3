@@ -129,6 +129,8 @@ VariableInfo :: struct {
 	index: s64;			//register or offset in memory
 	from: s64;
 	to: s64;			//-1 when it's still open
+	ready: s64;			//from here has the variable its value, only for debugger and without optimizer
+	declaration: *Node;
 }
 
 ProcedureCode :: struct {
@@ -180,6 +182,7 @@ procedures: Procedures.Array;
 foreigns: Foreigns.Array;
 globals: Variables.Array;
 globals_size := 0;
+with_variables := false;			//debugger sees variables, so each has its own place and nothing changes them
 startup: Numbers.Array;				//procedures called one after another
 fail_procedure := -1;				//gets place in source code and message
 fail_index_procedure := -1;			//gets place, index, count and if it was string

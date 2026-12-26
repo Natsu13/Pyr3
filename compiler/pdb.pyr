@@ -3,6 +3,7 @@
 
 #import "generator";
 #import "system";
+#import "pdb_types";
 
 PdbLine :: struct {
 	position: s64;		//from the start of the function
@@ -30,44 +31,33 @@ STREAM_GLOBALS :: 9;
 STREAM_PUBLICS :: 10;
 STREAM_REFERENCES :: 11;
 STREAM_SECTIONS :: 12;
-STREAM_COUNT :: 13;
+STREAM_VIEWS :: 13;
+STREAM_VIEWS_HEADER :: 14;
+STREAM_COUNT :: 15;
 NO_STREAM :: 0xFFFF;
-PROCEDURE_TYPE :: 0x1001;
 HASH_BUCKETS :: 4096;
 
-pdb_streams: Bytes.Array[13];
+//How Visual Studio shows our types, it reads this file from PDB
+VIEWS_NAME :: "pyr.natvis";
+VIEWS_OFFSET :: 1;				//of the name in names
+add_views :: (text: *Bytes.Array) {
+	add_text(text, "<?xml version='1.0' encoding='utf-8'?>\n");
+	add_text(text, "<AutoVisualizer xmlns='http://schemas.microsoft.com/vstudio/debugger/natvis/2010'>\n");
+	add_text(text, "<Type Name='string'><DisplayString>{data,[count]s8}</DisplayString><StringView>data,[count]s8</StringView></Type>\n");
+	add_text(text, "<Type Name='view&lt;*&gt;'><DisplayString>{{ count={count} }}</DisplayString>");
+	add_text(text, "<Expand><ArrayItems><Size>count</Size><ValuePointer>data</ValuePointer></ArrayItems></Expand></Type>\n");
+	add_text(text, "</AutoVisualizer>\n");
+}
+
+pdb_streams: Bytes.Array[15];
 pdb_file_indexes: Offsets.Map;		//by name in token
 pdb_files: Letters.Array;			//full paths
 pdb_file_names: Numbers.Array;		//where are they in names
-pdb_names: Bytes.Array;				//all paths
+pdb_names: Bytes.Array;				//all paths, name of file with views is the first
 pdb_symbols: Bytes.Array;			//of module, the whole program is one
 pdb_lines: Bytes.Array;
-pdb_references: Bytes.Array;		//global list of procedures
-pdb_procedures: PdbSymbols.Array;	//name and position in references
-
-checksum :: (bytes: Bytes.Array) -> s64 {
-	result := 0;
-	for i: 0..bytes.count - 1 {
-		result = result ^ bytes.data[i];
-		for q: 0..7 { if (result & 1) != 0 { result = (result >> 1) ^ 0xEDB88320; } else { result = result >> 1; } }
-	}
-	return result;
-}
-
-name_hash :: (name: string) -> s64 {
-	result := 0;
-	i := 0;
-	while i < name.count {
-		size := 4;
-		if i + 4 > name.count { size = 2; }
-		if i + 2 > name.count { size = 1; }
-		for q: 0..size - 1 { result = result ^ ((cast(s64) name[i + q] & 255) << q * 8); }
-		i += size;
-	}
-	result = result | 0x20202020;
-	result = result ^ (result >> 11);
-	return result ^ (result >> 16);
-}
+pdb_references: Bytes.Array;		//list of procedures and global variables
+pdb_globals: PdbSymbols.Array;	//name and position in references
 
 //Order of names with the same hash, shorter are first and size of letters doesn't matter
 is_name_before :: (a: string, b: string) -> bool {
@@ -82,12 +72,6 @@ is_name_before :: (a: string, b: string) -> bool {
 		if first != second { return first < second; }
 	}
 	return false;
-}
-
-//Text with zero at the end
-add_ended_text :: (bytes: *Bytes.Array, text: string) {
-	add_text(bytes, text);
-	Bytes.add(bytes, 0);
 }
 
 //Symbol has its size at the start and is aligned to 4
@@ -112,6 +96,8 @@ debug_path :: (name: string) -> string {
 //Everything what must be known before the exe is written
 prepare_pdb :: () {
 	Bytes.add(&pdb_names, 0);
+	add_ended_text(&pdb_names, VIEWS_NAME);
+	add_procedure_type();
 	add_number(&pdb_symbols, 4, 4);		//version
 	object: Bytes.Array;
 	add_number(&object, 0, 4);
@@ -127,6 +113,8 @@ prepare_pdb :: () {
 
 	place := 0;
 	for i: 0..functions.count - 1 { place = add_pdb_function(functions[i], place); }
+	add_pdb_globals();
+	finish_types();
 }
 
 pdb_file_index :: (token: *Token) -> s64 {
@@ -152,11 +140,12 @@ add_pdb_function :: (function: *NativeFunction, first_place: s64) -> s64 {
 	name := if function.start == entry then "entry" else "callback";
 	added: PdbLines.Array;
 	defer PdbLines.free(&added);
+	is_ours := true;
 	if index >= 0 {
 		info := procedures[index];
 		name = info.name;
 		if name.count == 0 { name = "procedure"; }
-		is_ours := info.procedure == 0 || !is_in_library(info.procedure.token);
+		is_ours = info.procedure == 0 || !is_in_library(info.procedure.token);
 		first := place;
 		while place < code_places.count && code_places[place].position < function.end {
 			it := code_places[place];
@@ -182,7 +171,7 @@ add_pdb_function :: (function: *NativeFunction, first_place: s64) -> s64 {
 	add_number(&content, 0, 4);		//here will be the end
 	add_number(&content, 0, 4);
 	add_number(&content, size, 4);
-	add_number(&content, function.prologue_size, 4);
+	add_number(&content, max(function.body, function.prologue_size), 4);
 	add_number(&content, size - 1, 4);
 	add_number(&content, PROCEDURE_TYPE, 4);
 	add_number(&content, function.start, 4);
@@ -190,6 +179,7 @@ add_pdb_function :: (function: *NativeFunction, first_place: s64) -> s64 {
 	add_number(&content, 0, 1);
 	add_ended_text(&content, name);
 	add_symbol(&pdb_symbols, 0x1110, content);
+	add_pdb_variables(function, start, is_ours);
 	set_number(&pdb_symbols, start + 8, pdb_symbols.count, 4);
 	nothing: Bytes.Array;
 	add_symbol(&pdb_symbols, 6, nothing);
@@ -201,10 +191,78 @@ add_pdb_function :: (function: *NativeFunction, first_place: s64) -> s64 {
 	add_number(&reference, 1, 2);	//module
 	add_ended_text(&reference, name);
 	symbol: PdbSymbol = { name, pdb_references.count };
-	PdbSymbols.add(&pdb_procedures, symbol);
+	PdbSymbols.add(&pdb_globals, symbol);
 	add_symbol(&pdb_references, 0x1125, reference);
 	if added.count > 0 { add_pdb_lines(function, added); }
 	return place;
+}
+
+add_pdb_globals :: () {
+	for i: 0..globals.count - 1 {
+		it := globals[i];
+		if it.name[0] == ' ' { continue; }
+		content: Bytes.Array;
+		add_number(&content, type_index(type_of_declaration(it.declaration)), 4);
+		add_number(&content, globals_place + it.index, 4);
+		add_number(&content, IN_ZERO + 1, 2);
+		add_ended_text(&content, it.name);
+		symbol: PdbSymbol = { it.name, pdb_references.count };
+		PdbSymbols.add(&pdb_globals, symbol);
+		add_symbol(&pdb_references, 0x110D, content);
+	}
+}
+
+PdbBlock :: struct { from: s64; to: s64; symbol: s64; }
+PdbBlocks :: #import "array" (T = PdbBlock);
+pdb_blocks: PdbBlocks.Array;
+
+close_pdb_block :: () {
+	block := PdbBlocks.pop(&pdb_blocks);
+	set_number(&pdb_symbols, block.symbol + 8, pdb_symbols.count, 4);
+	nothing: Bytes.Array;
+	add_symbol(&pdb_symbols, 6, nothing);
+}
+
+//Variable is visible only from the place where it has its value, so there are blocks inside of blocks
+add_pdb_variables :: (function: *NativeFunction, start: s64, is_ours: bool) {
+	sorted: NativeVariables.Array;
+	defer NativeVariables.free(&sorted);
+	for i: 0..function.variables.count - 1 {
+		it := function.variables[i];		//hidden ones have space in the name
+		if it.from >= it.to || it.info.name[0] == ' ' || (is_ours && is_in_library(it.info.declaration.name)) { continue; }
+		place := sorted.count;
+		while place > 0 && (sorted[place - 1].from > it.from || (sorted[place - 1].from == it.from && sorted[place - 1].to < it.to)) { place--; }
+		NativeVariables.insert(&sorted, place, it);
+	}
+
+	whole: PdbBlock = { 0, function.end - function.start, start };
+	PdbBlocks.clear(&pdb_blocks);
+	PdbBlocks.add(&pdb_blocks, whole);
+	for i: 0..sorted.count - 1 {
+		it := sorted[i];
+		while pdb_blocks[pdb_blocks.count - 1].to <= it.from { close_pdb_block(); }
+		last := pdb_blocks[pdb_blocks.count - 1];
+		to := min(it.to, last.to);
+		if last.from != it.from || last.to != to {
+			block: Bytes.Array;
+			add_number(&block, last.symbol, 4);
+			add_number(&block, 0, 4);
+			add_number(&block, to - it.from, 4);
+			add_number(&block, function.start + it.from, 4);
+			add_number(&block, 1, 2);
+			add_number(&block, 0, 1);
+			added: PdbBlock = { it.from, to, pdb_symbols.count };
+			PdbBlocks.add(&pdb_blocks, added);
+			add_symbol(&pdb_symbols, 0x1103, block);
+		}
+		content: Bytes.Array;
+		add_number(&content, it.offset, 4);
+		add_number(&content, type_index(type_of_declaration(it.info.declaration)), 4);
+		add_number(&content, 335, 2);		//rsp
+		add_ended_text(&content, it.info.name);
+		add_symbol(&pdb_symbols, 0x1111, content);
+	}
+	while pdb_blocks.count > 1 { close_pdb_block(); }
 }
 
 add_pdb_lines :: (function: *NativeFunction, added: PdbLines.Array) {
@@ -238,11 +296,11 @@ pdb_identity :: () -> Bytes.Array {
 	add_number(&result, checksum(image_code), 4);
 	add_number(&result, checksum(image_data), 4);
 	add_number(&result, checksum(pdb_lines), 4);
-	add_number(&result, checksum(pdb_names), 4);
+	add_number(&result, checksum(pdb_symbols), 4);
 	return result;
 }
 
-types_stream :: (records: Bytes.Array, count: s64, hash_stream: s64) -> Bytes.Array {
+types_stream :: (records: Bytes.Array, count: s64, hashes: s64, offsets: s64, hash_stream: s64) -> Bytes.Array {
 	stream: Bytes.Array;
 	add_number(&stream, 20040203, 4);
 	add_number(&stream, 56, 4);
@@ -253,12 +311,11 @@ types_stream :: (records: Bytes.Array, count: s64, hash_stream: s64) -> Bytes.Ar
 	add_number(&stream, NO_STREAM, 2);
 	add_number(&stream, 4, 4);
 	add_number(&stream, 0x3FFFF, 4);
-	offsets := if count > 0 then 8 else 0;
 	add_number(&stream, 0, 4);						//hashes of all types
-	add_number(&stream, count * 4, 4);
-	add_number(&stream, count * 4, 4);				//where are types in the stream
+	add_number(&stream, hashes, 4);
+	add_number(&stream, hashes, 4);					//where are types in the stream
 	add_number(&stream, offsets, 4);
-	add_number(&stream, count * 4 + offsets, 4);	//changes, there are none
+	add_number(&stream, hashes + offsets, 4);		//changes, there are none
 	add_number(&stream, 0, 4);
 	add_bytes(&stream, records);
 	return stream;
@@ -286,21 +343,63 @@ names_stream :: (text: Bytes.Array, names: Letters.Array, offsets: Numbers.Array
 }
 
 info_stream :: (identity: Bytes.Array) -> Bytes.Array {
+	names: string[3] = { "/names", concat("/src/files/", VIEWS_NAME), "/src/headerblock" };
+	streams: s64[3] = { STREAM_NAMES, STREAM_VIEWS, STREAM_VIEWS_HEADER };
+	slot_names: s64[8];		//offset of name and stream
+	slot_streams: s64[8];
+	texts: Bytes.Array;
+	used := 0;
+	for i: 0..2 {
+		slot := (name_hash(names[i]) & 0xFFFF) % 8;
+		while slot_streams[slot] != 0 { slot = (slot + 1) % 8; }
+		slot_names[slot] = texts.count;
+		slot_streams[slot] = streams[i];
+		used = used | 1 << slot;
+		add_ended_text(&texts, names[i]);
+	}
+
 	stream: Bytes.Array;
 	add_number(&stream, 20000404, 4);
 	for i: 0..3 { Bytes.add(&stream, identity[i]); }
 	add_number(&stream, 1, 4);
 	add_bytes(&stream, identity);
-	add_number(&stream, 7, 4);
-	add_ended_text(&stream, "/names");
-	add_number(&stream, 1, 4);		//hash table with one name
+	add_number(&stream, texts.count, 4);
+	add_bytes(&stream, texts);
+	add_number(&stream, 3, 4);		//hash table
 	add_number(&stream, 8, 4);
 	add_number(&stream, 1, 4);
-	add_number(&stream, 1 << (name_hash("/names") & 0xFFFF) % 8, 4);
+	add_number(&stream, used, 4);
 	add_number(&stream, 0, 4);
-	add_number(&stream, 0, 4);
-	add_number(&stream, STREAM_NAMES, 4);
+	for i: 0..7 {
+		if slot_streams[i] == 0 { continue; }
+		add_number(&stream, slot_names[i], 4);
+		add_number(&stream, slot_streams[i], 4);
+	}
 	add_number(&stream, 20140508, 4);
+	return stream;
+}
+
+//List of files inside of PDB
+views_header :: (views: Bytes.Array) -> Bytes.Array {
+	size := 64 + 20 + 4 + 40;
+	stream: Bytes.Array;
+	add_number(&stream, 19980827, 4);
+	add_number(&stream, size, 4);
+	add_number(&stream, 0, 8);
+	add_number(&stream, 1, 4);
+	fill_to(&stream, 64);
+	add_number(&stream, 1, 4);		//hash table with one file
+	add_number(&stream, 2, 4);
+	add_number(&stream, 1, 4);
+	add_number(&stream, 1 << (name_hash(VIEWS_NAME) & 0xFFFF) % 2, 4);
+	add_number(&stream, 0, 4);
+	add_number(&stream, VIEWS_OFFSET, 4);
+	add_number(&stream, 40, 4);
+	add_number(&stream, 19980827, 4);
+	add_number(&stream, checksum(views), 4);
+	add_number(&stream, views.count, 4);
+	for 1..3 { add_number(&stream, VIEWS_OFFSET, 4); }
+	fill_to(&stream, size);
 	return stream;
 }
 
@@ -514,29 +613,22 @@ pdb_content :: () -> Bytes.Array {
 write_pdb :: (file: string, identity: Bytes.Array, sections: Bytes.Array) -> bool {
 	pdb_streams[STREAM_INFO] = info_stream(identity);
 
-	//Every procedure is only void (), types are not known yet
-	arguments: Bytes.Array;
-	add_number(&arguments, 6, 2);
-	add_number(&arguments, 0x1201, 2);
-	add_number(&arguments, 0, 4);
-	procedure: Bytes.Array;
-	add_number(&procedure, 14, 2);
-	add_number(&procedure, 0x1008, 2);
-	add_number(&procedure, 3, 4);
-	add_number(&procedure, 0, 4);
-	add_number(&procedure, 0x1000, 4);
-	hashes: Bytes.Array;
-	add_number(&hashes, checksum(arguments) % 0x3FFFF, 4);
-	add_number(&hashes, checksum(procedure) % 0x3FFFF, 4);
-	add_number(&hashes, 0x1000, 4);
-	add_number(&hashes, 0, 4);
-	add_bytes(&arguments, procedure);
-	nothing: Bytes.Array;
-	pdb_streams[STREAM_TYPES] = types_stream(arguments, 2, STREAM_TYPES_HASH);
-	pdb_streams[STREAM_IDS] = types_stream(nothing, 0, STREAM_IDS_HASH);
-	pdb_streams[STREAM_TYPES_HASH] = hashes;
+	nothing: Bytes.Array;	//procedures would be in ids, but they have only one type
+	pdb_streams[STREAM_TYPES] = types_stream(pdb_records, pdb_type_count, pdb_type_hashes.count, pdb_type_offsets.count, STREAM_TYPES_HASH);
+	pdb_streams[STREAM_IDS] = types_stream(nothing, 0, 0, 0, STREAM_IDS_HASH);
+	add_bytes(&pdb_type_hashes, pdb_type_offsets);
+	pdb_streams[STREAM_TYPES_HASH] = pdb_type_hashes;
+	views: Bytes.Array;
+	add_views(&views);
+	pdb_streams[STREAM_VIEWS] = views;
+	pdb_streams[STREAM_VIEWS_HEADER] = views_header(views);
 
-	pdb_streams[STREAM_NAMES] = names_stream(pdb_names, pdb_files, pdb_file_names);
+	all_names: Letters.Array;
+	all_offsets: Numbers.Array;
+	Letters.add(&all_names, VIEWS_NAME);
+	Numbers.add(&all_offsets, VIEWS_OFFSET);
+	for i: 0..pdb_files.count - 1 { Letters.add(&all_names, pdb_files[i]); Numbers.add(&all_offsets, pdb_file_names[i]); }
+	pdb_streams[STREAM_NAMES] = names_stream(pdb_names, all_names, all_offsets);
 	pdb_streams[STREAM_DEBUG] = module_info(sections);
 
 	module: Bytes.Array;
@@ -551,7 +643,7 @@ write_pdb :: (file: string, identity: Bytes.Array, sections: Bytes.Array) -> boo
 	add_number(&module, 0, 4);
 	pdb_streams[STREAM_MODULE] = module;
 
-	pdb_streams[STREAM_GLOBALS] = hash_table(pdb_procedures);
+	pdb_streams[STREAM_GLOBALS] = hash_table(pdb_globals);
 	no_symbols: PdbSymbols.Array;
 	publics := hash_table(no_symbols);
 	stream: Bytes.Array;

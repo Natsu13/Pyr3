@@ -133,6 +133,11 @@ main :: () {
 		if OS == Linux { set_target("linux-x64"); } else { set_target("windows-x64"); }
 	}
 
+	if is_debug && is_build && target_system == "Windows" { //for the file for debugger
+		with_places = true;
+		with_variables = !with_optimizer;
+	}
+
 	path := find_file(source);
 	text := File.read(path);
 	compile(path, text, prelude_file);
@@ -159,7 +164,6 @@ main :: () {
 	if with_bytecode { print_bytecode(); }
 
 	if target_system == "Linux" { use_linux_calls(); }
-	if is_debug && is_build && target_system == "Windows" { with_places = true; }	//they are also in the file for debugger
 	generate();
 	if is_direct_run { run_program(); }
 	if addresses.count > 0 {

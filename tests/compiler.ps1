@@ -1,5 +1,5 @@
 # Compares compiler in Pyr (compiler\pyr3.pyr) with the one in C++: .\tests\compiler.ps1 [-Exe path\to\Pyr3.exe]
-# Both build every program from tests, examples and compiler for Windows and Linux and for Windows also with --debug. Files must have the same bytes
+# Both build every program from tests, examples and compiler for Windows and Linux and for Windows also with --debug and for debugger (--debug --no-optimize). Files must have the same bytes
 # and for wrong programs must be all errors the same. The tested compiler is built by itself, not by the one in C++
 param([string]$Exe)
 
@@ -62,14 +62,14 @@ try {
         Where-Object { $_.Name -ne 'too_nested.pyr' }
     $index = 0
     foreach ($file in $files) {
-        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug') {
+        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize') {
             $index++
             $jobs += @{ File = $file.FullName; Target = $target; First = "$folder\a\$index.exe"; Second = "$folder\b\$index.exe" }
         }
     }
 
-    for ($start = 0; $start -lt $jobs.Count; $start += 4) {
-        $group = $jobs[$start..([Math]::Min($start + 3, $jobs.Count - 1))]
+    for ($start = 0; $start -lt $jobs.Count; $start += 8) {
+        $group = $jobs[$start..([Math]::Min($start + 7, $jobs.Count - 1))]
         foreach ($job in $group) {
             $options = "--target=$($job.Target) `"$($job.File)`""
             $job.Expected = Start-Build $Exe "`"--build=$($job.First)`" $options"
@@ -82,7 +82,7 @@ try {
                 if ($expected -ne 'exit code 0') { continue }
                 $a = Get-Content64 $job.First
                 $b = Get-Content64 $job.Second
-                if ($job.Target -like '*--debug' -and $a -ceq $b) { # file for debugger
+                if ($job.Target -like '*--debug*' -and $a -ceq $b) { # file for debugger
                     $a = Get-Content64 ([IO.Path]::ChangeExtension($job.First, '.pdb'))
                     $b = Get-Content64 ([IO.Path]::ChangeExtension($job.Second, '.pdb'))
                 }

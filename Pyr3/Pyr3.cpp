@@ -253,6 +253,7 @@ int main(int argc, char* argv[])
 	auto& type_resolver = compilation.type_resolver;
 	if (!build) interpret.first_argument = first_argument;
 	interpret.is_debug = !build || is_debug;
+	if (build && is_debug && !optimize && string(target->system) == "Windows") builder.show_variables();
 	if (!use_checks) builder.disable_checks();
 	if (print_memory) builder.print_memory_at_end();
 	for (int line : memory_lines) builder.print_memory_on_line(line);
@@ -290,6 +291,8 @@ int main(int argc, char* argv[])
 
 	//Memory is printed with all variables, optimizer would remove some of them
 	if (optimize && !with_memory) BytecodeOptimizer(*program, interpret.pointer_size, interpret.target != NULL).optimize();
+
+	program->types = &type_resolver;
 
 	double compile_time = miliseconds_since(start);
 	if (print_bytecode) BytecodeDebuger(*program, &type_resolver).debug();

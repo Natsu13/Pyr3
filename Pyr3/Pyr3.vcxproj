@@ -103,6 +103,7 @@
     <ClCompile Include="X64Generator.cpp" />
     <ClCompile Include="PeWriter.cpp" />
     <ClCompile Include="PdbWriter.cpp" />
+    <ClCompile Include="PdbTypes.cpp" />
     <ClCompile Include="ElfWriter.cpp" />
     <ClCompile Include="NativeRunner.cpp" />
     <ClCompile Include="Parser.cpp" />
@@ -132,6 +133,7 @@
     <ClInclude Include="X64Generator.h" />
     <ClInclude Include="PeWriter.h" />
     <ClInclude Include="PdbWriter.h" />
+    <ClInclude Include="PdbTypes.h" />
     <ClInclude Include="ElfWriter.h" />
     <ClInclude Include="NativeImage.h" />
     <ClInclude Include="NativeRunner.h" />

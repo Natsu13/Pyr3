@@ -66,6 +66,15 @@ private:
 
 	//State of procedure which is just now building
 	int current = -1;
+	//Value written elsewhere (constant, default value) belongs to the line where it's used
+	struct SameLine {
+		BytecodeBuilder& builder;
+		Token* where;
+		Token* caller;
+		SameLine(BytecodeBuilder* builder) : builder(*builder), where(builder->where), caller(builder->caller) { if (caller == NULL) builder->caller = where; }
+		~SameLine() { builder.where = where; builder.caller = caller; }
+	};
+
 	Token* where = NULL;
 	Token* caller = NULL;	//call of procedure with #caller, it's used instead of where
 	int next_register = 0;
@@ -90,6 +99,9 @@ private:
 	void set_jumps(const vector<int>& instructions) { for (int it : instructions) set_jump(it); }
 
 	void add_variable_info(AST_Declaration* declaration, AST_Type* type, const Variable& variable);
+	bool is_default(AST_Declaration* parameter, AST_Expression* value);
+	int build_argument(AST_Declaration* parameter, AST_Type* type, AST_Expression* value, bool is_foreign = false);
+	void show_constant(AST_Declaration* declaration, AST_Type* type);
 	void set_variable_ready(AST_Declaration* declaration);
 	void close_variables(size_t first);
 	void print_memory_on_line(Token* token);
@@ -252,6 +264,7 @@ private:
 	int convert(int reg, AST_Type* from, AST_Type* to, bool is_cast);
 public:
 	BytecodeBuilder(Interpret* interpret, TypeResolver* types);
+	void show_variables() { program.with_variables = true; }	//for debugger
 	void print_memory_at_end() { memory_at_end = true; }
 	void print_memory_on_line(int line) { memory_lines.insert(line); }
 	bool needs_values() { return !runs.empty(); }

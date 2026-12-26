@@ -81,14 +81,14 @@ void BytecodeBuilder::add_variable_info(AST_Declaration* declaration, AST_Type* 
 	if (caller != NULL) return;
 	int position = (int)program.code.size();
 	auto& list = variable.storage == STORAGE_GLOBAL ? program.globals : program.procedures[current].variables;
-	list.push_back({ declaration->ident->name, type, variable.storage == STORAGE_REGISTER, variable.index, position, position, -1 });
+	list.push_back({ declaration->ident->name, type, variable.storage == STORAGE_REGISTER, variable.index, position, position, -1, declaration });
 }
 
 void BytecodeBuilder::set_variable_ready(AST_Declaration* declaration) {
 	if (caller != NULL) return;
 	for (auto list : { &program.globals, &program.procedures[current].variables }) {
 		for (auto it = list->rbegin(); it != list->rend(); it++) {
-			if (it->name != declaration->ident->name) continue;
+			if (it->declaration != declaration) continue;
 			it->ready = (int)program.code.size();
 			return;
 		}
@@ -659,6 +659,7 @@ void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 		if (!types->is_constant(value)) interpret->fail(value->token, "You must pass only constant values to constant declaration");
 		if (types->can_convert_alone(types->type_of(value), type, value) == CONVERSION_NONE)
 			interpret->fail(value->token, "Value can't be converted to '%s'", types->type_to_string(type).c_str());
+		if (program.with_variables) show_constant(declaration, type);
 		return;
 	}
 
@@ -692,6 +693,20 @@ void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 	variables[declaration] = variable;
 	set_variable_ready(declaration);
 	own(declaration);
+}
+
+//Constant has no place in the program, so debugger gets copy of the value
+void BytecodeBuilder::show_constant(AST_Declaration* declaration, AST_Type* type) {
+	const int MAX_SIZE = 4096;	//the copy is on the stack
+	if (caller != NULL || (declaration->scope->flags & AST_BLOCK_FLAG_MAIN_BLOCK) || types->size_of(type) > MAX_SIZE) return;
+	auto place = new_variable(declaration, type);
+	variables.erase(declaration);
+	int saved_register = next_register;
+	int saved_memory = next_memory;
+	store(place, build_value(declaration->value, type));
+	next_register = saved_register;
+	next_memory = saved_memory;
+	set_variable_ready(declaration);
 }
 
 // a, b := call();
@@ -764,7 +779,7 @@ void BytecodeBuilder::build_list(AST_Block* list, AST_Type* type, int address, l
 		place.type = types->type_of_declaration(member);
 		place.offset = offset + member->offset;
 		if (members[i] != NULL) build_member(place, members[i]);
-		else if (member->value != NULL) build_member(place, member->value);
+		else if (member->value != NULL) { SameLine line(this); build_member(place, member->value); }
 		else if (types->has_defaults(place.type)) build_defaults(place.type, address, place.offset);
 	}
 }
@@ -783,7 +798,7 @@ void BytecodeBuilder::build_defaults(AST_Type* type, int address, long long offs
 			place.type = types->type_of_declaration(member);
 			place.address = address;
 			place.offset = offset + member->offset;
-			if (member->value != NULL) build_member(place, member->value);
+			if (member->value != NULL) { SameLine line(this); build_member(place, member->value); }
 			else if (types->has_defaults(place.type)) build_defaults(place.type, address, place.offset);
 		}
 		return;
@@ -1334,7 +1349,7 @@ void BytecodeBuilder::build_for(AST_For* ast_for) {
 }
 
 void BytecodeBuilder::build_parameter(AST_Declaration* parameter, AST_Type* type, AST_Expression* value) {
-	int reg = build_value(value, type);
+	int reg = build_argument(parameter, type, value);
 	parameter->inferred_type = type;
 	store(new_variable(parameter, type), reg);
 	set_variable_ready(parameter);
@@ -1729,7 +1744,7 @@ void BytecodeBuilder::evaluate_runs() {
 void BytecodeBuilder::evaluate_run(int index) {
 	auto& run = runs[index];
 	if (run.is_ready) return;
-	if (run.is_running) runner->error("Value of #run needs itself");
+	if (run.is_running) runner->error_at(run.node->token, "Value of #run needs itself");
 	run.is_running = true;
 	Token* last = runner->change_run(run.node->token);
 
@@ -2335,8 +2350,10 @@ int BytecodeBuilder::build_ident(AST_Ident* ident) {
 		long long number;
 		types->const_int(ident, &number); //reports a: s64 : a;
 	}
-	if (declaration->flags & AST_DECLARATION_FLAG_CONSTANT)
+	if (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) {
+		SameLine line(this);
 		return build_value(declaration->value, types->type_of_declaration(declaration));
+	}
 
 	return load(place_of(ident));
 }
@@ -2887,6 +2904,17 @@ int BytecodeBuilder::build_call(AST_Unary* call) {
 	return free_unused(call, procedure, build_call_procedure(procedure, call->values, call));
 }
 
+//Copy of default value has the same token
+bool BytecodeBuilder::is_default(AST_Declaration* parameter, AST_Expression* value) {
+	return parameter->default_value != NULL && value->token == parameter->default_value->token;
+}
+
+int BytecodeBuilder::build_argument(AST_Declaration* parameter, AST_Type* type, AST_Expression* value, bool is_foreign) {
+	if (!is_default(parameter, value)) return build_value(value, type, is_foreign);
+	SameLine line(this);
+	return build_value(value, type, is_foreign);
+}
+
 //Address of the procedure is behind the arguments
 int BytecodeBuilder::build_value_call(AST_Unary* call) {
 	Token* call_token = where;
@@ -2897,7 +2925,7 @@ int BytecodeBuilder::build_value_call(AST_Unary* call) {
 	int address = new_register();
 	emit(OP_MOVE, address, build_expression(call->left));
 	int first = new_register(max(count + 1, (int)returned.size()));
-	for (int i = 0; i < count; i++) emit(OP_MOVE, first + i, build_value(call->values[i], types->type_of_declaration(params[i])));
+	for (int i = 0; i < count; i++) emit(OP_MOVE, first + i, build_argument(params[i], types->type_of_declaration(params[i]), call->values[i]));
 	emit(OP_MOVE, first + count, address);
 	where = call_token;
 	emit(OP_CALL_VALUE, first, first, count + 1, (long long)returned.size());
@@ -2941,7 +2969,7 @@ int BytecodeBuilder::build_inline_call(AST_Procedure* original, const vector<AST
 	for (size_t i = 0; i < params.size(); i++) {
 		AST_Type* type = types->type_of_declaration(params[i]);
 		caller = saved_caller;
-		values.push_back(build_value(arguments[i], type));
+		values.push_back(build_argument(params[i], type, arguments[i]));
 		if (caller == NULL && (procedure->flags & AST_PROCEDURE_FLAG_CALLER)) caller = call_token;
 
 		auto& name = params[i]->ident->name->value;
@@ -2995,7 +3023,7 @@ int BytecodeBuilder::build_call_procedure(AST_Procedure* procedure, const vector
 	//arguments must be in registers next to each other
 	int first = new_register(max(count, (int)returned.size()));
 	for (int i = 0; i < count; i++) {
-		int value = build_value(arguments[i], types->type_of_declaration(params[i]), is_foreign);
+		int value = build_argument(params[i], types->type_of_declaration(params[i]), arguments[i], is_foreign);
 		if (is_foreign && types->is_basic(types->type_of_declaration(params[i]), AST_Type_string)) { //system library knows only char*
 			int data = new_register();
 			emit_typed(TYPED_LOAD, KIND_POINTER, data, value, -1, offsetof(StringValue, data));

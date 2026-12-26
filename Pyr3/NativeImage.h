@@ -18,12 +18,22 @@ struct Relocation {
 	int rest;			//bytes of the instruction behind this place
 };
 
+//Where is the variable on the stack, positions are from the start of the function
+struct NativeVariable {
+	const VariableInfo* info;
+	int offset;			//from rsp
+	size_t from;
+	size_t to;
+};
+
 struct NativeFunction {
 	size_t start;
 	size_t end;
 	int prologue_size;
 	vector<pair<int, int>> pushes;	//offset behind the push and register
 	int stack_size;
+	int body = 0;		//parameters are on their places from here
+	vector<NativeVariable> variables;	//only with Program::with_variables
 };
 
 //Place in source code for option --address, the exe has only a part of them
@@ -39,6 +49,7 @@ struct NativeImage {
 	string data;
 	size_t zero_size = 0;
 	size_t entry = 0;
+	size_t globals = 0;			//in SECTION_ZERO
 	size_t place_offset = 0;	//in data, pointer to the place where was runtime or foreign procedure called
 	vector<ForeignProcedure> imports;
 	vector<Relocation> relocations;

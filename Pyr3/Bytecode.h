@@ -1,6 +1,8 @@
 #pragma once
 #include "Interpret.h"
 
+class TypeResolver;
+
 //Kinds of values which the instructions work with
 enum ValueKind { KIND_S8, KIND_S16, KIND_S32, KIND_S64, KIND_U8, KIND_U16, KIND_U32, KIND_U64, KIND_F32, KIND_F64, KIND_COUNT };
 inline bool is_float_kind(ValueKind kind) { return kind == KIND_F32 || kind == KIND_F64; }
@@ -150,6 +152,7 @@ struct VariableInfo {
 	int from;
 	int ready;		//from here has the variable its value
 	int to;			//-1 when it's still open
+	const void* declaration;	//copies of inline procedure have the same names
 };
 
 struct ProcedureCode {
@@ -198,6 +201,8 @@ struct Program {
 	vector<AsmCode> asms;
 	int globals_size = 0;
 	vector<VariableInfo> globals;
+	TypeResolver* types = NULL;	//for the file for debugger
+	bool with_variables = false;	//debugger sees variables, so each has its own place and nothing changes them
 	int init_procedure = -1;
 	int start_procedure = -1;	//in prelude, it calls main
 	int main_procedure = -1;
