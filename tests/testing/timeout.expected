@@ -1,0 +1,35 @@
+FAIL  loop
+    before
+    timeout.pyr:10,8 runtime error: Test didn't end in 100 ms
+       10 |     while true { }
+          |           ^~~~
+      in test "loop"
+      called from timeout.pyr:8,25
+    memory: nothing was allocated
+FAIL  sleep
+    timeout.pyr:6,6 runtime error: Test didn't end in 100 ms
+        6 |     Time.sleep(1000000);
+          |         ^
+      in wait
+      called from test "sleep", timeout.pyr:12,33
+      called from timeout.pyr:12,26
+    memory: nothing was allocated
+FAIL  in memory
+    timeout.pyr:15,8 runtime error: Test didn't end in 100 ms
+       15 |     while true { }
+          |           ^~~~
+      in test "in memory"
+      called from timeout.pyr:13,30
+    memory: 24 bytes in 1 blocks at the end, 24 bytes at most, malloc was called 1 times
+      timeout.pyr:14,7 24 bytes
+FAIL  both arguments
+    timeout.pyr:17,69 runtime error: Test didn't end in 100 ms
+       17 | #test "both arguments" (check_memory = true, timeout = 100) { while true { } }
+          |                                                                     ^~~~
+      in test "both arguments"
+      called from timeout.pyr:17,56
+    memory: nothing was allocated
+ok    in time
+ok    without limit
+
+2 of 6 tests passed

@@ -535,7 +535,10 @@ void BytecodeBuilder::build_statement(AST_Expression* expression) {
 	case AST_DEFER:			build_defer((AST_Defer*)expression); return;
 	case AST_JUMP:			build_jump((AST_Jump*)expression); return;
 	case AST_ASM:			build_asm((AST_Asm*)expression); return;
-	case AST_STORED:		build_error((AST_Stored*)expression); return;
+	case AST_STORED:
+		if (((AST_Stored*)expression)->kind == STORED_ASSERT) build_assert((AST_Stored*)expression);
+		else build_error((AST_Stored*)expression);
+		return;
 	case AST_OPERATOR:
 	case AST_DIRECTIVE:		return;
 	}
@@ -544,6 +547,50 @@ void BytecodeBuilder::build_statement(AST_Expression* expression) {
 	if (block != NULL) { build_given_block((AST_Unary*)expression, block); return; }
 	build_expression(expression);
 	if (!has_effect(expression)) interpret->fail(expression->token, "This does nothing, its value isn't used");
+}
+
+//#assert with #run, nothing from it is in the code. Also the values in its text can be from #run
+void BytecodeBuilder::build_assert(AST_Stored* check) {
+	auto value = (AST_Stored*)check->value;
+	AST_Type* type = types->type_of(value->value);
+	if (!types->is_integer(type) && !types->is_basic(type, AST_Type_bool)) interpret->fail(check->token, "Type '%s' can't be used as condition", types->type_to_string(type).c_str());
+	add_run(value);
+
+	auto error = (AST_Stored*)check->arguments[0];
+	auto prepare = [&](AST_Expression*& it) {
+		if (types->when_known(it) != 2) return;
+		auto run = interpret->create<AST_Stored>(it->token, it->scope);
+		run->value = it;
+		add_run(run);
+		it = run;
+	};
+	prepare(error->value);
+	for (auto& it : error->arguments) prepare(it);
+	asserts.push_back(check);
+}
+
+//Values of all #run are ready
+void BytecodeBuilder::check_asserts() {
+	for (auto check : asserts) {
+		if (runs[((AST_Stored*)check->value)->index].number != 0) continue;
+		auto error = (AST_Stored*)check->arguments[0];
+		auto set_value = [&](AST_Expression* it) {
+			if (it->type != AST_STORED || ((AST_Stored*)it)->index < 0) return;
+			auto stored = (AST_Stored*)it;
+			auto& run = runs[stored->index];
+			stored->is_known = true;
+			stored->number = run.number;
+			if (run.kind != CONSTANT_STRING) return;
+			auto text = (const StringValue*)(uintptr_t)run.number;
+			if (text != NULL) stored->text.assign(text->data, (size_t)text->count);
+		};
+		set_value(error->value);
+		for (auto it : error->arguments) set_value(it);
+		try {
+			build_error(error);
+		}
+		catch (CompileError&) {} //already reported
+	}
 }
 
 //#compile_error is reported on the call which isn't in generic procedure, there was the type chosen
@@ -1690,13 +1737,7 @@ void BytecodeBuilder::build_elements(AST_Array* type, int address, int from) {
 
 int BytecodeBuilder::build_stored(AST_Stored* stored) {
 	if (stored->kind == STORED_RUN) {
-		if (stored->index < 0) {
-			stored->index = (int)runs.size();
-			Token* token = stored->token;
-			string key = to_string(token->row) + ":" + to_string(token->column) + ":" + token->file_name + "|" + types->type_to_string(types->type_of(stored));
-			key += "|" + to_string(run_counts[key]++); //every copy of the procedure has its own value
-			runs.push_back({ stored, key });
-		}
+		add_run(stored);
 		return build_run(stored->index);
 	}
 
@@ -1732,6 +1773,15 @@ int BytecodeBuilder::build_stored(AST_Stored* stored) {
 	if (file.text != NULL) emit(OP_CONST, reg, -1, CONSTANT_STRING, (long long)(uintptr_t)file.text);
 	else emit(OP_CONST, reg, -1, CONSTANT_DATA, (long long)(uintptr_t)file.block->bytes.data());
 	return reg;
+}
+
+void BytecodeBuilder::add_run(AST_Stored* stored) {
+	if (stored->index >= 0) return;
+	Token* token = stored->token;
+	string key = to_string(token->row) + ":" + to_string(token->column) + ":" + token->file_name + "|" + types->type_to_string(types->type_of(stored));
+	key += "|" + to_string(run_counts[key]++); //every copy of the procedure has its own value
+	stored->index = (int)runs.size();
+	runs.push_back({ stored, key });
 }
 
 int BytecodeBuilder::build_run(int index) {
@@ -1777,6 +1827,7 @@ void BytecodeBuilder::evaluate_runs() {
 	program.globals_size = globals_size;
 	program.text_joins.erase(program.text_joins.lower_bound((int)code_count), program.text_joins.end());
 	runs.resize(run_count);
+	if (!interpret->isError()) check_asserts();
 }
 
 //Called by the runner for every #run and also when the code comes to its value sooner

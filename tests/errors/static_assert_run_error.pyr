@@ -1,0 +1,1 @@
+f :: (x: s64) -> s64 { return 1 / x; } #assert(#run f(0) == 1); main :: () { }

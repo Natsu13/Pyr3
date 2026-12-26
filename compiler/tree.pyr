@@ -108,6 +108,7 @@ Node :: struct {
 	code_index: s64;		//PROCEDURE, index of its code or 0
 	stored_kind: StoredKind;	//STORED, value is the expression, name of the file or text of the error with values in items
 	stored_index: s64;		//in stored.pyr, 0 when it wasn't used yet
+	is_known: bool;			//value of #run for text of the error, it's in integer or text
 	own_type: *Node;		//PROCEDURE, its type when it is used as value
 	used_at: *Token;		//PROCEDURE, copy of generic one, the first call of it
 	used_in: *Node;			//and procedure with this call
@@ -131,7 +132,8 @@ NodeKind :: enum {
 TypeKind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }	//VARIANT is enum with values: enum { Circle: float; Empty; }
 Basic :: enum { S8; S16; S32; S64; U8; U16; U32; U64; CHAR; BOOL; FLOAT; F64; VOID; STRING; POINTER; TYPE; }
 Literal :: enum { NONE; NUMBER; TEXT; REAL :: 4; BOOL :: 8; CHAR :: 16; }
-StoredKind :: enum { RUN; FILE; TEXT; ERROR; }	// #run expression, #embed "file", #embed_text "file", #compile_error("text %s", T.name)
+StoredKind :: enum { RUN; FILE; TEXT; ERROR; ASSERT; }	// #run expression, #embed "file", #embed_text "file", #compile_error("text %s", T.name)
+								//and #assert with #run, value is the condition as #run and the first item is the error
 Storage :: enum { NONE; REGISTER; LOCAL; GLOBAL; }
 Layout :: enum { NONE; IN_PROGRESS; DONE; FAILED; }
 

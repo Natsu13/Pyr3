@@ -119,8 +119,9 @@ FAIL      0.06 ms  odd number
 - What the test printed and its memory are shown only when it failed. Under memory are places of blocks which weren't freed at the moment of the error.
 - `#test "name" (check_memory = true) { }` fails also when something from `malloc` wasn't freed at the end of the test. The error is on the line where the first such block was allocated.
   Texts from `format` and `a + b` are such memory too. Memory which stays in global variables also isn't freed.
+- Every test has a time limit of one minute, then it fails with the error on the line where it was: `#test "name" (timeout = 500) { }` changes it to 500 ms and `timeout = 0` is without limit.
 - How the tests run is in `library/modules/testing.pyr`, the compiler only calls its procedure `run` for every test. Arguments behind the name are given to it, so new ones can be added there:
-  `run :: (name: string, check_memory := false, times := 1, body: #block)` allows `#test "name" (times = 5) { }`.
+  `run :: (name: string, check_memory := false, timeout := 60000, times := 1, body: #block)` allows `#test "name" (times = 5) { }`.
 - In normal program is nothing from tests, only their syntax is checked. Tests in imported files don't run, use `--test` on that file.
 - Constant `IS_TEST` is `true` only with `--test`. Tests always run on this computer, also with `--build --target=linux-x64`.
 - VS Code has a button next to every test and shows the error directly in the code, see [vscode](vscode/README.md).
@@ -436,7 +437,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - Text can have `%s`, `%d` and `%v` with values known in compilation: name of type, constant, `sizeof(T)`, value of enum, name from `membersof`. Result of `#run` or decimal number can't be there.
 - `#assert(sizeof(Point) == 16, "Point has %d bytes", sizeof(Point));` is checked in compilation and nothing from it is in the program, `assert` without `#` is checked when it runs.
   - The text doesn't have to be there and it has the same rules as in `#compile_error`. In generic procedure is the error reported on the line which called it with this type.
-  - The condition must be known in compilation: constants, `sizeof`, `T.is_integer`, `Color.count`. Variables and results of `#run` can't be there.
+  - The condition must be known in compilation: constants, `sizeof`, `T.is_integer`, `Color.count`. Variables can't be there.
+  - Results of `#run` can be in the condition and in the text too: `#assert(#run double(2) == 4);` or `#assert(TABLE[3] == 9, "there is %d", TABLE[3]);` with `TABLE :: #run make_table();`. It's checked after everything else is compiled.
 - `create :: (type: typeof($T)) -> *T { return malloc(sizeof(T)); }` has type as argument: `point := create(Point);`. Every type has its own copy of the procedure.
   - Inside is `type` the same as `T`. `typeof(*$T)` takes only pointers and `typeof(Pair($A, $B))` only this struct. It can have default type: `type: typeof($T) = s64`.
 - `for it, name: membersof(person) { println("%s = %v", name, it); }` goes through members of struct, `name` is constant string.

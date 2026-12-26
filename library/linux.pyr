@@ -255,3 +255,20 @@ finish_libc :: () {
 	exit(0);
 }
 exit :: (code: s32) #foreign "libc.so.6";
+
+// ---------------------------------------- time limit, only for module testing
+#if IS_TEST {
+	//After this time gets on_late the place where the program was
+	watch :: (milliseconds: s64) {
+		action: Action;
+		action.handler = on_alarm;
+		action.flags = 0x4C000004;		//the same as for errors, handler never returns
+		sys_sigaction(14, &action, 0, 8);
+		time: s64[4];					//only once, seconds and microseconds
+		time[2] = milliseconds / 1000;
+		time[3] = milliseconds % 1000 * 1000;
+		system_call(38, 0, time.data, 0);
+	}
+	on_alarm :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call { on_late(context[21], context[20]); }	//rip, rsp
+	end_now :: (code: s32) { exit_program(code); }
+}

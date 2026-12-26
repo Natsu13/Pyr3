@@ -159,6 +159,8 @@ private:
 	bool always_ends(AST_Expression* expression, bool is_complete = false);
 	void build_asm(AST_Asm* code);
 	void build_error(AST_Stored* error);
+	void build_assert(AST_Stored* check);
+	void check_asserts();
 	Loop build_loop_body(AST_Block* block, size_t break_scope);
 	void build_while(AST_While* ast_while);
 	void build_for(AST_For* ast_for);
@@ -182,6 +184,7 @@ private:
 		long long number = 0;
 	};
 	vector<Run> runs;
+	vector<AST_Stored*> asserts;	//#assert waiting for #run
 	struct Embedded {
 		const StringValue* text = NULL;
 		const DataBlock* block = NULL;
@@ -203,6 +206,7 @@ private:
 	BytecodeRunner* runner = NULL;	//only for #run
 
 	int build_stored(AST_Stored* stored);
+	void add_run(AST_Stored* stored);
 	int build_run(int index);
 	void build_procedures();
 	void evaluate_run(int index);

@@ -571,7 +571,7 @@ build_statement :: (node: *Node) {
 		case NodeKind.DEFER { build_defer(node); return; }
 		case NodeKind.JUMP { build_jump(node); return; }
 		case NodeKind.ASM { build_asm(node); return; }
-		case NodeKind.STORED { build_error(node); return; }
+		case NodeKind.STORED { if node.stored_kind == StoredKind.ASSERT { build_assert(node); } else { build_error(node); } return; }
 		case NodeKind.OPERATOR, NodeKind.DIRECTIVE { return; }
 		case NodeKind.UNARY { node.used_values = 0; }
 	}
@@ -588,6 +588,48 @@ has_effect :: (node: *Node) -> bool {
 		case NodeKind.STORED { return true; }
 	}
 	return false;
+}
+
+//#assert with #run, nothing from it is in the code. Also the values in its text can be from #run
+build_assert :: (check: *Node) {
+	type := type_of(check.value.value);
+	if is_failed { return; }
+	if !is_integer(type) && !is_basic(type, Basic.BOOL) { fail(check.token, "Type '%' can't be used as condition", type_to_string(type)); return; }
+	add_run(check.value);
+
+	error := check.items[0];
+	error.value = prepare_value(error.value);
+	for i: 0..error.items.count - 1 { error.items.data[i] = prepare_value(error.items[i]); }
+	if is_failed { return; }
+	Nodes.add(&asserts, check);
+}
+prepare_value :: (node: *Node) -> *Node {
+	if when_known(node, 0) != 2 { return node; }
+	stored := create(NodeKind.STORED, node.token, node.scope);
+	stored.value = node;
+	add_run(stored);
+	return stored;
+}
+
+//Values of all #run are ready
+check_asserts :: () {
+	for check: Nodes.list(asserts) {
+		if runs[check.value.stored_index - 1].number != 0 { continue; }
+		error := check.items[0];
+		set_known(error.value);
+		for it: Nodes.list(error.items) { set_known(it); }
+		start_catching();
+		build_error(error);
+		stop_catching();
+	}
+	if error_count > 0 { stop(); }
+}
+set_known :: (node: *Node) {
+	if node.kind != NodeKind.STORED || node.stored_index == 0 { return; }
+	run := runs[node.stored_index - 1];
+	node.is_known = true;
+	node.integer = run.number;
+	node.text = run.text;
 }
 
 //#compile_error is reported on the call which isn't in generic procedure, there was the type chosen

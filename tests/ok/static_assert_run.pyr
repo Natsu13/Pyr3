@@ -1,0 +1,38 @@
+//#assert with values from #run is checked when they are known, nothing stays from it in the program
+Color :: enum { RED; GREEN; }
+Point :: struct { x: s64; y: f64; }
+square :: (x: s64) -> s64 { return x * x; }
+table :: () -> s64[4] { t: s64[4]; for i: 0..3 { t[i] = i * i; } return t; }
+name :: () -> string { return "abc"; }
+SIZE :: #run square(4);
+TABLE :: #run table();
+NAME :: #run name();
+WHERE: Point : #run make_point();
+make_point :: () -> Point { return { 3, 2.5 }; }
+COLOR :: #run pick();
+pick :: () -> Color { return .GREEN; }
+
+#assert(SIZE == 16);
+#assert(#run square(3) == 9, "never");
+#assert(TABLE[3] == 9 && TABLE.count == 4);
+#assert(NAME == "abc");
+#assert(NAME.count == 3);
+#assert(WHERE.x == 3 && WHERE.y > 2.0);
+#assert(COLOR == .GREEN);
+#assert(COLOR == Color.GREEN);
+#assert(!(SIZE < 10));
+#assert(if SIZE > 3 then true else false);
+#assert(#run square(2));
+#if OS == Windows || OS == Linux { #assert(SIZE == 16) }
+
+check :: (x: $T) -> T {
+	#assert(#run sizeof(T) >= 4, "%s is small", T.name);
+	return x;
+}
+main :: () {
+	#assert(SIZE == 16);
+	if SIZE == 16 #assert(SIZE == 16);
+	println(check(5));
+	println(check(2.5));
+	println(SIZE);
+}

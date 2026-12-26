@@ -21,6 +21,8 @@ FAIL  error is first
     not_freed.pyr:30,64 runtime error: Assert failed
        30 | #test "error is first" (check_memory = true) { create_item(1); assert(false); }
           |                                                                ^~~~~~
+      in test "error is first"
+      called from not_freed.pyr:30,40
     memory: 8 bytes in 1 blocks at the end, 8 bytes at most, malloc was called 1 times
       not_freed.pyr:6,54 8 bytes
 FAIL  constant as argument

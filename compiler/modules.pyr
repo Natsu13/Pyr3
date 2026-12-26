@@ -196,7 +196,7 @@ add_empty_main :: () {
 			if node.list == 0 && node.name.value == "main" { return; }
 			if has(node, IS_CONSTANT) { continue; }
 		}
-		if node.kind != NodeKind.OPERATOR { has_code = true; }
+		if node.kind != NodeKind.OPERATOR && node.kind != NodeKind.STORED { has_code = true; }
 	}
 	if !has_code { fail(0, "Procedure main not found"); }
 

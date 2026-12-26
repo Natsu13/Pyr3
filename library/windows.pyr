@@ -109,6 +109,57 @@ report :: (info: *ptr, is_unhandled: bool) -> s32 {
 	return 0;
 }
 
+// ---------------------------------------- time limit, only for module testing
+#if IS_TEST {
+	CreateThread :: (security: ptr, stack: s64, start: ptr, value: ptr, flags: u32, id: ptr) -> ptr #foreign "kernel32.dll";
+	RtlLookupFunctionEntry :: (position: s64, base: *s64, table: ptr) -> ptr #foreign "kernel32.dll";
+	RtlVirtualUnwind :: (kind: u32, base: s64, position: s64, function: ptr, context: ptr, data: *ptr, frame: *s64, pointers: ptr) -> ptr #foreign "kernel32.dll";
+	TerminateProcess :: (process: ptr, code: u32) -> s32 #foreign "kernel32.dll";
+	Sleep :: (milliseconds: u32) #foreign "kernel32.dll";
+
+	watched: ptr = 0;
+
+	//This thread is stopped after this time and on_late gets the place in our code where it was.
+	//It must be in runtime, elsewhere is output flushed before every foreign procedure and the other thread can just write to it
+	watch :: (milliseconds: s64) {
+		watched = OpenThread(0x4A, 0, GetCurrentThreadId());	//stop it, read its registers and find it
+		handler: ptr = on_time;
+		CreateThread(0, 0, handler, cast(ptr) milliseconds, 0, 0);
+	}
+
+	on_time :: (milliseconds: ptr, b: ptr, c: ptr, d: ptr) -> s32 #c_call {
+		Sleep(cast(u32) cast(s64) milliseconds);
+		SuspendThread(watched);
+		memory: s64[156];
+		registers: *s64 = cast(ptr) ((cast(s64) cast(ptr) memory.data + 15) / 16 * 16);
+		flags: *u32 = cast(ptr) registers;
+		flags[12] = 0x10000B;			//all registers
+		GetThreadContext(watched, registers);
+
+		//It can be inside of the system, then we need the place from which it was called
+		for 1..100 {
+			position := registers[31];	//rip
+			if is_our_code(position) { break; }
+			base := 0;
+			function := RtlLookupFunctionEntry(position, &base, 0);
+			if function == 0 {			//procedure without frame, only the return address is there
+				address: *s64 = cast(ptr) registers[19];	//rsp
+				registers[31] = *address;
+				registers[19] += 8;
+				continue;
+			}
+			data: ptr = 0;
+			frame := 0;
+			RtlVirtualUnwind(0, base, position, function, registers, &data, &frame, 0);
+		}
+		on_late(registers[31], registers[19]);
+		return 0;
+	}
+
+	//ExitProcess would wait for the lock of the memory when the thread stopped with it
+	end_now :: (code: s32) { TerminateProcess(cast(ptr) -1, cast(u32) code); }
+}
+
 // ---------------------------------------- windows
 //Compiler calls it only when the program uses user32.dll. It waits until user closes all windows
 Message :: struct { data: s64[6]; }

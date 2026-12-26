@@ -1,0 +1,11 @@
+static_assert_run.pyr:8,1
+SIZE is 16, abc, GREEN, true and 26
+static_assert_run.pyr:9,1
+Assert failed
+static_assert_run.pyr:16,2
+static_assert_run.pyr:17,10
+s64 has 8 bytes, not 16
+static_assert_run.pyr:18,10
+float has 4 bytes, not 16
+static_assert_run.pyr:11,2
+#assert is here

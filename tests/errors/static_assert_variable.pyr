@@ -1,0 +1,1 @@
+f :: () -> s64 { return 5; } x := 5; #assert(x == #run f()); main :: () { }

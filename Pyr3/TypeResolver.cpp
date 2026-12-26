@@ -873,6 +873,10 @@ bool TypeResolver::const_int(AST_Expression* expression, long long* result, int 
 	if (depth > 200) interpret->fail(expression->token, "Constant depends on itself");
 
 	switch (expression->type) {
+	case AST_STORED:
+		if (!((AST_Stored*)expression)->is_known || !is_integer(type_of(expression))) return false;
+		*result = ((AST_Stored*)expression)->number;
+		return true;
 	case AST_LITERAL: {
 		auto literal = (AST_Literal*)expression;
 		if (literal->value_type != LITERAL_NUMBER && literal->value_type != LITERAL_BOOL && literal->value_type != LITERAL_CHAR) return false;
@@ -972,6 +976,11 @@ bool TypeResolver::const_text(AST_Expression* expression, string* result, int de
 	AST_Type* type = static_type(expression);
 	if (type != NULL) {
 		*result = type_to_string(type);
+		return true;
+	}
+	if (expression->type == AST_STORED) {
+		if (!((AST_Stored*)expression)->is_known || !is_basic(type_of(expression), AST_Type_string)) return false;
+		*result = ((AST_Stored*)expression)->text;
 		return true;
 	}
 	if (expression->type == AST_IDENT) {
@@ -1082,7 +1091,62 @@ bool TypeResolver::const_float(AST_Expression* expression, double* result) {
 	return false;
 }
 
+int TypeResolver::when_known(AST_Expression* expression, int depth) {
+	if (expression->type == AST_STORED) return 2;
+	if (depth > 200 || static_type(expression) != NULL || is_short(expression)) return 1;	//constant which depends on itself is reported by const_int
+
+	auto together = [&](AST_Expression* a, AST_Expression* b) {
+		int first = when_known(a, depth + 1), second = when_known(b, depth + 1);
+		return first == 0 || second == 0 ? 0 : max(first, second);
+	};
+	switch (expression->type) {
+	case AST_LITERAL:
+	case AST_TYPESIZEOF: return 1;
+	case AST_IDENT: {
+		auto declaration = find_declaration(((AST_Ident*)expression)->name->value, expression->scope);
+		return declaration != NULL && declaration->value != NULL && (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) ? when_known(declaration->value, depth + 1) : 0;
+	}
+	case AST_CAST: return when_known(((AST_Cast*)expression)->cast_expression, depth + 1);
+	case AST_UNARYOP: {
+		auto unary = (AST_Unary*)expression;
+		bool is_value = unary->operation == UNOP_MINUS || unary->operation == UNOP_NOT || unary->operation == UNOP_BITWISE_NOT || unary->operation == UNOP_DEF;
+		return is_value ? when_known(unary->left, depth + 1) : 0;
+	}
+	case AST_CONDITION: {
+		auto condition = (AST_Condition*)expression;
+		int value = when_known(condition->condition, depth + 1), branches = together(condition->body_pass, condition->body_fail);
+		return value == 0 || branches == 0 ? 0 : max(value, branches);
+	}
+	case AST_TYPE:
+		return expression->flags & ARRAY_IDENT ? together(((AST_Array*)expression)->point_to, ((AST_Array*)expression)->size) : 0;
+	case AST_RANGE: return together(((AST_Range*)expression)->from, ((AST_Range*)expression)->to);
+	case AST_BINARY: {
+		auto binary = (AST_Binary*)expression;
+		if (binary->operation == BINOP_ASIGN) return 0;
+		if (binary->operation != BINOP_DOT) return together(binary->left, binary->right);
+		if (when_known(binary->left, depth + 1) == 2) return 2;
+		long long number;
+		string text;
+		return const_int(expression, &number) || const_text(expression, &text) ? 1 : 0;
+	}
+	}
+	return 0;
+}
+
 AST_Block* TypeResolver::static_branch(AST_Condition* condition) {
+	if ((condition->flags & AST_FLAG_ASSERT) && when_known(condition->condition) == 2) { //it's checked when all #run are done
+		auto value = interpret->create<AST_Stored>(condition->token, condition->scope);
+		value->value = condition->condition;
+		auto check = interpret->create<AST_Stored>(condition->token, condition->scope);
+		check->kind = STORED_ASSERT;
+		check->value = value;
+		check->arguments = ((AST_Block*)condition->body_fail)->expressions;
+		auto branch = (AST_Block*)condition->body_pass;
+		branch->expressions = { check };
+		if (are_modules_resolved) ModuleResolver(interpret, this).resolve_branch(branch);
+		return branch;
+	}
+
 	type_of(condition->condition); //reports unknown names
 	long long value;
 	if (!const_int(condition->condition, &value)) interpret->fail(condition->token, "Condition of #%s must be known in compilation", condition->flags & AST_FLAG_ASSERT ? "assert" : "if");

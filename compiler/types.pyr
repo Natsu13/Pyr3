@@ -896,6 +896,7 @@ const_int :: (node: *Node, depth: s64) -> s64, bool {
 	if is_failed { return 0, false; }
 
 	switch node.kind {
+		case NodeKind.STORED { return node.integer, node.is_known && is_integer(type_of(node)); }
 		case NodeKind.LITERAL {
 			if node.literal != Literal.NUMBER && node.literal != Literal.BOOL && node.literal != Literal.CHAR { return 0, false; }
 			return node.integer, true;
@@ -1008,6 +1009,10 @@ const_text :: (node: *Node, depth: s64) -> string, bool {
 	if node.kind == NodeKind.LITERAL && node.literal == Literal.TEXT { return node.text, true; }
 	type := static_type(node);
 	if type != 0 { return type_to_string(type), true; }
+	if node.kind == NodeKind.STORED {
+		if !node.is_known || !is_basic(type_of(node), Basic.STRING) { return "", false; }
+		return node.text, true;
+	}
 	if node.kind == NodeKind.IDENT {
 		declaration := find_declaration(node.name.value, node.scope);
 		if declaration == 0 || declaration.value == 0 || !has(declaration, IS_CONSTANT) { return "", false; }
@@ -1148,8 +1153,59 @@ const_float :: (node: *Node) -> f64, bool {
 	return 0, false;
 }
 
+//0 only in the program, 1 in compilation, 2 after #run
+when_known :: (node: *Node, depth: s64) -> s64 {
+	if is_failed { return 0; }
+	if node.kind == NodeKind.STORED { return 2; }
+	if depth > 200 || static_type(node) != 0 || is_short(node) { return 1; }	//constant which depends on itself is reported by const_int
+
+	switch node.kind {
+		case NodeKind.LITERAL, NodeKind.SIZEOF { return 1; }
+		case NodeKind.IDENT {
+			declaration := find_declaration(node.name.value, node.scope);
+			if declaration == 0 || declaration.value == 0 || !has(declaration, IS_CONSTANT) { return 0; }
+			return when_known(declaration.value, depth + 1);
+		}
+		case NodeKind.CAST { return when_known(node.left, depth + 1); }
+		case NodeKind.UNARY {
+			if node.operation != NEGATIVE && node.operation != NOT && node.operation != BITS_NOT && node.operation != DEREFERENCE { return 0; }
+			return when_known(node.left, depth + 1);
+		}
+		case NodeKind.CONDITION { return known_together(when_known(node.condition, depth + 1), known_together(when_known(node.pass, depth + 1), when_known(node.failed, depth + 1))); }
+		case NodeKind.TYPE {
+			if !has(node, IS_INDEX) { return 0; }
+			return known_together(when_known(node.type, depth + 1), when_known(node.count_value, depth + 1));
+		}
+		case NodeKind.RANGE { return known_together(when_known(node.left, depth + 1), when_known(node.right, depth + 1)); }
+		case NodeKind.BINARY {
+			if node.operation == ASSIGN { return 0; }
+			if node.operation != MEMBER { return known_together(when_known(node.left, depth + 1), when_known(node.right, depth + 1)); }
+			if when_known(node.left, depth + 1) == 2 { return 2; }
+			number, is_number := const_int(node);
+			if is_number { return 1; }
+			text, is_text := const_text(node, 0);
+			return if is_text then 1 else 0;
+		}
+	}
+	return 0;
+}
+known_together :: (a: s64, b: s64) -> s64 { return if a == 0 || b == 0 then 0 else max(a, b); }
+
 //Content of #if which is used, 0 when there is no else
 static_branch :: (condition: *Node) -> *Node {
+	if has(condition, IS_ASSERT) && when_known(condition.condition, 0) == 2 {		//it's checked when all #run are done
+		stored := create(NodeKind.STORED, condition.token, condition.scope);
+		stored.value = condition.condition;
+		check := create(NodeKind.STORED, condition.token, condition.scope);
+		check.stored_kind = StoredKind.ASSERT;
+		check.value = stored;
+		Nodes.add(&check.items, condition.failed.items[0]);
+		Nodes.add(&condition.pass.items, check);
+		if are_modules_resolved { resolve_items(condition.pass); }
+		return condition.pass;
+	}
+	if is_failed { return 0; }
+
 	type_of(condition.condition);		//reports unknown names
 	value, ok := const_int(condition.condition);
 	if !ok { fail(condition.token, "Condition of #% must be known in compilation", if has(condition, IS_ASSERT) then "assert" else "if"); return 0; }

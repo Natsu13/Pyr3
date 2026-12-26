@@ -263,6 +263,7 @@ forget_program :: () {
 	RunCounts.clear(&run_counts);
 	nothing: Runs.Array;
 	runs = nothing;
+	Nodes.clear(&asserts);
 	program = 0;
 	prelude = 0;
 	runtime = 0;

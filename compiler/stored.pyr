@@ -22,6 +22,7 @@ Run :: struct {
 	text: string;
 }
 runs: Runs.Array;
+asserts: Nodes.Array;	//#assert waiting for #run
 run_counts: RunCounts.Map;
 
 //Elements copied from memory of the program to data of the exe
@@ -57,18 +58,8 @@ add_place :: (block: *DataBlock, offset: s64, text: string, target: *DataBlock, 
 
 build_stored :: (node: *Node) -> s64 {
 	if node.stored_kind == StoredKind.RUN {
-		if node.stored_index == 0 {
-			run: *Run = malloc(sizeof(Run));
-			run.node = node;
-			run.index = runs.count;
-			run.text = "";
-			key := format("%:%:%", to_string(node.token.row), to_string(node.token.column), node.token.code.name) + "|" + type_to_string(type_of(node));
-			count := RunCounts.get(&run_counts, key);	//every copy of the procedure has its own value
-			RunCounts.set(&run_counts, key, count + 1);
-			run.key = key + "|" + to_string(count);
-			Runs.add(&runs, run);
-			node.stored_index = runs.count;
-		}
+		add_run(node);
+		if is_failed { return 0; }
 		return build_run(runs[node.stored_index - 1]);
 	}
 
@@ -93,6 +84,22 @@ build_stored :: (node: *Node) -> s64 {
 	reg := new_register();
 	emit(Op.CONST, reg, -1, CONSTANT_DATA, node.stored_index - 1);
 	return reg;
+}
+
+add_run :: (node: *Node) {
+	if node.stored_index != 0 { return; }
+	type := type_of(node);
+	if is_failed { return; }
+	run: *Run = malloc(sizeof(Run));
+	run.node = node;
+	run.index = runs.count;
+	run.text = "";
+	key := format("%:%:%", to_string(node.token.row), to_string(node.token.column), node.token.code.name) + "|" + type_to_string(type);
+	count := RunCounts.get(&run_counts, key);	//every copy of the procedure has its own value
+	RunCounts.set(&run_counts, key, count + 1);
+	run.key = key + "|" + to_string(count);
+	Runs.add(&runs, run);
+	node.stored_index = runs.count;
 }
 
 build_run :: (run: *Run) -> s64 {
@@ -141,6 +148,7 @@ evaluate_runs :: () {
 	asms.count = asm_count;
 	runs.count = run_count;
 	globals_size = last_size;
+	check_asserts();
 }
 
 //Called for every #run and also when the code comes to its value sooner

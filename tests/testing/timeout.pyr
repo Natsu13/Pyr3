@@ -1,0 +1,20 @@
+//run: --test
+//Test which doesn't end in time is stopped and the error is on the line where it is
+Time :: #import "time";
+
+wait :: () {
+	Time.sleep(1000000);
+}
+#test "loop" (timeout = 100) {
+	println("before");
+	while true { }
+}
+#test "sleep" (timeout = 100) { wait(); }
+#test "in memory" (timeout = 100) {
+	x := malloc(24);
+	while true { }
+}
+#test "both arguments" (check_memory = true, timeout = 100) { while true { } }
+#test "in time" (timeout = 100000) { Time.sleep(1); }
+#test "without limit" (timeout = 0) { Time.sleep(1); }
+main :: () { }

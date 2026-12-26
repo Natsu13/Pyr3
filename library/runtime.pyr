@@ -740,7 +740,10 @@ fail_with_number :: (before: string, number: s64, after: string) {
 	end_error(*current_place);
 }
 
-#if IS_TEST { after_error: () = 0; }	//module testing prints memory there
+#if IS_TEST {
+	after_error: () = 0;	//module testing prints memory there
+	on_late: (position: s64, stack: s64) = 0;	//when the time given to watch is over
+}
 end_error :: (place: string) {
 	print_char(10);
 	#if IS_DIRECT_RUN || IS_TEST { print_code(place); }
@@ -763,6 +766,11 @@ print_code :: (place: string) {
 fail_in_code :: (position: s64, stack: s64, message: string) {
 	if is_threaded { enter(); }
 	if is_failing { exit_program(1); }
+	fail(remember_failed(position, stack), message);
+}
+
+//The calls are printed from this position, returns its line
+remember_failed :: (position: s64, stack: s64) -> string {
 	is_failing = true;
 	place := *current_place;
 	if is_our_code(position) {
@@ -770,13 +778,14 @@ fail_in_code :: (position: s64, stack: s64, message: string) {
 		failed.position = position + 1;
 		failed.stack = stack;
 		if lines[found].frame & LINE_OUTSIDE == LINE_START { failed.stack -= not_pushed(code_start + lines[found].position, position, lines[found].frame / 8 * 8); }
+		else { failed.stack -= already_popped(position, lines[found].frame / 8 * 8); }
 		#if IS_DEBUG {
 			if lines[found].frame & LINE_OUTSIDE == LINE_START { found++; }		//there is the first line
 			if lines[found].place.count > 0 { place = lines[found].place; }
 		}
 		else { place = address_text(position); }
 	}
-	fail(place, message);
+	return place;
 }
 
 find_line :: (position: s64) -> s64 {
@@ -804,6 +813,20 @@ not_pushed :: (start: s64, position: s64, frame: s64) -> s64 {
 	if rest == 0 { return 0; }
 	while code[i] != 0x48 || (code[i + 1] != 0x81 && code[i + 1] != 0x83) || code[i + 2] != 0xEC { i++; }	//big frame has loop before it
 	return if position <= start + i then rest else 0;
+}
+
+//At the end is add rsp, then pop and ret. The time limit can stop the program also there. Result is how many bytes of the frame are gone
+already_popped :: (position: s64, frame: s64) -> s64 {
+	code: *u8 = cast(ptr) position;
+	rest := 0;
+	i := 0;
+	while true {
+		if code[i] == 0xC3 { return frame - rest; }
+		if code[i] == 0x41 { i++; }		//registers r8 to r15
+		if code[i] < 0x58 || code[i] > 0x5F { return 0; }
+		i++;
+		rest += 8;
+	}
 }
 
 // ---------------------------------------- calls on the stack

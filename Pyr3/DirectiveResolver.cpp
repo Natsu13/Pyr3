@@ -91,7 +91,7 @@ void DirectiveResolver::add_empty_main() {
 			if (((AST_Declaration*)it)->param_list == NULL && ((AST_Declaration*)it)->ident->name->value == "main") return;
 			if (it->flags & AST_DECLARATION_FLAG_CONSTANT) continue;
 		}
-		if (it->type != AST_OPERATOR) has_code = true;
+		if (it->type != AST_OPERATOR && it->type != AST_STORED) has_code = true;
 	}
 	if (!has_code) interpret->fail(NULL, "Procedure main not found");
 

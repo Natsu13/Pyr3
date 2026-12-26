@@ -88,6 +88,7 @@ public:
 	bool is_constant(AST_Expression* expression);
 	void expand_conditions(AST_Block* block);					//changes every #if to content of its branch
 	AST_Block* static_branch(AST_Condition* condition);			//NULL when there is no else
+	int when_known(AST_Expression* expression, int depth = 0);	//0 only in the program, 1 in compilation, 2 after #run
 	bool are_modules_resolved = false;							//then only #if in procedures are left
 
 	vector<AST_Declaration*> find_declarations(const string& name, AST_Block* scope);

@@ -1,0 +1,3 @@
+static_assert_run_error.pyr:1,33
+Division by zero
+Can't run because #run failed

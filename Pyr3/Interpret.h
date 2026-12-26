@@ -433,7 +433,7 @@ struct AST_Asm : public AST_Expression {
 };
 
 //Runs at the end of the block where it is
-enum StoredKind { STORED_RUN, STORED_FILE, STORED_TEXT, STORED_ERROR };
+enum StoredKind { STORED_RUN, STORED_FILE, STORED_TEXT, STORED_ERROR, STORED_ASSERT };	//the last one is #assert with #run, value is the condition as #run and the first argument is the error
 
 //Value which is known after compilation: #run expression, #embed "file", #embed_text "file". #compile_error("text %s", T.name) is only statement
 struct AST_Stored : public AST_Expression {
@@ -443,6 +443,9 @@ struct AST_Stored : public AST_Expression {
 	AST_Expression* value = NULL;	//expression, name of the file or text of the error
 	vector<AST_Expression*> arguments;	//of #compile_error
 	int index = -1;					//in BytecodeBuilder, -1 when it wasn't used yet
+	bool is_known = false;			//value of #run for text of the error, it's in one of these
+	long long number = 0;
+	string text;
 };
 
 struct AST_Defer : public AST_Expression {

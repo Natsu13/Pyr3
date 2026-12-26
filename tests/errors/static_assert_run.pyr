@@ -1,0 +1,19 @@
+Color :: enum { RED; GREEN; }
+square :: (x: s64) -> s64 { return x * x; }
+name :: () -> string { return "abc"; }
+pick :: () -> Color { return .GREEN; }
+SIZE :: #run square(4);
+NAME :: #run name();
+COLOR :: #run pick();
+#assert(SIZE == 17, "SIZE is %d, %s, %v, %s and %d", SIZE, NAME, COLOR, SIZE > 3, #run square(5) + 1);
+#assert(NAME == "abd");
+check :: (x: $T) -> T {
+	#assert(sizeof(T) >= SIZE, "%s has %d bytes, not %d", T.name, sizeof(T), SIZE);
+	return x;
+}
+main :: () {
+	#assert(SIZE == 16);
+	#assert(SIZE == 15 && COLOR == .RED);
+	println(check(5));
+	println(check(2.5));
+}

@@ -27,11 +27,14 @@ start :: () {
 
 //Everything between name and body can be given to the test: #test "name" (check_memory = true) { }
 //Compiler doesn't know these parameters, so new ones can be added here, but they must have default value
-run :: (name: string, check_memory := false, body: #block) {
+//  check_memory   the test fails when it doesn't free everything
+//  timeout        the longest time in ms, 0 is without limit
+run :: (name: string, check_memory := false, timeout := 60000, body: #block) {
 	count++;
 	if is_child {
 		if count == wanted {
 			runtime.after_error = show_failed;
+			if timeout > 0 { start_watching(timeout); }
 			start_time = Time.clock();
 			use_memory(&tracked) { body(); }
 			if check_memory && block_count > 0 { fail_memory(); }
@@ -76,7 +79,11 @@ run_process :: (name: string) {
 		position := end + RESULT.count;
 		is_done = result.output[position] == '1';
 		microseconds := 0;
-		for i: position + 2..result.output.count - 1 { microseconds = microseconds * 10 + (cast(s64) result.output[i] - '0'); }
+		for i: position + 2..result.output.count - 1 {
+			letter := result.output[i];
+			if letter < '0' || letter > '9' { break; }		//the test stopped inside of write can finish it when its process ends
+			microseconds = microseconds * 10 + (cast(s64) letter - '0');
+		}
 		time = cast(f64) microseconds / 1000.0;
 	}
 	is_ok := is_done && result.code == 0;
@@ -171,6 +178,7 @@ show_failed :: () {
 	else { print("memory: %d bytes in %d blocks at the end, %d bytes at most, malloc was called %d times\n", block_bytes, block_count, most_bytes, allocations); }
 	block := blocks;
 	for i: 1..min(block_count, MAX_BLOCKS) {
+		if block == 0 { break; }		//the test was stopped inside of release
 		print("  %s%d bytes\n", block.place, block.size);
 		block = block.next;
 	}
@@ -181,4 +189,30 @@ show_failed :: () {
 show_result :: (is_done: s64) {
 	time := cast(s64) ((Time.clock() - start_time) * 1000000.0);
 	print("%s%d %d", RESULT, is_done, time);
+}
+
+// ---------------------------------------- time of the test
+//The error is on the line where the test is after this time
+late_message := "";
+
+start_watching :: (timeout: s64) {
+	late_message = format("Test didn't end in %d ms", timeout);
+	runtime.on_late = fail_late;
+	runtime.watch(timeout);
+}
+
+//The other threads can own any lock and the program is at its end, so nothing waits for them
+fail_late :: (position: s64, stack: s64) {
+	runtime.is_threaded = false;
+	runtime.after_error = show_late;
+	place := runtime.remember_failed(position, stack);
+	walk := runtime.failed;
+	while runtime.next_call(&walk) { if walk.place.count > 0 { place = walk.place; break; } }	//line of the test, not of the library
+	runtime.fail(place, late_message);
+}
+
+show_late :: () {
+	show_failed();
+	runtime.flush();
+	runtime.end_now(1);
 }
