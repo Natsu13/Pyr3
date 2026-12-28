@@ -3,7 +3,7 @@
 //  Files         #import  #param  #program  #runtime
 //  Compilation   #if  #run  #embed  #embed_text
 //  Place         #file  #line  #column  #procedure
-//  Procedures    #inline  #caller  #expand  #block  #must  #implicit
+//  Procedures    #inline  #caller  #expand  #block  #method  #must  #implicit
 //  Switch        #complete
 //  Struct        #compare
 //  System        #foreign  #c_call  #c_struct  #asm
@@ -110,6 +110,9 @@ repeat :: (count: s64, block: #block (index: s64)) {
 	for i: 1..count { block(i); }
 }
 
+//#method can be called only with dot, `number.half()`. `half(number)` is error, so short names aren't mixed with other procedures
+half :: (x: s64) -> s64 #method { return x / 2; }
+
 //#must marks returned value which can't be omitted, `value := parse_digit("5");` is error
 parse_digit :: (text: string) -> s64, bool #must {
 	if text.count != 1 || text[0] < '0' || text[0] > '9' { return 0, false; }
@@ -126,7 +129,7 @@ operator cast :: (number: s64) -> Meters #implicit {
 show_length :: (length: Meters) { print("%d m\n", length.value); }
 
 procedures :: () {
-	title("#inline, #caller, #expand, #block, #must, #implicit");
+	title("#inline, #caller, #expand, #block, #method, #must, #implicit");
 	print("square %d\n", square(5));
 	check(1 > 2, "one isn't bigger");
 
@@ -138,6 +141,9 @@ procedures :: () {
 	repeat(3) { print("%d ", index); }		//name of the parameter is from the procedure
 	repeat(3) i: { print("%d ", i * 10); }		//or own one
 	println();
+
+	whole := 10;
+	print("half %d\n", whole.half());
 
 	number, ok := parse_digit("7");
 	print("%d %s\n", number, ok);

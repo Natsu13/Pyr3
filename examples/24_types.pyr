@@ -1,0 +1,55 @@
+//Type is also value when the program runs: it has name, size, members of struct and values of enum
+
+Color :: enum { RED; GREEN; BLUE; }
+Player :: struct { name: string; health: s32; speed: float; color: Color; }
+
+MEMBERS :: membersof(Player);	//Member[..], it can be constant
+
+describe :: (type: Type) {
+	println("%s, %d bytes", type.name, type.size);
+	for m: type.members { println("  %s: %s at %d", m.name, m.type, m.offset); }
+	for v: type.values { println("  %s = %d", v.name, v.number); }
+}
+
+find_member :: (name: string) -> Member, bool {
+	for m: MEMBERS { if m.name == name { return m, true; } }
+	none: Member;
+	return none, false;
+}
+
+//Name of the member is known only when the program runs, for example from file with settings.
+//m.set changes the value, type of the member and of the value must be the same
+change :: (player: *Player, name: string, text: string) {
+	m, ok := find_member(name);
+	if !ok { println("Player has no '%s'", name); return; }
+	if m.type == string { m.set(player, text); }
+	else if m.type == s32 { m.set(player, cast(s32) to_number(text)); }
+	else { println("'%s' is %s, it can't be changed from text", name, m.type); }
+}
+
+//#method can be called only with dot: player.is_alive(), so is_alive(player) is error
+is_alive :: (player: Player) -> bool #method { return player.health > 0; }
+
+main :: () {
+	describe(Player);
+	describe(Color);
+
+	player: Player = { "Eva", 100, 1.5, .GREEN };
+	change(&player, "name", "Adam");
+	change(&player, "health", "75");
+	change(&player, "speed", "3");
+	change(&player, "lives", "3");
+	println(player);
+	println(player.is_alive());
+
+	//m.get returns the value and m.find its address. The type is written, m can be any member
+	health := MEMBERS[1];
+	println(health.get(&player, s32));
+	*health.find(&player, s32) -= 75;
+	println(player.is_alive());
+
+	//every type has only one description, so types can be compared
+	type: Type = typeof(player.color);
+	println(type == Color);
+	println(type.kind);
+}
