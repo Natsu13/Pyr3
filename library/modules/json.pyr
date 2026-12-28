@@ -16,13 +16,17 @@
 //Structs, names are the same as names of the members:
 //  person, ok, error := Json.parse(Person, text);    what isn't in the text has its default value, what isn't in the struct is skipped
 //  text := Json.write(person);
-//Members can be string, bool, numbers, enum (its name), Value, other struct, Array from module arrays and f64[3]. f64[] can be only written
+//  person, ok, error := Json.parse(Person, text, only_known = true);   name which isn't in the struct is error, so wrong written one is found
+//  if !ok { println("line %d: %s in %s", error.line, error.text, error.name); error.free(); }      in people[1].color
+//Members can be string, bool, numbers, enum (its name), Value, other struct, Array from module arrays, f64[3] and Map from module maps,
+//it's object and its keys can be string, enum and whole numbers. f64[] can be only written
 //Texts and arrays in the struct belong to it, so free them when they aren't needed
 //
 //data["name"] is the same value without copy of its memory. To change something inside use data.find("name"), it's address or 0
 
 String :: #import "string";
 #import "arrays";
+#import "maps";
 
 Kind :: enum { NULL; BOOL; NUMBER; TEXT; LIST; OBJECT; }
 
@@ -40,11 +44,12 @@ Value :: struct {
 	is_true: bool;
 }
 
-Error :: struct {
+Error :: struct {		//error.free() returns memory of the texts, it's needed only for errors from parse(Person, text)
 	text := "";
-	name := "";			//member of the struct with wrong value
+	name := "";			//where in the struct is the wrong value: people[1].color
 	line: s64;			//both from 1
 	column: s64;		//in bytes
+	is_own: bool;		//text has own memory
 }
 
 //The second value is false when it isn't right JSON
@@ -66,14 +71,16 @@ parse :: (text: string) -> Value, bool, Error {
 }
 
 //The same to struct (or string, number, Array...). After error is there only what was read before it
-parse :: (type: typeof($T), text: string) -> T, bool, Error {
+parse :: (type: typeof($T), text: string, only_known: bool = false) -> T, bool, Error {
 	result: T;
 	data, ok, error := parse(text);
 	if !ok { return result, false, error; }
 	reader: Reader;
+	reader.text = text;
+	reader.only_known = only_known;
 	ok = fill(&reader, &data, &result);
 	free(&data);
-	if !ok { error = error_at(text, reader.position, reader.error); error.name = reader.name; }
+	if !ok { error = error_at(text, reader.position, reader.error); error.name = reader.name; error.is_own = reader.is_own; }
 	return result, ok, error;
 }
 
@@ -99,10 +106,11 @@ write :: (value: Value, indent: string = "") -> string {
 
 //Struct, Array and others
 write :: (value: $T, indent: string = "") -> string {
-	made := from_member(value);
-	text := write(made, indent);
-	free(&made);
-	return text;
+	text: String.Builder;
+	write_member(&text, &value, indent, 0);
+	result := String.to_string(&text);
+	String.free(&text);
+	return result;
 }
 
 //Also with everything inside
@@ -116,6 +124,13 @@ free :: (value: *Value) {
 	free(value.names);
 	nothing: Value;
 	*value = nothing;
+}
+
+free :: (error: *Error) {
+	if error.is_own { free(error.text.data); }
+	if error.name.count > 0 { free(error.name.data); }
+	nothing: Error;
+	*error = nothing;
 }
 
 // ---------------------------------------- reading of values
@@ -176,12 +191,12 @@ remove :: (value: *Value, index: s64) {
 	}
 }
 
-//string, bool, numbers, enum (its name), struct, Array, s64[3], s64[] and Value, which isn't copied
+//string, bool, numbers, enum (its name), struct, Array, Map, s64[3], s64[] and Value, which isn't copied
 from :: (value: $T) -> Value {
 	#if T == Value { return value; }
 	else {
 		result: Value;
-		#if T == string { result.kind = Kind.TEXT; result.text = substring(value, 0, value.count); }
+		#if T == string { result.kind = Kind.TEXT; result.text = if has_text(&value) then substring(value, 0, value.count) else new_text(0); }
 		else #if T == char { result.kind = Kind.TEXT; result.text = new_text(1); result.text.data[0] = value; }
 		else #if T == bool { result.kind = Kind.BOOL; result.is_true = value; }
 		else #if T.is_enum { return from(value.name); }
@@ -208,6 +223,16 @@ from :: (value: Array($T)) -> Value {
 	result := list();
 	for i: 0..value.count - 1 { add_item(&result, from_member(value.data[i]), ""); }
 	return result;
+}
+from :: (value: Map($K, $V)) -> Value {
+	result := object();
+	for i: 0..value.count - 1 { add_item(&result, from_member(value.values[i]), key_to_text(value.keys[i])); }
+	return result;
+}
+//Variable `name: string;` without value is only zero, there is nothing to read
+has_text :: (text: *string) -> bool {
+	place: *ptr = cast(ptr) text;
+	return *place != 0;
 }
 //Value inside of struct belongs still to the struct
 from_member :: (value: $T) -> Value {
@@ -255,7 +280,13 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 		else #if T.is_enum {
 			if value.kind != Kind.TEXT { return fail(reader, "Name from enum is needed"); }
 			for it, name: membersof(T) { if name == value.text { *to = it; return true; } }
-			return fail(reader, "Enum has no value with this name");
+			names := "";
+			for it, name: membersof(T) { names = join(names, if names.count > 0 then ", " else "", name); }
+			part := substring(value.text, 0, 40);
+			made := format("'%s' isn't value of %s, it has %s", part, T.name, names);
+			free(part.data);
+			if names.count > 0 { free(names.data); }
+			return fail_with(reader, made);
 		}
 		else #if T.is_integer { return fill_integer(reader, value, to); }
 		else #if T == float || T == f64 {
@@ -267,16 +298,20 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 			if value.kind != Kind.LIST { return fail(reader, "List is needed"); }
 			count := value.count;
 			if count > (*to).count { return fail(reader, "List has too many values"); }
-			for *it, i: *to { if i < count && !fill(reader, value.items + i, it) { return false; } }
+			for *it, i: *to { if i < count && !fill(reader, value.items + i, it) { return in_item(reader, i); } }
 		}
 		else #if T.is_struct {
 			if value.kind != Kind.OBJECT { return fail(reader, "Object is needed"); }
+			if reader.only_known {
+				for i: 0..value.count - 1 {
+					is_known := false;
+					for *it, name: membersof(to) { if name == value.names[i] { is_known = true; } }
+					if !is_known { return unknown_name(reader, value, i, T); }
+				}
+			}
 			for *it, name: membersof(to) {
 				found := find(value, name);
-				if found != 0 && !fill(reader, found, it) {
-					if reader.name.count == 0 { reader.name = name; }
-					return false;
-				}
+				if found != 0 && !fill(reader, found, it) { return in_member(reader, name); }
 			}
 		}
 		else { #compile_error("Json can't read %s", T.name); }
@@ -291,9 +326,106 @@ fill :: (reader: *Reader, value: *Value, to: *Array($T)) -> bool {
 		item: T;
 		ok := fill(reader, value.items + i, &item);
 		Arrays.add(to, item);
-		if !ok { return false; }
+		if !ok { return in_item(reader, i); }
 	}
 	return true;
+}
+//Names are moved to the map, when there are more same ones, the last one is used
+fill :: (reader: *Reader, value: *Value, to: *Map($K, $V)) -> bool {
+	if value.kind == Kind.NULL { return true; }
+	reader.position = value.position;
+	if value.kind != Kind.OBJECT { return fail(reader, "Object is needed"); }
+	last: Map(string, s64);
+	defer Maps.free(&last);
+	for i: 0..value.count - 1 { Maps.set(&last, value.names[i], i); }
+	for i: 0..value.count - 1 {
+		name := value.names[i];
+		if last[name] != i { continue; }
+		key: K;
+		item: V;
+		reader.position = value.items[i].position;
+		if !fill_key(reader, name, &key) { return in_key(reader, name); }
+		if !fill(reader, value.items + i, &item) { Maps.set(to, key, item); #if K == string { keep_name(value, i); } return in_key(reader, name); }
+		Maps.set(to, key, item);
+		#if K == string { keep_name(value, i); }
+	}
+	return true;
+}
+//The name belongs to the map now
+keep_name :: (value: *Value, index: s64) { value.names[index] = new_text(0); }
+
+fill_key :: (reader: *Reader, name: string, to: *$K) -> bool {
+	#if K == string { *to = name; return true; }
+	else #if K.is_enum {
+		text: Value;
+		text.kind = Kind.TEXT;
+		text.text = name;
+		text.position = reader.position;
+		return fill(reader, &text, to);
+	}
+	else #if K.is_integer {
+		inside: Reader;
+		inside.text = name;
+		number: Value;
+		is_number := read_number(&inside, &number) && inside.position == name.count;
+		if !is_number { return fail(reader, "Name must be number"); }
+		number.position = reader.position;
+		return fill_integer(reader, &number, to);
+	}
+	else { #compile_error("Json can't read Map with key %s", K.name); }
+}
+key_to_text :: (key: $K) -> string {	//new string
+	#if K == string { return substring(key, 0, key.count); }
+	else #if K.is_enum { return substring(key.name, 0, key.name.count); }
+	else #if K.is_integer { return format("%d", key); }
+	else { #compile_error("Json can't write Map with key %s", K.name); }
+}
+
+// ---------------------------------------- place of the error
+//From inside to outside, so new part is always at the start. All return false
+in_member :: (reader: *Reader, name: string) -> bool { return in_part(reader, "", name, ""); }
+in_key :: (reader: *Reader, name: string) -> bool { return in_part(reader, "[\"", name, "\"]"); }
+in_item :: (reader: *Reader, index: s64) -> bool {
+	number := format("%d", index);
+	in_part(reader, "[", number, "]");
+	free(number.data);
+	return false;
+}
+in_part :: (reader: *Reader, start: string, name: string, end: string) -> bool {
+	old := reader.name;
+	dot := if old.count > 0 && old[0] != '[' then "." else "";
+	reader.name = format("%s%s%s%s%s", start, name, end, dot, old);
+	if old.count > 0 { free(old.data); }
+	return false;
+}
+join :: (old: string, middle: string, next: string) -> string {	//old is freed
+	result := format("%s%s%s", old, middle, next);
+	if old.count > 0 { free(old.data); }
+	return result;
+}
+
+unknown_name :: (reader: *Reader, value: *Value, index: s64, type: Type) -> bool {
+	names := "";
+	for it: type.members { names = join(names, if names.count > 0 then ", " else "", it.name); }
+	name := value.names[index];
+	made := format("%s has no member '%s', it has %s", type.name, name, names);
+	if names.count > 0 { free(names.data); }
+	reader.position = start_of_name(reader.text, value.items[index].position);
+	fail_with(reader, made);
+	return in_member(reader, name);
+}
+//Position is of the value behind the name
+start_of_name :: (text: string, position: s64) -> s64 {
+	i := position - 1;
+	while i > 0 && text[i] != '"' { i--; }
+	i--;
+	while i > 0 {
+		slashes := 0;
+		while i - slashes > 0 && text[i - slashes - 1] == '\\' { slashes++; }
+		if text[i] == '"' && slashes % 2 == 0 { return i; }
+		i--;
+	}
+	return 0;
 }
 
 fill_integer :: (reader: *Reader, value: *Value, to: *$T) -> bool {
@@ -349,14 +481,17 @@ MAX_DEPTH :: 1000;		//so bad text can't use the whole stack
 Reader :: struct {
 	text := "";
 	error := "";
-	name := "";			//member with the error
+	is_own: bool;		//error is new string
+	name := "";			//place of the error in struct, new string
 	position: s64;		//also of the error
+	only_known: bool;
 }
 
 fail :: (reader: *Reader, error: string) -> bool {
 	if reader.error.count == 0 { reader.error = error; }
 	return false;
 }
+fail_with :: (reader: *Reader, error: string) -> bool { reader.error = error; reader.is_own = true; return false; }	//error is new string
 //0 at the end
 next :: (reader: *Reader) -> char {
 	if reader.position >= reader.text.count { return '\0'; }
@@ -570,6 +705,67 @@ read_number :: (reader: *Reader, result: *Value) -> bool {
 }
 
 // ---------------------------------------- writer
+//Directly from the memory, the result is the same as from write_value(from(value))
+write_member :: (text: *String.Builder, value: *$T, indent: string, depth: s64) {
+	#if T == Value { write_value(text, *value, indent, depth); }
+	else #if T == string { write_text(text, if has_text(value) then *value else ""); }
+	else #if T == bool { String.add(text, *value); }
+	else #if T.is_enum { write_text(text, (*value).name); }
+	else #if T.is_view {
+		is_first := true;
+		for it: *value { item := it; write_start(text, "[", is_first, indent, depth); write_member(text, &item, indent, depth + 1); is_first = false; }
+		write_end(text, "[]", is_first, indent, depth);
+	}
+	else #if T.is_array {
+		for *it, i: *value { write_start(text, "[", i == 0, indent, depth); write_member(text, it, indent, depth + 1); }
+		write_end(text, "[]", (*value).count == 0, indent, depth);
+	}
+	else #if T.is_struct {
+		is_first := true;
+		for *it, name: membersof(value) {
+			write_start(text, "{", is_first, indent, depth);
+			write_name(text, name, indent);
+			write_member(text, it, indent, depth + 1);
+			is_first = false;
+		}
+		write_end(text, "{}", is_first, indent, depth);
+	}
+	else {	//numbers and char, it has no memory to free
+		#if T == char { write_letters(text, value, 1); }
+		else { made := from(*value); write_value(text, made, indent, depth); }
+	}
+}
+write_member :: (text: *String.Builder, value: *Array($T), indent: string, depth: s64) {
+	for i: 0..value.count - 1 {
+		write_start(text, "[", i == 0, indent, depth);
+		write_member(text, value.data + i, indent, depth + 1);
+	}
+	write_end(text, "[]", value.count == 0, indent, depth);
+}
+write_member :: (text: *String.Builder, value: *Map($K, $V), indent: string, depth: s64) {
+	for i: 0..value.count - 1 {
+		write_start(text, "{", i == 0, indent, depth);
+		#if K == string { write_name(text, value.keys[i], indent); }
+		else { name := key_to_text(value.keys[i]); write_name(text, name, indent); free(name.data); }
+		write_member(text, value.values + i, indent, depth + 1);
+	}
+	write_end(text, "{}", value.count == 0, indent, depth);
+}
+//In front of every item
+write_start :: (text: *String.Builder, bracket: string, is_first: bool, indent: string, depth: s64) {
+	String.add(text, if is_first then bracket else ",");
+	new_line(text, indent, depth + 1);
+}
+write_name :: (text: *String.Builder, name: string, indent: string) {
+	write_text(text, name);
+	String.add(text, if indent.count > 0 then ": " else ":");
+}
+write_end :: (text: *String.Builder, brackets: string, is_empty: bool, indent: string, depth: s64) {
+	if is_empty { String.add(text, brackets); return; }
+	new_line(text, indent, depth);
+	String.add(text, brackets[1]);
+}
+
 write_value :: (text: *String.Builder, value: Value, indent: string, depth: s64) {
 	if value.kind == Kind.NULL { String.add(text, "null"); }
 	else if value.kind == Kind.BOOL { String.add(text, value.is_true); }
@@ -599,10 +795,20 @@ new_line :: (text: *String.Builder, indent: string, depth: s64) {
 	for 1..depth { String.add(text, indent); }
 }
 
-write_text :: (text: *String.Builder, value: string) {
+write_text :: (text: *String.Builder, value: string) { write_letters(text, value.data, value.count); }
+write_letters :: (text: *String.Builder, data: *char, count: s64) {
 	String.add(text, "\"");
-	for i: 0..value.count - 1 {
-		letter := value[i];
+	start := 0;		//normal letters are copied together
+	for i: 0..count {
+		letter := if i < count then data[i] else '"';
+		if letter != '"' && letter != '\\' && cast(u8) letter >= 32 { continue; }
+		if i > start { 
+			String.grow(text, i - start);
+			copy_memory(text.data + text.count, data + start, i - start);
+			text.count += i - start;
+		}
+		start = i + 1;
+		if i == count { break; }
 		if letter == '"' { String.add(text, "\\\""); }
 		else if letter == '\\' { String.add(text, "\\\\"); }
 		else if letter == '\n' { String.add(text, "\\n"); }
@@ -614,7 +820,6 @@ write_text :: (text: *String.Builder, value: string) {
 			digits := "0123456789abcdef";
 			String.add(text, digits[cast(s64) letter % 16]);
 		}
-		else { String.add(text, letter); }
 	}
 	String.add(text, "\"");
 }

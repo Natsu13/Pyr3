@@ -7,6 +7,7 @@ Time :: #import "time";
 Folder :: #import "folder";
 Process :: #import "process";
 Json :: #import "json";
+#import "maps";
 
 Person :: struct { name: string; age: s64; }
 
@@ -82,4 +83,12 @@ main :: () {
 	println("%s is %v with %d lives", player.name, player.color, player.lives);
 	println(Json.write(player));
 	player.scores.free();
+
+	//object with any names is Map, with only_known is also wrong written name error
+	ages: Map(string, s64);
+	ages.set("Eva", 30);
+	println(Json.write(ages));
+	wrong, is_wrong_right, wrong_error := Json.parse(Player, "{ \"nmae\": \"Eva\" }", only_known = true);
+	if !is_wrong_right { println(wrong_error.text); }
+	wrong_error.free();
 }

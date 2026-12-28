@@ -1,0 +1,44 @@
+//Map in JSON, error says where it is and only_known finds wrong names
+Json :: #import "json";
+#import "arrays";
+#import "maps";
+#import "memory";
+Color :: enum { RED; GREEN; }
+Item :: struct { name: string; count: s32; color: Color; }
+Box :: struct { items: Array(Item); ages: Map(string, s64); by_color: Map(Color, Array(s64)); by_number: Map(u8, Item); }
+try :: (type: typeof($T), text: string, only_known: bool) {
+	result, ok, error := Json.parse(T, text, only_known);
+	if ok { println(Json.write(result)); } else { println("%d:%d %s '%s'", error.line, error.column, error.text, error.name); }
+	error.free();
+}
+main :: () {
+	m: Map(string, s64); m.set("Eva", 5); m.set("Adam", 3); println(Json.write(m)); println(Json.write(m, "  "));
+	try(Box, "{\"items\": [{\"name\": \"a\"}, {\"name\": \"b\", \"color\": \"BLUE\"}]}", false);
+	try(Box, "{\"items\": [{\"name\": \"a\"}, {\"nmae\": \"b\", \"color\": \"BLUE\"}]}", true);
+	try(Box, "{\"itemz\": [{\"nmae\": \"b\"}]}", false);
+	try(Box, "{\"ages\": {\"Eva\": 5, \"Adam\": 3, \"Eva\": 6}, \"by_color\": {\"GREEN\": [1, 2], \"RED\": []}, \"by_number\": {\"7\": {\"count\": 2}}}", true);
+	try(Box, "{\"ages\": {\"Eva\": \"x\"}}", true);
+	try(Box, "{\"by_color\": {\"GREEN\": [1, \"a\"]}}", true);
+	try(Box, "{\"by_color\": {\"BLUE\": [1]}}", true);
+	try(Box, "{\"by_number\": {\"256\": {}}}", true);
+	try(Box, "{\"by_number\": {\"x\": {}}}", true);
+	try(Box, "{\"by_number\": {\"1\": {\"color\": \"X\"}}}", true);
+	try(Item, "{ \"a\\\"b\" : 5}", true);
+	try(Box, "{ ", true);
+	empty: Item; println(Json.write(empty));	//string without value
+	try(string, "\"a\\\\b\\n\\u0001\\\"\"", true);
+	data: Json.Value; data.set("ages", m); println(Json.write(data));
+	check: MemoryCheck;
+	check.use() {
+		box, ok, e := Json.parse(Box, "{\"ages\": {\"Eva\": 5, \"Adam\": 3, \"Eva\": 6}, \"by_number\": {\"7\": {\"count\": 2}}}", true);
+		t := Json.write(box, "  "); free(t.data);
+		for k, v: box.ages { free(k.data); }
+		box.ages.free(); box.by_number.free();
+		for i: 0..3 {
+			bad, ok2, e2 := Json.parse(Box, if i == 0 then "{\"by_number\": {\"1\": {\"color\": \"X\"}}}" else if i == 1 then "{\"x\": 1}" else if i == 2 then "{ " else "{\"by_number\": {\"x\": {}}}", true);
+			e2.free(); bad.by_number.free();
+		}
+	}
+	check.report();
+	println("end");
+}

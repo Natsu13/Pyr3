@@ -61,7 +61,8 @@ main :: () {
 		written := Json.write(small);
 		free(written.data);
 		free(small.name.data); small.numbers.free(); small.inside.free();
-		bad, is_bad := Json.parse(Point, "{ \"x\": 1, \"y\": \"text\" }");
+		bad, is_bad, is_bad_error := Json.parse(Point, "{ \"x\": 1, \"y\": \"text\" }");
+		is_bad_error.free();
 	}
 	check.report();
 	println("end");

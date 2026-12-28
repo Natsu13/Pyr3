@@ -368,7 +368,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `person: Json.Value; person.set("name", "Eva"); person.add(5);` makes object or list, value given there belongs to it. `data.find("name")` is address for changes inside
   - `Json.write(data)` is on one line, `Json.write(data, "  ")` has every value on its own. The same number is always read back. `data.free()` frees everything inside
   - `person, ok, error := Json.parse(Person, text);` fills struct and `Json.write(person)` writes it. What isn't in the text has its default value, what isn't in the struct is skipped.
-    Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct, `Array` from module `arrays` and `f64[3]`, where the rest stays the same when the list is shorter. `f64[]` has no memory for values, so it can be only written. `error.name` is the member with wrong value
+    Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct, `Array` from module `arrays`, `Map` from `maps` (it's object, keys can be `string`, `enum` and whole numbers) and `f64[3]`, where the rest stays the same when the list is shorter. `f64[]` has no memory for values, so it can be only written. `error.name` is the place with wrong value, `people[1].color`, and `error.free()` returns memory of its texts
+  - `Json.parse(Person, text, only_known = true)` has error also for name which isn't in the struct, so wrong written name is found
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```

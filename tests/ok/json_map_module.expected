@@ -1,0 +1,21 @@
+{"Eva":5,"Adam":3}
+{
+  "Eva": 5,
+  "Adam": 3
+}
+1:50 'BLUE' isn't value of enum<Color>, it has RED, GREEN 'items[1].color'
+1:28 struct<Item> has no member 'nmae', it has name, count, color 'items[1].nmae'
+{"items":[],"ages":{},"by_color":{},"by_number":{}}
+{"items":[],"ages":{"Adam":3,"Eva":6},"by_color":{"GREEN":[1,2],"RED":[]},"by_number":{"7":{"name":"","count":2,"color":"RED"}}}
+1:18 Number is needed 'ages["Eva"]'
+1:28 Number is needed 'by_color["GREEN"][1]'
+1:23 'BLUE' isn't value of enum<Color>, it has RED, GREEN 'by_color["BLUE"]'
+1:23 Number is too big or too small 'by_number["256"]'
+1:21 Name must be number 'by_number["x"]'
+1:31 'X' isn't value of enum<Color>, it has RED, GREEN 'by_number["1"].color'
+1:3 struct<Item> has no member 'a"b', it has name, count, color 'a"b'
+1:3 Name in quotes is missing ''
+{"name":"","count":0,"color":"RED"}
+"a\\b\n\u0001\""
+{"ages":{"Eva":5,"Adam":3}}
+end

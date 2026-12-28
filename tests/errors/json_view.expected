@@ -1,12 +1,12 @@
 json_view.pyr:5,19
 Json can't read s64[], it has no own memory. Use Array or array with size
-json.pyr:265,24
+json.pyr:296,24
 #compile_error is here
 json_view.pyr:8,17
 Json can't read *s64
-json.pyr:282,10
+json.pyr:317,10
 #compile_error is here
 json_view.pyr:7,15
 Json can't write *s64
-json.pyr:203,10
+json.pyr:218,10
 #compile_error is here
