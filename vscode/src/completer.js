@@ -1060,7 +1060,16 @@ class Completer {
 			const lines = doc.text.slice(symbol.s, doc.tokens[Math.min(last, doc.tokens.length) - 1].e).split(/\r?\n/);
 			const indent = /^\s*/.exec(lines[lines.length - 1])[0];
 			const code = lines.map((it) => it.startsWith(indent) ? it.slice(indent.length) : it);
-			return (code.length > MAX_LINES ? [...code.slice(0, MAX_LINES), '\t...', '}'] : code).join('\n');
+			const result = (code.length > MAX_LINES ? [...code.slice(0, MAX_LINES), '\t...', '}'] : code).join('\n');
+			if (symbol.kind !== 'constant') return result;
+
+			// Type of the value isn't visible in the code, with membersof is there also the struct or enum
+			const start = symbol.value.range[0], value = doc.v(start) === '#' && doc.v(start + 1) === 'run' ? start + 2 : start;
+			const is_members = doc.v(value) === 'membersof' && doc.close.get(value + 1) === last - 1;
+			const typed = detail && !symbol.type && (is_members || doc.v(start) === '#') ? result.replace(/^(\w+)\s*::/, (_, name) => `${name} : ${detail} :`) : result;
+			const of = is_members && this.guard(() => this.in_membersof(doc, value, Object.assign({}, found.ctx, { doc, pos: symbol.s })));
+			const known = of && this.resolve(of.type, of.ctx);
+			return known && known.symbol && known.symbol.kind === 'type' ? `${typed}\n\n${this.declaration(known)}` : typed;
 		}
 		return detail ? `${symbol.name}: ${detail}` : symbol.name;
 	}

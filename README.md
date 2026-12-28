@@ -67,7 +67,7 @@ The file is searched in the current folder and then next to the exe. Options mus
 - `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
 - `--no-prelude` runs `main` directly, only `print`, `assert`, `malloc` and `free` are defined
 - `--no-checks` doesn't check indexes of arrays and strings, it's a bit faster but wrong index can read or damage other memory
-- `--time` prints time of compilation and run, with `--build` time of the whole build
+- `--time` prints time of compilation and run, with `--build` time of the whole build. It's in `ms`, from one second `32.218 s` and from one minute `1 min 5.2 s`
 - `--tokens` prints only tokens of the file, nothing runs
 - `--no-optimize` leaves the bytecode as it was made, normally `BytecodeOptimizer` makes it shorter and faster
 - `--bytecode` prints bytecode of the program before run, without procedures from runtime. Every register has name of the variable which is there, `v0(count)`, and next to it is line of the source code

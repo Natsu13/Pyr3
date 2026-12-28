@@ -116,6 +116,16 @@ static double miliseconds_since(chrono::steady_clock::time_point start) {
 	return chrono::duration<double, milli>(chrono::steady_clock::now() - start).count();
 }
 
+//12.345 ms, 32.218 s or 1 min 5.2 s
+static string time_text(double miliseconds) {
+	char text[64];
+	long long tenths = llround(miliseconds / 100); //so there is never 60.0 s
+	if (tenths >= 600) snprintf(text, sizeof(text), "%lld min %lld.%lld s", tenths / 600, tenths % 600 / 10, tenths % 10);
+	else if (miliseconds >= 999.9995) snprintf(text, sizeof(text), "%.3f s", miliseconds / 1000);
+	else snprintf(text, sizeof(text), "%.3f ms", miliseconds);
+	return text;
+}
+
 //Compiler is recursive, so source code can be nested only until there is place on the stack
 template<class F>
 static void run_guarded(F function) {
@@ -369,13 +379,13 @@ int main(int argc, char* argv[])
 	if (test) return run_tests(*program, test_names, only_failed);
 	if (build) {
 		int code = build_exe(*program, target, path, build_name, without_console);
-		if (print_time && code == 0) printf("\n--------------------\nTokens: %d\nCompilation: %.3f ms\n", (int)lexer.token_count(), miliseconds_since(start));
+		if (print_time && code == 0) printf("\n--------------------\nTokens: %d\nCompilation: %s\n", (int)lexer.token_count(), time_text(miliseconds_since(start)).c_str());
 		return code;
 	}
 
 	auto print_times = [&]() {
-		printf("\n\n--------------------\nTokens: %d\nCompilation: %.3f ms\nRun: %.3f ms\n",
-			(int)lexer.token_count(), compile_time, miliseconds_since(start));
+		printf("\n\n--------------------\nTokens: %d\nCompilation: %s\nRun: %s\n",
+			(int)lexer.token_count(), time_text(compile_time).c_str(), time_text(miliseconds_since(start)).c_str());
 	};
 	if (!with_memory) {
 		NativeRunner runner(interpret.target->generate(*program, true));
