@@ -4,8 +4,8 @@ membersof.pyr:12,10
 'membersof' needs struct or enum, not 's64'
 membersof.pyr:13,7
 'for *' can't be used for enum
-membersof.pyr:14,10
-'membersof' can't be used for enum with values
+membersof.pyr:14,24
+Data of enum can be read only in switch, 'membersof' in 'for' needs its type
 membersof.pyr:15,29
 'it' is constant
 membersof.pyr:16,10

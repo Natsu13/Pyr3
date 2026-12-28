@@ -18,6 +18,7 @@
 //  text := Json.write(person);
 //  person, ok, error := Json.parse(Person, text, only_known = true);   name which isn't in the struct is error, so wrong written one is found
 //  if !ok { println("line %d: %s in %s", error.line, error.text, error.name); error.free(); }      in people[1].color
+//Enum with values is {"Circle": 2.5}, or only "Empty" when the value has no data
 //Members can be string, bool, numbers, enum (its name), Value, other struct, Array from module arrays, f64[3] and Map from module maps,
 //it's object and its keys can be string, enum and whole numbers. f64[] can be only written
 //Texts and arrays in the struct belong to it, so free them when they aren't needed
@@ -211,6 +212,20 @@ from :: (value: $T) -> Value {
 			result.kind = Kind.LIST;
 			for it: value { add_item(&result, from_member(it), ""); }
 		}
+		else #if T.is_variant {
+			index := 0;
+			for it, name: membersof(T) {
+				#if it == void { if value.name == name { return from(name); } }
+				else {
+					if value.name == name {
+						result.kind = Kind.OBJECT;
+						add_item(&result, from_member(typeof(T).members[index].get(&value, it)), substring(name, 0, name.count));
+						return result;
+					}
+					index++;
+				}
+			}
+		}
 		else #if T.is_struct {
 			result.kind = Kind.OBJECT;
 			for it, name: membersof(value) { add_item(&result, from_member(it), substring(name, 0, name.count)); }
@@ -280,13 +295,7 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 		else #if T.is_enum {
 			if value.kind != Kind.TEXT { return fail(reader, "Name from enum is needed"); }
 			for it, name: membersof(T) { if name == value.text { *to = it; return true; } }
-			names := "";
-			for it, name: membersof(T) { names = join(names, if names.count > 0 then ", " else "", name); }
-			part := substring(value.text, 0, 40);
-			made := format("'%s' isn't value of %s, it has %s", part, T.name, names);
-			free(part.data);
-			if names.count > 0 { free(names.data); }
-			return fail_with(reader, made);
+			return unknown_value(reader, value.text, T);
 		}
 		else #if T.is_integer { return fill_integer(reader, value, to); }
 		else #if T == float || T == f64 {
@@ -314,6 +323,7 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 				if found != 0 && !fill(reader, found, it) { return in_member(reader, name); }
 			}
 		}
+		else #if T.is_variant { return fill_variant(reader, value, to); }
 		else { #compile_error("Json can't read %s", T.name); }
 		return true;
 	}
@@ -426,6 +436,43 @@ start_of_name :: (text: string, position: s64) -> s64 {
 		i--;
 	}
 	return 0;
+}
+
+// "Empty" or {"Circle": 2.5}
+fill_variant :: (reader: *Reader, value: *Value, to: *$T) -> bool {
+	if value.kind != Kind.TEXT && (value.kind != Kind.OBJECT || value.count != 1) { return fail(reader, "Name from enum or object with one name is needed"); }
+	wanted := if value.kind == Kind.TEXT then value.text else value.names[0];
+	index := 0;
+	number := 0;
+	for it, name: membersof(T) {
+		if name == wanted {
+			nothing: T;
+			*to = nothing;
+			type: Type = T;
+			tag := type.values[number].number;
+			copy_memory(cast(*char) to, cast(*char) &tag, type.members[0].offset);	//in front of the data is number of the value
+			#if it == void {
+				if value.kind == Kind.OBJECT && value.items[0].kind != Kind.NULL { return fail(reader, "This value of enum has no data"); }
+				return true;
+			}
+			else {
+				if value.kind == Kind.TEXT { return fail(reader, "This value of enum needs data, write it as object"); }
+				return fill(reader, value.items, type.members[index].find(to, it)) || in_member(reader, name);
+			}
+		}
+		#if it != void { index++; }
+		number++;
+	}
+	return unknown_value(reader, wanted, T);
+}
+unknown_value :: (reader: *Reader, text: string, type: Type) -> bool {
+	names := "";
+	for it: type.values { names = join(names, if names.count > 0 then ", " else "", it.name); }
+	part := substring(text, 0, 40);
+	made := format("'%s' isn't value of %s, it has %s", part, type.name, names);
+	free(part.data);
+	if names.count > 0 { free(names.data); }
+	return fail_with(reader, made);
 }
 
 fill_integer :: (reader: *Reader, value: *Value, to: *$T) -> bool {
@@ -711,6 +758,21 @@ write_member :: (text: *String.Builder, value: *$T, indent: string, depth: s64) 
 	else #if T == string { write_text(text, if has_text(value) then *value else ""); }
 	else #if T == bool { String.add(text, *value); }
 	else #if T.is_enum { write_text(text, (*value).name); }
+	else #if T.is_variant {
+		index := 0;
+		for it, name: membersof(T) {
+			#if it == void { if (*value).name == name { write_text(text, name); } }
+			else {
+				if (*value).name == name {
+					write_start(text, "{", true, indent, depth);
+					write_name(text, name, indent);
+					write_member(text, typeof(T).members[index].find(value, it), indent, depth + 1);
+					write_end(text, "{}", false, indent, depth);
+				}
+				index++;
+			}
+		}
+	}
 	else #if T.is_view {
 		is_first := true;
 		for it: *value { item := it; write_start(text, "[", is_first, indent, depth); write_member(text, &item, indent, depth + 1); is_first = false; }

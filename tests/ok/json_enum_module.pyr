@@ -1,0 +1,38 @@
+//Enum with values in JSON is {"Circle": 2.5}, or only "Empty"
+Json :: #import "json";
+#import "arrays";
+#import "maps";
+#import "memory";
+Point :: struct { x: s64; y: s64; }
+Color :: enum { RED; GREEN; }
+Shape :: enum { Empty; Circle: f64; At: Point; Name: string; List: Array(Shape); Inside: Color; By_name: Map(string, Shape); Fixed: s64[2]; }
+Result :: enum ($T) { Ok: T; Error: string; }
+Page :: struct { title := ""; shapes: Array(Shape); result: Result(s64); last := Shape.Circle(1); }
+
+try :: (type: typeof($T), text: string) {
+	result, ok, error := Json.parse(T, text);
+	if ok { println(Json.write(result)); } else { println("%d:%d %s '%s'", error.line, error.column, error.text, error.name); }
+	error.free();
+}
+main :: () {
+	println(Json.write(Shape.Circle(2.5))); println(Json.write(Shape.Empty));
+	println(Json.write(Shape.At(Point { 1, 2 }), "  "));
+	try(Shape, "\"Empty\""); try(Shape, "{\"Circle\": 7}"); try(Shape, "{\"Empty\": null}"); try(Shape, "{\"Circle\": null}");
+	try(Page, "{\"title\": \"a\", \"shapes\": [\"Empty\", {\"Circle\": 1.5}, {\"List\": [{\"Name\": \"b\"}, {\"Inside\": \"GREEN\"}]}, {\"By_name\": {\"x\": {\"Fixed\": [1, 2]}}}], \"result\": {\"Error\": \"none\"}}");
+	try(Page, "{}");
+	shape, ok := Json.parse(Shape, "{\"At\": {\"y\": 3}}");
+	switch shape { case .At place { println(place.y); } else { println("wrong"); } }
+	data: Json.Value; data.set("shape", shape); data.set("empty", Shape.Empty); println(Json.write(data));
+	println("errors");
+	try(Shape, "\"Circle\""); try(Shape, "{\"Empty\": 1}"); try(Shape, "\"Square\""); try(Shape, "{\"Square\": 1}"); try(Shape, "5"); try(Shape, "{}");
+	try(Shape, "{\"Circle\": \"a\"}"); try(Page, "{\"shapes\": [{\"At\": {\"x\": true}}]}");
+	try(Shape, "{\"Circle\": 1, \"At\": {}}");
+	check: MemoryCheck;
+	check.use() {
+		named, is_right := Json.parse(Shape, "{\"Name\": \"text\"}");
+		text := Json.write(named); free(text.data);
+		switch named { case .Name name { free(name.data); } else { } }
+	}
+	check.report();
+	println("end");
+}

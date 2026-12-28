@@ -530,8 +530,7 @@ type_in_membersof :: (node: *Node) -> *Node, bool, bool {
 	if is_failed { return 0, false, false; }
 	is_pointer := !is_type && type.type_kind == TypeKind.POINTER;
 	if is_pointer { type = type.element; }
-	if type.type_kind == TypeKind.VARIANT { fail(node.token, "'membersof' can't be used for enum with values"); return 0, false, false; }
-	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.ENUM { fail(node.token, "'membersof' needs struct or enum, not '%'", type_to_string(type)); return 0, false, false; }
+	if type.type_kind != TypeKind.STRUCT && type.type_kind != TypeKind.ENUM && type.type_kind != TypeKind.VARIANT { fail(node.token, "'membersof' needs struct or enum, not '%'", type_to_string(type)); return 0, false, false; }
 	size_of(type);	//check of members
 	if is_failed { return 0, false, false; }
 	return type, is_type, is_pointer;
@@ -553,7 +552,7 @@ known_count :: (binary: *Node) -> s64, bool {
 type_question :: (binary: *Node) -> bool, bool {
 	if binary.right.kind != NodeKind.IDENT { return false, false; }
 	name := binary.right.name.value;
-	if name != "is_enum" && name != "is_struct" && name != "is_array" && name != "is_view" && name != "is_integer" && name != "is_signed" && name != "is_type" { return false, false; }
+	if name != "is_enum" && name != "is_variant" && name != "is_struct" && name != "is_array" && name != "is_view" && name != "is_integer" && name != "is_signed" && name != "is_type" { return false, false; }
 	type := static_type(binary.left);
 	if type == 0 { return false, false; }
 
@@ -564,6 +563,7 @@ type_question :: (binary: *Node) -> bool, bool {
 		if declaration == 0 || !has(declaration, IS_BOUND_TYPE) { return false, false; }	//T can be any enum, so its values can't change the meaning
 	}
 	if name == "is_enum" { return is_enum, true; }
+	if name == "is_variant" { return type.type_kind == TypeKind.VARIANT, true; }
 	if name == "is_struct" { return type.type_kind == TypeKind.STRUCT, true; }
 	if name == "is_array" { return type.type_kind == TypeKind.ARRAY, true; }
 	if name == "is_view" { return is_view(type), true; }
@@ -1319,7 +1319,7 @@ is_constant :: (node: *Node) -> bool {
 			declaration := find_declaration(node.name.value, node.scope);
 			return declaration != 0 && has(declaration, IS_CONSTANT);
 		}
-		case NodeKind.CAST { return is_constant(node.left) && find_conversion(type_of(node.left), type_of(node), true) == 0; }
+		case NodeKind.CAST { return !is_list(node.left) && is_constant(node.left) && find_conversion(type_of(node.left), type_of(node), true) == 0; }
 		case NodeKind.CONDITION {
 			pass, is_known := const_int(node.condition);
 			return is_known && is_constant(node.pass) && is_constant(node.failed);
@@ -1377,6 +1377,7 @@ resolve_type_of :: (node: *Node) -> *Node {
 			if is_membersof(node) {		//Color[3] with all values
 				type := type_in_membersof(node);
 				if is_failed { return type_failed; }
+				if type.type_kind == TypeKind.VARIANT { fail(node.token, "'membersof' of enum with values can be used only in 'for' and with '.count'"); return type_failed; }
 				if type.type_kind != TypeKind.ENUM {
 					described := description();
 					return if is_failed then type_failed else type_of_declaration(find_member(described, "members"));
@@ -1403,7 +1404,14 @@ resolve_type_of :: (node: *Node) -> *Node {
 			if is_view(type) { return make_array(type.element, READ_ONLY_VIEW); }
 			return type;
 		}
-		case NodeKind.CAST { return resolve_type(node.type); }
+		case NodeKind.CAST {
+			type := resolve_type(node.type);
+			if !is_failed && is_typed_list(node) && type.type_kind != TypeKind.STRUCT {
+				fail(node.token, "Values in { } behind the name can be used only for struct, not for '%'", type_to_string(type));
+				return type_failed;
+			}
+			return type;
+		}
 		case NodeKind.BINARY { return resolve_binary(node); }
 		case NodeKind.UNARY {
 			if static_type(node) != 0 { return type_type; }

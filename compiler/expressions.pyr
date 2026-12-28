@@ -188,7 +188,7 @@ check_view :: (checked: *Node, type: *Node, is_return: bool) {
 		return;
 	}
 	value := checked;
-	while value.kind == NodeKind.CAST || (value.kind == NodeKind.TYPE && has(value, IS_INDEX) && value.count_value.kind == NodeKind.RANGE) {
+	while (value.kind == NodeKind.CAST && !is_typed_list(value)) || (value.kind == NodeKind.TYPE && has(value, IS_INDEX) && value.count_value.kind == NodeKind.RANGE) {
 		if value.kind == NodeKind.CAST { value = value.left; } else { value = value.type; }
 	}
 	from := type_of(value);
@@ -272,6 +272,7 @@ build_expression :: (node: *Node) -> s64 {
 			return constant(size);
 		}
 		case NodeKind.CAST {
+			if is_list(node.left) { return build_list_value(node.left, type); }
 			if is_basic(type, Basic.F64) {
 				number, ok := const_float(node.left);
 				if ok { return constant_float(number, type); }

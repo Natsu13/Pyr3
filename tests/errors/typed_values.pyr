@@ -1,0 +1,17 @@
+Point :: struct { x: s64; y: s64; }
+Shape :: enum { Circle: f64; Empty; }
+Numbers :: s64[3];
+main :: () {
+	a := Point { 1, 2, 3 };
+	b := Point { z = 1 };
+	c := Point { "text" };
+	d := Shape { 1 };
+	e := Numbers { 1, 2 };
+	f := unknown { 1 };
+	value := 5;
+	g := value { 1 };
+	h: s64 = Point { 1 };
+	view: s64[] = Point { 1 };
+	i := Point { 1, 2 }.z;
+	if a == a { }
+}

@@ -49,7 +49,7 @@ const SNIPPETS = {
 
 // Known in compilation, for #if in generic procedures
 const QUESTIONS = {
-	is_enum: 'enum without values with data', is_struct: 'struct, also Array from module arrays', is_array: 's64[3] and s64[]', is_view: 'only s64[] and s64[..], address and count without own memory',
+	is_enum: 'enum without values with data', is_variant: 'enum with values with data', is_struct: 'struct, also Array from module arrays', is_array: 's64[3] and s64[]', is_view: 'only s64[] and s64[..], address and count without own memory',
 	is_integer: 's64, u8 and others, not char and bool', is_signed: 'number which can be negative', is_type: 'the value is type',
 };
 
@@ -396,6 +396,9 @@ class Completer {
 			return this.postfix(this.evaluate(i + 1, close, ctx), close + 1, end, ctx, result);
 		}
 		if (!doc.is_name(i)) return null;
+		const named = [i + 1, i + 3].find((at) => doc.v(at) === '{' || doc.v(at) === '(' && doc.v(doc.close.get(at) + 1) === '{');
+		const open = named === undefined ? -1 : doc.v(named) === '{' ? named : doc.close.get(named) + 1;
+		if (open !== -1 && open < end && this.typed_list(doc, open) === i) return this.postfix({ is: 'value', type: doc.parse_type(i).type, ctx }, doc.close.get(open) + 1, end, ctx, result);	// View { 1, 2 }
 		if (doc.v(i - 1) === '@') return this.postfix({ is: 'symbols', found: this.outer_symbols(ctx).filter((it) => it.symbol.name === v) }, i + 1, end, ctx, result);
 		return this.postfix({ is: 'symbols', found: this.lookup(v, ctx) }, i + 1, end, ctx, result);
 	}
@@ -497,6 +500,8 @@ class Completer {
 			if (symbol.doc.v(start) === 'membersof') {
 				if (symbol.loop_index > 0) return basic('string');
 				const of = this.in_membersof(symbol.doc, start, place);
+				const has_data = of && of.kind === 'enum' && this.resolve(of.type, of.ctx).type.members.some((it) => it.type);
+				if (has_data) return { is: 'value', type: { k: 'type' }, ctx: null };
 				if (of && of.kind === 'enum') return { is: 'value', type: of.type, ctx: of.ctx };
 				return of && of.is_type ? { is: 'value', type: { k: 'type' }, ctx: null } : null;	// in value has every member other type
 			}
@@ -893,7 +898,24 @@ class Completer {
 	}
 
 	// { 1, 2 } and not block of code
-	is_list(doc, open) { return open !== undefined && ['=', '(', ',', '{', ':'].includes(doc.v(open - 1)); }
+	is_list(doc, open) { return open !== undefined && (['=', '(', ',', '{', ':'].includes(doc.v(open - 1)) || this.typed_list(doc, open) !== -1); }
+
+	// View { 1, 2 }, returns start of the name or -1. In condition is { start of the body
+	typed_list(doc, open) {
+		if (!doc.is_name(open - 1) && doc.v(open - 1) !== ')') return -1;
+		const start = doc.chain_start(open - 1), before = start === -1 ? '' : doc.v(start - 1);
+		if (start === -1 || !doc.is_name(start)) return -1;
+		if (!['=', ':=', '::', ':', '(', ',', '{', 'return', 'then', 'else', ...BINARY, ...COMPARISON].includes(before)) return -1;
+		for (let i = start - 1; i > 0; i--) {
+			const v = doc.v(i);
+			if (doc.open.has(i) && (v !== '}' || this.is_list(doc, doc.open.get(i)))) { i = doc.open.get(i); continue; }
+			if (v === '(' || v === '[') return start;
+			if (['if', 'while', 'for', 'switch', 'case'].includes(v)) return v === 'if' && doc.find(i, start, ['then']) < start ? start : -1;
+			if (v === '{') return this.is_list(doc, i) ? start : before === '{' ? -1 : start;
+			if (v === ';' || v === '}') return start;
+		}
+		return start;
+	}
 
 	// Values of the enum for .Pear, null when there is something before the dot
 	short_members(doc, dot, position) {
@@ -942,6 +964,8 @@ class Completer {
 	list_type(doc, open, position, kinds = ['struct', 'array']) {
 		const ctx = { doc, pos: position, subst: EMPTY };
 		const before = doc.v(open - 1);
+		const typed = doc.v(open) === '{' ? this.typed_list(doc, open) : -1;
+		if (typed !== -1) return this.resolve(doc.parse_type(typed).type, ctx);
 		if (before === ':') {	// ORIGIN : Point : { }
 			for (let i = open - 2; i > 0 && ![';', '{', '}', '('].includes(doc.v(i)); i--) {
 				if (doc.open.has(i)) i = doc.open.get(i);

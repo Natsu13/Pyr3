@@ -1,0 +1,17 @@
+Circle: f64
+Empty: void
+At: struct<Point>
+List: struct<Array(s64)>
+Error string
+Ok s32
+xxxx
+4
+24
+Circle 2.5
+only Empty
+At { x = 1, y = 2 }
+Ok 5
+other
+true
+false
+false

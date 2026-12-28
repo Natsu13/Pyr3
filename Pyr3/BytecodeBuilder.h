@@ -135,6 +135,7 @@ private:
 	void build_declaration(AST_Declaration* declaration);
 	void build_param_list(AST_Declaration* declaration);
 	void build_list(AST_Block* list, AST_Type* type, int address, long long offset);
+	AST_Expression* list_of(AST_Expression* value, AST_Type* type);
 	int build_list_value(AST_Block* list, AST_Type* type);	//{ 1, 2 } in temporary memory
 	int build_variant(AST_Type* type, AST_Declaration* member, AST_Expression* value);	//.Circle(2.5) in temporary memory, value is NULL for the ones without it
 	int load_tag(int address, AST_Type* type);				//number of the value which is in the enum, -1 for other types

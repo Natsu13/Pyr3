@@ -1,0 +1,27 @@
+{"Circle":2.5}
+"Empty"
+{
+  "At": {
+    "x": 1,
+    "y": 2
+  }
+}
+"Empty"
+{"Circle":7.0}
+"Empty"
+{"Circle":0.0}
+{"title":"a","shapes":["Empty",{"Circle":1.5},{"List":[{"Name":"b"},{"Inside":"GREEN"}]},{"By_name":{"x":{"Fixed":[1,2]}}}],"result":{"Error":"none"},"last":{"Circle":1.0}}
+{"title":"","shapes":[],"result":{"Ok":0},"last":{"Circle":1.0}}
+3
+{"shape":{"At":{"x":0,"y":3}},"empty":"Empty"}
+errors
+1:1 This value of enum needs data, write it as object ''
+1:1 This value of enum has no data ''
+1:1 'Square' isn't value of enum<Shape>, it has Empty, Circle, At, Name, List, Inside, By_name, Fixed ''
+1:1 'Square' isn't value of enum<Shape>, it has Empty, Circle, At, Name, List, Inside, By_name, Fixed ''
+1:1 Name from enum or object with one name is needed ''
+1:1 Name from enum or object with one name is needed ''
+1:12 Number is needed 'Circle'
+1:26 Number is needed 'shapes[0].At.x'
+1:1 Name from enum or object with one name is needed ''
+end

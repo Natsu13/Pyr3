@@ -193,6 +193,14 @@ parse_block_or_statement :: () -> *Node {
 }
 
 parse_statement :: () -> *Node {
+	saved := can_be_typed_list;
+	can_be_typed_list = false;
+	statement := parse_any_statement();
+	can_be_typed_list = saved;
+	return statement;
+}
+
+parse_any_statement :: () -> *Node {
 	switch token().type {
 		case TokenType.LEFT_BLOCK { return parse_block(); }
 		case TokenType.DIRECTIVE { return parse_directive(); }
@@ -350,8 +358,8 @@ parse_declaration :: (value_scope: *Node) -> *Node {
 	else if declaration.list != 0 { declaration.value = parse_values(); }
 	else {
 		declared_name = declaration.name.value;
-		declaration.value = parse_expression();
-		if has(declaration, IS_CONSTANT) && declaration.value.kind == NodeKind.SIZEOF && has(declaration.value, IS_MEMBERSOF) {	//the same as #run membersof(x)
+		declaration.value = parse_list_or_expression();
+		if has(declaration, IS_CONSTANT) && (is_membersof(declaration.value) || is_typed_list(declaration.value)) {	//the same as #run membersof(x)
 			stored := make(NodeKind.STORED, declaration.value.token);
 			stored.value = declaration.value;
 			declaration.value = stored;
@@ -383,9 +391,22 @@ parse_list :: () -> *Node {
 	return list;
 }
 
+can_be_typed_list := false;	//View { 1, 2 } can be here, in condition is { start of the body
+
 parse_list_or_expression :: () -> *Node {
-	if is(TokenType.LEFT_BLOCK) { return parse_list(); }
-	return parse_expression();
+	saved := can_be_typed_list;
+	can_be_typed_list = true;
+	value := if is(TokenType.LEFT_BLOCK) then parse_list() else parse_expression();
+	can_be_typed_list = saved;
+	return value;
+}
+
+//View { 1, 2 } is cast of the list
+parse_typed_list :: (type: *Node) -> *Node {
+	node := make(NodeKind.CAST, type.token);
+	node.type = type;
+	node.left = parse_list();
+	return node;
 }
 
 // if a > 3 then 1 else 2
@@ -577,6 +598,7 @@ parse_postfix :: (operand: *Node) -> *Node {
 			mark_changed(left);
 			left = unary;
 		}
+		else if is(TokenType.LEFT_BLOCK) && can_be_typed_list && (left.kind == NodeKind.IDENT || left.kind == NodeKind.BINARY || left.kind == NodeKind.UNARY) { left = parse_typed_list(left); }
 		else { return left; }
 	}
 }
@@ -649,7 +671,10 @@ parse_operand :: () -> *Node {
 				return procedure;
 			}
 			eat();
+			saved := can_be_typed_list;
+			can_be_typed_list = true;
 			expression := parse_expression();
+			can_be_typed_list = saved;
 			expect(TokenType.RIGHT_PARENTHESE, "after expression");
 			return expression;
 		}

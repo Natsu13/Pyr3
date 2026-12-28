@@ -357,6 +357,7 @@ is_type_node :: (node: *Node) -> bool { return node.kind == NodeKind.TYPE && !ha
 
 //{ 1, 2 }, its type is known only from the place where it's used
 is_list :: (node: *Node) -> bool { return node.kind == NodeKind.BLOCK && has(node, IS_VALUES); }
+is_typed_list :: (node: *Node) -> bool { return node.kind == NodeKind.CAST && is_list(node.left); }	//View { 1, 2 }
 
 //Nothing in them is empty, so the code doesn't have to check them
 create_failed_type :: () -> *Node {

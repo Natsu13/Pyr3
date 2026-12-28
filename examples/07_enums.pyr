@@ -40,6 +40,12 @@ main :: () {
 	}
 	println(membersof(Error).count);
 
+	//in enum with values it's type of the data, void when there are none
+	for it, name: membersof(Shape) {
+		#if it == void { println("%s is alone", name); }
+		else { println("%s has %s", name, it.name); }
+	}
+
 	//or as array which can be saved, given to procedures and changed
 	colors := membersof(Color);
 	print(colors.count); print(" colors, the last one is "); println(colors[colors.count - 1]);

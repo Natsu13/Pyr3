@@ -1,0 +1,11 @@
+typed_values.pyr:5,13 error: Too many values, 'struct<Point>' has only 2
+typed_values.pyr:6,15 error: 'struct<Point>' has no member 'z'
+typed_values.pyr:7,15 error: Type 'string' can't be converted to 's64'
+typed_values.pyr:8,7 error: Values in { } behind the name can be used only for struct, not for 'enum<Shape>'
+typed_values.pyr:9,7 error: Values in { } behind the name can be used only for struct, not for 's64[3]'
+typed_values.pyr:10,7 error: Unknown type 'unknown'
+typed_values.pyr:12,7 error: Unknown type 'value'
+typed_values.pyr:13,11 error: Type 'struct<Point>' can't be converted to 's64'
+typed_values.pyr:14,16 error: Type 'struct<Point>' can't be converted to 's64[]'
+typed_values.pyr:15,22 error: 'struct<Point>' has no member 'z'
+typed_values.pyr:16,7 error: Values of 'struct<Point>' can't be compared, it needs 'struct #compare' or own operator ==

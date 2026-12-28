@@ -198,7 +198,19 @@ complete(TYPES + 'main :: () { list: Point[5]; for it: list { it.| } }', 'x: s64
 complete(TYPES + 'main :: () { p: Point; n := membersof(p).count; for it, name: membersof(p) { | } }', 'name: string', 'n: s64', 'it', 'membersof');
 complete(TYPES + 'make :: (type: typeof($T), n := 1) -> T, bool { }\nmain :: () { p, ok := make(Point, 2); p.| }', 'x: s64');
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { | }', 'type: typeof(T)', 'T');
-complete('show :: (value: $T) { #if T.| { } }', 'is_view: bool', 'is_array', 'is_struct', 'is_enum', 'name: string');
+const VALUES = 'V :: struct { name: string; age: s64; color: C; place: Q; }\nC :: enum { RED; GREEN; }\nQ :: struct { x: s64; y: float; }\n';
+hover(VALUES + 'main :: () { |v := V { name = "a" }; }', 'v: V');
+hover(VALUES + 'main :: () { v := V { "a", 5, .RED, Q { 1, 2 } }; |p := v.place; }', 'p: Q');
+hover(VALUES + 'main :: () { |n := Q { 1, 2 }.y; }', 'n: float');
+hover(VALUES + 'Pair :: struct ($A, $B) { first: A; second: B; }\nmain :: () { a := Pair(s64, string) { 5, "a" }; |b := a.second; }', 'b: string');
+complete(VALUES + 'main :: () { v := V { | }; }', 'name =: string', 'age =: s64');
+complete(VALUES + 'show :: (v: V) { }\nmain :: () { show(V { name = "a", | }); }', 'age =: s64', 'place =');
+complete(VALUES + 'main :: () { v := V { color = .| }; }', 'RED', 'GREEN');
+complete(VALUES + 'f :: () -> V { return V { place = Q { | } }; }', 'x =: s64', '!age =');
+complete(VALUES + 'main :: () { a: V; b: V; if a == b { | } }', '!name =', 'a: V');
+hover('S :: enum { A: f64; B; }\nmain :: () { for it, name: membersof(S) { println(|name); } }', 'name: string');
+complete('S :: enum { A: f64; B; }\nmain :: () { for it: membersof(S) { it.| } }', 'name: string', 'size');
+complete('show :: (value: $T) { #if T.| { } }', 'is_variant: bool', 'is_view: bool', 'is_array', 'is_struct', 'is_enum', 'name: string');
 complete('main :: () { #| }', 'compile_error: #compile_error', 'if');
 // ---------------------------------------- tests
 complete('double :: (x: s64) -> s64 { return x * 2; }\n#test "double" { result := double(2); | }', 'result: s64', 'double');

@@ -20,6 +20,7 @@ make_table :: () -> f64[91] {
 }
 
 Color :: enum { RED; BLUE; }
+Shape :: enum { Circle: float; Empty; }
 Player :: struct { name := ""; color := Color.RED; lives := 3; position: float[2]; scores: Array(s64); }
 
 main :: () {
@@ -88,6 +89,7 @@ main :: () {
 	ages: Map(string, s64);
 	ages.set("Eva", 30);
 	println(Json.write(ages));
+	println(Json.write(Shape.Circle(2.5)));	//enum with values, Shape.Empty is only "Empty"
 	wrong, is_wrong_right, wrong_error := Json.parse(Player, "{ \"nmae\": \"Eva\" }", only_known = true);
 	if !is_wrong_right { println(wrong_error.text); }
 	wrong_error.free();

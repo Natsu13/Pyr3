@@ -1,6 +1,7 @@
 #include "Parser.h"
 #include "Arm64Encoder.h"
 #include "Target.h"
+#include "TypeResolver.h"
 
 Parser::Parser(Interpret* interpret, Lexer* lexer) {
 	this->interpret = interpret;
@@ -148,6 +149,14 @@ AST_Expression* Parser::parse_body_or_statement() {
 }
 
 AST_Expression* Parser::parse_statement() {
+	bool saved = is_typed_list;
+	is_typed_list = false;
+	auto statement = parse_any_statement();
+	is_typed_list = saved;
+	return statement;
+}
+
+AST_Expression* Parser::parse_any_statement() {
 	switch (token()->type) {
 	case '{':						return parse_block();
 	case TOKEN_DIRECTIVE:			return parse_directive();
@@ -330,8 +339,9 @@ AST_Declaration* Parser::parse_declaration(AST_Block* value_scope) {
 	else if (declaration->param_list != NULL) declaration->value = parse_values();
 	else {
 		declared_name = declaration->ident->name->value;
-		declaration->value = parse_expression();
-		if ((declaration->flags & AST_DECLARATION_FLAG_CONSTANT) && declaration->value->type == AST_TYPESIZEOF && (declaration->value->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) { //the same as #run membersof(x)
+		declaration->value = parse_list_or_expression();
+		bool is_membersof = declaration->value->type == AST_TYPESIZEOF && (declaration->value->flags & AST_TYPESIZEOF_IS_MEMBERSOF);
+		if ((declaration->flags & AST_DECLARATION_FLAG_CONSTANT) && (is_membersof || TypeResolver::is_typed_list(declaration->value))) { //the same as #run membersof(x)
 			auto stored = make<AST_Stored>(declaration->value->token);
 			stored->value = declaration->value;
 			declaration->value = stored;
@@ -366,7 +376,21 @@ AST_Expression* Parser::parse_list() {
 	return list;
 }
 
-AST_Expression* Parser::parse_list_or_expression() { return is('{') ? parse_list() : parse_expression(); }
+AST_Expression* Parser::parse_list_or_expression() {
+	bool saved = is_typed_list;
+	is_typed_list = true;
+	auto value = is('{') ? parse_list() : parse_expression();
+	is_typed_list = saved;
+	return value;
+}
+
+//View { 1, 2 } is cast of the list
+AST_Expression* Parser::parse_typed_list(AST_Expression* type) {
+	auto cast = make<AST_Cast>(type->token);
+	cast->cast_to = type;
+	cast->cast_expression = parse_list();
+	return cast;
+}
 
 // if a > 3 then 1 else 2
 AST_Expression* Parser::parse_choice() {
@@ -573,6 +597,7 @@ AST_Expression* Parser::parse_postfix(AST_Expression* left) {
 			mark_changed(left);
 			left = unary;
 		}
+		else if (is('{') && is_typed_list && (left->type == AST_IDENT || left->type == AST_BINARY || left->type == AST_UNARYOP)) left = parse_typed_list(left);
 		else return left;
 	}
 }
@@ -650,7 +675,10 @@ AST_Expression* Parser::parse_operand() {
 		}
 
 		eat();
+		bool saved = is_typed_list;
+		is_typed_list = true;
 		AST_Expression* expression = parse_expression();
+		is_typed_list = saved;
 		expect(')', "after expression");
 		return expression;
 	}

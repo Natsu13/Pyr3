@@ -766,6 +766,7 @@ build_declaration :: (declaration: *Node) {
 
 	type := type_of_declaration(declaration);
 	if is_failed { return; }
+	if value != 0 { value = list_of(value, type); }
 
 	place := new_variable(declaration, type);
 	storage := hide_variable(declaration);
@@ -900,8 +901,14 @@ build_list :: (list: *Node, type: *Node, address: s64, offset: s64) {
 	}
 }
 
-build_struct_member :: (type: *Node, address: s64, offset: s64, value: *Node) {
+//List in View { 1, 2 } can be built directly to the place, when it's place for the same type
+list_of :: (value: *Node, type: *Node) -> *Node {
+	return if is_typed_list(value) && same_type(type_of(value), type) then value.left else value;
+}
+
+build_struct_member :: (type: *Node, address: s64, offset: s64, member_value: *Node) {
 	if is_failed { return; }
+	value := list_of(member_value, type);
 	if is_list(value) { build_list(value, type, address, offset); return; }
 	check_view(value, type, false);
 	place := in_memory(type, address, offset);
@@ -1278,9 +1285,10 @@ build_members_for :: (node: *Node) {
 		build_block(copy_members_for(node, type, types, false));
 		return;
 	}
+	if type.type_kind == TypeKind.VARIANT && !is_type { fail(node.each.token, "Data of enum can be read only in switch, 'membersof' in 'for' needs its type"); return; }
 	is_address := !is_type && !is_pointer && has_address(node.each.left);
 	if has(node, IS_ADDRESS) && !is_pointer && !is_address { fail(node.item.token, "'for *' needs variable in 'membersof'"); return; }
-	if is_type { for it: type.members.items.list() { types.add(type_of_declaration(it)); } }
+	if is_type { for it: type.members.items.list() { types.add(if has_value(it, type) then type_of_declaration(it) else type_void); } }
 	if is_failed || (is_type && types.count == 0) { return; }
 	build_block(copy_members_for(node, type, types, is_address));
 }

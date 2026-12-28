@@ -11,7 +11,7 @@ main :: () {
 	print(membersof(p));
 	for it: membersof(n) { }
 	for *it: membersof(Color) { }
-	for it: membersof(Shape) { }
+	shape: Shape; for it: membersof(shape) { }
 	for it: membersof(Color) { it = Color.RED; }
 	for it: membersof(Bits) { }
 	for it: membersof("a") { }

@@ -506,8 +506,7 @@ AST_Type* TypeResolver::type_in_membersof(AST_Expression* expression, bool* is_t
 	if (type == NULL) type = type_of(of);
 	*is_pointer = !*is_type && type->kind == AST_TYPE_POINTER;
 	if (*is_pointer) type = pointed_type(type);
-	if (type->kind == AST_TYPE_VARIANT) interpret->fail(expression->token, "'membersof' can't be used for enum with values");
-	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_ENUM) interpret->fail(expression->token, "'membersof' needs struct or enum, not '%s'", type_to_string(type).c_str());
+	if (type->kind != AST_TYPE_STRUCT && type->kind != AST_TYPE_ENUM && type->kind != AST_TYPE_VARIANT) interpret->fail(expression->token, "'membersof' needs struct or enum, not '%s'", type_to_string(type).c_str());
 	size_of(type); //check of members
 	return type;
 }
@@ -532,7 +531,7 @@ bool TypeResolver::is_known_count(AST_Binary* binary, long long* count) {
 bool TypeResolver::is_type_question(AST_Binary* binary, long long* answer) {
 	if (binary->right->type != AST_IDENT) return false;
 	auto& name = ((AST_Ident*)binary->right)->name->value;
-	if (name != "is_enum" && name != "is_struct" && name != "is_array" && name != "is_view" && name != "is_integer" && name != "is_signed" && name != "is_type") return false;
+	if (name != "is_enum" && name != "is_variant" && name != "is_struct" && name != "is_array" && name != "is_view" && name != "is_integer" && name != "is_signed" && name != "is_type") return false;
 	AST_Type* type = static_type(binary->left);
 	if (type == NULL) return false;
 
@@ -541,6 +540,7 @@ bool TypeResolver::is_type_question(AST_Binary* binary, long long* answer) {
 	bool is_generic = declaration != NULL && (declaration->flags & DECLARATION_IS_GENERIC_TYPE_DEFINTION); //T can be any enum, so its values can't change the meaning
 	if (is_enum && !is_generic) for (auto it : ((AST_Enum*)type)->members->expressions) if (((AST_Declaration*)it)->ident->name->value == name) return false;
 	if (name == "is_enum") *answer = is_enum;
+	else if (name == "is_variant") *answer = type->kind == AST_TYPE_VARIANT;
 	else if (name == "is_struct") *answer = type->kind == AST_TYPE_STRUCT;
 	else if (name == "is_array") *answer = type->kind == AST_TYPE_ARRAY;
 	else if (name == "is_view") *answer = is_view(type);
@@ -865,6 +865,8 @@ AST_Array* TypeResolver::make_array(AST_Type* element, long long count) {
 }
 
 // ---------------------------------------------------------------- list of values
+
+bool TypeResolver::is_typed_list(AST_Expression* expression) { return expression->type == AST_CAST && is_list(((AST_Cast*)expression)->cast_expression); }
 
 bool TypeResolver::is_list(AST_Expression* expression) {
 	return expression->type == AST_BLOCK && (expression->flags & AST_BLOCK_FLAG_LIST);
@@ -1252,7 +1254,7 @@ bool TypeResolver::is_constant(AST_Expression* expression) {
 	}
 	case AST_CAST: {
 		auto inside = ((AST_Cast*)expression)->cast_expression;
-		return is_constant(inside) && find_conversion(type_of(inside), type_of(expression), true) == NULL;
+		return !is_list(inside) && is_constant(inside) && find_conversion(type_of(inside), type_of(expression), true) == NULL;
 	}
 	case AST_CONDITION: {
 		auto condition = (AST_Condition*)expression;
@@ -1310,6 +1312,7 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) { //Color[3] with all values
 			bool is_type, is_pointer;
 			AST_Type* type = type_in_membersof(expression, &is_type, &is_pointer);
+			if (type->kind == AST_TYPE_VARIANT) interpret->fail(expression->token, "'membersof' of enum with values can be used only in 'for' and with '.count'");
 			if (type->kind != AST_TYPE_ENUM) return type_of_declaration(find_member(description(), "members"));
 			return make_array(type, (long long)((AST_Enum*)type)->members->expressions.size());
 		}
@@ -1322,7 +1325,11 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 		if (!can_be_stored(type)) interpret->fail(stored->token, is_stored_list(stored) ? "Value of type '%s' can't be constant" : "Value of type '%s' can't be result of #run", type_to_string(type).c_str());
 		return is_view(type) ? make_array(((AST_Array*)type)->element, READ_ONLY_VIEW) : type;
 	}
-	case AST_CAST:		return resolve_type(((AST_Cast*)expression)->cast_to);
+	case AST_CAST: {
+		AST_Type* type = resolve_type(((AST_Cast*)expression)->cast_to);
+		if (is_typed_list(expression) && type->kind != AST_TYPE_STRUCT) interpret->fail(expression->token, "Values in { } behind the name can be used only for struct, not for '%s'", type_to_string(type).c_str());
+		return type;
+	}
 	case AST_BINARY:	return resolve_binary((AST_Binary*)expression);
 	case AST_UNARYOP:
 		if (static_type(expression) != NULL) return interpret->type_definition;

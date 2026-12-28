@@ -10,6 +10,7 @@ private:
 	bool generic_allowed = false;	//$T can be only in type of declaration
 	bool generic_found = false;
 	bool is_in_expand = false;	//body of procedure with #expand
+	bool is_typed_list = false;	//View { 1, 2 } can be here, in condition is { start of the body
 	AST_Expression* parse_outer();
 	bool in_c_struct = false;	//types written inside of #c_struct are the same
 	Lexer* lexer;
@@ -40,6 +41,8 @@ private:
 	AST_Declaration* parse_declaration(AST_Block* value_scope = NULL);
 	AST_Expression* parse_list();
 	AST_Expression* parse_list_or_expression();
+	AST_Expression* parse_typed_list(AST_Expression* type);
+	AST_Expression* parse_any_statement();
 	AST_Expression* parse_choice();
 
 	AST_Expression* parse_values();

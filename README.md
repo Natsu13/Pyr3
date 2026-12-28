@@ -369,6 +369,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `Json.write(data)` is on one line, `Json.write(data, "  ")` has every value on its own. The same number is always read back. `data.free()` frees everything inside
   - `person, ok, error := Json.parse(Person, text);` fills struct and `Json.write(person)` writes it. What isn't in the text has its default value, what isn't in the struct is skipped.
     Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct, `Array` from module `arrays`, `Map` from `maps` (it's object, keys can be `string`, `enum` and whole numbers) and `f64[3]`, where the rest stays the same when the list is shorter. `f64[]` has no memory for values, so it can be only written. `error.name` is the place with wrong value, `people[1].color`, and `error.free()` returns memory of its texts
+  - Enum with values is `{"Circle": 2.5}`, or only `"Empty"` for value without data
   - `Json.parse(Person, text, only_known = true)` has error also for name which isn't in the struct, so wrong written name is found
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
@@ -480,7 +481,9 @@ pyr --build=pyr2 compiler/pyr3.pyr
   and for members which are missing in the list. They are computed every time again. Memory from `malloc` doesn't have them.
 - List of values can have names, `p: Point = { y = 2, x = 1 };`, the ones without name are first. It can be also in assigment, `return` and arguments:
   `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
-- `T.is_enum`, `T.is_struct`, `T.is_array` (`s64[3]` and `s64[]`), `T.is_view` (only `s64[]` and `s64[..]`), `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
+- `Point { x = 1, y = 2 }` is value with the type, so it can be anywhere: `p := Point { 1, 2 };`, `print(Point { 1, 2 });`, `CENTER :: Point { 5, 6 };`, `Pair(s64, string) { 5, "a" }`.
+  It's only for structs. In `if`, `while`, `for` and `switch` is `{` start of the body, so there it needs brackets: `if p == (Point { 1, 2 }) { }`.
+- `T.is_enum`, `T.is_variant` (enum with values), `T.is_struct`, `T.is_array` (`s64[3]` and `s64[]`), `T.is_view` (only `s64[]` and `s64[..]`), `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
   as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
 - `#compile_error("Can't use %s", T.name);` is error with own text in compilation, but only when its branch of `#if` is used: `#if !T.is_struct { #compile_error("Only for structs"); }`.
   - In generic procedure it's reported on the line which called it with this type. It can be also outside of procedures: `#if OS == Linux { #compile_error("Only for Windows"); }`.
@@ -529,7 +532,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - `Result :: enum ($T) { Ok: T; Error: string; }` is generic as struct: `load :: (name: string) -> Result(s64) { return .Error("not found"); }`.
   - `print` writes `Circle(2.5)` and `shape.name` is `Circle`. Variable without value has the first one with zeros.
   - Types with `operator free` and `operator =` can be there too, only the value which is there is freed and copied.
-  - `T.is_enum` is false for it, it isn't number, so it also can't be in `cast` and `for`. `Shape.count` is count of the values.
+  - `T.is_enum` is false for it, it isn't number, so it also can't be in `cast` and `for`. `T.is_variant` is true and `Shape.count` is count of the values.
+  - `for it, name: membersof(Shape) { }` goes through all its values, `it` is type of the data: `#if it == void { }` is for value without them.
 - `for << it: list { }` goes from the end, also `for << it, index: list`, `for << *it: list` and `for << i: 0..5`, which is 5, 4, 3, 2, 1, 0. Index is always the real one.
 - `Point :: struct #compare { x: s64; y: s64; }` allows `p == q` and `p != q`, all members must be the same. Struct inside must have it too, or own `operator ==`,
   which is always used first. Members can't be unions and `s64[]`.

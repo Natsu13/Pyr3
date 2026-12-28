@@ -1,0 +1,63 @@
+//View { ... } is value of the struct, the same as v: View = { ... };
+#import "arrays";
+Gender :: enum { Male; Female; }
+Point :: struct { x: s64; y: s64 = 7; }
+View :: struct { name: string; age: s64; gender: enum { Male, Female }; place: Point; }
+Pair :: struct ($A, $B) { first: A; second: B; }
+Geometry :: #import "typed_values/geometry";
+Person :: struct { name := ""; gender := Gender.Male; home := Point { 1, 2 }; }
+Alias :: Point;
+
+CENTER :: Point { 5, 6 };
+MADE :: #run Point { x = 3 };
+global := Point { 8 };
+
+operator + :: (a: Point, b: Point) -> Point { return Point { a.x + b.x, a.y + b.y }; }
+operator == :: (a: Point, b: Point) -> bool { return a.x == b.x && a.y == b.y; }
+operator cast :: (p: Point) -> string { return "point"; }
+show :: (view: View) { println("%s %d %v %v", view.name, view.age, view.gender, view.place); }
+sum :: (point: Point = Point { 2, 3 }) -> s64 { return point.x + point.y; }
+two :: () -> Point, Point { return Point { 1 }, Point { 2 }; }
+change :: (point: *Point) { point.x = 100; }
+make :: (type: typeof($T), value: $V) -> Pair(T, V) { zero: T; return Pair(T, V) { zero, value }; }
+repeat :: (count: s64, body: #block) { for 1..count { body(); } }
+
+main :: () {
+	v := View { name = "John", age = 30, gender = .Male };
+	println(v);
+	show(View { "Eva", 25, .Female, Point { x = 4 } });
+	println(Person { });
+	println(Point { 1, 2 } + Point { 3, 4 });
+	println((Point { 9, 8 }).x + Point { 9, 8 }.y);
+	pair := Pair(s64, string) { 5, "text" };
+	println(pair);
+	println(make(s32, "a"));
+	println(Geometry.Size { 2, 3 });
+	println(Alias { 4, 4 });
+	println(Person { gender = .Female });
+	println(CENTER); println(MADE); println(global); println(CENTER.x);
+	println(sum()); println(sum(Point { 1, 1 }));
+	a, b := two(); println(a.x + b.x);
+	a = Point { 50 }; println(a);
+	points: Array(Point);
+	points.add(Point { 1, 1 }); points.add({ 2, 2 });
+	println(points[1]);
+	list: Point[] = { Point { 1 }, { 2 }, Point { 3, 3 } };
+	println(list);
+	println(cast(string) Point { 1, 2 });
+	choice := if a.x == 50 then Point { 1, 1 } else Point { 2, 2 }; println(choice);
+
+	//in condition is { start of the body
+	x := a; y := a;
+	if x == y { println("same"); }
+	if x == (Point { 50 }) { println("point"); }
+	if sum(Point { 1, 1 }) == 2 { println("two"); }
+	while x == y { x.x++; }
+	for it: list { print(it.x); }
+	println("");
+	repeat(2) { print("r"); }
+	f := (n: s64) -> bool { if n == 5 { return true; } return false; };
+	switch a.x { case sum() { } else { println("other"); } }
+	for i: 0..2 { a = Point { i, a.x }; }
+	println(a);
+}

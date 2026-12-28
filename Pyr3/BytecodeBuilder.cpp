@@ -820,6 +820,7 @@ void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 	}
 
 	AST_Type* type = types->type_of_declaration(declaration);
+	if (value != NULL) value = list_of(value, type);
 
 	auto place = new_variable(declaration, type);
 	auto variable = variables[declaration];
@@ -941,7 +942,13 @@ void BytecodeBuilder::build_list(AST_Block* list, AST_Type* type, int address, l
 	}
 }
 
+//List in View { 1, 2 } can be built directly to the place, when it's place for the same type
+AST_Expression* BytecodeBuilder::list_of(AST_Expression* value, AST_Type* type) {
+	return types->is_typed_list(value) && types->same_type(types->type_of(value), type) ? ((AST_Cast*)value)->cast_expression : value;
+}
+
 void BytecodeBuilder::build_member(const Place& place, AST_Expression* value) {
+	value = list_of(value, place.type);
 	if (types->is_list(value)) return build_list((AST_Block*)value, place.type, place.address, place.offset);
 	check_view(value, place.type);
 	store(place, build_value(value, place.type));
@@ -1388,11 +1395,14 @@ void BytecodeBuilder::build_members_for(AST_For* ast_for) {
 		build_block(Copier(interpret).copy_members_for(ast_for, type, {}, false));
 		return;
 	}
+	bool is_variant = type->kind == AST_TYPE_VARIANT;
+	if (is_variant && !is_type) interpret->fail(ast_for->each->token, "Data of enum can be read only in switch, 'membersof' in 'for' needs its type");
 	bool is_address = !is_type && !is_pointer && types->has_address(((AST_TypeSizeOf*)ast_for->each)->of);
 	if ((ast_for->flags & AST_FOR_FLAG_ADDRESS) && !is_pointer && !is_address)
 		interpret->fail(ast_for->value->token, "'for *' needs variable in 'membersof'");
 	vector<AST_Type*> member_types;
-	if (is_type) for (auto it : ((AST_Struct*)type)->members->expressions) member_types.push_back(types->type_of_declaration((AST_Declaration*)it));
+	if (is_type) for (auto it : ((AST_Struct*)type)->members->expressions)
+		member_types.push_back(types->has_value((AST_Declaration*)it, type) ? types->type_of_declaration((AST_Declaration*)it) : interpret->type_void);
 	if (is_type && member_types.empty()) return;
 	build_block(Copier(interpret).copy_members_for(ast_for, type, member_types, is_address));
 }
@@ -1728,7 +1738,7 @@ bool BytecodeBuilder::is_new_value(AST_Expression* expression) {
 		return operation != BINOP_ASIGN && operation != '.' && assigned_operation(operation) == 0;
 	}
 	case AST_CAST:
-		return types->find_conversion(types->type_of(((AST_Cast*)expression)->cast_expression), types->type_of(expression), true) != NULL;
+		return types->is_typed_list(expression) || types->find_conversion(types->type_of(((AST_Cast*)expression)->cast_expression), types->type_of(expression), true) != NULL;
 	case AST_TYPE: { //operator []
 		if (!(expression->flags & ARRAY_IDENT)) return false; //s64
 		auto kind = types->type_of(((AST_Array*)expression)->point_to)->kind;
@@ -2310,7 +2320,7 @@ void BytecodeBuilder::check_view(AST_Expression* value, AST_Type* type, bool is_
 		check_view(((AST_Condition*)value)->body_fail, type, is_return);
 		return;
 	}
-	while (value->type == AST_CAST || (value->type == AST_TYPE && (value->flags & ARRAY_IDENT) && ((AST_Array*)value)->size->type == AST_RANGE))
+	while ((value->type == AST_CAST && !types->is_typed_list(value)) || (value->type == AST_TYPE && (value->flags & ARRAY_IDENT) && ((AST_Array*)value)->size->type == AST_RANGE))
 		value = value->type == AST_CAST ? ((AST_Cast*)value)->cast_expression : ((AST_Array*)value)->point_to;
 	if (!types->is_fixed_array(types->type_of(value)) || !is_short_lived(value, is_return)) return;
 	interpret->fail(value->token, is_return ? "This array ends with the procedure, so it can't be returned as '%s'"
@@ -2380,6 +2390,7 @@ int BytecodeBuilder::build_expression(AST_Expression* expression) {
 	}
 	case AST_CAST: {
 		auto cast = (AST_Cast*)expression;
+		if (types->is_list(cast->cast_expression)) return build_list_value((AST_Block*)cast->cast_expression, type);
 		double number;
 		if (types->is_basic(type, AST_Type_f64) && types->const_float(cast->cast_expression, &number)) return constant_float(number, type);
 		auto conversion = types->find_conversion(types->type_of(cast->cast_expression), type, true);

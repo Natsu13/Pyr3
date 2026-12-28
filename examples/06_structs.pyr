@@ -29,6 +29,8 @@ main :: () {
 	c.x = 99;
 	print(a.x); print(" "); print(b.x); print(" "); println(c.x);
 
+	corner := Point { x = 3, y = 4 };	//with name of the struct it can be anywhere, also print(Point { 3, 4 })
+	println(corner);
 	player: Player = { position = b, name = "Natsu" };	//names of members, health is the default one
 	hit(&player, 30);		//pointer, so the procedure can change it
 	move(player, 5);		//copy, nothing changes here

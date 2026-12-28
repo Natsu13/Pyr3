@@ -1,0 +1,1 @@
+Size :: struct { width: s64; height: s64; }

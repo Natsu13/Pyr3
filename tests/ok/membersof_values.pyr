@@ -1,0 +1,36 @@
+//for it, name: membersof(Shape) { } of enum with values has type of the data, void when there are no data
+#import "arrays";
+Point :: struct { x: s64; y: s64; }
+Shape :: enum { Circle: f64; Empty; At: Point; List: Array(s64); }
+Result :: enum ($T) { Ok: T; Error: string; }
+count_data :: (type: typeof($T)) -> s64 {
+	count := 0;
+	for it: membersof(T) { #if it != void { count += sizeof(it); } }
+	return count;
+}
+show :: (value: *$T) {
+	#if T.is_variant {
+		index := 0;
+		for it, name: membersof(T) {
+			#if it == void { if (*value).name == name { println("only %s", name); } }
+			else {
+				if (*value).name == name { println("%s %v", name, typeof(T).members[index].get(value, it)); }
+				index++;
+			}
+		}
+	}
+	else { println("other"); }
+}
+main :: () {
+	for it, name: membersof(Shape) { println("%s: %s", name, it.name); }
+	for << it, i: membersof(Result(s32)) { println("%s %s", i, it.name); }
+	for name: membersof(Shape) { print("x"); } println("");
+	println(membersof(Shape).count);
+	println(count_data(Shape) - sizeof(Array(s64)));
+	circle := Shape.Circle(2.5); show(&circle);
+	empty := Shape.Empty; show(&empty);
+	place: Shape = .At(Point { 1, 2 }); show(&place);
+	ok: Result(s64) = .Ok(5); show(&ok);
+	number := 5; show(&number);
+	println(Shape.is_variant); println(Shape.is_enum); println(Point.is_variant);
+}
