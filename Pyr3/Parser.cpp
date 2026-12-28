@@ -331,6 +331,11 @@ AST_Declaration* Parser::parse_declaration(AST_Block* value_scope) {
 	else {
 		declared_name = declaration->ident->name->value;
 		declaration->value = parse_expression();
+		if ((declaration->flags & AST_DECLARATION_FLAG_CONSTANT) && declaration->value->type == AST_TYPESIZEOF && (declaration->value->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) { //the same as #run membersof(x)
+			auto stored = make<AST_Stored>(declaration->value->token);
+			stored->value = declaration->value;
+			declaration->value = stored;
+		}
 	}
 	current_scope = saved;
 
@@ -865,6 +870,7 @@ AST_Struct* Parser::parse_struct(int kind) {
 		Token* directive = expect(TOKEN_IDENT, "after '#'");
 		if (directive->value == "c_struct") in_c_struct = true;
 		else if (directive->value == "compare" && kind == AST_TYPE_STRUCT) type->flags |= AST_STRUCT_FLAG_COMPARE;
+		else if (directive->value == "compiler" && kind == AST_TYPE_STRUCT) type->flags |= AST_STRUCT_FLAG_COMPILER;
 		else interpret->fail(directive, "Unknown directive '%s' in struct", directive->value.c_str());
 	}
 	if (in_c_struct) type->flags |= AST_STRUCT_FLAG_C;

@@ -1,9 +1,5 @@
 membersof.pyr:5,9
 Type 'struct<Loop>' contains itself, use pointer
-membersof.pyr:10,7
-'membersof' of struct can be used only as 'for it, name: membersof(x)' or 'membersof(x).count', its members have different types
-membersof.pyr:11,8
-'membersof' of struct can be used only as 'for it, name: membersof(x)' or 'membersof(x).count', its members have different types
 membersof.pyr:12,10
 'membersof' needs struct or enum, not 's64'
 membersof.pyr:13,7
@@ -28,8 +24,8 @@ membersof.pyr:22,33
 Unknown identifier 'name'
 membersof.pyr:23,20
 Unknown identifier 'unknown'
-membersof.pyr:25,10
-'membersof' of struct can be used only as 'for it, name: membersof(x)' or 'membersof(x).count', its members have different types
+membersof.pyr:25,23
+Type 'struct<Member>[..]' has no member 'size'
 membersof.pyr:26,10
 'membersof' needs struct or enum, not 's64'
 membersof.pyr:7,53

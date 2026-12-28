@@ -649,7 +649,7 @@ number_values :: (it: *Instruction, block: *CodeBlock) {
 		return;
 	}
 
-	is_text := it.op == Op.CONST && (it.b == CONSTANT_STRING || it.b == CONSTANT_TYPE || it.b == CONSTANT_DATA);
+	is_text := it.op == Op.CONST && (it.b == CONSTANT_STRING || it.b == CONSTANT_DATA);
 	is_repeatable := is_typed(it.op) || it.op == Op.CHECK_INDEX
 		|| (is_useless_without_result(it) && it.op != Op.CALLBACK && it.op != Op.NATIVE && !is_text);
 	if !is_repeatable {

@@ -201,12 +201,13 @@ main :: () {
 			compile(path, text, prelude_file);
 			if runs.count > 0 { evaluate_runs(); }
 			values := runs;
+			described := descriptions;
 
 			set_target(target);
 			is_direct_run = false;
 			forget_program();
 			compile(path, text, prelude_file);
-			take_values(values);
+			take_values(values, described);
 		}
 	}
 	if with_optimizer { optimize(); }
@@ -268,6 +269,9 @@ forget_program :: () {
 	nothing: Array(*Run);
 	runs = nothing;
 	asserts.clear();
+	no_descriptions: Map(string, *Description);
+	descriptions = no_descriptions;
+	found_description = 0;
 	program = 0;
 	prelude = 0;
 	runtime = 0;

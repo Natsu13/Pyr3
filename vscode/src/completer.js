@@ -17,7 +17,7 @@ const DIRECTIVES = {
 	expand: 'Same as #inline, but `@name` in the body is name from the place of the call',
 	caller: 'Same as #inline, but errors in the body are reported on the line of the call',
 	asm: 'Instructions of the processor, every one on its own line. Variables are used by name',
-	compiler: 'Body is made by the compiler, it can be used only in runtime.pyr',
+	compiler: 'Body is made by the compiler, it can be used only in runtime.pyr. Struct Type in prelude.pyr has it too, variable with it is only address',
 	implicit: 'Operator cast is used also without writing cast',
 	must: 'Returned values can\'t be omitted',
 	foreign: 'Procedure from system library',
@@ -218,6 +218,12 @@ class Completer {
 		yield [...this.once('prelude ' + prelude.path, () => [...this.root_symbols(prelude, EMPTY)]), ...[os, arch].map((symbol) => ({ symbol, ctx: { doc: prelude, pos: 0, subst: EMPTY } }))];
 	}
 
+	// Names used here are the ones from prelude, also when the program has the same
+	prelude_place(ctx) {
+		const doc = ctx && ctx.doc && (this.prelude(ctx.doc) || ctx.doc);
+		return doc ? { doc, pos: 0, subst: EMPTY } : null;
+	}
+
 	lookup(name, ctx) {
 		for (const level of this.levels(ctx)) {
 			const found = level.filter((it) => it.symbol.name === name);
@@ -296,7 +302,7 @@ class Completer {
 		if (type.args) return `${this.format(Object.assign({}, type, { args: undefined }), null)}(${type.args.map((it) => (it && it.generic !== undefined && !(ctx && ctx.subst.has(it.name)) ? '$' : '') + this.format(it, ctx)).join(', ')})`;
 		switch (type.k) {
 		case 'pointer': return '*' + this.format(type.to, ctx);
-		case 'type': if (!type.of) return 'type'; return `typeof(${this.format(type.of, ctx)})`;
+		case 'type': if (!type.of) return 'Type'; return `typeof(${this.format(type.of, ctx)})`;
 		case 'array': return `${this.format(type.of, ctx)}[${type.size}]`;
 		case 'dot': return `${this.format(type.left, null)}.${type.name}`;
 		case 'name': {
@@ -359,6 +365,10 @@ class Completer {
 			if (close === undefined) return null;
 			if (doc.v(close + 1) === '.' && doc.v(close + 2) === 'count') return { value: basic('s64'), next: close + 3 };
 			const of = this.in_membersof(doc, i, ctx);	// array with all values of the enum
+			if (of && of.kind === 'struct') {	// Member[..] from prelude
+				const place = this.prelude_place(ctx);
+				return place && this.postfix({ is: 'value', type: { k: 'array', of: { k: 'name', name: 'Member' }, size: '..' }, ctx: place }, close + 1, end, ctx, result);
+			}
 			if (!of || (of.kind !== 'enum' && of.kind !== 'generic')) return null;
 			return this.postfix({ is: 'value', type: { k: 'array', of: of.type, size: of.count }, ctx: of.ctx }, close + 1, end, ctx, result);
 		}
@@ -424,7 +434,7 @@ class Completer {
 			if (v === '?' && doc.v(i + 1) === '.') { i++; continue; }
 			if (v === '.') {
 				const name = doc.v(i + 1);
-				const found = this.members(value).filter((it) => it.symbol.name === name);
+				const found = this.members(value, ctx).filter((it) => it.symbol.name === name);
 				const methods = found.length > 0 ? [] : this.methods(value, ctx, name);
 				value = found.length > 0 ? { is: 'symbols', found } : methods.length > 0 ? { is: 'symbols', found: methods, receiver: value } : null;
 				i += 2;
@@ -664,10 +674,15 @@ class Completer {
 	}
 
 	// What can be behind the dot
-	members(value) {
+	members(value, place) {
 		const field = (name, type) => ({ symbol: { kind: 'member', name, type }, ctx: null });
 		const name_type = (name) => ({ k: 'name', name });
-		const about_type = () => [field('name', name_type('string')), ...Object.keys(QUESTIONS).map((name) => ({ symbol: { kind: 'member', name, type: name_type('bool'), help: QUESTIONS[name] }, ctx: null }))];
+		const description = () => {	// struct Type from prelude
+			const where = this.prelude_place(place);
+			const found = where && this.lookup('Type', where).map((it) => this.type_of_symbol(it)).find((it) => it && it.type.k === 'struct');
+			return found ? found.type.members.map((symbol) => ({ symbol, ctx: found.ctx })) : [field('name', name_type('string'))];
+		};
+		const about_type = () => [...description(), ...Object.keys(QUESTIONS).map((name) => ({ symbol: { kind: 'member', name, type: name_type('bool'), help: QUESTIONS[name] }, ctx: null }))];
 
 		if (value.is === 'symbols') {
 			if (value.found.length === 0) return [];
@@ -757,7 +772,7 @@ class Completer {
 			const start = doc.chain_start(i - (doc.v(i - 1) === '?' ? 2 : 1));
 			const value = start === -1 ? null : this.evaluate(start, i, ctx);
 			if (!value) return [];
-			const items = this.items(this.members(value), 0);
+			const items = this.items(this.members(value, { doc }), 0);
 			return [...this.items(this.methods(value, ctx), 1, items).values()];
 		}
 

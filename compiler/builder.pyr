@@ -786,7 +786,7 @@ build_declaration :: (declaration: *Node) {
 	}
 	else {
 		if value != 0 { fail(value.token, "List of values can be used only for array or struct"); }
-		if is_basic(type, Basic.STRING) { store(&place, constant_string("")); } else { store(&place, constant(0)); }
+		if is_basic(type, Basic.STRING) { store(&place, constant_string("")); } else if is_basic(type, Basic.TYPE) { store(&place, constant_type(type_void)); } else { store(&place, constant(0)); }
 	}
 
 	next_register = saved_register;

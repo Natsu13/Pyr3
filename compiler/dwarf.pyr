@@ -122,7 +122,8 @@ use_type_at :: (index: s64) {
 	add_number(&dwarf_info, 0, 4);
 }
 
-use_type :: (type: *Node) {
+use_type :: (written: *Node) {
+	type := if is_basic(written, Basic.TYPE) then make_pointer(description()) else written;
 	name := debug_name(type);
 	index := 0;
 	if used_type_indexes.contains(name) { index = used_type_indexes.get(name); }
@@ -130,7 +131,7 @@ use_type :: (type: *Node) {
 	use_type_at(index);
 }
 
-is_text_type :: (type: *Node) -> bool { return is_basic(type, Basic.STRING) || is_basic(type, Basic.TYPE); }
+is_text_type :: (type: *Node) -> bool { return is_basic(type, Basic.STRING); }
 
 start_node :: (kind: s64) { add_number(&dwarf_info, kind, 1); }
 start_node :: (kind: s64, name: string) {

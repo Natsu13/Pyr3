@@ -121,8 +121,7 @@ void BytecodeDebuger::print_instruction(const ByteCode& bc) {
 
 	switch (bc.instruction) {
 	case OP_CONST:
-		if (bc.b == CONSTANT_TYPE) print("emit_type", string(((const StringValue*)to_address(bc.imm))->data) + " -> " + reg(bc.r));
-		else print("constant", reg(bc.r) + " = " + constant(bc));
+		print("constant", reg(bc.r) + " = " + constant(bc));
 		break;
 	case OP_MOVE:			print("mov", reg(bc.r) + ", " + reg(bc.a)); break;
 	case OP_NOT:			print("binop", reg(bc.r) + ", !" + reg(bc.a)); break;
@@ -175,7 +174,6 @@ void BytecodeDebuger::print_instruction(const ByteCode& bc) {
 	case OP_PRINT_CHAR:		print("print", reg(bc.a) + " char"); break;
 	case OP_PRINT_STRING:	print("print", reg(bc.a) + " string"); break;
 	case OP_PRINT_POINTER:	print("print", reg(bc.a) + " ptr"); break;
-	case OP_PRINT_TYPE:		print("print", reg(bc.a) + " type"); break;
 	case OP_NATIVE:			print("native", to_string(imm) + " -> " + reg(bc.r)); break;
 	default:				print_typed(bc); break;
 	}

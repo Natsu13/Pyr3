@@ -1,0 +1,63 @@
+//Type is struct from prelude, typeof(x) is address of the only description of the type
+Color :: enum { RED; GREEN :: 5; }
+Other :: enum { A; }
+Shape :: enum { Circle: f64; Empty; }
+Person :: struct { name: string; age: s32; friend: *Person; color: Color; scores: s64[3]; tags: string[]; }
+Nothing :: struct { }
+Pair :: struct ($A, $B) { first: A; second: B; }
+Both :: union { a: s64; b: u8; }
+Item :: struct { type: Type; count: s64; }
+
+SAVED :: #run typeof(Person);
+MEMBERS :: #run membersof(Person);
+global: Type = u16;
+
+show :: (type: Type) { println("%s %s %d %s %d", type.name, type.kind.name, type.size, type.element.name, type.count); }
+is_text :: (type: Type) -> bool { return type == string; }
+members_of :: (type: Type) -> Member[..] { return type.members; }
+local :: (value: $T) -> Type { Inside :: struct { value: T; } return Inside; }
+order :: (type: Type) -> s64 {
+	if type.kind == .POINTER { return 1; }
+	return if type.kind == Type_Kind.BASIC then 0 else 2;
+}
+
+main :: () {
+	t: Type = Person;
+	show(t);
+	show(s64); show(*Person); show(s64[3]); show(s64[]); show(string[..]); show(Color); show(Shape); show(Both); show(void);
+	show((s64, string) -> bool); show(Type);
+
+	members := membersof(Person);
+	for m, i: members { println("%d %s: %s at %d", i, m.name, m.type, m.offset); }
+	println(members.count);
+	println(members[2].type.element == t);
+	println(members[2].type.element.members[1].name);
+	person: Person;
+	person.age = 30;
+	age: *s32 = cast(*s32) (cast(ptr) &person + membersof(person)[1].offset);
+	println(*age);
+	println(members_of(Nothing).count);
+	for m: members_of(Shape) { println(m); }
+	for v: typeof(Color.RED).values { println("%s = %d", v.name, v.number); }
+	for v: typeof(Shape).values { println(v); }
+
+	//every type has only one description
+	a := typeof(Color.RED);
+	println(a == Color); println(a == Other); println(a != Other);
+	t = *s64; println(t == *s64); println(t == *u64);
+	println(is_text(string)); println(is_text(s64));
+	println(local(5) == local(6)); println(local(5) == local("a"));
+	first: Type = Pair(s64, string); second: Type = Pair(string, s64);
+	println(first == Pair(s64, string)); println(first == second);
+	println(first.members[1].type);
+
+	//#run
+	println(SAVED); println(SAVED == Person); println(MEMBERS[2].type.element == Person); println(MEMBERS[1]);
+
+	empty: Type; println(empty); println(empty == void);
+	item: Item; println(item);
+	item = { Color, 2 }; println(item);
+	println(global); global = item.type; println(global.values[1].name);
+	println(order(*s64) + order(Person) * 10);
+	println(sizeof(Type)); println(typeof(t).name); println(Person.size); println(typeof(person.scores).count);
+}

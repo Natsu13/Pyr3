@@ -296,7 +296,7 @@ use_constants :: () {
 			it := native[q];
 			use_constants(it);
 			each_result(it) reg: { known.remove(*reg); }
-			if it.op == Op.CONST && it.b != CONSTANT_STRING && it.b != CONSTANT_TYPE && it.b != CONSTANT_DATA { known.set(it.r, it.imm); }
+			if it.op == Op.CONST && it.b != CONSTANT_STRING && it.b != CONSTANT_DATA { known.set(it.r, it.imm); }
 		}
 	}
 }

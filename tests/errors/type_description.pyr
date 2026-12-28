@@ -1,0 +1,13 @@
+Point :: struct { x: s64; }
+Mine :: struct #compiler { name: string; }
+main :: () {
+	t: Type = Point;
+	t.size = 5;
+	t.members[0].name = "y";
+	println(t.unknown);
+	t = 5;
+	a := &t.count;
+	println(membersof(t));
+	println(t < s64);
+	m: Mine;
+}

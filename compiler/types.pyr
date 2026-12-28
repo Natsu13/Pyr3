@@ -86,7 +86,10 @@ is_read_only :: (node: *Node) -> bool {
 	}
 	if node.kind == NodeKind.CAST { return is_read_only(node.left); }
 	if node.kind == NodeKind.CONDITION { return is_read_only(node.pass) || is_read_only(node.failed); }
-	if node.kind == NodeKind.BINARY && node.operation == MEMBER { return !is_pointer(type_of(node.left)) && is_read_only(node.left); }
+	if node.kind == NodeKind.BINARY && node.operation == MEMBER {
+		left := type_of(node.left);
+		return is_basic(left, Basic.TYPE) || (!is_pointer(left) && is_read_only(node.left));	//description of the type
+	}
 	if node.kind == NodeKind.TYPE && has(node, IS_INDEX) {
 		if node.count_value.kind == NodeKind.RANGE { return false; }	//its type knows it
 		return is_read_only_array(type_of(node.type), node.type);
@@ -259,7 +262,7 @@ type_to_string :: (type: *Node) -> string {
 		case Basic.F64 { return "f64"; }
 		case Basic.STRING { return "string"; }
 		case Basic.POINTER { return "ptr"; }
-		case Basic.TYPE { return "type"; }
+		case Basic.TYPE { return "Type"; }
 		case Basic.VOID { return "void"; }
 	}
 }
@@ -583,6 +586,74 @@ enum_in_for :: (each: *Node) -> *Node {
 //type: typeof($T)
 is_type_pattern :: (pattern: *Node) -> bool { return pattern != 0 && pattern.kind == NodeKind.SIZEOF && has(pattern, IS_TYPEOF); }
 
+found_description: *Node = 0;
+
+//Struct Type from prelude, value of type is its address. Members are searched by names, so other prelude can have them in any order
+description :: () -> *Node {
+	if found_description != 0 || is_failed { return found_description; }
+	declaration := find_in_block("Type", prelude);
+	if declaration == 0 { fail(0, "Prelude must contain 'Type :: struct #compiler { }'"); return 0; }
+	type := declaration.value;
+	if type == 0 || type.kind != NodeKind.TYPE || type.type_kind != TypeKind.STRUCT || !has(type, IS_DESCRIPTION) {
+		fail(declaration.token, "Type in prelude must be 'struct #compiler'");
+		return 0;
+	}
+
+	need_member(type, "name", "string", type_string);
+	kind := need_member(type, "kind", "Type_Kind", 0);
+	for it: TypeKind { if !is_failed && find_in_block(it.name, kind.members) == 0 { fail(kind.token, "Kind of type needs value '%'", it.name); } }
+	need_member(type, "size", "s64", type_s64);
+	need_member(type, "element", "Type", type_type);
+	need_member(type, "count", "s64", type_s64);
+	member := need_member(type, "members", "Member[..]", 0).element;
+	need_member(member, "name", "string", type_string);
+	need_member(member, "type", "Type", type_type);
+	need_member(member, "offset", "s64", type_s64);
+	value := need_member(type, "values", "Enum_Value[..]", 0).element;
+	need_member(value, "name", "string", type_string);
+	need_member(value, "number", "s64", type_s64);
+	if !is_failed { found_description = type; }
+	return found_description;
+}
+
+//Wanted is 0 for the enum and for s64[..]
+need_member :: (type: *Node, name: string, text: string, wanted: *Node) -> *Node {
+	if is_failed { return type_failed; }
+	member: *Node = 0;
+	if type.type_kind == TypeKind.STRUCT { member = find_member(type, name); }
+	found := if member != 0 then type_of_declaration(member) else 0;
+	if is_failed { return type_failed; }
+	is_right := false;
+	if found != 0 {
+		if wanted != 0 { is_right = same_type(found, wanted); }
+		else if name == "kind" { is_right = found.type_kind == TypeKind.ENUM; }
+		else { is_right = is_read_only_view(found); }
+	}
+	if !is_right { fail(type.token, "'%' needs member '%'", type_to_string(type), name + ": " + text); return type_failed; }
+	return found;
+}
+
+//The same for the same type also when the source code is compiled again
+description_key :: (type: *Node) -> string {
+	if is_failed { return ""; }
+	if type.type_kind == TypeKind.POINTER { return "*" + (if type.element == 0 then "" else description_key(type.element)); }
+	if type.type_kind == TypeKind.ARRAY { return "[" + to_string(type.count) + "]" + description_key(type.element); }
+	key := type_to_string(type);
+	if type.type_kind == TypeKind.BASIC { return key; }
+	if type.type_kind == TypeKind.PROCEDURE {
+		for it: parameters(type.shape).list() { key = key + "," + description_key(type_of_declaration(it)); }
+		for it: return_types(type.shape).list() { key = key + ">" + description_key(it); }
+		return key;
+	}
+	if type.token != 0 { key = key + "|" + to_string(type.token.row) + ":" + to_string(type.token.column) + ":" + type.token.code.name; }
+	if type.type_kind != TypeKind.ENUM {	//struct in generic procedure is there once for every type
+		size_of(type);
+		if is_failed { return ""; }
+		for it: type.members.items.list() { if has_value(it, type) { key = key + "," + type_to_string(type_of_declaration(it)); } }
+	}
+	return key;
+}
+
 //Type known in compilation or 0 when it's not type
 static_type :: (node: *Node) -> *Node {
 	if is_failed { return 0; }
@@ -702,6 +773,10 @@ resolve_type :: (node: *Node) -> *Node {
 	}
 
 	if has(node, IS_GENERIC_STRUCT) { fail(node.token, "% '%' needs types", kind_name(node), generic_to_string(node)); return type_failed; }
+	if has(node, IS_DESCRIPTION) {
+		if node.scope == 0 || node.scope.scope != 0 { fail(node.token, "#compiler can be used only for struct Type in prelude"); return type_failed; }
+		return type_type;
+	}
 	if node.type_kind == TypeKind.POINTER {
 		if node.element != 0 { return node; }
 		element := resolve_type(node.type);
@@ -753,7 +828,7 @@ can_be_stored :: (type: *Node, checked: *Array(*Node)) -> bool {
 		for it: type.members.items.list() { if has_value(it, type) && !can_be_stored(type_of_declaration(it), checked) { return false; } }
 		return true;
 	}
-	return is_basic(type, Basic.STRING) || is_flat(type);
+	return is_basic(type, Basic.STRING) || is_basic(type, Basic.TYPE) || is_flat(type);
 }
 
 procedure_type :: (procedure: *Node) -> *Node {
@@ -1302,7 +1377,10 @@ resolve_type_of :: (node: *Node) -> *Node {
 			if is_membersof(node) {		//Color[3] with all values
 				type := type_in_membersof(node);
 				if is_failed { return type_failed; }
-				if type.type_kind != TypeKind.ENUM { fail(node.token, "'membersof' of struct can be used only as 'for it, name: membersof(x)' or 'membersof(x).count', its members have different types"); return type_failed; }
+				if type.type_kind != TypeKind.ENUM {
+					described := description();
+					return if is_failed then type_failed else type_of_declaration(find_member(described, "members"));
+				}
 				return make_array(type, type.members.items.count);
 			}
 			if has(node, IS_TYPEOF) { return type_type; }
@@ -1427,7 +1505,9 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 			if !is_stored { return type; }
 		}
 		if is_stored { value.type = type; return type; }
-		if type.type_kind == TypeKind.ARRAY && type.count == -1 && value != 0 && is_membersof(value) {
+		values_of := value;		//also in constant and #run
+		if value != 0 && value.kind == NodeKind.STORED && value.stored_kind == StoredKind.RUN { values_of = value.value; }
+		if type.type_kind == TypeKind.ARRAY && type.count == -1 && values_of != 0 && is_membersof(values_of) {
 			values := type_of(value);
 			if is_failed { return type_failed; }
 			if same_type(values.element, type.element) { return values; }
@@ -1468,7 +1548,13 @@ resolve_member :: (binary: *Node) -> *Node {
 	}
 
 	type := type_of(binary.left);
-	if (is_enum(type) || is_basic(type, Basic.TYPE)) && name.value == "name" { return type_string; }
+	if is_enum(type) && name.value == "name" { return type_string; }
+	if is_basic(type, Basic.TYPE) {
+		described := description();
+		if is_failed { return type_failed; }
+		member := find_member(described, name.value);
+		if member != 0 { return type_of_declaration(member); }
+	}
 	if type.type_kind == TypeKind.POINTER { type = type.element; }	//pointer to struct
 
 	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION {

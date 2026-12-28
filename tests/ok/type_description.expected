@@ -1,0 +1,55 @@
+struct<Person> STRUCT 64 void 0
+s64 BASIC 8 void 0
+*struct<Person> POINTER 8 struct<Person> 0
+s64[3] ARRAY 24 s64 3
+s64[] ARRAY 16 s64 -1
+string[..] ARRAY 16 string -1
+enum ENUM 4 void 0
+enum<Shape> VARIANT 12 void 0
+union<Both> UNION 8 void 0
+void BASIC 0 void 0
+(s64, string) -> bool PROCEDURE 8 void 0
+Type BASIC 8 void 0
+0 name: string at 0
+1 age: s32 at 8
+2 friend: *struct<Person> at 12
+3 color: enum at 20
+4 scores: s64[3] at 24
+5 tags: string[] at 48
+6
+true
+age
+30
+0
+{ name = "Circle", type = f64, offset = 4 }
+RED = 0
+GREEN = 5
+{ name = "Circle", number = 0 }
+{ name = "Empty", number = 1 }
+true
+false
+true
+true
+false
+true
+false
+true
+false
+true
+false
+string
+struct<Person>
+true
+true
+{ name = "age", type = s32, offset = 8 }
+void
+true
+{ type = , count = 0 }
+{ type = enum, count = 2 }
+u16
+GREEN
+21
+8
+Type
+64
+3

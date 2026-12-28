@@ -475,7 +475,7 @@ void BytecodeOptimizer::number_values(const Block& block) {
 			continue;
 		}
 
-		bool is_text = it.instruction == OP_CONST && (it.b == CONSTANT_STRING || it.b == CONSTANT_TYPE || it.b == CONSTANT_DATA);
+		bool is_text = it.instruction == OP_CONST && (it.b == CONSTANT_STRING || it.b == CONSTANT_DATA);
 		bool is_repeatable = (type >= 0 && type != TYPED_PRINT)
 			|| (type < 0 && is_pure(it) && it.instruction != OP_CALLBACK && it.instruction != OP_NATIVE && !is_text) || it.instruction == OP_CHECK_INDEX;
 		if (!is_repeatable) {

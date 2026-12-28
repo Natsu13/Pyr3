@@ -63,6 +63,7 @@ private:
 	bool has_index(AST_Block* block);
 	const vector<AST_Operator*>& all_operators();
 	vector<AST_Operator*> operators;
+	AST_Struct* found_description = NULL;
 	size_t operators_modules = 0;	//how many modules are in operators, 0 when they must be searched again
 	AST_Declaration* find_in_block(const string& name, AST_Block* block);
 	int align_of(AST_Type* type);
@@ -77,6 +78,8 @@ public:
 	AST_Type* type_of_declaration(AST_Declaration* declaration);
 	AST_Type* resolve_type(AST_Expression* expression);			//expression must be name of type or type
 	AST_Struct* generic_struct(AST_Expression* expression);		//struct ($T) behind the name, NULL when it's anything else
+	AST_Struct* description();									//struct Type from prelude, value of type is its address
+	string description_key(AST_Type* type);						//the same for the same type also when the source code is compiled again
 	AST_Type* static_type(AST_Expression* expression);			//type known in compilation or NULL when it's not type
 	bool const_int(AST_Expression* expression, long long* result, int depth = 0);
 	bool const_text(AST_Expression* expression, string* result, int depth = 0);	//also type, it's its name

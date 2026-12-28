@@ -494,7 +494,13 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - `for type, name: membersof(Person) { }` is only for the type: `type.name`, `sizeof(type)`, `x: type;`. `membersof(Person).count` is count of members.
   - `for it, name: membersof(Color) { }` goes through values of enum. `it` is constant, so also `#if it == Color.RED { }` works there.
   - `colors := membersof(Color);` is array with all values of enum in the order in which they are written, the same as `colors: Color[] = { .RED, .GREEN, .BLUE };`.
-    It works also with `T` in generic procedure. As constant it needs `#run`: `COLORS :: #run membersof(Color);`. Members of struct have different types, so they can't be saved this way.
+    It works also with `T` in generic procedure. It can be also constant: `COLORS :: membersof(Color);`. For struct it's list of their descriptions, see `Type`.
+- `t: Type = Person;` is type as value when the program runs, `typeof(x)` returns it too. It's struct from `prelude.pyr` which is filled by the compiler:
+  `name`, `kind` (`.STRUCT`, `.POINTER`...), `size`, `element` (of pointer and array, otherwise `void`), `count`, `members` and `values` of enum. `t == string` compares types.
+  - `members := membersof(Person);` is `Member[..]`, the same as `t.members`: `for m: members { println("%s: %s at %d", m.name, m.type, m.offset); }`. Value of the member is on the address of the struct + `m.offset`.
+  - Variable is only address of the description (8 bytes), every type has one and it can't be changed. Only descriptions of used types, and of types inside of them, are in the program.
+  - `T.is_struct` and others are only for types known in compilation, here is `t.kind == .STRUCT`. `for it: membersof(Person) { }` is still the body placed once for every member.
+  - Program can have own `Type`, then `typeof(x)` works the same way, only its type can't be written.
 - `break` and `continue` work in the nearest `for` or `while`. `break i;` and `continue i;` are for the loop with this variable:
   `for i: 0..9 { for j: 0..9 { if i * j == 42 { break i; } } }`. The name must be on the same line.
 - Procedure with result must have `return` on every way, otherwise it's error. `while true { }` without `break`, `exit`, `assert(false)`

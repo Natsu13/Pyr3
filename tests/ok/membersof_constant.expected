@@ -1,0 +1,18 @@
+[RED, GREEN, BLUE]
+[RED, GREEN, BLUE]
+[RED, GREEN, BLUE]
+[RED, GREEN, BLUE]
+[A, B]
+GREEN
+3
+{ name = "x", type = s64, offset = 0 }
+{ name = "next", type = *struct<Point>, offset = 8 }
+true
+2
+x
+RED GREEN BLUE 3
+A B 2
+x next 2
+[BLUE, GREEN, BLUE]
+[RED, GREEN, BLUE]
+2

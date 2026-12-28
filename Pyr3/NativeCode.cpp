@@ -237,7 +237,7 @@ void NativeCode::use_constants() {
 			}
 
 			visit_results(it, [&](int reg) { known.erase(reg); });
-			bool is_number = it.b != CONSTANT_STRING && it.b != CONSTANT_TYPE && it.b != CONSTANT_DATA;
+			bool is_number = it.b != CONSTANT_STRING && it.b != CONSTANT_DATA;
 			if (it.typed < 0 && it.instruction == OP_CONST && is_number) known[it.r] = it.imm._s64;
 		}
 	}

@@ -66,13 +66,101 @@ int BytecodeBuilder::constant_string(const string& text) {
 }
 
 int BytecodeBuilder::constant_type(AST_Type* type) {
-	auto same = [&](auto& it) { return types->same_type(it.first, type); };
-	auto found = find_if(type_values.begin(), type_values.end(), same);
-	if (found == type_values.end()) found = type_values.insert(found, { type, program.add_string(types->type_to_string(type)) });
-
+	auto block = description_of(type);
 	int reg = new_register();
-	emit(OP_CONST, reg, -1, CONSTANT_TYPE, (long long)(uintptr_t)found->second);
+	emit(OP_CONST, reg, -1, CONSTANT_DATA, (long long)(uintptr_t)block->bytes.data());
 	return reg;
+}
+
+//Struct Type from prelude for this type, it's made only for used types and for types inside of them
+DataBlock* BytecodeBuilder::description_of(AST_Type* type) {
+	auto& same_key = descriptions[types->description_key(type)];
+	for (auto& it : same_key) if (types->same_type(it.first, type)) return it.second;
+	program.blocks.emplace_back();
+	auto block = &program.blocks.back();
+	block->bytes.assign(types->size_of(types->description()), 0);
+	same_key.push_back({ type, block }); //the type can contain itself
+	fill_description(block, type);
+	return block;
+}
+
+void BytecodeBuilder::fill_description(DataBlock* block, AST_Type* type) {
+	auto place_of = [&](size_t start, AST_Type* structure, const char* name) { return start + types->find_member(structure, name)->offset; };
+	auto set_number = [](DataBlock* to, size_t offset, long long number, int size) { memcpy(&to->bytes[offset], &number, size); };
+	auto set_text = [&](DataBlock* to, size_t offset, const string& text) {
+		auto value = program.add_string(text);
+		memcpy(&to->bytes[offset], &value, 8);
+		to->places.push_back({ offset, value, NULL, 0 });
+	};
+	auto set_block = [](DataBlock* to, size_t offset, const DataBlock* target) {
+		auto address = target->bytes.data();
+		memcpy(&to->bytes[offset], &address, 8);
+		to->places.push_back({ offset, NULL, target, 0 });
+	};
+	auto add_list = [&](const char* name, size_t count, AST_Type** element) {
+		auto member = types->find_member(types->description(), name);
+		*element = ((AST_Array*)types->type_of_declaration(member))->element;
+		program.blocks.emplace_back();
+		auto list = &program.blocks.back();
+		list->bytes.assign(count * types->size_of(*element), 0);
+		set_block(block, member->offset, list);
+		set_number(block, member->offset + VIEW_COUNT, (long long)count, 8);
+		return list;
+	};
+
+	static const char* kinds[] = { "BASIC", "POINTER", "STRUCT", "ARRAY", "ENUM", "UNION", "PROCEDURE", "VARIANT" };
+	auto description = types->description();
+	int size = types->size_of(type);
+	set_text(block, place_of(0, description, "name"), types->type_to_string(type));
+	auto kind = types->find_member(description, "kind");
+	auto kind_type = types->type_of_declaration(kind);
+	set_number(block, kind->offset, types->find_member(kind_type, kinds[type->kind])->enum_value, types->size_of(kind_type));
+	set_number(block, place_of(0, description, "size"), size, 8);
+	long long count = 0;
+	AST_Type* element = NULL;
+	if (type->kind == AST_TYPE_POINTER) element = ((AST_Pointer*)type)->point_type;
+	if (type->kind == AST_TYPE_ARRAY) {
+		element = ((AST_Array*)type)->element;
+		count = max(((AST_Array*)type)->count, -1LL);
+	}
+	set_block(block, place_of(0, description, "element"), description_of(element != NULL ? element : interpret->type_void));
+	set_number(block, place_of(0, description, "count"), count, 8);
+
+	if (type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION || type->kind == AST_TYPE_VARIANT) {
+		vector<AST_Declaration*> members;
+		for (auto it : ((AST_Struct*)type)->members->expressions) if (types->has_value((AST_Declaration*)it, type)) members.push_back((AST_Declaration*)it);
+		if (!members.empty()) {
+			AST_Type* member;
+			auto list = add_list("members", members.size(), &member);
+			for (size_t i = 0; i < members.size(); i++) {
+				size_t start = i * types->size_of(member);
+				set_text(list, place_of(start, member, "name"), members[i]->ident->name->value);
+				set_block(list, place_of(start, member, "type"), description_of(types->type_of_declaration(members[i])));
+				set_number(list, place_of(start, member, "offset"), members[i]->offset, 8);
+			}
+		}
+	}
+	if (types->is_enum(type)) {
+		auto& values = (type->kind == AST_TYPE_ENUM ? ((AST_Enum*)type)->members : ((AST_Struct*)type)->members)->expressions;
+		if (!values.empty()) {
+			AST_Type* value;
+			auto list = add_list("values", values.size(), &value);
+			for (size_t i = 0; i < values.size(); i++) {
+				size_t start = i * types->size_of(value);
+				set_text(list, place_of(start, value, "name"), ((AST_Declaration*)values[i])->ident->name->value);
+				set_number(list, place_of(start, value, "number"), ((AST_Declaration*)values[i])->enum_value, 8);
+			}
+		}
+	}
+}
+
+int BytecodeBuilder::build_description_member(int description, const char* name) {
+	auto member = types->find_member(types->description(), name);
+	Place place;
+	place.type = types->type_of_declaration(member);
+	place.address = description;
+	place.offset = member->offset;
+	return load(place);
 }
 
 // ---------------------------------------------------------------- informations for debugers
@@ -752,7 +840,8 @@ void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 	}
 	else {
 		if (value != NULL) interpret->fail(value->token, "List of values can be used only for array or struct");
-		store(place, types->is_basic(type, AST_Type_string) ? constant_string("") : constant(0));
+		if (types->is_basic(type, AST_Type_definition)) store(place, constant_type(interpret->type_void));
+		else store(place, types->is_basic(type, AST_Type_string) ? constant_string("") : constant(0));
 	}
 
 	next_register = saved_register;
@@ -1885,7 +1974,7 @@ void BytecodeBuilder::evaluate_run(int index) {
 		run.number = (long long)(uintptr_t)block->bytes.data();
 	}
 	else if (types->is_basic(type, AST_Type_string)) run.kind = CONSTANT_STRING;
-	else if (type->kind == AST_TYPE_POINTER) run.kind = run.number == 0 ? CONSTANT_NUMBER : CONSTANT_DATA;
+	else if (type->kind == AST_TYPE_POINTER || types->is_basic(type, AST_Type_definition)) run.kind = run.number == 0 ? CONSTANT_NUMBER : CONSTANT_DATA;
 	else if (types->is_float(type)) run.kind = types->is_basic(type, AST_Type_f64) ? CONSTANT_DOUBLE : CONSTANT_FLOAT;
 	else if (types->is_signed(type)) {
 		int unused = 64 - size * 8;
@@ -1986,8 +2075,14 @@ void BytecodeBuilder::copy_value(const char* from, AST_Type* type, DataBlock& bl
 		return;
 	}
 
-	//Pointer, size of the memory is known only when it's from malloc
 	if (address == NULL) return;
+	if (types->is_basic(type, AST_Type_definition)) {
+		auto description = program.find_block(address);
+		add_place(description, address - description->bytes.data());
+		return;
+	}
+
+	//Pointer, size of the memory is known only when it's from malloc
 	AST_Type* pointed = ((AST_Pointer*)type)->point_type;
 	const char* start;
 	size_t size;
@@ -2004,6 +2099,23 @@ void BytecodeBuilder::copy_value(const char* from, AST_Type* type, DataBlock& bl
 void BytecodeBuilder::take_values(BytecodeBuilder& other) {
 	map<string, const Run*> values;
 	for (auto& it : other.runs) values[it.key] = &it;
+
+	//The same type must have the same description also in the values
+	map<const DataBlock*, const DataBlock*> replaced;
+	for (auto& it : other.descriptions) {
+		auto& own = descriptions[it.first];
+		for (size_t i = 0; i < it.second.size(); i++) {
+			if (i < own.size()) replaced[it.second[i].second] = own[i].second;
+			else own.push_back(it.second[i]);
+		}
+	}
+	for (auto& block : other.program.blocks) for (auto& it : block.places) {
+		auto found = replaced.find(it.block);
+		if (it.block == NULL || found == replaced.end()) continue;
+		it.block = found->second;
+		const char* address = it.block->bytes.data() + it.inside;
+		memcpy(&block.bytes[it.offset], &address, 8);
+	}
 	program.blocks.splice(program.blocks.end(), other.program.blocks);
 	for (auto& it : runs) {
 		auto found = values.find(it.key);
@@ -2013,6 +2125,10 @@ void BytecodeBuilder::take_values(BytecodeBuilder& other) {
 		}
 		it.kind = found->second->kind;
 		it.number = found->second->number;
+		for (auto& same : replaced) if (it.kind == CONSTANT_DATA && it.number == (long long)(uintptr_t)same.first->bytes.data()) {
+			it.number = (long long)(uintptr_t)same.second->bytes.data();
+			break;
+		}
 		set_uses(it);
 	}
 }
@@ -2090,6 +2206,7 @@ BytecodeBuilder::Place BytecodeBuilder::place_of_member(AST_Binary* binary) {
 
 	AST_Type* type = types->type_of(binary->left);
 	if (type->kind == AST_TYPE_POINTER) type = ((AST_Pointer*)type)->point_type;
+	if (types->is_basic(type, AST_Type_definition)) type = types->description();
 	if (types->is_view(type)) {
 		place.address = build_expression(binary->left);
 		place.offset = ((AST_Ident*)binary->right)->name->value == "count" ? VIEW_COUNT : 0;
@@ -2250,7 +2367,12 @@ int BytecodeBuilder::build_expression(AST_Expression* expression) {
 	case AST_CONDITION:	return build_choice((AST_Condition*)expression, type);
 	case AST_STORED:	return build_stored((AST_Stored*)expression);
 	case AST_TYPESIZEOF: {
-		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) return build_enum_values((AST_Array*)type);
+		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) {
+			bool is_type, is_pointer;
+			AST_Type* of = types->type_in_membersof(expression, &is_type, &is_pointer);
+			if (of->kind == AST_TYPE_STRUCT) return build_description_member(constant_type(of), "members");
+			return build_enum_values((AST_Array*)type);
+		}
 		long long size;
 		types->const_int(expression, &size);
 		return constant(size);
@@ -2568,7 +2690,10 @@ int BytecodeBuilder::build_binary(AST_Binary* binary) {
 			return build_enum_name((AST_Enum*)type, build_expression(binary->left));
 		}
 		if (type->kind == AST_TYPE_VARIANT && name == "name" && !(binary->flags & BINOP_FLAG_PAYLOAD)) return build_enum_name(((AST_Struct*)type)->tag, load_tag(build_expression(binary->left), type));
-		if (types->is_basic(type, AST_Type_definition)) return build_expression(binary->left);	//name of the type is its value
+		if (types->is_basic(type, AST_Type_definition) && name == "name") {
+			AST_Type* known = types->static_type(binary->left);
+			if (known != NULL) return constant_string(types->type_to_string(known)); //without the whole description
+		}
 		if (types->is_basic(type, AST_Type_string)) {
 			int text = build_expression(binary->left);
 			int result = new_register();
@@ -3341,9 +3466,16 @@ void BytecodeBuilder::print_basic(int value, AST_Type* type) {
 		return;
 	}
 
+	if (types->is_basic(type, AST_Type_definition)) { //it's 0 in struct where nothing was set
+		int jump_to_end = emit(OP_JUMP_IF_NOT, -1, value);
+		print_basic(build_description_member(value, "name"), interpret->type_string);
+		set_jump(jump_to_end);
+		return;
+	}
+
 	bool is_text = types->is_basic(type, AST_Type_string);
 	if (runtime != NULL) {
-		if (is_text || types->is_basic(type, AST_Type_definition)) call_runtime("print_string", { value });
+		if (is_text) call_runtime("print_string", { value });
 		else if (types->is_basic(type, AST_Type_bool)) call_runtime("print_bool", { value });
 		else if (types->is_basic(type, AST_Type_char)) call_runtime("print_char", { value });
 		else if (types->is_basic(type, AST_Type_float)) call_runtime("print_float", { value });
@@ -3355,7 +3487,6 @@ void BytecodeBuilder::print_basic(int value, AST_Type* type) {
 	else if (is_text) emit(OP_PRINT_STRING, -1, value);
 	else if (types->is_basic(type, AST_Type_bool)) emit(OP_PRINT_BOOL, -1, value);
 	else if (types->is_basic(type, AST_Type_char)) emit(OP_PRINT_CHAR, -1, value);
-	else if (types->is_basic(type, AST_Type_definition)) emit(OP_PRINT_TYPE, -1, value);
 	else if (types->is_integer(type) || types->is_float(type)) emit_typed(TYPED_PRINT, kind_of(type), -1, value);
 	else emit(OP_PRINT_POINTER, -1, value);
 }

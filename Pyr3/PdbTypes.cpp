@@ -251,7 +251,8 @@ int PdbTypes::index_of(AST_Type* type) {
 	case AST_Type_float:	return PDB_F32;
 	case AST_Type_f64:		return PDB_F64;
 	case AST_Type_pointer:	return PDB_POINTER | PDB_VOID;
-	case AST_Type_string: case AST_Type_definition:	return pointer_to(add_view("string", PDB_POINTER | PDB_CHAR));
+	case AST_Type_definition:	return pointer_to(behind_pointer(types->description()));
+	case AST_Type_string:	return pointer_to(add_view("string", PDB_POINTER | PDB_CHAR));
 	}
 	return PDB_VOID;
 }

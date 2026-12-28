@@ -14,4 +14,5 @@ main :: () {
 	box.list = membersof(Color);
 	e := membersof(Color);
 	println(e[2]);
+	ALL[0] = Color.GREEN;
 }

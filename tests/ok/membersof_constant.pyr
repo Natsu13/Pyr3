@@ -1,0 +1,27 @@
+//Constant from membersof is the same as with #run
+Color :: enum { RED; GREEN :: 5; BLUE; }
+Point :: struct { x: s64; next: *Point; }
+COLORS :: membersof(Color);
+TYPED : Color[] : membersof(Color);
+VIEW : Color[..] : membersof(Color);
+RUN : Color[] : #run membersof(Color);
+MEMBERS :: membersof(Point);
+MEMBERS_TYPED : Member[..] : membersof(Point);
+COUNT :: membersof(Point).count;
+later :: membersof(Later);
+Later :: enum { A; B; }
+
+names :: (type: typeof($T)) { ALL :: membersof(T); for it: ALL { print("%s ", it.name); } println(ALL.count); }
+
+main :: () {
+	println(COLORS); println(TYPED); println(VIEW); println(RUN); println(later);
+	println(COLORS[1]); println(COLORS.count);
+	for m: MEMBERS { println(m); }
+	println(MEMBERS_TYPED[1].type.element == Point);
+	println(COUNT);
+	INSIDE :: membersof(Point);
+	println(INSIDE[0].name);
+	names(Color); names(Later); names(Point);
+	copy := COLORS; copy[0] = Color.BLUE; println(copy); println(COLORS);
+	p: Point; OF :: membersof(p); println(OF.count);
+}

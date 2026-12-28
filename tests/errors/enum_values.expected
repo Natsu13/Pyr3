@@ -27,7 +27,7 @@ enum_values.pyr:9,6 info: f :: (shape: Shape)
 enum_values.pyr:33,12 error: Type 'string' can't be converted to 'float'
 enum_values.pyr:34,2 error: No procedure 'f' matches arguments (s64, .Circle(...))
 enum_values.pyr:9,6 info: f :: (shape: Shape)
-enum_values.pyr:35,10 error: Can't iterate through 'type'
+enum_values.pyr:35,10 error: Can't iterate through 'Type'
 enum_values.pyr:36,23 error: 'Empty' has no value
 enum_values.pyr:37,23 error: 'Triangle' is not value of the enum
 enum_values.pyr:38,31 error: 'Circle' and 'Rect' have different types of value, so they can't have one variable

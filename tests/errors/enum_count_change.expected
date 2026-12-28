@@ -1,2 +1,2 @@
 enum_count_change.pyr:2
-Member 'count' can't be changed
+This memory is only for reading

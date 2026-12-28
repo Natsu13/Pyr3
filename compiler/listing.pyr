@@ -123,7 +123,6 @@ procedure_place :: (index: s64) -> string {
 }
 
 print_constant :: (it: *Instruction) {
-	if it.b == CONSTANT_TYPE { line("emit_type", "% -> %", it.text, reg(it.r), ""); return; }
 	line("constant", "% = ", reg(it.r), "", "");
 	if it.b == CONSTANT_STRING { print(quote(it.text)); }
 	else if it.b == CONSTANT_FLOAT { number: *float = cast(ptr) &it.imm; print(*number); }

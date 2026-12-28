@@ -12,7 +12,7 @@ passed: 2 0=1s64 1=truebool
 45
 1
 -1
-p: 1 0=struct<P>type
+p: 1 0=struct<P>Type
 9;x;end
 number text other 
 aa<a777<a74

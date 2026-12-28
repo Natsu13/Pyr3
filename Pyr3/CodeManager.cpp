@@ -16,6 +16,10 @@ static const pair<const char*, const char*> builtins[] = {
 	{ "Processor", "Processor :: enum { X64; ARM64; }" },
 	{ "X64", "X64 :: Processor.X64;" },
 	{ "ARM64", "ARM64 :: Processor.ARM64;" },
+	{ "Type", "Type :: struct #compiler { name: string; kind: Type_Kind; size: s64; element: Type; count: s64; members: Member[..]; values: Enum_Value[..]; }" },
+	{ "Type_Kind", "Type_Kind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }" },
+	{ "Member", "Member :: struct { name: string; type: Type; offset: s64; }" },
+	{ "Enum_Value", "Enum_Value :: struct { name: string; number: s64; }" },
 };
 
 const char* CodeManager::default_prelude() {

@@ -68,6 +68,22 @@ Processor :: enum { X64; ARM64; }
 X64 :: Processor.X64;
 ARM64 :: Processor.ARM64;
 
+// ---------------------------------------- types
+//Type is value of typeof(x) and of name of type: t: Type = s64; println(t.size);  Compiler fills it and every type has only one,
+//so variable with it is only address (#compiler) and t == string compares addresses
+Type :: struct #compiler {
+	name: string;
+	kind: Type_Kind;
+	size: s64;
+	element: Type;			//of pointer and array, void for others
+	count: s64;				//elements in s64[3], -1 for s64[] and s64[..], 0 for others
+	members: Member[..];	//of struct and union, for enum with values only these with value. Also membersof(Person)
+	values: Enum_Value[..];	//of enum
+}
+Type_Kind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }	//VARIANT is enum with values
+Member :: struct { name: string; type: Type; offset: s64; }
+Enum_Value :: struct { name: string; number: s64; }
+
 // ---------------------------------------- numbers
 PI :: 3.14159265358979324;	//it has full precision for f64 too
 

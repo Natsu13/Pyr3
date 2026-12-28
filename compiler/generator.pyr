@@ -741,7 +741,7 @@ generate_instruction :: (it: *NativeInstruction) {
 
 generate_constant :: (it: *NativeInstruction) {
 	reg := result_in(it.r, RAX);
-	if it.b == CONSTANT_STRING || it.b == CONSTANT_TYPE { move_address(reg, symbol_in(IN_DATA, add_string(it.text))); }
+	if it.b == CONSTANT_STRING { move_address(reg, symbol_in(IN_DATA, add_string(it.text))); }
 	else if it.b == CONSTANT_DATA { move_address(reg, symbol_in(IN_DATA, add_block(data_blocks[it.imm]))); }
 	else if !is_register(homes[it.r]) && fits_in_32(it.imm) {
 		move_constant_to_place(homes[it.r], it.imm, 8);

@@ -78,6 +78,7 @@ void DwarfWriter::use_type(size_t index) {
 }
 
 void DwarfWriter::use_type(AST_Type* type) {
+	if (types->is_basic(type, AST_Type_definition)) type = types->make_pointer(types->description());
 	string name = names.text_of(type);
 	auto found = type_indexes.find(name);
 	if (found == type_indexes.end()) {
@@ -88,7 +89,7 @@ void DwarfWriter::use_type(AST_Type* type) {
 }
 
 bool DwarfWriter::is_text(AST_Type* type) const {
-	return types->is_basic(type, AST_Type_string) || types->is_basic(type, AST_Type_definition);
+	return types->is_basic(type, AST_Type_string);
 }
 
 //Content of type is behind the procedures, types used in it are added to the list

@@ -143,6 +143,7 @@ const int LAYOUT_FAILED = 3;
 const int AST_STRUCT_FLAG_C = 0x100;	// struct #c_struct { }, members are aligned as in C
 const int AST_STRUCT_FLAG_COMPARE = 0x200;	// struct #compare { }, == compares all members
 const int AST_STRUCT_FLAG_GENERIC = 0x400;	// struct ($T) { }
+const int AST_STRUCT_FLAG_COMPILER = 0x800;	// Type :: struct #compiler { } in prelude, description of type. Variable is only its address
 
 struct AST_Enum;
 

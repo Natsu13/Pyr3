@@ -65,6 +65,7 @@ bool TypeResolver::is_read_only(AST_Expression* expression) {
 		return is_read_only(((AST_Condition*)expression)->body_pass) || is_read_only(((AST_Condition*)expression)->body_fail);
 	if (expression->type == AST_BINARY && ((AST_Binary*)expression)->operation == BINOP_DOT) {
 		auto left = ((AST_Binary*)expression)->left;
+		if (is_basic(type_of(left), AST_Type_definition)) return true; //description of the type
 		return !is_pointer(type_of(left)) && is_read_only(left);
 	}
 	if (expression->type == AST_TYPE && (expression->flags & ARRAY_IDENT)) {
@@ -243,7 +244,7 @@ string TypeResolver::type_to_string(AST_Type* type) {
 	case AST_Type_f64:		return "f64";
 	case AST_Type_string:	return "string";
 	case AST_Type_pointer:	return "ptr";
-	case AST_Type_definition: return "type";
+	case AST_Type_definition: return "Type";
 	}
 	return "void";
 }
@@ -625,6 +626,60 @@ AST_Type* TypeResolver::struct_with_types(AST_Struct* generic, const vector<AST_
 	return made;
 }
 
+//Members are searched by names, so other prelude can have them in any order
+AST_Struct* TypeResolver::description() {
+	if (found_description != NULL) return found_description;
+	auto declaration = modules.empty() ? NULL : find_in_block("Type", modules[0]->scope);
+	if (declaration == NULL) interpret->fail(NULL, "Prelude must contain 'Type :: struct #compiler { }'");
+	auto type = (AST_Struct*)declaration->value;
+	if (type == NULL || type->type != AST_TYPE || type->kind != AST_TYPE_STRUCT || !(type->flags & AST_STRUCT_FLAG_COMPILER))
+		interpret->fail(declaration->token, "Type in prelude must be 'struct #compiler'");
+
+	auto need = [&](AST_Type* type, const char* name, const char* wanted, auto is_right) {
+		auto member = type->kind == AST_TYPE_STRUCT ? find_member(type, name) : NULL;
+		AST_Type* found = member != NULL ? type_of_declaration(member) : NULL;
+		if (found == NULL || !is_right(found)) interpret->fail(type->token, "'%s' needs member '%s: %s'", type_to_string(type).c_str(), name, wanted);
+		return found;
+	};
+	auto same = [&](AST_Type* wanted) { return [=](AST_Type* it) { return same_type(it, wanted); }; };
+	auto is_list = [&](AST_Type* it) { return is_read_only_view(it); };
+	need(type, "name", "string", same(interpret->type_string));
+	auto kind = (AST_Enum*)need(type, "kind", "Type_Kind", [](AST_Type* it) { return it->kind == AST_TYPE_ENUM; });
+	for (auto it : { "BASIC", "POINTER", "STRUCT", "ARRAY", "ENUM", "UNION", "PROCEDURE", "VARIANT" })
+		if (find_in_block(it, kind->members) == NULL) interpret->fail(kind->token, "Kind of type needs value '%s'", it);
+	need(type, "size", "s64", same(interpret->type_s64));
+	need(type, "element", "Type", same(interpret->type_definition));
+	need(type, "count", "s64", same(interpret->type_s64));
+	auto member = pointed_type(need(type, "members", "Member[..]", is_list));
+	need(member, "name", "string", same(interpret->type_string));
+	need(member, "type", "Type", same(interpret->type_definition));
+	need(member, "offset", "s64", same(interpret->type_s64));
+	auto value = pointed_type(need(type, "values", "Enum_Value[..]", is_list));
+	need(value, "name", "string", same(interpret->type_string));
+	need(value, "number", "s64", same(interpret->type_s64));
+	return found_description = type;
+}
+
+string TypeResolver::description_key(AST_Type* type) {
+	if (type->kind == AST_TYPE_POINTER) return "*" + (pointed_type(type) == NULL ? "" : description_key(pointed_type(type)));
+	if (type->kind == AST_TYPE_ARRAY) return "[" + to_string(((AST_Array*)type)->count) + "]" + description_key(pointed_type(type));
+	string key = type_to_string(type);
+	if (type->kind == AST_TYPE_DEFINITION) return key;
+	if (type->kind == AST_TYPE_PROCEDURE) {
+		auto shape = ((AST_ProcedureType*)type)->shape;
+		for (auto it : parameters(shape)) key += "," + description_key(type_of_declaration(it));
+		for (auto it : return_types(shape)) key += ">" + description_key(it);
+		return key;
+	}
+	if (type->token != NULL) key += "|" + to_string(type->token->row) + ":" + to_string(type->token->column) + ":" + type->token->file_name;
+	if (type->kind != AST_TYPE_ENUM) { //struct in generic procedure is there once for every type
+		size_of(type);
+		for (auto it : ((AST_Struct*)type)->members->expressions)
+			if (has_value((AST_Declaration*)it, type)) key += "," + type_to_string(type_of_declaration((AST_Declaration*)it));
+	}
+	return key;
+}
+
 AST_Type* TypeResolver::static_type(AST_Expression* expression) {
 	if (expression->type == AST_TYPE && !(expression->flags & ARRAY_IDENT)) return resolve_type(expression);
 
@@ -694,6 +749,10 @@ AST_Type* TypeResolver::resolve_type(AST_Expression* expression) {
 
 	if (generic_struct(expression) != NULL) interpret->fail(expression->token, "%s '%s' needs types", kind_name((AST_Struct*)expression), generic_to_string((AST_Struct*)expression).c_str());
 	auto type = (AST_Type*)expression;
+	if (type->kind == AST_TYPE_STRUCT && (type->flags & AST_STRUCT_FLAG_COMPILER)) {
+		if (type->scope == NULL || type->scope->scope != NULL) interpret->fail(type->token, "#compiler can be used only for struct Type in prelude");
+		return interpret->type_definition;
+	}
 	if (type->kind == AST_TYPE_POINTER) {
 		auto pointer = (AST_Pointer*)type;
 		if (pointer->point_type == NULL) pointer->point_type = resolve_type(pointer->point_to);
@@ -743,7 +802,7 @@ bool TypeResolver::can_be_stored(AST_Type* type, set<AST_Type*>& checked) {
 		for (auto it : ((AST_Struct*)type)->members->expressions) if (has_value((AST_Declaration*)it, type) && !can_be_stored(type_of_declaration((AST_Declaration*)it), checked)) return false;
 		return true;
 	}
-	return is_basic(type, AST_Type_string) || is_flat(type);
+	return is_basic(type, AST_Type_string) || is_basic(type, AST_Type_definition) || is_flat(type);
 }
 
 AST_Type* TypeResolver::procedure_type(AST_Procedure* procedure) {
@@ -1251,7 +1310,7 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 		if (expression->flags & AST_TYPESIZEOF_IS_MEMBERSOF) { //Color[3] with all values
 			bool is_type, is_pointer;
 			AST_Type* type = type_in_membersof(expression, &is_type, &is_pointer);
-			if (type->kind != AST_TYPE_ENUM) interpret->fail(expression->token, "'membersof' of struct can be used only as 'for it, name: membersof(x)' or 'membersof(x).count', its members have different types");
+			if (type->kind != AST_TYPE_ENUM) return type_of_declaration(find_member(description(), "members"));
 			return make_array(type, (long long)((AST_Enum*)type)->members->expressions.size());
 		}
 		return (expression->flags & AST_TYPESIZEOF_IS_TYPEOF) ? interpret->type_definition : interpret->type_s64;
@@ -1373,8 +1432,10 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 			stored->list_type = type;
 			return type;
 		}
-		if (type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count == -1 && declaration->value != NULL
-			&& declaration->value->type == AST_TYPESIZEOF && (declaration->value->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) {
+		auto values_of = declaration->value; //also in constant and #run
+		if (values_of != NULL && values_of->type == AST_STORED && ((AST_Stored*)values_of)->kind == STORED_RUN) values_of = ((AST_Stored*)values_of)->value;
+		if (type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count == -1 && values_of != NULL
+			&& values_of->type == AST_TYPESIZEOF && (values_of->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) {
 			AST_Type* values = type_of(declaration->value);
 			if (same_type(((AST_Array*)values)->element, ((AST_Array*)type)->element)) return values;
 		}
@@ -1416,7 +1477,11 @@ AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
 	}
 
 	AST_Type* type = type_of(binary->left);
-	if ((is_enum(type) || is_basic(type, AST_Type_definition)) && name->value == "name") return interpret->type_string;
+	if (is_enum(type) && name->value == "name") return interpret->type_string;
+	if (is_basic(type, AST_Type_definition)) {
+		auto member = find_member(description(), name->value);
+		if (member != NULL) return type_of_declaration(member);
+	}
 	if (type->kind == AST_TYPE_POINTER) type = pointed_type(type); //pointer to struct
 
 	if (type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION) {

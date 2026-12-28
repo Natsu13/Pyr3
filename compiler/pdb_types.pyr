@@ -295,7 +295,8 @@ type_index :: (type: *Node) -> s64 {
 		case Basic.FLOAT { return 0x40; }
 		case Basic.F64 { return 0x41; }
 		case Basic.POINTER { return PDB_POINTER | PDB_VOID; }
-		case Basic.STRING, Basic.TYPE { return pointer_to(add_view("string", PDB_POINTER | PDB_CHAR)); }
+		case Basic.TYPE { return pointer_to(type_behind_pointer(description())); }
+		case Basic.STRING { return pointer_to(add_view("string", PDB_POINTER | PDB_CHAR)); }
 		case Basic.VOID { return PDB_VOID; }
 	}
 	return PDB_VOID;

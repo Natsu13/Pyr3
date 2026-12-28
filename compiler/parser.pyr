@@ -351,6 +351,11 @@ parse_declaration :: (value_scope: *Node) -> *Node {
 	else {
 		declared_name = declaration.name.value;
 		declaration.value = parse_expression();
+		if has(declaration, IS_CONSTANT) && declaration.value.kind == NodeKind.SIZEOF && has(declaration.value, IS_MEMBERSOF) {	//the same as #run membersof(x)
+			stored := make(NodeKind.STORED, declaration.value.token);
+			stored.value = declaration.value;
+			declaration.value = stored;
+		}
 	}
 	current_scope = saved;
 
@@ -900,6 +905,7 @@ parse_struct :: (kind: TypeKind) -> *Node {
 		directive := expect(TokenType.IDENT, "after '#'");
 		if directive.value == "c_struct" { in_c_struct = true; }
 		else if directive.value == "compare" && kind == TypeKind.STRUCT { type.flags = type.flags | IS_COMPARED; }
+		else if directive.value == "compiler" && kind == TypeKind.STRUCT { type.flags = type.flags | IS_DESCRIPTION; }
 		else { fail(directive, "Unknown directive '%' in struct", directive.value); }
 	}
 	if in_c_struct { type.flags = type.flags | IS_C_STRUCT; }

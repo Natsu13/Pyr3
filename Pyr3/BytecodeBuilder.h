@@ -57,7 +57,7 @@ private:
 	unordered_map<AST_Declaration*, Variable> variables;
 	unordered_map<AST_Procedure*, int> procedure_indexes;
 	unordered_map<AST_Type*, AST_Procedure*> enum_names;
-	vector<pair<AST_Type*, const StringValue*>> type_values;	//types used as values, the same type has always the same pointer
+	map<string, vector<pair<AST_Type*, DataBlock*>>> descriptions;	//of types used as values by description_key, the same type has always the same one
 	set<AST_Block*> built_modules;
 	AST_Block* prelude = NULL;
 	set<AST_Block*> prelude_modules;	//imported in prelude, only used procedures from them are built
@@ -112,6 +112,9 @@ private:
 	int constant_float(double value, AST_Type* type);
 	int constant_string(const string& text);
 	int constant_type(AST_Type* type);
+	DataBlock* description_of(AST_Type* type);
+	void fill_description(DataBlock* block, AST_Type* type);
+	int build_description_member(int description, const char* name);
 	ValueKind kind_of(AST_Type* type);
 
 	int procedure_index(AST_Procedure* procedure);

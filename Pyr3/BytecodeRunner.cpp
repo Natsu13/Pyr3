@@ -495,11 +495,6 @@ void BytecodeRunner::execute(size_t until) {
 		case OP_PRINT_BOOL:		write(A._u64 != 0 ? "true" : "false"); break;
 		case OP_PRINT_CHAR:		write("%c", (int)A._u64); break;
 		case OP_PRINT_POINTER:	write("%p", to_address(A)); break;
-		case OP_PRINT_TYPE: {
-			auto type = (const StringValue*)to_address(A);
-			write("%s", type != NULL ? type->data : "void");
-			break;
-		}
 		case OP_PRINT_STRING: {
 			auto text = (const StringValue*)to_address(A);
 			if (text == NULL || text->count <= 0) break;

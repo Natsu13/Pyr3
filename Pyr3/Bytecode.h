@@ -67,8 +67,7 @@ inline bool is_signed_kind(ValueKind kind) { return kind <= KIND_S64; }
 	X(PRINT_BOOL) \
 	X(PRINT_CHAR) \
 	X(PRINT_STRING) \
-	X(PRINT_POINTER) \
-	X(PRINT_TYPE)
+	X(PRINT_POINTER)
 
 #define KINDS(X) X(S8) X(S16) X(S32) X(S64) X(U8) X(U16) X(U32) X(U64) X(F32) X(F64)
 
@@ -126,7 +125,7 @@ struct StringValue {
 //What the exe knows about itself, for start in runtime
 enum NativeValue { NATIVE_CODE, NATIVE_CODE_SIZE, NATIVE_LINES, NATIVE_LINE_COUNT, NATIVE_PLACE, NATIVE_GLOBALS, NATIVE_GLOBALS_SIZE, NATIVE_STACK, NATIVE_COUNT };
 
-//What is in OP_CONST (index b). String and type are pointers to StringValue, type has there its name. CONSTANT_RUN is #run without value yet, imm is its index
+//What is in OP_CONST (index b). String is pointer to StringValue, type is CONSTANT_DATA with struct Type from prelude. CONSTANT_RUN is #run without value yet, imm is its index
 const int CALLBACK_VALUE = 1;
 
 //Finished value of struct or array for CONSTANT_DATA. Addresses are already in the bytes, places say what is there for the exe
@@ -141,7 +140,7 @@ struct DataBlock {
 	vector<Place> places;
 };
 
-enum ConstantKind { CONSTANT_NUMBER = -1, CONSTANT_STRING = 1, CONSTANT_TYPE = 2, CONSTANT_FLOAT = 3, CONSTANT_DOUBLE = 4, CONSTANT_DATA = 5, CONSTANT_RUN = 6 };
+enum ConstantKind { CONSTANT_NUMBER = -1, CONSTANT_STRING = 1, CONSTANT_FLOAT = 3, CONSTANT_DOUBLE = 4, CONSTANT_DATA = 5, CONSTANT_RUN = 6 };
 
 //Variable for debuger, it exists only in part of the code because its place is reused
 struct VariableInfo {

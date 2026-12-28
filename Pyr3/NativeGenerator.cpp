@@ -493,7 +493,7 @@ void NativeGenerator::generate_instruction(const NativeInstruction& it) {
 	switch (it.instruction) {
 	case OP_CONST: {
 		Reg reg = target(it.r, RAX);
-		if (it.b == CONSTANT_STRING || it.b == CONSTANT_TYPE) {
+		if (it.b == CONSTANT_STRING) {
 			auto value = (const StringValue*)to_address(it.imm);
 			code.address(reg, add_string(string(value->data, (size_t)value->count)));
 		}

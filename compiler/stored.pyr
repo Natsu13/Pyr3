@@ -54,6 +54,107 @@ add_place :: (block: *DataBlock, offset: s64, text: string, target: *DataBlock, 
 	block.places.add(place);
 }
 
+// ---------------------------------------- descriptions of types
+//Struct Type from prelude for types used as values, the same type has always the same one
+Description :: struct {
+	type: *Node;
+	block: *DataBlock;
+	next: *Description;		//other type with the same key
+}
+descriptions: Map(string, *Description);	//by description_key
+
+constant_type :: (type: *Node) -> s64 {
+	block := description_of(type);
+	if is_failed { return 0; }
+	reg := new_register();
+	emit(Op.CONST, reg, -1, CONSTANT_DATA, block.index);
+	return reg;
+}
+
+//It's made only for used types and for types inside of them
+description_of :: (type: *Node) -> *DataBlock {
+	key := description_key(type);
+	described := description();
+	if is_failed { return 0; }
+	last: *Description = 0;
+	it := descriptions.get(key);
+	while it != 0 {
+		if same_type(it.type, type) { return it.block; }
+		last = it;
+		it = it.next;
+	}
+	made: *Description = malloc(sizeof(Description));
+	made.type = type;
+	made.block = add_new_block(size_of(described));
+	if last == 0 { descriptions.set(key, made); } else { last.next = made; }		//the type can contain itself
+	fill_description(made.block, type);
+	return made.block;
+}
+
+place_in :: (start: s64, type: *Node, name: string) -> s64 { return start + find_member(type, name).offset; }
+
+add_description_list :: (block: *DataBlock, name: string, count: s64) -> *DataBlock, *Node {
+	member := find_member(description(), name);
+	element := type_of_declaration(member).element;
+	list := add_new_block(count * size_of(element));
+	add_place(block, member.offset, "", list, 0);
+	set_number(&block.bytes, member.offset + VIEW_COUNT, count, 8);
+	return list, element;
+}
+
+fill_description :: (block: *DataBlock, type: *Node) {
+	described := description();
+	size := size_of(type);
+	if is_failed { return; }
+	add_place(block, place_in(0, described, "name"), type_to_string(type), 0, 0);
+	kind := find_member(described, "kind");
+	kind_type := type_of_declaration(kind);
+	set_number(&block.bytes, kind.offset, find_member(kind_type, type.type_kind.name).enum_value, size_of(kind_type));
+	set_number(&block.bytes, place_in(0, described, "size"), size, 8);
+	element := type_void;
+	count := 0;
+	if (type.type_kind == TypeKind.POINTER || type.type_kind == TypeKind.ARRAY) && type.element != 0 { element = type.element; }
+	if type.type_kind == TypeKind.ARRAY { count = max(type.count, -1); }
+	element_block := description_of(element);
+	if is_failed { return; }
+	add_place(block, place_in(0, described, "element"), "", element_block, 0);
+	set_number(&block.bytes, place_in(0, described, "count"), count, 8);
+
+	if type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION || type.type_kind == TypeKind.VARIANT {
+		members: Array(*Node);
+		for it: type.members.items.list() { if has_value(it, type) { members.add(it); } }
+		if members.count > 0 {
+			list, member := add_description_list(block, "members", members.count);
+			for it, i: members.list() {
+				start := i * size_of(member);
+				add_place(list, place_in(start, member, "name"), it.name.value, 0, 0);
+				member_block := description_of(type_of_declaration(it));
+				if is_failed { return; }
+				add_place(list, place_in(start, member, "type"), "", member_block, 0);
+				set_number(&list.bytes, place_in(start, member, "offset"), it.offset, 8);
+			}
+		}
+		members.free();
+	}
+	if is_enum(type) && type.members.items.count > 0 {
+		list, value := add_description_list(block, "values", type.members.items.count);
+		for it, i: type.members.items.list() {
+			start := i * size_of(value);
+			add_place(list, place_in(start, value, "name"), it.name.value, 0, 0);
+			set_number(&list.bytes, place_in(start, value, "number"), it.enum_value, 8);
+		}
+	}
+}
+
+build_description_member :: (address: s64, name: string) -> s64 {
+	described := description();
+	if is_failed { return 0; }
+	member := find_member(described, name);
+	place := in_memory(type_of_declaration(member), address, member.offset);
+	return load(&place);
+}
+
+// ---------------------------------------- values of #run
 build_stored :: (node: *Node) -> s64 {
 	if node.stored_kind == StoredKind.RUN {
 		add_run(node);
@@ -178,7 +279,7 @@ evaluate_run :: (run: *Run) {
 	run.kind = CONSTANT_NUMBER;
 	if is_block { run.kind = CONSTANT_DATA; run.number = block.index; }
 	else if is_basic(type, Basic.STRING) { run.kind = CONSTANT_STRING; run.number = 0; run.text = block.places[0].text; }
-	else if type.type_kind == TypeKind.POINTER {
+	else if type.type_kind == TypeKind.POINTER || is_basic(type, Basic.TYPE) {
 		if block.places.count > 0 { run.kind = CONSTANT_DATA; run.number = address_in_block(block.places[0].block, block.places[0].inside); }
 	}
 	else if is_float(type) { run.kind = if is_basic(type, Basic.F64) then CONSTANT_DOUBLE else CONSTANT_FLOAT; }
@@ -281,7 +382,7 @@ copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
 	//Pointer, size of the memory is known only when it's from malloc
 	if address == 0 { return; }
 	start, size := find_memory(address);
-	if start != 0 {
+	if start != 0 && !is_basic(type, Basic.TYPE) {
 		add_place(block, offset, "", copy_block(cast(ptr) start, type.element, size / max(size_of(type.element), 1)), address - start);
 		return;
 	}
@@ -293,7 +394,26 @@ copy_value :: (from: *u8, type: *Node, block: *DataBlock, offset: s64) {
 }
 
 //Values made by the same source code compiled for this system, #run in both of them have the same keys
-take_values :: (others: Array(*Run)) {
+take_values :: (others: Array(*Run), other_descriptions: Map(string, *Description)) {
+	//The same type must have the same description also in the values
+	for key, other: other_descriptions {
+		own := descriptions.get(key);
+		if own == 0 { descriptions.set(key, other); continue; }
+		it := other;
+		while it != 0 {
+			it.block.base = own.block;
+			it = it.next;
+			if own.next == 0 { own.next = it; break; }
+			own = own.next;
+		}
+	}
+	for block: data_blocks.list() {
+		for i: 0..block.places.count - 1 {
+			place := block.places.data + i;
+			if place.block != 0 && place.block.base != 0 { place.inside += place.block.inside; place.block = place.block.base; }
+		}
+	}
+
 	for run: runs.list() {
 		found := false;
 		for it: others.list() {

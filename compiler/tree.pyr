@@ -172,6 +172,7 @@ IS_BELOW :: 32;			//rest of the block given by #below, break and continue belong
 
 IS_C_STRUCT :: 0x100;	//TYPE
 IS_COMPARED :: 0x200;	//struct #compare
+IS_DESCRIPTION :: 0x800;	//Type :: struct #compiler { } in prelude, description of type. Variable is only its address
 IS_GENERIC_STRUCT :: 0x400;	//struct ($T), names of the types are in names and its copies in items.
 						//Copy has types in items and the original struct in left
 HAS_NO_COUNT :: 2;		//s64[]

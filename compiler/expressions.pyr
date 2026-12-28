@@ -92,6 +92,8 @@ place_of_member :: (binary: *Node) -> Place {
 	name := binary.right.name.value;
 	type := type_of(binary.left);
 	if type.type_kind == TypeKind.POINTER { type = type.element; }
+	if is_basic(type, Basic.TYPE) { type = description(); }
+	if is_failed { return no_place(); }
 	if is_view(type) {
 		offset := 0;
 		if name == "count" { offset = VIEW_COUNT; }
@@ -239,7 +241,7 @@ build_expression :: (node: *Node) -> s64 {
 	if is_failed { return 0; }
 	if is_basic(type, Basic.TYPE) {
 		value := static_type(node);
-		if value != 0 { return constant_text(type_to_string(value), CONSTANT_TYPE); }
+		if value != 0 { return constant_type(value); }
 	}
 	check_owner(node, type);
 	if is_failed { return 0; }
@@ -260,7 +262,12 @@ build_expression :: (node: *Node) -> s64 {
 		case NodeKind.CONDITION { return build_choice(node, type); }
 		case NodeKind.STORED { return build_stored(node); }
 		case NodeKind.SIZEOF {
-			if is_membersof(node) { return build_enum_values(type); }
+			if is_membersof(node) {
+				of := type_in_membersof(node);
+				if is_failed { return 0; }
+				if of.type_kind == TypeKind.STRUCT { return build_description_member(constant_type(of), "members"); }
+				return build_enum_values(type);
+			}
 			size := const_int(node);
 			return constant(size);
 		}
@@ -662,7 +669,10 @@ build_member :: (binary: *Node) -> s64 {
 		return build_enum_name(type, build_expression(binary.left));
 	}
 	if type.type_kind == TypeKind.VARIANT && name == "name" && !has(binary, IS_PAYLOAD) { return build_enum_name(type.tag, load_tag(build_expression(binary.left), type)); }
-	if is_basic(type, Basic.TYPE) { return build_expression(binary.left); }	//name of the type is its value
+	if is_basic(type, Basic.TYPE) && name == "name" {
+		known := static_type(binary.left);
+		if known != 0 { return constant_string(type_to_string(known)); }	//without the whole description
+	}
 	if is_basic(type, Basic.STRING) {
 		text := build_expression(binary.left);
 		if name == "data" { return load_string_part(text, STRING_DATA); }
@@ -1388,7 +1398,14 @@ print_basic :: (value: s64, type: *Node) {
 		return;
 	}
 
-	if is_basic(type, Basic.STRING) || is_basic(type, Basic.TYPE) { call_runtime("print_string", value); }
+	if is_basic(type, Basic.TYPE) {			//it's 0 in struct where nothing was set
+		jump_to_end := emit(Op.JUMP_IF_NOT, -1, value);
+		print_basic(build_description_member(value, "name"), type_string);
+		set_jump(jump_to_end);
+		return;
+	}
+
+	if is_basic(type, Basic.STRING) { call_runtime("print_string", value); }
 	else if is_basic(type, Basic.BOOL) { call_runtime("print_bool", value); }
 	else if is_basic(type, Basic.CHAR) { call_runtime("print_char", value); }
 	else if is_basic(type, Basic.FLOAT) { call_runtime("print_float", value); }

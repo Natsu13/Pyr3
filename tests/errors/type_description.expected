@@ -1,0 +1,8 @@
+type_description.pyr:2,9 error: #compiler can be used only for struct Type in prelude
+type_description.pyr:5,3 error: This memory is only for reading
+type_description.pyr:6,14 error: This memory is only for reading
+type_description.pyr:7,12 error: Type 'Type' has no member 'unknown'
+type_description.pyr:8,6 error: Type 's64' can't be converted to 'Type'
+type_description.pyr:9,9 error: This memory is only for reading
+type_description.pyr:10,10 error: 'membersof' needs struct or enum, not 'Type'
+type_description.pyr:11,12 error: This operator can't be used with 'Type' and 'Type'

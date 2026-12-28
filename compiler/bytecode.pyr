@@ -82,7 +82,6 @@ Instruction :: struct {
 CONSTANT_NUMBER :: -1;
 CALLBACK_VALUE :: 1;
 CONSTANT_STRING :: 1;
-CONSTANT_TYPE :: 2;		//name of the type
 CONSTANT_FLOAT :: 3;
 CONSTANT_DOUBLE :: 4;
 CONSTANT_DATA :: 5;		//address of the block, imm is its index
