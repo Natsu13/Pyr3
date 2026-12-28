@@ -1,0 +1,909 @@
+//Changes bytecode to file with WebAssembly. Registers of the bytecode are local variables i64, numbers are always extended to the whole 64 bits and floats are there as their bits.
+//Addresses have 64 bits as everywhere, they are made shorter only for reading and writing of memory. Memory is: nothing for address 0, stack, globals, data and then what the program adds
+
+#import "generator";
+#import "types";
+#import "arrays";
+
+WASM_PAGE :: 65536;
+WASM_STACK_END :: 8388608;		//it grows down, the first 1024 bytes are not used because of address 0
+
+WASM_F64 :: 0x7C; WASM_F32 :: 0x7D; WASM_I64 :: 0x7E; WASM_I32 :: 0x7F; WASM_VOID :: 0x40; WASM_FUNCTION :: 0x60; WASM_TABLE :: 0x70;
+
+WASM_UNREACHABLE :: 0x00; WASM_BLOCK :: 0x02; WASM_LOOP :: 0x03; WASM_IF :: 0x04; WASM_ELSE :: 0x05; WASM_END :: 0x0B; WASM_BR :: 0x0C; WASM_BR_IF :: 0x0D; WASM_RETURN :: 0x0F;
+WASM_CALL :: 0x10; WASM_CALL_INDIRECT :: 0x11; WASM_GET :: 0x20; WASM_SET :: 0x21; WASM_TEE :: 0x22; WASM_GET_GLOBAL :: 0x23; WASM_SET_GLOBAL :: 0x24;
+WASM_LOAD :: 0x29; WASM_LOAD8 :: 0x31; WASM_LOAD16 :: 0x33; WASM_LOAD32 :: 0x35; WASM_STORE :: 0x37; WASM_STORE8 :: 0x3C; WASM_STORE16 :: 0x3D; WASM_STORE32 :: 0x3E;
+WASM_CONST_I32 :: 0x41; WASM_CONST_I64 :: 0x42; WASM_CONST_F64 :: 0x44; WASM_NOT :: 0x45; WASM_EQZ :: 0x50; WASM_EQ :: 0x51; WASM_NE :: 0x52; WASM_LT :: 0x53; WASM_LE :: 0x57; WASM_GE_U :: 0x5A;
+WASM_LT_F64 :: 0x63; WASM_GE_F64 :: 0x66; WASM_ADD :: 0x7C; WASM_SUB :: 0x7D; WASM_MUL :: 0x7E; WASM_DIV :: 0x7F; WASM_MOD :: 0x81; WASM_AND :: 0x83; WASM_OR :: 0x84; WASM_XOR :: 0x85; WASM_SHL :: 0x86; WASM_SHR :: 0x87;
+WASM_ABS_F64 :: 0x99; WASM_SUB_F64 :: 0xA1; WASM_WRAP :: 0xA7; WASM_WIDEN_S :: 0xAC; WASM_WIDEN :: 0xAD; WASM_TRUNC :: 0xB0; WASM_FLOAT_FROM_S64 :: 0xB4; WASM_FLOAT_FROM_U64 :: 0xB5; WASM_F32_FROM_F64 :: 0xB6;
+WASM_DOUBLE_FROM_S64 :: 0xB9; WASM_DOUBLE_FROM_U64 :: 0xBA; WASM_F64_FROM_F32 :: 0xBB; WASM_BITS_OF_F32 :: 0xBC; WASM_BITS_OF_F64 :: 0xBD; WASM_F32_OF_BITS :: 0xBE; WASM_F64_OF_BITS :: 0xBF;
+WASM_EXTEND8 :: 0xC2; WASM_EXTEND16 :: 0xC3; WASM_EXTEND32 :: 0xC4; WASM_MEMORY :: 0xFC;
+
+SMALLEST_NUMBER :: 1 << 63;
+
+//Jumps are changed to blocks and loops, they are found by the tree of dominators (Ramsey: Beyond Relooper)
+WasmBlock :: struct {
+	start: s64;
+	end: s64;
+	target := -1;		//block for the jump at the end
+	next := -1;			//and the one behind it, -1 when the code doesn't continue there
+	jump: *NativeInstruction;	//only with condition
+	order := -1;		//from the start of the procedure, -1 when nothing goes there
+	dominator := -1;	//every way to this block goes through it
+	entries: s64;		//how many blocks before it go here
+	is_loop: bool;		//something behind it goes back here
+	joins: Array(s64);	//blocks which are placed behind this one, because more ways go there
+	before: Array(s64);
+}
+
+wasm_types: Array(Array(u8));
+wasm_functions: Array(s64);			//index of function for every procedure
+wasm_table: Array(s64);				//procedures used as values
+wasm_out: Array(u8);				//body of the current procedure
+wasm_homes: Array(s64);				//local variables for registers
+wasm_base := 0;						//local variable with address of memory of the procedure
+wasm_memory_size := 0;
+wasm_result_count := 0;
+wasm_helper := 0;					//function which changes f64 to s64, behind it is the one for u64
+wasm_blocks: Array(*WasmBlock);
+wasm_frames: Array(s64);			//opened blocks, for every one where the jump out of it goes, -1 for if
+
+//Instructions for #foreign "wasm name", all parameters and the result have the same kind
+find_wasm_instruction :: (foreign: *Foreign) -> s64 {
+	kind := Kind.S32;
+	count := 1;
+	found := 0;
+	name := substring(foreign.library, 5, foreign.library.count - 5);
+	switch name {
+		case "memory.size" { found = 0x3F; count = 0; }
+		case "memory.grow" { found = 0x40; }
+		case "f32.abs" { found = 0x8B; }
+		case "f32.ceil" { found = 0x8D; }
+		case "f32.floor" { found = 0x8E; }
+		case "f32.trunc" { found = 0x8F; }
+		case "f32.nearest" { found = 0x90; }
+		case "f32.sqrt" { found = 0x91; }
+		case "f64.abs" { found = 0x99; }
+		case "f64.ceil" { found = 0x9B; }
+		case "f64.floor" { found = 0x9C; }
+		case "f64.trunc" { found = 0x9D; }
+		case "f64.nearest" { found = 0x9E; }
+		case "f64.sqrt" { found = 0x9F; }
+		else { return -1; }
+	}
+	if starts_with(name, "f32") { kind = Kind.F32; }
+	if starts_with(name, "f64") { kind = Kind.F64; }
+	if !foreign.has_result || foreign.result != kind || foreign.parameters.count != count { return -1; }
+	for i: 0..count - 1 { if cast(Kind) foreign.parameters[i] != kind { return -1; } }
+	return found;
+}
+
+wasm_type_of :: (kind: Kind) -> s64 {
+	if kind == Kind.F32 { return WASM_F32; }
+	if kind == Kind.F64 { return WASM_F64; }
+	return if kind_size(kind) == 8 then WASM_I64 else WASM_I32;
+}
+
+// ---------------------------------------- file
+add_unsigned_number :: (bytes: *Array(u8), number: s64) {
+	value := cast(u64) number;
+	while value >= 128 {
+		bytes.add(cast(u8) (value & 127 | 128));
+		value = value >> 7;
+	}
+	bytes.add(cast(u8) value);
+}
+add_signed_number :: (bytes: *Array(u8), number: s64) {
+	value := number;
+	while value < -64 || value > 63 {
+		bytes.add(cast(u8) (value & 127 | 128));
+		value = value >> 7;
+	}
+	bytes.add(cast(u8) (value & 127));
+}
+add_with_size :: (bytes: *Array(u8), content: Array(u8)) {
+	add_unsigned_number(bytes, content.count);
+	add_bytes(bytes, content);
+}
+add_wasm_section :: (bytes: *Array(u8), id: s64, content: *Array(u8)) {
+	add_number(bytes, id, 1);
+	add_with_size(bytes, *content);
+	content.clear();
+}
+
+wasm_type_index :: (type: Array(u8)) -> s64 {
+	for i: 0..wasm_types.count - 1 {
+		known := wasm_types[i];
+		if known.count != type.count { continue; }
+		is_same := true;
+		for q: 0..type.count - 1 { if known[q] != type[q] { is_same = false; break; } }
+		if is_same { return i; }
+	}
+	wasm_types.add(type);
+	return wasm_types.count - 1;
+}
+wasm_type_index :: (parameters: s64, results: s64) -> s64 {
+	type: Array(u8);
+	type.add(WASM_FUNCTION);
+	add_unsigned_number(&type, parameters);
+	for 1..parameters { type.add(WASM_I64); }
+	add_unsigned_number(&type, results);
+	for 1..results { type.add(WASM_I64); }
+	return wasm_type_index(type);
+}
+
+//Globals are before data, so all addresses are known at once
+wasm_data :: (offset: s64) -> s64 { return WASM_STACK_END + zero_size + offset; }
+
+//What can't be in WebAssembly is reported as error
+check_wasm :: () {
+	prepare_image();
+	errors := error_count;
+	for i: 0..procedures.count - 1 {
+		if !used_procedures[i] { continue; }
+		for q: procedures[i].address..procedure_ends[i] - 1 {
+			it := code[q];
+			if it.op == Op.ASM { report_error(it.token, "#asm can't be used in WebAssembly"); }
+			if it.op == Op.CALLBACK && it.b != CALLBACK_VALUE { report_error(it.token, "Procedure for the system can't be used in WebAssembly"); }
+			if it.op != Op.CALL_FOREIGN { continue; }
+			foreign := foreigns[it.imm];
+			if is_wasm_instruction(foreign) {
+				if find_wasm_instruction(foreign) < 0 {
+					report_error(it.token, format("WebAssembly has no instruction '%' with these parameters", substring(foreign.library, 5, foreign.library.count - 5), "", ""));
+				}
+			}
+			else if foreign.library != "web" { report_error(it.token, format("Library '%' can't be used in WebAssembly", foreign.library, "", "")); }
+		}
+	}
+	if error_count != errors { stop(); }
+}
+
+//check_wasm is called before it
+create_wasm :: () -> string {
+	import_codes: Array(u8);
+	function_codes: Array(u8);
+	codes: Array(u8);
+	add_unsigned_number(&import_codes, imports.count);
+	for i: 0..imports.count - 1 {
+		it := imports[i];
+		type: Array(u8);
+		type.add(WASM_FUNCTION);
+		add_unsigned_number(&type, it.parameters.count);
+		for q: 0..it.parameters.count - 1 { type.add(cast(u8) wasm_type_of(cast(Kind) it.parameters[q])); }
+		add_number(&type, if it.has_result then 1 else 0, 1);
+		if it.has_result { type.add(cast(u8) wasm_type_of(it.result)); }
+		import_codes.add(3);
+		add_text(&import_codes, "web");
+		add_unsigned_number(&import_codes, it.name.count);
+		add_text(&import_codes, it.name);
+		import_codes.add(0);
+		add_unsigned_number(&import_codes, wasm_type_index(type));
+	}
+
+	count := 0;
+	for i: 0..procedures.count - 1 {
+		wasm_functions.add(imports.count + count);
+		if !used_procedures[i] { continue; }
+		count++;
+		//procedure which never returns has no return
+		if result_counts[i] == 0 && procedures[i].procedure != 0 { result_counts[i] = return_types(procedures[i].procedure).count; }
+	}
+	wasm_helper = imports.count + count;
+
+	function_count := count + 3;
+	add_unsigned_number(&function_codes, function_count);
+	add_unsigned_number(&codes, function_count);
+	for i: 0..procedures.count - 1 {
+		if !used_procedures[i] { continue; }
+		add_unsigned_number(&function_codes, wasm_type_index(procedures[i].parameter_count, result_counts[i]));
+		generate_wasm_procedure(i, &codes);
+	}
+	add_unsigned_number(&function_codes, wasm_type_index(1, 1));
+	add_unsigned_number(&function_codes, wasm_type_index(1, 1));
+	generate_float_helper(&codes, true);
+	generate_float_helper(&codes, false);
+	add_unsigned_number(&function_codes, wasm_type_index(0, 0));
+	wasm_out.clear();
+	w(0);
+	for i: 0..startup.count - 1 { w(WASM_CALL); w_number(wasm_functions[startup[i]]); }
+	w(WASM_END);
+	add_with_size(&codes, wasm_out);
+
+	for i: 0..relocations.count - 1 {	//all of them are in data
+		it := relocations[i];
+		set_number(&image_data, it.offset, wasm_data(it.target.offset), 8);
+	}
+
+	file: Array(u8);
+	content: Array(u8);
+	add_number(&file, 0x16D736100, 8);
+	add_unsigned_number(&content, wasm_types.count);
+	for i: 0..wasm_types.count - 1 { add_bytes(&content, wasm_types[i]); }
+	add_wasm_section(&file, 1, &content);
+	add_wasm_section(&file, 2, &import_codes);
+	add_wasm_section(&file, 3, &function_codes);
+
+	content.add(1);
+	content.add(WASM_TABLE);
+	content.add(0);
+	add_unsigned_number(&content, wasm_table.count + 1);	//the first one is empty for procedure without value
+	add_wasm_section(&file, 4, &content);
+
+	content.add(1);
+	content.add(0);
+	add_unsigned_number(&content, (wasm_data(image_data.count) + WASM_PAGE - 1) / WASM_PAGE);
+	add_wasm_section(&file, 5, &content);
+
+	content.add(1);		//address of the stack
+	content.add(WASM_I64);
+	content.add(1);
+	content.add(WASM_CONST_I64);
+	add_signed_number(&content, WASM_STACK_END);
+	content.add(WASM_END);
+	add_wasm_section(&file, 6, &content);
+
+	content.add(2);
+	content.add(6);
+	add_text(&content, "memory");
+	content.add(2);
+	content.add(0);
+	content.add(5);
+	add_text(&content, "start");
+	content.add(0);
+	add_unsigned_number(&content, imports.count + function_count - 1);
+	add_wasm_section(&file, 7, &content);
+
+	if wasm_table.count > 0 {
+		content.add(1);
+		content.add(0);
+		content.add(WASM_CONST_I32);
+		content.add(1);
+		content.add(WASM_END);
+		add_unsigned_number(&content, wasm_table.count);
+		for i: 0..wasm_table.count - 1 { add_unsigned_number(&content, wasm_functions[wasm_table[i]]); }
+		add_wasm_section(&file, 9, &content);
+	}
+	add_wasm_section(&file, 10, &codes);
+
+	content.add(1);
+	content.add(0);
+	content.add(WASM_CONST_I32);
+	add_signed_number(&content, wasm_data(0));
+	content.add(WASM_END);
+	add_with_size(&content, image_data);
+	add_wasm_section(&file, 11, &content);
+	return to_string(cast(ptr) file.data, file.count);
+}
+
+//Number out of range is the smallest one, the same as on x64. Unsigned numbers from 2^63 are converted without it
+generate_float_helper :: (codes: *Array(u8), is_signed: bool) {
+	wasm_out.clear();
+	w(0);
+	if is_signed {
+		push_helper_value();
+		w(WASM_ABS_F64);
+		push_helper_limit();
+		w(WASM_LT_F64);
+		w(WASM_IF); w(WASM_I64);
+		push_helper_value();
+		w(WASM_TRUNC);
+		w(WASM_ELSE);
+		w_constant(SMALLEST_NUMBER);
+		w(WASM_END);
+	}
+	else {
+		push_helper_value();
+		push_helper_limit();
+		w(WASM_GE_F64);
+		w(WASM_IF); w(WASM_I64);
+		push_helper_value();
+		push_helper_limit();
+		w(WASM_SUB_F64);
+		w(WASM_BITS_OF_F64);
+		w(WASM_CALL); w_number(wasm_helper);
+		w_constant(SMALLEST_NUMBER);
+		w(WASM_XOR);
+		w(WASM_ELSE);
+		w(WASM_GET); w(0);
+		w(WASM_CALL); w_number(wasm_helper);
+		w(WASM_END);
+	}
+	w(WASM_END);
+	add_with_size(codes, wasm_out);
+}
+push_helper_value :: () { w(WASM_GET); w(0); w(WASM_F64_OF_BITS); }
+push_helper_limit :: () { w(WASM_CONST_F64); add_number(&wasm_out, 0x43E0000000000000, 8); }	//2^63
+
+// ---------------------------------------- writing of instructions
+w :: (value: s64) { wasm_out.add(cast(u8) value); }
+w_number :: (value: s64) { add_unsigned_number(&wasm_out, value); }
+w_constant :: (value: s64) { w(WASM_CONST_I64); add_signed_number(&wasm_out, value); }
+w_push :: (reg: s64) { w(WASM_GET); w_number(wasm_homes[reg]); }
+w_pop :: (reg: s64) { w(WASM_SET); w_number(wasm_homes[reg]); }
+
+//b or constant
+w_push_last :: (it: *NativeInstruction) { if it.is_constant { w_constant(it.value); } else { w_push(it.b); } }
+
+//Returns offset for the instruction
+w_push_address :: (reg: s64, offset: s64) -> s64 {
+	w_push(reg);
+	if offset < 0 || offset > 2147483647 {
+		w_constant(offset);
+		w(WASM_ADD);
+		w(WASM_WRAP);
+		return 0;
+	}
+	w(WASM_WRAP);
+	return offset;
+}
+
+w_memory :: (operation: s64, offset: s64) {
+	w(operation);
+	w(0);			//members of struct don't have to be aligned
+	w_number(offset);
+}
+
+w_push_float :: (reg: s64, is_double: bool) {
+	w_push(reg);
+	if !is_double { w(WASM_WRAP); }
+	w(if is_double then WASM_F64_OF_BITS else WASM_F32_OF_BITS);
+}
+w_pop_float :: (reg: s64, is_double: bool) {
+	w(if is_double then WASM_BITS_OF_F64 else WASM_BITS_OF_F32);
+	if !is_double { w(WASM_WIDEN); }
+	w_pop(reg);
+}
+
+w_extend :: (kind: Kind) {
+	switch kind {
+		case Kind.S8 { w(WASM_EXTEND8); }
+		case Kind.S16 { w(WASM_EXTEND16); }
+		case Kind.S32 { w(WASM_EXTEND32); }
+		case Kind.U8 { w_constant(0xFF); w(WASM_AND); }
+		case Kind.U16 { w_constant(0xFFFF); w(WASM_AND); }
+		case Kind.U32 { w_constant(0xFFFFFFFF); w(WASM_AND); }
+	}
+}
+
+// ---------------------------------------- procedures
+generate_wasm_procedure :: (index: s64, codes: *Array(u8)) {
+	info := procedures[index];
+	prepare_native(info, procedure_ends[index], result_counts);
+	in_runtime = info.is_runtime;
+	wasm_result_count = result_counts[index];
+	wasm_memory_size = align(info.memory_size, 16);
+	wasm_out.clear();
+	choose_wasm_homes();
+
+	if wasm_memory_size > 0 {
+		w(WASM_GET_GLOBAL); w(0);
+		w_constant(wasm_memory_size);
+		w(WASM_SUB);
+		w(WASM_TEE); w_number(wasm_base);
+		w(WASM_SET_GLOBAL); w(0);
+	}
+	find_wasm_blocks();
+	wasm_frames.clear();
+	generate_wasm_tree(0);
+	w(WASM_UNREACHABLE);	//every way already ended
+	w(WASM_END);
+
+	header: Array(u8);
+	count := wasm_base + (if wasm_memory_size > 0 then 1 else 0) - info.parameter_count;
+	if count > 0 {
+		header.add(1);
+		add_unsigned_number(&header, count);
+		header.add(WASM_I64);
+	}
+	else { header.add(0); }
+	add_unsigned_number(codes, header.count + wasm_out.count);
+	add_bytes(codes, header);
+	add_bytes(codes, wasm_out);
+	header.free();
+}
+
+//Two registers can share one variable when they don't have value at the same time
+choose_wasm_homes :: () {
+	ends: Array(s64);		//the last instruction which needs the variable
+	wasm_homes.clear();
+	for i: 0..range_count - 1 { wasm_homes.add(if i < native_parameters then i else 0); }
+	for i: 0..native_parameters - 1 { ends.add(ranges[i].last); }
+
+	//Registers sorted by the first instruction, it's from -1
+	first_with: *s64 = malloc((native.count + 2) * 8);
+	next_with: *s64 = malloc((range_count + 1) * 8);
+	for << reg: native_parameters..range_count - 1 {
+		if !ranges[reg].is_used { continue; }
+		next_with[reg] = first_with[ranges[reg].first + 1];
+		first_with[ranges[reg].first + 1] = reg + 1;
+	}
+	for i: 0..native.count {
+		found := first_with[i];
+		while found != 0 {
+			reg := found - 1;
+			home := 0;
+			while home < ends.count && ends[home] >= ranges[reg].first { home++; }
+			if home == ends.count { ends.add(0); }
+			ends[home] = ranges[reg].last;
+			wasm_homes[reg] = home;
+			found = next_with[reg];
+		}
+	}
+	wasm_base = ends.count;
+	free(first_with);
+	free(next_with);
+	ends.free();
+}
+
+// ---------------------------------------- jumps
+ends_wasm_block :: (it: *NativeInstruction) -> bool { return !it.is_removed && (is_jump(it.op) || it.op == Op.RETURN || it.op == Op.NO_RETURN); }
+
+find_wasm_blocks :: () {
+	for it: wasm_blocks.list() { it.joins.free(); it.before.free(); free(it); }
+	wasm_blocks.clear();
+	count := native.count - 1;		//the last one is empty
+	block_at: *s64 = malloc(native.count * 8);
+	for i: 0..count {
+		if i > 0 && !native[i].is_target && !(i < count && ends_wasm_block(native[i - 1])) { continue; }
+		if i > 0 { wasm_blocks[wasm_blocks.count - 1].end = i; }
+		block: *WasmBlock = malloc(sizeof(WasmBlock));
+		fresh: WasmBlock;
+		*block = fresh;
+		block.start = i;
+		block.end = count;
+		block_at[i] = wasm_blocks.count;
+		wasm_blocks.add(block);
+	}
+
+	for i: 0..wasm_blocks.count - 1 {
+		block := wasm_blocks[i];
+		continues := i + 1 < wasm_blocks.count;
+		if block.end > block.start && ends_wasm_block(native[block.end - 1]) {
+			last := native[block.end - 1];
+			if last.op != Op.JUMP_IF && last.op != Op.JUMP_IF_NOT { continues = false; }
+			if last.op == Op.JUMP || continues { block.target = block_at[last.imm]; }
+			if continues { block.jump = last; }
+		}
+		if continues { block.next = i + 1; }
+	}
+	free(block_at);
+
+	//Every block is behind the ones from which it goes there, only loops go back
+	order: Array(s64);
+	waiting: Array(s64);
+	steps: Array(s64);
+	known: *bool = malloc(wasm_blocks.count);
+	known[0] = true;
+	waiting.add(0);
+	steps.add(0);
+	while waiting.count > 0 {
+		index := waiting[waiting.count - 1];
+		step := steps[steps.count - 1];
+		steps[steps.count - 1] = step + 1;
+		if step == 2 {
+			order.add(index);
+			waiting.pop();
+			steps.pop();
+			continue;
+		}
+		to := if step == 0 then wasm_blocks[index].target else wasm_blocks[index].next;
+		if to < 0 || known[to] { continue; }
+		known[to] = true;
+		waiting.add(to);
+		steps.add(0);
+	}
+	free(known);
+	waiting.free();
+	steps.free();
+	for i: 0..order.count - 1 { wasm_blocks[order[i]].order = order.count - 1 - i; }
+
+	for << i: 0..order.count - 1 {
+		index := order[i];
+		for step: 0..1 {
+			to := if step == 0 then wasm_blocks[index].target else wasm_blocks[index].next;
+			if to < 0 { continue; }
+			wasm_blocks[to].before.add(index);
+			if wasm_blocks[to].order <= wasm_blocks[index].order { wasm_blocks[to].is_loop = true; }
+			else { wasm_blocks[to].entries++; }
+		}
+	}
+
+	wasm_blocks[0].dominator = 0;
+	is_changed := true;
+	while is_changed {
+		is_changed = false;
+		for << i: 0..order.count - 2 {	//without the first one
+			block := wasm_blocks[order[i]];
+			dominator := -1;
+			for q: 0..block.before.count - 1 {
+				it := block.before[q];
+				if wasm_blocks[it].dominator >= 0 { dominator = if dominator < 0 then it else common_dominator(dominator, it); }
+			}
+			if block.dominator == dominator { continue; }
+			block.dominator = dominator;
+			is_changed = true;
+		}
+	}
+	for << i: 0..order.count - 1 {
+		index := order[i];
+		block := wasm_blocks[index];
+		if block.entries > 1 { wasm_blocks[block.dominator].joins.add(index); }
+		if !block.is_loop { continue; }
+		for q: 0..block.before.count - 1 {
+			it := block.before[q];
+			if wasm_blocks[it].order < block.order || common_dominator(it, index) == index { continue; }
+			println("Jump to the middle of a loop can't be in WebAssembly");	//nothing in the language can make it
+			exit(2);
+		}
+	}
+	order.free();
+}
+
+common_dominator :: (first: s64, second: s64) -> s64 {
+	a := first;
+	b := second;
+	while a != b {
+		while wasm_blocks[a].order > wasm_blocks[b].order { a = wasm_blocks[a].dominator; }
+		while wasm_blocks[b].order > wasm_blocks[a].order { b = wasm_blocks[b].dominator; }
+	}
+	return a;
+}
+
+is_wasm_jump :: (from: s64, to: s64) -> bool { return wasm_blocks[to].order <= wasm_blocks[from].order || wasm_blocks[to].entries > 1; }
+
+//Blocks where more ways go are behind the end of block, so jump out of it goes there. Others are placed directly to their only jump
+generate_wasm_tree :: (index: s64) {
+	block := wasm_blocks[index];
+	if block.is_loop {
+		w(WASM_LOOP); w(WASM_VOID);
+		wasm_frames.add(index);
+	}
+	for << i: 0..block.joins.count - 1 {
+		w(WASM_BLOCK); w(WASM_VOID);
+		wasm_frames.add(block.joins[i]);
+	}
+	generate_wasm_block(index);
+	for i: 0..block.joins.count - 1 {
+		w(WASM_END);
+		wasm_frames.pop();
+		generate_wasm_tree(block.joins[i]);
+	}
+	if block.is_loop {
+		w(WASM_END);
+		wasm_frames.pop();
+	}
+}
+
+go_to_wasm_block :: (from: s64, to: s64, is_last: bool) {
+	if !is_wasm_jump(from, to) { generate_wasm_tree(to); return; }
+	i := wasm_frames.count - 1;
+	if is_last && wasm_frames[i] == to && wasm_blocks[to].order > wasm_blocks[from].order { return; }	//the block just ends here
+	while wasm_frames[i] != to { i--; }
+	w(if is_last then WASM_BR else WASM_BR_IF);
+	w_number(wasm_frames.count - 1 - i);
+}
+
+generate_wasm_block :: (index: s64) {
+	block := wasm_blocks[index];
+	for i: block.start..block.end - 1 { if !native[i].is_removed { generate_wasm_instruction(native[i]); } }
+	if block.jump == 0 {
+		if block.target >= 0 { go_to_wasm_block(index, block.target, true); }
+		else if block.next >= 0 { go_to_wasm_block(index, block.next, true); }
+		return;
+	}
+
+	if !block.jump.is_fused {
+		w_push(block.jump.a);
+		w_constant(0);
+		w(WASM_NE);
+	}
+	is_opposite := block.jump.op == Op.JUMP_IF_NOT;
+	if is_wasm_jump(index, block.target) {
+		if is_opposite { w(WASM_NOT); }
+		go_to_wasm_block(index, block.target, false);
+		go_to_wasm_block(index, block.next, true);
+		return;
+	}
+	if is_wasm_jump(index, block.next) {
+		if !is_opposite { w(WASM_NOT); }
+		go_to_wasm_block(index, block.next, false);
+		go_to_wasm_block(index, block.target, true);
+		return;
+	}
+	w(WASM_IF); w(WASM_VOID);
+	wasm_frames.add(-1);
+	generate_wasm_tree(if is_opposite then block.next else block.target);
+	w(WASM_END);
+	wasm_frames.pop();
+	generate_wasm_tree(if is_opposite then block.target else block.next);
+}
+
+// ---------------------------------------- instructions
+generate_wasm_instruction :: (it: *NativeInstruction) {
+	if is_typed(it.op) { generate_wasm_typed(it); return; }
+	switch it.op {
+		case Op.CONST {
+			if it.b == CONSTANT_STRING { w_constant(wasm_data(add_string(it.text))); }
+			else if it.b == CONSTANT_DATA { w_constant(wasm_data(add_block(data_blocks[it.imm]))); }
+			else { w_constant(it.imm); }
+		}
+		case Op.MOVE { w_push(it.a); }
+		case Op.NOT { w_push(it.a); w(WASM_EQZ); w(WASM_WIDEN); }
+		case Op.U64_TO_F32 { w_push(it.a); w(WASM_FLOAT_FROM_U64); w_pop_float(it.r, false); return; }
+		case Op.U64_TO_F64 { w_push(it.a); w(WASM_DOUBLE_FROM_U64); w_pop_float(it.r, true); return; }
+		case Op.LOCAL_ADDRESS {
+			if wasm_memory_size > 0 { w(WASM_GET); w_number(wasm_base); }
+			else { w(WASM_GET_GLOBAL); w(0); }	//it has only address, nothing is there
+			if it.imm != 0 { w_constant(it.imm); w(WASM_ADD); }
+		}
+		case Op.GLOBAL_ADDRESS { w_constant(WASM_STACK_END + globals_place + it.imm); }
+		case Op.OFFSET {
+			w_push(it.a);
+			if it.is_constant { w_constant(it.value * it.imm); }
+			else {
+				w_push(it.b);
+				if it.imm != 1 { w_constant(it.imm); w(WASM_MUL); }
+			}
+			w(WASM_ADD);
+		}
+		case Op.ZERO { generate_wasm_zero(it.r, it.imm); return; }
+		case Op.COPY { generate_wasm_copy(it.r, it.a, it.imm); return; }
+		case Op.JUMP, Op.JUMP_IF, Op.JUMP_IF_NOT { return; }	//in generate_wasm_block
+		case Op.CALL, Op.CALL_VALUE { generate_wasm_call(it); return; }
+		case Op.CALL_FOREIGN { generate_wasm_foreign_call(it); return; }
+		case Op.RETURN { generate_wasm_return(it); return; }
+		case Op.NO_RETURN { generate_wasm_fail(it, concat(concat("Procedure '", procedures[it.imm].name), "' ended without return")); return; }
+		case Op.CHECK_INDEX {	//negative index is as big number
+			w_push(it.a);
+			w_push_last(it);
+			w(WASM_GE_U);
+			w(WASM_IF); w(WASM_VOID);
+			w_constant(wasm_data(place_of_token(it.token)));
+			w_push(it.a);
+			w_push_last(it);
+			w_constant(if it.b >= 0 && it.imm == 0 then 1 else 0);
+			w(WASM_CALL); w_number(wasm_functions[fail_index_procedure]);
+			w(WASM_UNREACHABLE);
+			w(WASM_END);
+			return;
+		}
+		case Op.CALLBACK {
+			found := 0;
+			while found < wasm_table.count && wasm_table[found] != it.imm { found++; }
+			if found == wasm_table.count { wasm_table.add(it.imm); }
+			w_constant(found + 1);
+		}
+		case Op.NATIVE {
+			value := 0;
+			switch cast(NativeValue) it.imm {
+				case NativeValue.PLACE { value = wasm_data(current_place); }
+				case NativeValue.GLOBALS, NativeValue.STACK { value = WASM_STACK_END; }
+				case NativeValue.GLOBALS_SIZE { value = zero_size; }
+			}
+			w_constant(value);
+		}
+	}
+	w_pop(it.r);
+}
+
+generate_wasm_typed :: (it: *NativeInstruction) {
+	with_float := is_float_kind(it.kind);
+	is_double := it.kind == Kind.F64;
+	is_signed := is_signed_kind(it.kind);
+	size := kind_size(it.kind);
+	switch it.op {
+		case Op.LOAD {
+			offset := w_push_address(it.a, it.imm);
+			if size == 8 { w_memory(WASM_LOAD, offset); }
+			else { w_memory((if size == 1 then WASM_LOAD8 else if size == 2 then WASM_LOAD16 else WASM_LOAD32) - (if is_signed && !with_float then 1 else 0), offset); }
+		}
+		case Op.STORE {
+			offset := w_push_address(it.r, it.imm);
+			if it.is_constant { w_constant(it.value); } else { w_push(it.a); }
+			w_memory(wasm_store_of(size), offset);
+			return;
+		}
+		case Op.FROM_INT {
+			w_push(it.a);
+			if with_float {
+				w(if is_double then WASM_DOUBLE_FROM_S64 else WASM_FLOAT_FROM_S64);
+				w_pop_float(it.r, is_double);
+				return;
+			}
+			w_extend(it.kind);
+		}
+		case Op.FROM_F32, Op.FROM_F64 {
+			from_double := it.op == Op.FROM_F64;
+			if with_float && from_double == is_double { w_push(it.a); }
+			else {
+				w_push_float(it.a, from_double);
+				if with_float {
+					w(if is_double then WASM_F64_FROM_F32 else WASM_F32_FROM_F64);
+					w_pop_float(it.r, is_double);
+					return;
+				}
+				if !from_double { w(WASM_F64_FROM_F32); }
+				w(WASM_BITS_OF_F64);
+				w(WASM_CALL); w_number(wasm_helper + (if it.kind == Kind.U64 then 1 else 0));
+				w_extend(it.kind);
+			}
+		}
+		case Op.EQ, Op.NE, Op.LT, Op.LE {
+			if with_float {
+				w_push_float(it.a, is_double);
+				w_push_float(it.b, is_double);
+				w((if is_double then 0x61 else 0x5B) + (if it.op == Op.EQ then 0 else if it.op == Op.NE then 1 else if it.op == Op.LT then 2 else 4));
+			}
+			else {
+				w_push(it.a);
+				w_push_last(it);
+				if it.op == Op.EQ { w(WASM_EQ); }
+				else if it.op == Op.NE { w(WASM_NE); }
+				else { w((if it.op == Op.LT then WASM_LT else WASM_LE) + (if is_signed then 0 else 1)); }
+			}
+			if it.is_fused { return; }
+			w(WASM_WIDEN);
+		}
+		else {
+			if with_float {
+				w_push_float(it.a, is_double);
+				w_push_float(it.b, is_double);
+				w((if is_double then 0xA0 else 0x92) + (cast(s64) it.op - cast(s64) Op.ADD));
+				w_pop_float(it.r, is_double);
+				return;
+			}
+			if it.op == Op.DIV || it.op == Op.MOD { generate_wasm_division(it); return; }
+			w_push(it.a);
+			w_push_last(it);
+			switch it.op {
+				case Op.ADD { w(WASM_ADD); }
+				case Op.SUB { w(WASM_SUB); }
+				case Op.MUL { w(WASM_MUL); }
+				case Op.BIT_AND { w(WASM_AND); }
+				case Op.BIT_OR { w(WASM_OR); }
+				case Op.BIT_XOR { w(WASM_XOR); }
+				case Op.SHIFT_LEFT { w(WASM_SHL); }
+				case Op.SHIFT_RIGHT { w(WASM_SHR + (if is_signed then 0 else 1)); }
+			}
+			if it.op <= Op.MUL || it.op == Op.SHIFT_LEFT { w_extend(it.kind); }
+		}
+	}
+	w_pop(it.r);
+}
+
+//The smallest number / -1 is error in WebAssembly, here it's the same number
+generate_wasm_division :: (it: *NativeInstruction) {
+	is_division := it.op == Op.DIV;
+	is_signed := is_signed_kind(it.kind);
+	if !it.is_constant {
+		w_push(it.b); w(WASM_EQZ);
+		w(WASM_IF); w(WASM_VOID);
+		generate_wasm_fail(it, "Division by zero");
+		w(WASM_END);
+	}
+	can_be_opposite := is_signed && (!it.is_constant || it.value == -1);
+	if can_be_opposite {
+		w_push_last(it); w_constant(-1); w(WASM_EQ);
+		w(WASM_IF); w(WASM_I64);
+		w_constant(0);
+		if is_division { w_push(it.a); w(WASM_SUB); }
+		w(WASM_ELSE);
+	}
+	w_push(it.a);
+	w_push_last(it);
+	w((if is_division then WASM_DIV else WASM_MOD) + (if is_signed then 0 else 1));
+	if can_be_opposite { w(WASM_END); }
+	w_extend(it.kind);
+	w_pop(it.r);
+}
+
+generate_wasm_fail :: (it: *NativeInstruction, message: string) {
+	w_constant(wasm_data(place_of_token(it.token)));
+	w_constant(wasm_data(add_string(message)));
+	w(WASM_CALL); w_number(wasm_functions[fail_procedure]);
+	w(WASM_UNREACHABLE);
+}
+
+generate_wasm_return :: (it: *NativeInstruction) {
+	if wasm_memory_size > 0 {
+		w(WASM_GET); w_number(wasm_base);
+		w_constant(wasm_memory_size);
+		w(WASM_ADD);
+		w(WASM_SET_GLOBAL); w(0);
+	}
+	for i: 0..wasm_result_count - 1 { if i < it.b { w_push(it.arguments[i]); } else { w_constant(0); } }
+	w(WASM_RETURN);
+}
+
+generate_wasm_call :: (it: *NativeInstruction) {
+	is_value := it.op == Op.CALL_VALUE;
+	count := if is_value then it.b - 1 else it.b;
+	if !in_runtime && !is_value && procedures[it.imm].is_runtime {	//error can be there, but the place is here
+		w(WASM_CONST_I32); add_signed_number(&wasm_out, wasm_data(current_place));
+		w_constant(wasm_data(place_of_token(it.token)));
+		w_memory(WASM_STORE, 0);
+	}
+	if is_value {
+		w_push(it.arguments[count]); w(WASM_EQZ);
+		w(WASM_IF); w(WASM_VOID);
+		generate_wasm_fail(it, "Called procedure is not set");
+		w(WASM_END);
+	}
+	for i: 0..count - 1 { w_push(it.arguments[i]); }
+	if is_value {
+		w_push(it.arguments[count]); w(WASM_WRAP);
+		w(WASM_CALL_INDIRECT); w_number(wasm_type_index(count, it.results.count)); w(0);
+	}
+	else { w(WASM_CALL); w_number(wasm_functions[it.imm]); }
+	for << i: 0..it.results.count - 1 { w_pop(it.results[i]); }
+}
+
+//Smaller numbers are i32 there, so the result must be extended
+generate_wasm_foreign_call :: (it: *NativeInstruction) {
+	foreign := foreigns[it.imm];
+	for i: 0..it.b - 1 {
+		kind := cast(Kind) foreign.parameters[i];
+		if is_float_kind(kind) { w_push_float(it.arguments[i], kind == Kind.F64); }
+		else {
+			w_push(it.arguments[i]);
+			if kind_size(kind) < 8 { w(WASM_WRAP); }
+		}
+	}
+	if is_wasm_instruction(foreign) {
+		w(find_wasm_instruction(foreign));
+		if !is_float_kind(foreign.result) { w(0); }	//index of memory
+	}
+	else { w(WASM_CALL); w_number(import_indexes[it.imm]); }
+	if !foreign.has_result { return; }
+	if is_float_kind(foreign.result) { w_pop_float(it.r, foreign.result == Kind.F64); return; }
+	if kind_size(foreign.result) < 8 {
+		w(WASM_WIDEN_S);
+		w_extend(foreign.result);
+	}
+	w_pop(it.r);
+}
+
+wasm_part :: (rest: s64) -> s64 { return if rest >= 8 then 8 else if rest >= 4 then 4 else if rest >= 2 then 2 else 1; }
+wasm_store_of :: (size: s64) -> s64 { return if size == 1 then WASM_STORE8 else if size == 2 then WASM_STORE16 else if size == 4 then WASM_STORE32 else WASM_STORE; }
+
+//Everything is read before writing, they can overlap
+generate_wasm_copy :: (to: s64, from: s64, size: s64) {
+	if size > 32 {
+		w_push(to); w(WASM_WRAP);
+		w_push(from); w(WASM_WRAP);
+		w(WASM_CONST_I32); add_signed_number(&wasm_out, size);
+		w(WASM_MEMORY); w(10); w(0); w(0);
+		return;
+	}
+	offsets: s64[8];
+	count := 0;
+	offset := 0;
+	while offset < size {
+		part := wasm_part(size - offset);
+		offsets[count] = offset;
+		count++;
+		w_push(to); w(WASM_WRAP);
+		w_push(from); w(WASM_WRAP);
+		w_memory(if part == 8 then WASM_LOAD else if part == 4 then WASM_LOAD32 else if part == 2 then WASM_LOAD16 else WASM_LOAD8, offset);
+		offset += part;
+	}
+	for << i: 0..count - 1 { w_memory(wasm_store_of(wasm_part(size - offsets[i])), offsets[i]); }
+}
+
+generate_wasm_zero :: (to: s64, size: s64) {
+	if size > 32 {
+		w_push(to); w(WASM_WRAP);
+		w(WASM_CONST_I32); w(0);
+		w(WASM_CONST_I32); add_signed_number(&wasm_out, size);
+		w(WASM_MEMORY); w(11); w(0);
+		return;
+	}
+	offset := 0;
+	while offset < size {
+		part := wasm_part(size - offset);
+		w_push(to); w(WASM_WRAP);
+		w_constant(0);
+		w_memory(wasm_store_of(part), offset);
+		offset += part;
+	}
+}

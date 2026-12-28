@@ -1555,6 +1555,7 @@ build_foreign_call :: (procedure: *Node, params: Array(*Node), returned: Array(*
 		foreign.parameters.add(cast(s64) kind);
 	}
 	foreign.result = Kind.S64;
+	foreign.has_result = returned.count > 0;
 	if returned.count > 0 { foreign.result = kind_of(returned[0]); }
 	foreigns.add(foreign);
 

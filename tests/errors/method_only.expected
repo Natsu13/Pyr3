@@ -1,7 +1,7 @@
 method_only.pyr:3,10 error: Procedure 'twice' has #method, so it can be called only as value.twice()
 method_only.pyr:4,7 error: Procedure 'twice' can't be used as value, it must be normal procedure with body
 method_only.pyr:6,10 error: No procedure 'find' matches arguments (struct<Member>, *s64, Type)
-prelude.pyr:151,9 info: find :: (text: string, part: string)
+prelude.pyr:153,9 info: find :: (text: string, part: string)
 method_only.pyr:7,17 error: Type 's64' has no member or procedure 'unknown'
 method_only.pyr:8,14 error: No procedure 'twice' matches arguments (string)
 method_only.pyr:1,10 info: twice :: (a: s64)

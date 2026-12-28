@@ -12,10 +12,11 @@ struct Target {
 	const char* processor;	//value of constant ARCH, name from enum Processor
 	const char* library;	//when the program uses this library, procedure from runtime is called at the end
 	const char* library_end;
-	NativeImage (*generate)(const Program& program, bool is_direct_run);
+	NativeImage (*generate)(const Program& program, bool is_direct_run);	//NULL for WebAssembly
 	bool (*build)(const Program& program, const fs::path& file, bool without_console); //false when file can't be written
 };
 
 bool is_arm(const Target* target);
+bool is_wasm(const Target* target);
 const Target* find_target(const string& name);	//the first one for empty name, NULL when not exists
 string target_names();

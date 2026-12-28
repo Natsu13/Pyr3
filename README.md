@@ -26,7 +26,7 @@ It's built by the first one and it needs nothing else, no Visual Studio and no C
 Release\Pyr3.exe --build=library\pyr.exe compiler\pyr3.pyr
 library\pyr.exe examples\01_variables.pyr
 ```
-It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr` and `modules`, that's why it is in `library`.
+It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr`, `web.pyr` and `modules`, that's why it is in `library`.
 
 ### Linux
 Thanks to the compiler in Pyr the language works on Linux too. The first `pyr` for Linux can be downloaded from [releases](https://github.com/Natsu13/Pyr3/releases/latest)
@@ -58,7 +58,7 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
-- `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64` or `linux-arm64`, see [targets](#targets)
+- `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets)
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
 - `--test --build` creates the exe only when all tests passed and prints only the failed ones. `--test --run` runs the program then
@@ -164,6 +164,7 @@ On Windows it also uses `kernel32.dll`, on Linux nothing else.
 | `windows-x64` | 64 bit Windows | `game.exe` | [Visual Studio](#debugging-in-visual-studio), `game.pdb` is next to it |
 | `linux-x64` | 64 bit Linux, also WSL | `game` | [gdb](#debugging-in-gdb), everything is in the program |
 | `linux-arm64` | 64 bit Linux on ARM, for example Raspberry Pi | `game` | [gdb](#debugging-in-gdb), everything is in the program |
+| `wasm` | [WebAssembly](#webassembly) | `game.wasm` | no |
 
 - All of them can be made on every system and both compilers make the same file. `Pyr3` makes `windows-x64` without `--target`, `pyr` makes programs for the computer where it runs.
 - Both programs for Linux have the same name, so use `--build=name` when you need both of them.
@@ -175,8 +176,22 @@ ssh -t name@address "chmod +x /tmp/game && /tmp/game"
 - `--target` is only for `--build`. Run without it, `#run` and [tests](#tests-in-the-program) always work on this computer, also when the exe is for other one.
 - Modules work everywhere the same way. When the program needs something special for the system or processor, `OS` and `ARCH` choose it, see below. Also instructions in [`#asm`](#assembler) are different for x64 and ARM64.
 
+### WebAssembly
+```
+Pyr3 --build --target=wasm game.pyr
+node tests\web.js game.wasm
+```
+It's not finished yet: programs run only in Node by `tests\web.js`, there is no page for them. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
+- `#asm`, threads, files, input from keyboard and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
+- Modules which need the system (for example `math`, `random` and `time`) don't work yet.
+- Error in the program has its place, but not the procedures from which it was called. Pointer with address 0 and stack overflow aren't reported as errors of the program yet.
+- `#foreign "web"` is procedure given by JavaScript and `#foreign "wasm f64.sqrt"` is directly the instruction:
+```
+square_root :: (x: f64) -> f64 #foreign "wasm f64.sqrt";
+```
+
 `print`, `malloc`, reports of errors and everything else what the program needs is written in Pyr3 in `runtime.pyr`, things different
-for every system are in `windows.pyr` and `linux.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
+for every system are in `windows.pyr`, `linux.pyr` and `web.pyr`. These files must be next to `Pyr3.exe`, only used procedures are in the result.
 
 Without `--build` is the program the same machine code, only it's placed directly to memory and no file is created (`NativeRunner`).
 Constant `IS_DIRECT_RUN` is `false` in the exe and `true` when the program is run without it. `IS_DEBUG` is `false` only in the exe without `--debug`.
@@ -219,6 +234,8 @@ How it's made and what is needed for next platform:
 - `NativeCode` prepares it (removes useless instructions, finds which values are needed at the same time), it's same for all processors
 - `NativeGenerator` changes it to machine code, differences between systems are in `NativePlatform`. Instructions are written by `Assembler`: `X64Assembler` or `Arm64Assembler`, registers have names from x64 in both of them
 - `AsmEncoder` changes instructions from `#asm` to machine code, `Arm64Encoder` is for ARM64
+- `ImageGenerator` finds which procedures are used and prepares data of the program, it's same for machine code and WebAssembly
+- `WasmGenerator` changes the bytecode to WebAssembly and writes the whole file
 - `PeWriter` writes exe for Windows, `PdbWriter` and `PdbTypes` file for its debugger, `ElfWriter` file for Linux and `DwarfWriter` informations for gdb in it. `DebugWriter` has lines and variables for both debuggers
 - `Target.cpp` has list of platforms for `--target=name`
 
@@ -226,7 +243,7 @@ How it's made and what is needed for next platform:
 Pyr3 doesn't run your program directly. It runs procedure `start` from `prelude.pyr` and that calls `main` of the program:
 ```
 program :: #program;	//file from the command line
-runtime :: #runtime;	//windows.pyr or linux.pyr with runtime.pyr
+runtime :: #runtime;	//windows.pyr, linux.pyr or web.pyr with runtime.pyr
 
 start :: () {
     program.main();
@@ -402,6 +419,7 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-x64
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Pyr
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Debugger
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target linux-arm64 -Remote name@address
+powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Target wasm
 ```
 More tests run at the same time, one for every core of the processor (`-Jobs 4` changes it). They are printed as they end and names of the failed ones are once more at the end.
 With `-Pyr` the programs are run by the compiler written in Pyr, also with `-Target linux-x64` and `-Target linux-arm64`, there it runs directly on that computer. With `-Debugger` they are built with `--debug --no-optimize`.

@@ -90,10 +90,12 @@ instruction_positions: Array(s64);		//from the start of the function
 native_errors: Array(*NativeError);
 condition := IF_EQUAL;				//for the next jump
 
-//Foreign procedure from library "syscall 1" is directly call of Linux
+//Foreign procedure from library "syscall 1" is directly call of Linux and "wasm f64.sqrt" is instruction of WebAssembly
 is_system_call :: (foreign: *Foreign) -> bool { return starts_with(foreign.library, "syscall "); }
+is_wasm_instruction :: (foreign: *Foreign) -> bool { return starts_with(foreign.library, "wasm "); }
 
-generate :: () {
+//What is the same for machine code and WebAssembly: which procedures are used and data of the program
+prepare_image :: () {
 	ends: *s64 = malloc((code.count + 1) * 8);	//for every address where the next procedure starts
 	defer free(ends);
 	for i: 0..procedures.count - 1 { ends[procedures[i].address] = 1; }
@@ -122,7 +124,10 @@ generate :: () {
 	current_place = image_data.count;
 	add_number(&image_data, 0, 8);
 	add_relocation(IN_DATA, current_place, symbol_in(IN_DATA, empty), true, 0);
+}
 
+generate :: () {
+	prepare_image();
 	for i: 0..procedures.count - 1 { if used_procedures[i] { generate_procedure(i); } }
 	generate_callbacks();
 	generate_entry();
@@ -148,7 +153,7 @@ find_used :: () {
 			it := code[i];
 			if it.op == Op.CALL || it.op == Op.CALLBACK { waiting.add(it.imm); }
 			if it.op == Op.CHECK_INDEX { waiting.add(fail_index_procedure); }
-			if it.op == Op.CALL_FOREIGN && import_indexes[it.imm] < 0 && !is_system_call(foreigns[it.imm]) {
+			if it.op == Op.CALL_FOREIGN && import_indexes[it.imm] < 0 && !is_system_call(foreigns[it.imm]) && !is_wasm_instruction(foreigns[it.imm]) {
 				import_indexes[it.imm] = imports.count;
 				imports.add(foreigns[it.imm]);
 			}

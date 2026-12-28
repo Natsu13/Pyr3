@@ -6,6 +6,7 @@
 #import "listing";
 #import "optimizer";
 #import "generator";
+#import "wasm";
 #import "files";
 #import "stored";
 #import "runner";
@@ -63,7 +64,7 @@ print_help :: () {
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
-	println("  --target=name       platform for --build, windows-x64, linux-x64 or linux-arm64");
+	println("  --target=name       platform for --build, windows-x64, linux-x64, linux-arm64 or wasm");
 	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
 	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
 	println("  --no-console        built exe is without console window");
@@ -213,8 +214,14 @@ main :: () {
 	if with_optimizer { optimize(); }
 	if with_bytecode { print_bytecode(); }
 
-	if target_system == "Linux" { use_linux_calls(); }
-	generate();
+	if target_system == "Web" {
+		if addresses.count > 0 { println("--address can't be used for wasm"); exit(2); }
+		check_wasm();
+	}
+	else {
+		if target_system == "Linux" { use_linux_calls(); }
+		generate();
+	}
 	if is_testing { run_tests(test_names, only_failed); }
 	if is_direct_run { run_program(); }
 	if addresses.count > 0 {
@@ -227,6 +234,10 @@ main :: () {
 	if exe == "" { exe = without_extension(name_of(path)); }
 	written := false;
 	if target_system == "Linux" { written = write_elf(exe); }
+	else if target_system == "Web" {
+		if !ends_with(to_lower(exe), ".wasm") { exe = concat(exe, ".wasm"); }
+		written = File.write(exe, create_wasm());
+	}
 	else {
 		if !ends_with(to_lower(exe), ".exe") { exe = concat(exe, ".exe"); }
 		written = full_path(exe) != full_path(exe_file()) && write_exe(exe, without_console);
@@ -295,6 +306,7 @@ target_name := HOST_TARGET;
 set_target :: (name: string) {
 	target_name = name;
 	is_arm = name == "linux-arm64";
+	target_processor = if is_arm then "ARM64" else if name == "wasm" then "WASM" else "X64";
 	switch name {
 		case "windows-x64" {
 			target_system = "Windows";
@@ -308,8 +320,14 @@ set_target :: (name: string) {
 			library_name = "libc";
 			library_end = "finish_libc";
 		}
+		case "wasm" {
+			target_system = "Web";
+			target_runtime = "web.pyr";
+			library_name = "none";
+			library_end = "finish";
+		}
 		else {
-			println("Unknown target, possible are:\n  windows-x64\n  linux-x64\n  linux-arm64");
+			println("Unknown target, possible are:\n  windows-x64\n  linux-x64\n  linux-arm64\n  wasm");
 			exit(2);
 		}
 	}

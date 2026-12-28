@@ -109,6 +109,8 @@
     <ClCompile Include="PdbWriter.cpp" />
     <ClCompile Include="PdbTypes.cpp" />
     <ClCompile Include="ElfWriter.cpp" />
+    <ClCompile Include="ImageGenerator.cpp" />
+    <ClCompile Include="WasmGenerator.cpp" />
     <ClCompile Include="NativeRunner.cpp" />
     <ClCompile Include="Parser.cpp" />
     <ClCompile Include="Pyr3.cpp" />
@@ -144,6 +146,8 @@
     <ClInclude Include="PdbWriter.h" />
     <ClInclude Include="PdbTypes.h" />
     <ClInclude Include="ElfWriter.h" />
+    <ClInclude Include="ImageGenerator.h" />
+    <ClInclude Include="WasmGenerator.h" />
     <ClInclude Include="NativeImage.h" />
     <ClInclude Include="NativeRunner.h" />
     <ClInclude Include="Parser.h" />
@@ -159,6 +163,9 @@
       <FileType>Document</FileType>
     </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\linux.pyr">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\web.pyr">
       <FileType>Document</FileType>
     </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\runtime.pyr">

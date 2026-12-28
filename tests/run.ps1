@@ -7,6 +7,7 @@
 #   testing\*.pyr  programs with #test, output without times must be same as in .expected and exit code 1 when there is FAIL
 #   errors\*.pyr   output must contain every line of .expected and exit code 1
 #   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
+#   -Target wasm   programs run in Node by web.js
 #   -Target linux-arm64 -Remote name@address    programs for ARM64 run on other computer by ssh, there are also tests in arm64\.
 #                  They are in a temporary folder there, two run at the same time and at the end is the folder deleted
 #   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first. With linux-arm64 it runs on the other computer
@@ -20,6 +21,8 @@ if ($Target) { $Build = $true } else { $Target = 'windows-x64' }
 if ($Pyr) { $Build = $false }
 $isLinux = $Target -like 'linux*'
 $isArm = $Target -like '*arm64'
+$isWasm = $Target -eq 'wasm'
+if ($isWasm -and $Pyr) { Write-Host 'Compiler in Pyr needs files, it can not run in WebAssembly'; exit 2 }
 if ($isArm -and -not $Remote) { Write-Host 'Programs for ARM64 need a computer where they can run: -Remote name@address'; exit 2 }
 $root = Split-Path $PSScriptRoot
 if (-not $Exe) {
@@ -134,10 +137,11 @@ $run_test = {
     }
     elseif ($Pyr) { $result = Start-Program $compiler "$options `"$($test.FullName)`" $arguments" $keyboard }
     elseif ($Build) {
-        $built = Join-Path $folder "$($test.BaseName).exe"
+        $built = Join-Path $folder "$($test.BaseName)$(if ($isWasm) { '.wasm' } else { '.exe' })"
         $result = Start-Build $built
         if ($result.Code -eq 0) {
             if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }
+            elseif ($isWasm) { $result = Start-Program 'node' "`"$root\tests\web.js`" `"$built`" $arguments" $keyboard }
             else { $result = Start-Program $built $arguments $keyboard }
         }
     }
@@ -181,11 +185,17 @@ $folders = @("$PSScriptRoot\ok\*.pyr", "$PSScriptRoot\errors\*.pyr")
 if (-not $Build -or ($Pyr -and $isLinux)) { $folders += "$PSScriptRoot\testing\*.pyr" } #tests always run where the compiler is
 if ($isLinux) { $folders += "$PSScriptRoot\linux\*.pyr" }
 if ($isArm) { $folders += "$PSScriptRoot\arm64\*.pyr" }
+if ($isWasm) { $folders += "$PSScriptRoot\wasm\*.pyr" }
 $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'errors\run_asm', 'linux\syscall' #others for ARM64 are in arm64
+#Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
+$not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'console_module', 'file_module', 'folder_module', 'garbage_collector', 'input_module', 'memory_places', 'prelude_own', 'process_module',
+    'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow'
+#These aren't done yet: modules which need the system and errors with procedures from which it was called
+$not_in_wasm += 'math_module', 'ok\membersof_array', 'random_module', 'time_module', 'calls_deep', 'calls_free', 'calls_global', 'calls_index', 'calls_library', 'calls_memory', 'calls_small', 'null_pointer', 'stack_overflow'
 $tests = foreach ($test in Get-ChildItem $folders) {
     $name = "$($test.Directory.Name)\$($test.BaseName)"
     if ($isArm -and $name -in $only_x64) { continue }
-    $isError = $test.Directory.Name -eq 'errors' -or $name -like 'arm64\*_errors'
+    $isError = $test.Directory.Name -eq 'errors' -or $name -like 'arm64\*_errors' -or $name -like 'wasm\*_errors'
     $isTesting = $test.Directory.Name -eq 'testing'
 
     $options = if ((Get-Content $test.FullName -TotalCount 1) -match '^//run: (.+)$') { $Matches[1].Replace('=tests/', "=$root/tests/") } else { '' }
@@ -196,18 +206,19 @@ $tests = foreach ($test in Get-ChildItem $folders) {
     if (($Build -and $options -match '--(memory|bytecode)') -or ($Pyr -and $options -match '--memory')) { continue }
     if (($Pyr -or (Split-Path $Exe -Leaf) -eq 'pyr.exe') -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
     if (($Build -or $isLinux) -and $test.BaseName -in 'missing_library', 'missing_procedure') { continue }
-    if ($isLinux -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
+    if (($isLinux -or $isWasm) -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
+    if ($isWasm -and ($test.BaseName -in $not_in_wasm -or $name -in $not_in_wasm)) { continue }
 
     $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; keyboard = $keyboard; isAddresses = $false }
     @{ Name = $name; Values = $values }
-    if ($Build -and (Test-Path ([IO.Path]::ChangeExtension($test.FullName, '.addresses')))) {
+    if ($Build -and -not $isWasm -and (Test-Path ([IO.Path]::ChangeExtension($test.FullName, '.addresses')))) {
         $values = $values.Clone()
         $values.isAddresses = $true
         @{ Name = "$name addresses"; Values = $values }
     }
 }
 
-$common = @{ Exe = $Exe; compiler = $compiler; Target = $Target; Build = $Build; Pyr = $Pyr; Debugger = $Debugger; isLinux = $isLinux; root = $root }
+$common = @{ Exe = $Exe; compiler = $compiler; Target = $Target; Build = $Build; Pyr = $Pyr; Debugger = $Debugger; isLinux = $isLinux; isWasm = $isWasm; root = $root }
 $worker = {
     param($functions, $script, $common, $values, $folder)
     $ErrorActionPreference = 'Stop'

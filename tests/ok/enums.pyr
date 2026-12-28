@@ -9,7 +9,7 @@ main :: () {
     print(k); print("\n");
     n: s64 = Color.WHITE;
     print(n + 1); print("\n");
-    print(c.name); print(OS.name == "Windows" || OS.name == "Linux"); print(Windows.name); println(System.Linux.name);
+    print(c.name); print(OS.name == "Windows" || OS.name == "Linux" || OS == Web); print(Windows.name); println(System.Linux.name);
     println(name_of(Color.BLUE)); println(Color.WHITE.name.count);
     c = cast(Color) 7; print(c); println(c.name == ""); //value without name
     m := Minus.A; print(m); println(m.name);

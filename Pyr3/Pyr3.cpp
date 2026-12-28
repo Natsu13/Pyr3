@@ -12,6 +12,7 @@
 #include "BytecodeRunner.h"
 #include "NativeRunner.h"
 #include "Target.h"
+#include "WasmGenerator.h"
 #include <chrono>
 #include <memory>
 
@@ -20,7 +21,7 @@ static void print_help() {
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
-		"  --target=name       platform for --build, windows-x64 (default), linux-x64 or linux-arm64\n"
+		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm\n"
 		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
 		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
 		"  --no-console        built exe is without console window\n"
@@ -370,6 +371,16 @@ int main(int argc, char* argv[])
 
 	double compile_time = miliseconds_since(start);
 	if (print_bytecode) BytecodeDebuger(*program, &type_resolver).debug();
+	if (build && is_wasm(target) && !test) {
+		if (!addresses.empty()) {
+			printf("--address can't be used for wasm\n");
+			return 2;
+		}
+		if (!WasmGenerator(*program).check(&interpret)) {
+			printf("\nCan't run because error occured\n");
+			return 1;
+		}
+	}
 	if (!addresses.empty()) {
 		auto image = target->generate(*program, false);
 		bool is_found = true;

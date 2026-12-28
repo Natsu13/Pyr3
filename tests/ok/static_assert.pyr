@@ -6,7 +6,7 @@ SIZE :: 64;
 #assert(sizeof(Point) == 16);
 #assert(SIZE % 8 == 0, "SIZE %d can't be divided by 8", SIZE);
 #assert(Color.count == 3, "Add new color to name_of too");
-#if OS == Windows || OS == Linux { #assert(true) } else { #assert(false, "Unknown system") }
+#if OS == Windows || OS == Linux || OS == Web { #assert(true) } else { #assert(false, "Unknown system") }
 
 sum :: (list: $T[]) -> T {
 	#assert(T.is_integer, "Can't sum %s", T.name);

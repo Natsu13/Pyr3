@@ -3301,7 +3301,7 @@ int BytecodeBuilder::build_call_procedure(AST_Procedure* procedure, const vector
 			if (types->is_view(type)) interpret->fail(param->token, "Foreign procedure can't have parameter '%s', use pointer", types->type_to_string(type).c_str());
 			kinds.push_back(types->is_aggregate(type) ? KIND_POINTER : kind_of(type));
 		}
-		program.foreigns.push_back({ ((AST_Literal*)library)->string_value, procedure->name->value, kinds, returned.empty() ? KIND_S64 : kind_of(returned[0]) });
+		program.foreigns.push_back({ ((AST_Literal*)library)->string_value, procedure->name->value, kinds, returned.empty() ? KIND_S64 : kind_of(returned[0]), !returned.empty() });
 		if (runtime != NULL && !is_in_runtime(where)) call_runtime("flush", {}); //foreign procedure can print or wait
 		emit(OP_CALL_FOREIGN, first, first, count, (long long)program.foreigns.size() - 1);
 		if (returned.empty()) return first;

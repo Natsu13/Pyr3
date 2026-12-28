@@ -1,0 +1,13 @@
+//Library "wasm name" is instruction of WebAssembly, "web" are procedures of the page or Node
+square_root :: (x: f64) -> f64 #foreign "wasm f64.sqrt";
+round_down :: (x: float) -> float #foreign "wasm f32.floor";
+memory_pages :: () -> s32 #foreign "wasm memory.size";
+#assert(OS == Web && ARCH == WASM && sizeof(ptr) == 8);
+#if ARCH == X64 { wrong :: () { #asm { mov rax, 1 } } }
+
+main :: () {
+	println(square_root(2.25));
+	println(round_down(-1.5));
+	println(memory_pages() > 128);
+	println(OS.name);
+}

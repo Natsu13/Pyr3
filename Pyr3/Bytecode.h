@@ -172,6 +172,7 @@ struct ForeignProcedure {
 	string name;
 	vector<ValueKind> parameters;
 	ValueKind result;
+	bool has_result;
 	bool has_floats() const {
 		return is_float_kind(result) || any_of(parameters.begin(), parameters.end(), is_float_kind);
 	}

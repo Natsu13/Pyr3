@@ -18,5 +18,5 @@ main :: () {
     unknown = cast(Color) 50;
     switch #complete unknown { case Color.RED..Color.WHITE { println("range"); } else { println("else"); } }
     for color: Color { switch #complete color { case Color.RED { continue; } case Color.GREEN { print("g"); } case Color.BLUE { break; } case Color.WHITE { print("w"); } } } println();
-    switch #complete OS { case Windows, Linux { println("system"); } }
+    switch #complete OS { case Windows, Linux, Web { println("system"); } }
 }

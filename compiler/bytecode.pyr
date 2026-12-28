@@ -144,6 +144,7 @@ Foreign :: struct {
 	name: string;
 	parameters: Array(s64);			//their kinds
 	result: Kind;
+	has_result: bool;
 	address: ptr;			//for #run
 }
 

@@ -28,6 +28,7 @@ are_modules_resolved := false;	//then only #if in procedures are left
 //System for which is the exe built
 target_system := "Windows";
 target_runtime := "windows.pyr";
+target_processor := "X64";
 is_direct_run := false;		//without exe
 is_debug := false;			//errors show calls with lines and names, otherwise only addresses
 first_argument := 1;		//of the program on the command line, for module arguments
@@ -111,7 +112,7 @@ load_prelude :: (path: string) -> *Node {
 	code = add_builtin(code, "Member", "Member :: struct { name: string; type: Type; offset: s64; owner: Type; }");
 	code = add_builtin(code, "Enum_Value", "Enum_Value :: struct { name: string; number: s64; }");
 	code = add_builtin(code, "OS", format("OS :: System.%;", target_system, "", ""));
-	code = add_builtin(code, "ARCH", format("ARCH :: Processor.%;", if is_arm then "ARM64" else "X64", "", ""));
+	code = add_builtin(code, "ARCH", format("ARCH :: Processor.%;", target_processor, "", ""));
 	code = add_builtin(code, "FIRST_ARGUMENT", format("FIRST_ARGUMENT :: %;", to_string(first_argument), "", ""));
 	code = add_builtin(code, "IS_DIRECT_RUN", format("IS_DIRECT_RUN :: %;", to_string(is_direct_run), "", ""));
 	code = add_builtin(code, "IS_TEST", format("IS_TEST :: %;", to_string(is_testing), "", ""));

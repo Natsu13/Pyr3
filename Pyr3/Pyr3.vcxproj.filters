@@ -81,6 +81,12 @@
     <ClCompile Include="ElfWriter.cpp">
       <Filter>Zdrojové soubory</Filter>
     </ClCompile>
+    <ClCompile Include="ImageGenerator.cpp">
+      <Filter>Zdrojové soubory</Filter>
+    </ClCompile>
+    <ClCompile Include="WasmGenerator.cpp">
+      <Filter>Zdrojové soubory</Filter>
+    </ClCompile>
     <ClCompile Include="Parser.cpp">
       <Filter>Zdrojové soubory</Filter>
     </ClCompile>
@@ -179,6 +185,12 @@
     <ClInclude Include="ElfWriter.h">
       <Filter>Hlavičkové soubory</Filter>
     </ClInclude>
+    <ClInclude Include="ImageGenerator.h">
+      <Filter>Hlavičkové soubory</Filter>
+    </ClInclude>
+    <ClInclude Include="WasmGenerator.h">
+      <Filter>Hlavičkové soubory</Filter>
+    </ClInclude>
     <ClInclude Include="NativeImage.h">
       <Filter>Hlavičkové soubory</Filter>
     </ClInclude>
@@ -214,6 +226,7 @@
     <CopyFileToFolders Include="..\library\prelude.pyr" />
     <CopyFileToFolders Include="..\library\windows.pyr" />
     <CopyFileToFolders Include="..\library\linux.pyr" />
+    <CopyFileToFolders Include="..\library\web.pyr" />
     <CopyFileToFolders Include="..\library\runtime.pyr" />
     <CopyFileToFolders Include="..\library\modules\array.pyr" />
     <CopyFileToFolders Include="..\library\modules\arrays.pyr" />

@@ -3,7 +3,7 @@
 //then its own definition is used.
 
 program :: #program;	//file from the command line, code outside of its procedures runs here
-runtime :: #runtime;	//file for this system, windows.pyr or linux.pyr, and runtime.pyr. Everything what isn't the same everywhere is there
+runtime :: #runtime;	//file for this system, windows.pyr, linux.pyr or web.pyr, and runtime.pyr. Everything what isn't the same everywhere is there
 formatted :: #import "modules/format";	//print with %d
 
 start :: () {
@@ -60,13 +60,15 @@ format :: (text: string, args: $T...) -> string #caller {
 
 // ---------------------------------------- system
 //Compiler adds constant OS with the system for which is the program built: #if OS == Linux { }
-System :: enum { Windows; Linux; }
+System :: enum { Windows; Linux; Web; }
 Windows :: System.Windows;
 Linux :: System.Linux;
+Web :: System.Web;
 //The same way is ARCH the processor: #if ARCH == ARM64 { }
-Processor :: enum { X64; ARM64; }
+Processor :: enum { X64; ARM64; WASM; }
 X64 :: Processor.X64;
 ARM64 :: Processor.ARM64;
+WASM :: Processor.WASM;
 
 // ---------------------------------------- types
 //Type is value of typeof(x) and of name of type: t: Type = s64; println(t.size);  Compiler fills it and every type has only one,

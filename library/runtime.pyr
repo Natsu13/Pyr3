@@ -549,7 +549,7 @@ lock :: (word: *s64) {
 			tries++;
 			if tries % 256 == 0 { wait_a_bit(); }
 			else {
-				#if ARCH == ARM64 { #asm { yield } } else { #asm { pause } }
+				#if ARCH == ARM64 { #asm { yield } } else #if ARCH == X64 { #asm { pause } }
 			}
 		}
 	}
@@ -570,13 +570,17 @@ swap :: (lock_word: *s64, lock_value: s64) -> s64 {
 			str x2, old
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rcx, lock_word
 			mov rax, lock_value
 			xchg [rcx], rax
 			mov old, rax
 		}
+	}
+	else {		//there are no threads
+		old = *lock_word;
+		*lock_word = lock_value;
 	}
 	return old;
 }
@@ -594,13 +598,14 @@ change_number :: (lock_word: *s64, lock_value: s64) {
 			dmb
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rcx, lock_word
 			mov rax, lock_value
 			lock xadd [rcx], rax
 		}
 	}
+	else { *lock_word += lock_value; }
 }
 
 //The value is really read from the memory, other thread can change it
@@ -613,13 +618,14 @@ load :: (lock_word: *s64) -> s64 {
 			str x1, old
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rcx, lock_word
 			mov rax, [rcx]
 			mov old, rax
 		}
 	}
+	else { old = *lock_word; }
 	return old;
 }
 
@@ -638,7 +644,7 @@ save_registers :: (saved_registers: *s64) {
 			str x26, [x0 + 56]
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rax, saved_registers
 			mov [rax], rbx
@@ -953,7 +959,7 @@ user_place :: () -> string {
 	if code_size == 0 { return allocated_at; }
 	walk: Walk;
 	place_stack := 0;
-	#if ARCH == ARM64 { #asm { mov x0, sp; str x0, place_stack } } else { #asm { mov place_stack, rsp } }
+	#if ARCH == ARM64 { #asm { mov x0, sp; str x0, place_stack } } else #if ARCH == X64 { #asm { mov place_stack, rsp } }
 	this := user_place;			//it starts in this procedure
 	address: *s64 = cast(ptr) &this;
 	walk.position = *address + 1;
@@ -969,7 +975,7 @@ print_calls :: (place: string) {
 	walk := failed;
 	if walk.position == 0 {
 		calls_stack := 0;
-		#if ARCH == ARM64 { #asm { mov x0, sp; str x0, calls_stack } } else { #asm { mov calls_stack, rsp } }
+		#if ARCH == ARM64 { #asm { mov x0, sp; str x0, calls_stack } } else #if ARCH == X64 { #asm { mov calls_stack, rsp } }
 		this := print_calls;
 		address: *s64 = cast(ptr) &this;
 		walk.position = *address + 1;

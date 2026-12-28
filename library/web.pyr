@@ -1,0 +1,102 @@
+//Runtime of program for WebAssembly. System is there the page or Node, which starts it, everything what isn't in WebAssembly is in #foreign "web"
+#import "runtime.pyr";
+
+//Library "wasm name" is directly instruction of WebAssembly
+memory_grow :: (pages: s32) -> s32 #foreign "wasm memory.grow";
+web_write :: (data: ptr, size: s64) #foreign "web";
+web_exit :: (code: s32) #foreign "web";		//never returns
+
+PAGE_SIZE :: 65536;
+BLOCK_SIZE :: 1048576;
+free_memory := 0;		//the rest of the last block
+free_size := 0;
+returned: s64[16385];	//for every size / 16 the first returned block, there is address of the next one
+returned_big := 0;		//bigger ones, there is address of the next one and size
+
+start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string, globals: s64, globals_size: s64, stack_place: s64) {
+	remember(code, size, all_lines, count, place, globals, globals_size, stack_place);
+}
+
+write_output :: (data: ptr, size: s64) { web_write(data, size); }
+exit_program :: (code: s32) { web_exit(code); }
+
+// ---------------------------------------- memory
+//New memory is always filled with zeros, it can only grow
+map_memory :: (size: s64) -> s64 {
+	pages := (size + PAGE_SIZE - 1) / PAGE_SIZE;
+	if pages > 65536 { return 0; }
+	first := memory_grow(cast(s32) pages);
+	return if first < 0 then 0 else cast(s64) first * PAGE_SIZE;
+}
+
+round_size :: (size: s64) -> s64 { return if size == 0 then 16 else (size + 15) / 16 * 16; }
+
+get_memory :: (size: s64) -> ptr {
+	if size > 4294967296 { return 0; }
+	needed := round_size(size);
+	if needed > BLOCK_SIZE / 4 { return get_big(needed); }
+	old := returned[needed / 16];
+	if old != 0 {
+		words: *s64 = cast(ptr) old;
+		returned[needed / 16] = words[0];
+		return clear(words, needed);
+	}
+	if needed > free_size {
+		free_memory = map_memory(BLOCK_SIZE);
+		if free_memory == 0 { free_size = 0; return 0; }
+		free_size = BLOCK_SIZE;
+	}
+	address := free_memory;
+	free_memory += needed;
+	free_size -= needed;
+	return cast(ptr) address;
+}
+
+//The first returned block which is big enough
+get_big :: (needed: s64) -> ptr {
+	pages := (needed + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE;
+	place := &returned_big;
+	while *place != 0 {
+		block: *s64 = cast(ptr) *place;
+		if block[1] == pages {
+			*place = block[0];
+			return clear(block, needed);
+		}
+		place = block;
+	}
+	return cast(ptr) map_memory(pages);
+}
+
+clear :: (words: *s64, size: s64) -> ptr {
+	for i: 0..size / 8 - 1 { words[i] = 0; }
+	return words;
+}
+
+return_memory :: (block: ptr, size: s64) {
+	needed := round_size(size);
+	words: *s64 = block;
+	if needed > BLOCK_SIZE / 4 {
+		words[0] = returned_big;
+		words[1] = (needed + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE;
+		returned_big = cast(s64) block;
+		return;
+	}
+	words[0] = returned[needed / 16];
+	returned[needed / 16] = cast(s64) block;
+}
+
+reserve_memory :: (address: s64, size: s64) -> bool { return false; }
+unmap_memory :: (address: s64, size: s64) { return_memory(cast(ptr) address, size); }
+
+// ---------------------------------------- threads
+//There aren't any, runtime.pyr only needs the names
+thread_id :: () -> s64 { return 1; }
+wait_a_bit :: () { }
+prepare_threads :: () { fail_here("Threads can't be used in WebAssembly"); }
+remember_thread :: (it: *Running_Thread) { }
+this_thread :: () -> *Running_Thread { return &main_thread; }
+prepare_stop :: () { }
+stop_thread :: (it: *Running_Thread) -> bool { return false; }
+wait_for_stop :: (it: *Running_Thread) -> bool { return false; }
+continue_thread :: (it: *Running_Thread) { }
+continue_all :: () { }

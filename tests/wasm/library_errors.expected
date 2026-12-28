@@ -1,0 +1,5 @@
+library_errors.pyr:8,2 error: Library 'kernel32.dll' can't be used in WebAssembly
+library_errors.pyr:9,10 error: WebAssembly has no instruction 'f64.sin' with these parameters
+library_errors.pyr:10,10 error: WebAssembly has no instruction 'f64.sqrt' with these parameters
+library_errors.pyr:11,2 error: #asm can't be used in WebAssembly
+library_errors.pyr:12,17 error: Procedure for the system can't be used in WebAssembly

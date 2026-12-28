@@ -1,0 +1,13 @@
+//What can't be in WebAssembly is error only when it's used
+Sleep :: (time: u32) #foreign "kernel32.dll";
+sinus :: (x: f64) -> f64 #foreign "wasm f64.sin";
+root :: (x: float) -> f64 #foreign "wasm f64.sqrt";
+called :: (value: ptr) -> s32 #c_call { return 1; }
+unused :: () { Sleep(5); }
+main :: () {
+	Sleep(1);
+	println(sinus(1.0));
+	println(root(1.0));
+	#asm { mov rax, 1 }
+	address: ptr = called;
+}
