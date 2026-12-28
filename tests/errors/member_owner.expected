@@ -1,0 +1,1 @@
+member_owner.pyr:6,8 runtime error: Member 'age' is from struct<Person>, not from struct<Car>

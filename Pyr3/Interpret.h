@@ -495,6 +495,7 @@ const int AST_PROCEDURE_FLAG_INLINE    = 0x80;	//body is placed directly where i
 const int AST_PROCEDURE_FLAG_CALLER    = 0x200;	//errors in the body are on the line of the call, it's also inline
 const int AST_PROCEDURE_FLAG_MANY      = 0x400;	//last parameter is args: $T..., every count of arguments has its own copy. It's also generic
 const int AST_PROCEDURE_FLAG_EXPAND    = 0x800;	//@name in the body is name from the place of the call, it's also inline
+const int AST_PROCEDURE_FLAG_METHOD    = 0x1000;	//it can be called only with dot: member.get(object)
 const int AST_PROCEDURE_FLAG_BLOCK     = 0x40;	//last parameter is #block, it's placed directly where it's called
 struct AST_Procedure : public AST_Expression {
 	AST_Procedure() { type = AST_PROCEDURE; }

@@ -1,0 +1,1 @@
+member_get.pyr:6,20 runtime error: Member 'name' is string, not s64

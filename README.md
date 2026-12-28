@@ -446,6 +446,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   long ones only make the program bigger. Call of itself inside of the body is normal call.
 - `#caller` is `#inline` whose errors are reported on the line where it was called, so it's good for own checks:
   `check :: (value: s64) #caller { assert(value >= 0); }`.
+- `#method` is for procedure which can be called only with dot: `twice :: (a: s64) -> s64 #method { return a * 2; }` is `number.twice()` and `twice(number)` is error.
+  So short names as `get` aren't mixed with other procedures.
 - `#expand` is `#inline` which can also use names from the place where it's called, they are written as `@name`:
   `log :: (text: string) #expand { println("%s: %d", text, @count); }`. So it's clear what is from outside and names can't be mixed.
   - `@count = 5`, `&@count`, `@show()` and `@point.x` work too. It can be variable, procedure, type or constant.
@@ -497,7 +499,9 @@ pyr --build=pyr2 compiler/pyr3.pyr
     It works also with `T` in generic procedure. It can be also constant: `COLORS :: membersof(Color);`. For struct it's list of their descriptions, see `Type`.
 - `t: Type = Person;` is type as value when the program runs, `typeof(x)` returns it too. It's struct from `prelude.pyr` which is filled by the compiler:
   `name`, `kind` (`.STRUCT`, `.POINTER`...), `size`, `element` (of pointer and array, otherwise `void`), `count`, `members` and `values` of enum. `t == string` compares types.
-  - `members := membersof(Person);` is `Member[..]`, the same as `t.members`: `for m: members { println("%s: %s at %d", m.name, m.type, m.offset); }`. Value of the member is on the address of the struct + `m.offset`.
+  - `members := membersof(Person);` is `Member[..]`, the same as `t.members`: `for m: members { println("%s: %s at %d", m.name, m.type, m.offset); }`. `m.owner` is the struct where it is.
+  - `m.get(&person, s32)` is value of the member, `m.set(&person, value)` changes it and `m.find(&person, s32)` is its address. The type must be written, it isn't known in compilation: `if m.type == s32 { println(m.get(&person, s32)); }`.
+    Other type or other struct is error. For enum with values it isn't checked which value is there now.
   - Variable is only address of the description (8 bytes), every type has one and it can't be changed. Only descriptions of used types, and of types inside of them, are in the program.
   - `T.is_struct` and others are only for types known in compilation, here is `t.kind == .STRUCT`. `for it: membersof(Person) { }` is still the body placed once for every member.
   - Program can have own `Type`, then `typeof(x)` works the same way, only its type can't be written.

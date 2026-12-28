@@ -132,6 +132,7 @@ fill_description :: (block: *DataBlock, type: *Node) {
 				if is_failed { return; }
 				add_place(list, place_in(start, member, "type"), "", member_block, 0);
 				set_number(&list.bytes, place_in(start, member, "offset"), it.offset, 8);
+				add_place(list, place_in(start, member, "owner"), "", block, 0);
 			}
 		}
 		members.free();

@@ -353,9 +353,10 @@ class Analyzer {
 		let results = [];
 		if (this.v(next) === '->') ({ results, next } = this.parse_results(next));
 		const signature_end = next;
-		let is_expand = false;
+		let is_expand = false, is_method = false;
 		while (this.v(next) === '#') {
 			if (this.v(next + 1) === 'expand') is_expand = true;
+			if (this.v(next + 1) === 'method') is_method = true;
 			next += 2;
 			if (this.tokens[next] && this.tokens[next].kind === 'str') next++;
 		}
@@ -372,7 +373,7 @@ class Analyzer {
 
 		const last = this.tokens[Math.min(signature_end, this.tokens.length) - 1];
 		const signature = this.text.slice(this.tokens[open].s, last.e).replace(/\s+/g, ' ');
-		return { next: has_body ? body_close + 1 : next, info: { params, results, signature, scope: child, is_expand } };
+		return { next: has_body ? body_close + 1 : next, info: { params, results, signature, scope: child, is_expand, is_method } };
 	}
 
 	parse_import(i) {

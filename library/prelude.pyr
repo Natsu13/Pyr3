@@ -81,8 +81,20 @@ Type :: struct #compiler {
 	values: Enum_Value[..];	//of enum
 }
 Type_Kind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }	//VARIANT is enum with values
-Member :: struct { name: string; type: Type; offset: s64; }
+Member :: struct { name: string; type: Type; offset: s64; owner: Type; }	//owner is the struct where it is
 Enum_Value :: struct { name: string; number: s64; }
+
+//Address of the member in the object, when the member is known only when the program runs: member.find(&person, s32)
+find :: (member: Member, object: *$T, type: typeof($V)) -> *V #method #caller {
+	if member.owner != T { runtime.fail_here(format("Member '%s' is from %s, not from %s", member.name, member.owner.name, T.name)); }
+	if member.type != V { runtime.fail_here(format("Member '%s' is %s, not %s", member.name, member.type.name, V.name)); }
+	return cast(*V) (cast(ptr) object + member.offset);
+}
+get :: (member: Member, object: *$T, type: typeof($V)) -> V #method #caller { return *member.find(object, V); }
+set :: (member: Member, object: *$T, value: $V) #method #caller {
+	place := member.find(object, V);
+	*place = value;
+}
 
 // ---------------------------------------- numbers
 PI :: 3.14159265358979324;	//it has full precision for f64 too

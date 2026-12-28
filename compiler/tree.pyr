@@ -219,6 +219,7 @@ IS_INLINE :: 128;
 IS_CALLER :: 512;		//errors in the body are on the line of the call, it's also inline
 HAS_MANY :: 1024;		//last parameter is args: $T..., every count of arguments has its own copy. It's also generic
 IS_EXPAND :: 2048;		//@name in the body is name from the place of the call, it's also inline
+ONLY_METHOD :: 4096;	//it can be called only with dot: member.get(object)
 IS_IMPLICIT :: 256;		//only for operator cast, it's used also without cast
 
 //Operations of UNARY

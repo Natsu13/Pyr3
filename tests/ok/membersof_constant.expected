@@ -5,8 +5,8 @@
 [A, B]
 GREEN
 3
-{ name = "x", type = s64, offset = 0 }
-{ name = "next", type = *struct<Point>, offset = 8 }
+{ name = "x", type = s64, offset = 0, owner = struct<Point> }
+{ name = "next", type = *struct<Point>, offset = 8, owner = struct<Point> }
 true
 2
 x

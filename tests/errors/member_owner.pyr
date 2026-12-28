@@ -1,0 +1,7 @@
+Person :: struct { name: string; age: s32; }
+Car :: struct { name: string; }
+main :: () {
+	car: Car;
+	member := membersof(Person)[1];
+	member.set(&car, cast(s32) 5);
+}

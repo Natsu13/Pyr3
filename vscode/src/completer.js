@@ -16,6 +16,7 @@ const DIRECTIVES = {
 	procedure: 'Name of this procedure, as default value of parameter it is name of procedure with the call',
 	expand: 'Same as #inline, but `@name` in the body is name from the place of the call',
 	caller: 'Same as #inline, but errors in the body are reported on the line of the call',
+	method: 'Procedure can be called only with dot, `member.get(object)`',
 	asm: 'Instructions of the processor, every one on its own line. Variables are used by name',
 	compiler: 'Body is made by the compiler, it can be used only in runtime.pyr. Struct Type in prelude.pyr has it too, variable with it is only address',
 	implicit: 'Operator cast is used also without writing cast',
@@ -784,7 +785,8 @@ class Completer {
 		if (before === '{' || before === ',') {
 			for (const it of this.items(this.list_members(doc, i + 1, position), 0).values()) result.set(it.name + ' =', Object.assign(it, { name: it.name + ' =', snippet: it.name + ' = $0' }));
 		}
-		for (const level of this.levels(ctx)) this.items(level, order++, result);
+		const is_shown = ({ symbol }) => symbol.kind !== 'procedure' || !symbol.procedure.is_method;	// #method is only behind the dot
+		for (const level of this.levels(ctx)) this.items(level.filter(is_shown), order++, result);
 
 		const is_type = before === ':' || before === '->' || before === '*' && [':', '->', '*', '('].includes(doc.v(i - 1)) || before === '(' && ['cast', 'sizeof'].includes(doc.v(i - 1));
 		for (const name of BASIC_TYPES) result.set(name, { name, kind: 'basic_type', detail: 'type', doc: '', order: is_type ? 0 : 8 });

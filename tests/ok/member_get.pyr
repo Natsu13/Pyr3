@@ -1,0 +1,50 @@
+//Procedure with #method can be called only with dot, prelude has with it find, get and set of Member
+#import "maps";
+Person :: struct { name: string; age: s32; place: Point; }
+Point :: struct { x: float; y: float; }
+Both :: union { a: s64; b: u8; }
+Color :: enum { RED; GREEN; }
+
+get :: (a: s64) -> s64 { return a * 2; }
+twice :: (a: s64) -> s64 #method { return a * 2; }
+twice :: (a: string) -> string { return a; }
+size_of_list :: (list: $T[]) -> s64 #method #inline { return list.count; }
+each :: (count: s64, body: #block (i: s64)) #method { for i: 0..count - 1 { body(i); } }
+MEMBERS :: membersof(Person);
+
+read :: (person: *Person, name: string) {
+	for m: MEMBERS {
+		if m.name != name { continue; }
+		if m.type == s32 { println(m.get(person, s32)); }
+		else if m.type == string { println(m.get(person, string)); }
+		else if m.type == Point { println(m.get(person, Point)); }
+	}
+}
+compute :: () -> s32 { p: Person; m := membersof(p)[1]; m.set(&p, cast(s32) 7); return m.get(&p, s32); }
+SEVEN :: #run compute();
+
+main :: () {
+	person: Person = { "Eva", 30, { 1, 2 } };
+	read(&person, "name"); read(&person, "age"); read(&person, "place");
+	MEMBERS[1].set(&person, cast(s32) 31);
+	*MEMBERS[1].find(&person, s32) += 1;
+	place := MEMBERS[2].find(&person, Point);
+	place.y = 5;
+	println(person);
+	println(MEMBERS[1]);
+	println(SEVEN);
+
+	both: Both;
+	type := typeof(both);
+	members := type.members;
+	members[0].set(&both, 513);
+	println(members[1].get(&both, u8));
+
+	println(get(4)); println(twice("a"));
+	four := 4; println(four.twice()); println("b".twice());
+	numbers: s64[3]; println(numbers.size_of_list());
+	four.each() i: { print(i); } println("");
+	ages: Map(string, s64); ages.set("Eva", 5); println(ages.get("Eva"));
+
+	println(Color); println(*Color); println(typeof(Color.RED).name);
+}

@@ -88,6 +88,9 @@ if (part === 0) {
 // ---------------------------------------- names
 complete('main :: () { a := 10; b: s32 = 5; | later := 1; }', 'a: s64', 'b: s32', '!later', 'main: ()', 'print', 'if', 's64', 'PI: float', 'OS', 'ARCH', 'ARM64');
 complete('main :: () { if true { inner := 1; } | }', '!inner');
+complete('twice :: (a: s64) -> s64 #method { return a * 2; }\nother :: (a: s64) -> s64 { return a; }\nmain :: () { | }', '!twice', 'other');
+complete('twice :: (a: s64) -> s64 #method { return a * 2; }\nmain :: () { a := 5; a.| }', 'twice');
+complete('P :: struct { x: s64; }\nmain :: () { m := membersof(P)[0]; m.| }', 'name: string', 'owner', 'get', 'set', 'find');
 complete('main :: () { x, y := 1, "a"; r, ok := parse(); | }\nparse :: () -> f64, bool #must { }', 'x: s64', 'y: string', 'r: f64', 'ok: bool');
 complete('f :: (first: s64, second: *$T) { | }', 'first: s64', 'second: *T', 'T');
 complete('main :: () { for i: 0..5 { | } }', 'i: s64');

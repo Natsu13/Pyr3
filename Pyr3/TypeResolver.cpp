@@ -200,12 +200,11 @@ void TypeResolver::layout_enum(AST_Enum* type) {
 string TypeResolver::type_to_string(AST_Type* type) {
 	switch (type->kind) {
 	case AST_TYPE_STRUCT:
-	case AST_TYPE_VARIANT:
+	case AST_TYPE_VARIANT: case AST_TYPE_ENUM:
 	case AST_TYPE_UNION: {
-		string kind = type->kind == AST_TYPE_STRUCT ? "struct" : type->kind == AST_TYPE_VARIANT ? "enum" : "union";
+		string kind = type->kind == AST_TYPE_STRUCT ? "struct" : type->kind == AST_TYPE_UNION ? "union" : "enum";
 		return kind + "<" + (type->name != NULL ? type->name->name->value : "") + ">";
 	}
-	case AST_TYPE_ENUM: return "enum";
 	case AST_TYPE_POINTER: return "*" + type_to_string(pointed_type(type));
 	case AST_TYPE_ARRAY: {
 		string sizes;
@@ -654,6 +653,7 @@ AST_Struct* TypeResolver::description() {
 	need(member, "name", "string", same(interpret->type_string));
 	need(member, "type", "Type", same(interpret->type_definition));
 	need(member, "offset", "s64", same(interpret->type_s64));
+	need(member, "owner", "Type", same(interpret->type_definition));
 	auto value = pointed_type(need(type, "values", "Enum_Value[..]", is_list));
 	need(value, "name", "string", same(interpret->type_string));
 	need(value, "number", "s64", same(interpret->type_s64));
@@ -830,7 +830,7 @@ bool TypeResolver::is_procedure_name(AST_Expression* value) {
 
 //Count is number of possible procedures in the same scope
 AST_Procedure* TypeResolver::procedure_value(AST_Expression* value, AST_Type* wanted, int* count) {
-	const int others = AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_EXPAND | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL;
+	const int others = AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_EXPAND | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL | AST_PROCEDURE_FLAG_METHOD;
 	vector<Candidate> candidates;
 	if (value->type == AST_PROCEDURE) candidates.push_back({ (AST_Procedure*)value, NULL });
 	else if (is_procedure_name(value)) collect_procedures(((AST_Ident*)value)->name->value, value->scope, candidates);
@@ -2219,6 +2219,11 @@ AST_Procedure* TypeResolver::resolve_call(AST_Unary* call) {
 	if (candidates.empty() && is_method)
 		interpret->fail(name, "Type '%s' has no member or procedure '%s'", type_to_string(type_of(call->arguments->expressions.front())).c_str(), name->value.c_str());
 	if (candidates.empty()) interpret->fail(name, "Unknown procedure '%s'", name->value.c_str());
+	if (!is_method) {
+		auto only_method = [](const Candidate& it) { return (it.procedure->flags & AST_PROCEDURE_FLAG_METHOD) != 0; };
+		candidates.erase(remove_if(candidates.begin(), candidates.end(), only_method), candidates.end());
+		if (candidates.empty()) interpret->fail(name, "Procedure '%s' has #method, so it can be called only as value.%s()", name->value.c_str(), name->value.c_str());
+	}
 
 	if (candidates.front().procedure->flags & (AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_COMPILER)) {
 		if (call->flags & UNOP_FLAG_WITH_BLOCK) interpret->fail(name, "'%s' has no #block", name->value.c_str());

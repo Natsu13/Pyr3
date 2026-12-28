@@ -1,0 +1,2 @@
+now :: () -> s64 #method { return 5; }
+main :: () { }

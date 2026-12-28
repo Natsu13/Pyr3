@@ -21,7 +21,7 @@ Pear
 true
 Pear
 3
-enum[3]
+enum<Fruit>[3]
 [Apple, Pear, Plum]
 3
 [Apple, Pear, Plum]

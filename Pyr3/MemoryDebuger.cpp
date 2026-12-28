@@ -111,8 +111,13 @@ string MemoryDebuger::value_to_string(AST_Type* type, const char* address, int d
 		return to_string(value._u64) + " " + Utils::quote(&letter, letter != 0, 1);
 	}
 	if (types->is_basic(type, AST_Type_definition)) {
+		if (value._u64 == 0) return "void";
+		const char* text;
 		StringValue name;
-		return read_memory(to_address(value), &name, sizeof(name)) ? name.data : "void";
+		int offset = types->find_member(types->description(), "name")->offset;
+		if (!read_memory(to_address(value) + offset, &text, sizeof(text)) || !read_memory(text, &name, sizeof(name))) return "invalid type";
+		string output((size_t)min(max(name.count, 0LL), 60LL), 0);
+		return output.empty() || read_memory(name.data, &output[0], output.size()) ? output : "invalid type";
 	}
 
 	if (types->is_basic(type, AST_Type_string)) {

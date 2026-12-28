@@ -998,6 +998,10 @@ AST_Procedure* Parser::parse_procedure(bool is_conversion) {
 		else if (directive->value == "inline") procedure->flags |= AST_PROCEDURE_FLAG_INLINE;
 		else if (directive->value == "expand") procedure->flags |= AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_EXPAND;
 		else if (directive->value == "caller") procedure->flags |= AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER;
+		else if (directive->value == "method") {
+			if (procedure->header->expressions.empty()) interpret->fail(directive, "Procedure with #method needs parameter");
+			procedure->flags |= AST_PROCEDURE_FLAG_METHOD;
+		}
 		else if (directive->value == "implicit" && is_conversion) procedure->flags |= AST_PROCEDURE_FLAG_IMPLICIT;
 		else if (directive->value == "foreign") {
 			procedure->flags |= AST_PROCEDURE_FLAG_FOREIGN;
@@ -1013,11 +1017,11 @@ AST_Procedure* Parser::parse_procedure(bool is_conversion) {
 		is_in_expand = saved_expand;
 		procedure->body->belongs_to_procedure = procedure;
 	}
-	if ((procedure->flags & AST_PROCEDURE_FLAG_INLINE) && (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER | AST_PROCEDURE_FLAG_EXPAND | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_IMPLICIT))))
+	if ((procedure->flags & AST_PROCEDURE_FLAG_INLINE) && (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_INLINE | AST_PROCEDURE_FLAG_CALLER | AST_PROCEDURE_FLAG_EXPAND | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_IMPLICIT | AST_PROCEDURE_FLAG_METHOD))))
 		interpret->fail(procedure->token, "Procedure with #%s must be normal procedure with body", procedure->flags & AST_PROCEDURE_FLAG_EXPAND ? "expand" : procedure->flags & AST_PROCEDURE_FLAG_CALLER ? "caller" : "inline");
 	if (procedure->flags & AST_PROCEDURE_FLAG_BLOCK) {
 		if (procedure->returnType != NULL) interpret->fail(procedure->token, "Procedure with #block can't return value");
-		if (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY)))
+		if (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_METHOD)))
 			interpret->fail(procedure->token, "Procedure with #block must be normal procedure with body");
 	}
 	const int other_flags = AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_C_CALL;

@@ -1032,6 +1032,10 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 			case "inline" { flag = IS_INLINE; }
 			case "expand" { flag = IS_INLINE | IS_EXPAND; }
 			case "caller" { flag = IS_INLINE | IS_CALLER; }
+			case "method" {
+				if procedure.header.items.count == 0 { fail(directive, "Procedure with #method needs parameter"); }
+				flag = ONLY_METHOD;
+			}
 			case "foreign" { flag = IS_FOREIGN; procedure.library = parse_operand(); }
 			else {
 				if directive.value != "implicit" || !is_conversion { fail(directive, "Unknown directive '%' in procedure", directive.value); }

@@ -2,7 +2,7 @@
 ---------- memory at memory_print.pyr:9 ----------
 main, memory_print.pyr:9
   +0     p              struct<Point>    = { x = 1, y = -2 }
-  v1     c              enum             = BLUE (1)
+  v1     c              enum<Color>      = BLUE (1)
   v3     i              s64              = 1
 start, builtins:1
 Globals: 8 bytes
@@ -17,7 +17,7 @@ add, memory_print.pyr:15
   v2     z              s64              = 11
 main, memory_print.pyr:9
   +0     p              struct<Point>    = { x = 1, y = -2 }
-  v1     c              enum             = BLUE (1)
+  v1     c              enum<Color>      = BLUE (1)
   v3     i              s64              = 1
 start, builtins:1
 Globals: 8 bytes
@@ -28,7 +28,7 @@ Malloc: 0 blocks, 0 bytes
 ---------- memory at memory_print.pyr:9 ----------
 main, memory_print.pyr:9
   +0     p              struct<Point>    = { x = 1, y = -2 }
-  v1     c              enum             = BLUE (1)
+  v1     c              enum<Color>      = BLUE (1)
   v3     i              s64              = 2
 start, builtins:1
 Globals: 8 bytes
@@ -43,7 +43,7 @@ add, memory_print.pyr:15
   v2     z              s64              = 12
 main, memory_print.pyr:9
   +0     p              struct<Point>    = { x = 1, y = -2 }
-  v1     c              enum             = BLUE (1)
+  v1     c              enum<Color>      = BLUE (1)
   v3     i              s64              = 2
 start, builtins:1
 Globals: 8 bytes
@@ -54,7 +54,7 @@ Malloc: 0 blocks, 0 bytes
 ---------- memory at memory_print.pyr:11 ----------
 main, memory_print.pyr:11
   +0     p              struct<Point>    = { x = 1, y = -2 }
-  v1     c              enum             = BLUE (1)
+  v1     c              enum<Color>      = BLUE (1)
   v2     text           string           = "end"
 start, builtins:1
 Globals: 8 bytes

@@ -2,7 +2,7 @@ runtime error: Division by zero
   v0     x              s64              = 5
   +0     p              struct<Point>    = { x = 1, y = -2, name = "bod" }
  &p -> { x = 1, y = -2, name = "bod" }
-  v3     c              enum             = BLUE (1)
+  v3     c              enum<Color>      = BLUE (1)
  malloc #1 -> 50
 { n = 36, t = invalid string 
   +24    small          u8[3]            = { 1, 2, 250 }

@@ -108,7 +108,7 @@ load_prelude :: (path: string) -> *Node {
 	code = add_builtin(code, "ARM64", "ARM64 :: Processor.ARM64;");
 	code = add_builtin(code, "Type", "Type :: struct #compiler { name: string; kind: Type_Kind; size: s64; element: Type; count: s64; members: Member[..]; values: Enum_Value[..]; }");
 	code = add_builtin(code, "Type_Kind", "Type_Kind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }");
-	code = add_builtin(code, "Member", "Member :: struct { name: string; type: Type; offset: s64; }");
+	code = add_builtin(code, "Member", "Member :: struct { name: string; type: Type; offset: s64; owner: Type; }");
 	code = add_builtin(code, "Enum_Value", "Enum_Value :: struct { name: string; number: s64; }");
 	code = add_builtin(code, "OS", format("OS :: System.%;", target_system, "", ""));
 	code = add_builtin(code, "ARCH", format("ARCH :: Processor.%;", if is_arm then "ARM64" else "X64", "", ""));

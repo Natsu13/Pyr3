@@ -1,0 +1,11 @@
+twice :: (a: s64) -> s64 #method { return a * 2; }
+main :: () {
+	println(twice(5));
+	f := twice;
+	person := 5;
+	println(find(membersof(Pair)[0], &person, s64));
+	println(person.unknown());
+	println("a".twice());
+	println(person.twice());
+}
+Pair :: struct { a: s64; }

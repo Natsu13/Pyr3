@@ -2,7 +2,7 @@
 *struct<Point>
 7
 0
-enum
+enum<Color>
 *struct<Point>
 struct<Pair(s64, string)>
 *struct<Point>

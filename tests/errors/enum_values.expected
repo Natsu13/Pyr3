@@ -37,7 +37,7 @@ enum_values.pyr:41,2 error: Switch doesn't have all values of the enum, missing:
 enum_values.pyr:42,22 error: Only name of the value can be in this case, for example .Circle
 enum_values.pyr:43,22 error: Only name of the value can be in this case, for example .Circle
 enum_values.pyr:44,48 error: Type 'string' can't be converted to 'float'
-enum_values.pyr:46,23 error: Only enum with values can have variable in case, here is 'enum'
+enum_values.pyr:46,23 error: Only enum with values can have variable in case, here is 'enum<Fruit>'
 enum_values.pyr:47,5 error: Enum 'Option($T)' needs types
 enum_values.pyr:48,5 error: Enum 'Option($T)' needs 1 types
 enum_values.pyr:49,28 error: Type 's64' can't be converted to 'string'

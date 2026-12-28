@@ -217,14 +217,13 @@ layout_enum :: (type: *Node) {
 
 type_to_string :: (type: *Node) -> string {
 	switch type.type_kind {
-		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT {
+		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT, TypeKind.ENUM {
 			name := "";
 			if type.name != 0 { name = type.name.value; }
 			if type.type_kind == TypeKind.STRUCT { return format("struct<%>", name, "", ""); }
-			if type.type_kind == TypeKind.VARIANT { return format("enum<%>", name, "", ""); }
-			return format("union<%>", name, "", "");
+			if type.type_kind == TypeKind.UNION { return format("union<%>", name, "", ""); }
+			return format("enum<%>", name, "", "");
 		}
-		case TypeKind.ENUM { return "enum"; }
 		case TypeKind.POINTER { return concat("*", type_to_string(type.element)); }
 		case TypeKind.ARRAY {
 			sizes := "";
@@ -609,6 +608,7 @@ description :: () -> *Node {
 	need_member(member, "name", "string", type_string);
 	need_member(member, "type", "Type", type_type);
 	need_member(member, "offset", "s64", type_s64);
+	need_member(member, "owner", "Type", type_type);
 	value := need_member(type, "values", "Enum_Value[..]", 0).element;
 	need_member(value, "name", "string", type_string);
 	need_member(value, "number", "s64", type_s64);
@@ -869,7 +869,7 @@ procedure_value :: (value: *Node, wanted: *Node) -> *Node, s64 {
 	level: *Node = 0;
 	count := 0;
 	for it: candidates.list() {
-		if has(it.procedure, IS_GENERIC_PROCEDURE | HAS_BLOCK | IS_EXPAND | IS_FOREIGN | IS_INTRINSIC | IS_COMPILER | IS_INTERNAL) || it.procedure.body == 0 { continue; }
+		if has(it.procedure, IS_GENERIC_PROCEDURE | HAS_BLOCK | IS_EXPAND | IS_FOREIGN | IS_INTRINSIC | IS_COMPILER | IS_INTERNAL | ONLY_METHOD) || it.procedure.body == 0 { continue; }
 		if wanted != 0 && !same_type(procedure_type(it.procedure), wanted) { continue; }
 		if found == 0 { found = it.procedure; level = it.level; }
 		if it.level == level { count++; }
@@ -2504,6 +2504,14 @@ resolve_call :: (call: *Node) -> *Node {
 	}
 	if candidates.count == 0 { fail(name, "Unknown procedure '%'", name.value); }
 	if is_failed { return procedure_failed; }
+	if !is_method {
+		all := candidates;
+		candidates = { };
+		for it: all.list() { if !has(it.procedure, ONLY_METHOD) { candidates.add(it); } }
+		all.free();
+		if candidates.count == 0 { fail(name, "Procedure '%' has #method, so it can be called only as value.%()", name.value, name.value); }
+		if is_failed { return procedure_failed; }
+	}
 
 	if has(candidates[0].procedure, IS_COMPILER) {
 		if has(call, WITH_BLOCK) { fail(name, "'%' has no #block", name.value); }

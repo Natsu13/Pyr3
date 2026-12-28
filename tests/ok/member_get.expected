@@ -1,0 +1,17 @@
+Eva
+30
+{ x = 1, y = 2 }
+{ name = "Eva", age = 32, place = { x = 1, y = 5 } }
+{ name = "age", type = s32, offset = 8, owner = struct<Person> }
+7
+1
+8
+a
+8
+b
+3
+0123
+5
+enum<Color>
+*enum<Color>
+enum<Color>

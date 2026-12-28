@@ -1,0 +1,7 @@
+Person :: struct { name: string; age: s32; }
+main :: () {
+	person: Person = { "Eva", 30 };
+	members := membersof(Person);
+	println(members[0].get(&person, string));
+	println(members[0].get(&person, s64));
+}

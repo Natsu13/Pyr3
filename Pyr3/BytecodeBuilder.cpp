@@ -137,6 +137,7 @@ void BytecodeBuilder::fill_description(DataBlock* block, AST_Type* type) {
 				set_text(list, place_of(start, member, "name"), members[i]->ident->name->value);
 				set_block(list, place_of(start, member, "type"), description_of(types->type_of_declaration(members[i])));
 				set_number(list, place_of(start, member, "offset"), members[i]->offset, 8);
+				set_block(list, place_of(start, member, "owner"), block);
 			}
 		}
 	}

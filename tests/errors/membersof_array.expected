@@ -1,7 +1,7 @@
-membersof_array.pyr:6,32 error: This array ends with the procedure, so it can't be returned as 'enum[]'
-membersof_array.pyr:10,15 error: This array is only temporary, save it to variable before it's used as 'enum[]'
-membersof_array.pyr:11,16 error: Type 'enum[2]' can't be converted to 'enum[3]'
+membersof_array.pyr:6,32 error: This array ends with the procedure, so it can't be returned as 'enum<Color>[]'
+membersof_array.pyr:10,15 error: This array is only temporary, save it to variable before it's used as 'enum<Other>[]'
+membersof_array.pyr:11,16 error: Type 'enum<Color>[2]' can't be converted to 'enum<Color>[3]'
 membersof_array.pyr:12,7 error: 'membersof' can't be used for enum with values
-membersof_array.pyr:14,13 error: This array is only temporary, save it to variable before it's used as 'enum[]'
+membersof_array.pyr:14,13 error: This array is only temporary, save it to variable before it's used as 'enum<Color>[]'
 membersof_array.pyr:16,12 error: Index 2 is out of array with 2 elements
 membersof_array.pyr:17,5 error: This memory is only for reading
