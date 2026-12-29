@@ -8,10 +8,6 @@ static const Reg HOME_REGISTERS[] = { RBX, RSI, RDI, R12, R13, R14, R15, RBP };
 static const Reg ARGUMENT_REGISTERS[] = { RCX, RDX, R8, R9 };
 static const Reg RESULT_REGISTERS[] = { RAX, RDX, R8, R9 };
 static const int PAGE_SIZE = 4096;
-static const int LINE_LIBRARY = 1;	//the same numbers are in runtime.pyr
-static const int LINE_START = 2;
-static const int LINE_ERRORS = 4;
-static const int LINE_OUTSIDE = 6;
 
 const NativePlatform X64_WINDOWS = { { RCX, RDX, R8, R9 }, 4, 32, false, {}, 40, false };
 const NativePlatform X64_LINUX = { { RDI, RSI, RDX, RCX, R8, R9 }, 6, 0, true, { RSI, RDI }, 32, false };

@@ -144,6 +144,7 @@ find_used :: () {
 	waiting: Array(s64);
 	for i: 0..startup.count - 1 { waiting.add(startup[i]); }
 	waiting.add(fail_procedure);
+	if trap_procedure >= 0 { waiting.add(trap_procedure); }
 	while waiting.count > 0 {
 		index := waiting.pop();
 		if used_procedures[index] { continue; }
@@ -233,15 +234,17 @@ place_of_token :: (token: *Token) -> s64 {
 }
 
 //Values for start in runtime. Table of lines is used when the processor reports an error and for place of allocated memory
-generate_lines :: () {
-	start := image_data.count;
+add_lines_to_data :: () {
 	for i: 0..line_positions.count - 1 {
 		add_number(&image_data, line_positions[i], 4);
 		add_number(&image_data, line_frames[i], 4);
 		add_relocation(IN_DATA, image_data.count, symbol_in(IN_DATA, line_places[i]), true, 0);
 		add_number(&image_data, 0, 8);
 	}
-
+}
+generate_lines :: () {
+	start := image_data.count;
+	add_lines_to_data();
 	for i: 0..native_places.count - 1 {
 		//it's behind move_big_constant
 		place := native_places[i];

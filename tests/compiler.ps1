@@ -63,7 +63,7 @@ try {
     $index = 0
     foreach ($file in $files) {
         foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize', 'linux-arm64', 'linux-arm64 --debug', 'linux-arm64 --debug --no-optimize', 'wasm', 'wasm --no-optimize') {
-            $extension = if ($target -like 'wasm*') { '.wasm' } else { '.exe' }
+            $extension = if ($target -eq 'wasm') { '.wasm' } elseif ($target -like 'wasm*') { '.html' } else { '.exe' }
             $index++
             $jobs += @{ File = $file.FullName; Target = $target; First = "$folder\a\$index$extension"; Second = "$folder\b\$index$extension" }
         }

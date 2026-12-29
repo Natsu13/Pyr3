@@ -236,6 +236,7 @@ void BytecodeBuilder::build_startup() {
 		call_runtime("start", values);
 		program.fail_procedure = runtime_procedure("fail");
 		program.fail_index_procedure = runtime_procedure("fail_index");
+		if (is_wasm(interpret->target)) program.trap_procedure = runtime_procedure("on_trap");
 	}
 	catch (CompileError&) {} //already reported
 }

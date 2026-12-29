@@ -215,6 +215,14 @@ divide :: (a: s64, b: s64) -> s64 { return if a < 0 then (a + 1) / b - 1 else a 
 		return (first + day) * 86400 + time, position, true;
 	}
 }
+else #if OS == Web {
+	system_time :: () -> s64 { return web_time(); }
+	system_clock :: () -> f64 { return web_clock(); }
+	system_sleep :: (milliseconds: s64) { web_sleep(cast(f64) milliseconds); }
+
+	//Date by the clock of this computer, also with summer time in that day
+	local :: (timestamp: s64) -> Date { return to_date(timestamp + web_offset(timestamp)); }
+}
 else {
 	system_time :: () -> s64 {
 		time := 0;

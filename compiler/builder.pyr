@@ -247,6 +247,7 @@ build_startup :: () {
 	call_runtime("start", values);
 	fail_procedure = runtime_procedure("fail");
 	fail_index_procedure = runtime_procedure("fail_index");
+	trap_procedure = if target_system == "Web" then runtime_procedure("on_trap") else -1;
 	stop_catching();
 }
 

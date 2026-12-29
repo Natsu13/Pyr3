@@ -165,3 +165,11 @@ else {
 	NtReadFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
 	NtWriteFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
 }
+
+//Given by web.js, other things of the system aren't there
+#if OS == Web {
+	web_time :: () -> s64 #foreign "web";		//nanoseconds from the start of year 1970
+	web_clock :: () -> f64 #foreign "web";		//seconds
+	web_sleep :: (milliseconds: f64) #foreign "web";
+	web_offset :: (timestamp: s64) -> s32 #foreign "web";	//seconds between UTC and zone of this computer
+}

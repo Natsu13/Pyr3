@@ -64,7 +64,7 @@ print_help :: () {
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
-	println("  --target=name       platform for --build, windows-x64, linux-x64, linux-arm64 or wasm");
+	println("  --target=name       platform for --build, windows-x64, linux-x64, linux-arm64 or wasm. --build=name.html is page with it");
 	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
 	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
 	println("  --no-console        built exe is without console window");
@@ -124,6 +124,7 @@ main :: () {
 	with_optimizer := true;
 	without_console := false;
 	is_build := false;
+	is_target_set := false;
 	is_run := false;
 	only_failed := false;
 	test_names: Array(string);
@@ -138,7 +139,7 @@ main :: () {
 		else if starts_with(argument, "--test=") { is_testing = true; test_names.add(option_value(argument, "--test=")); }
 		else if argument == "--failed-tests" { only_failed = true; }	//only for tests before --build
 		else if argument == "--run" { is_run = true; }
-		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); }
+		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); is_target_set = true; }
 		else if argument == "--debug" { is_debug = true; }
 		else if starts_with(argument, "--address=") { addresses.add(to_address(option_value(argument, "--address="))); }
 		else if argument == "--no-console" { without_console = true; }
@@ -154,6 +155,7 @@ main :: () {
 			break;
 		}
 	}
+	if !is_target_set && ends_with(to_lower(build_name), ".html") { set_target("wasm"); }
 	if is_testing && (addresses.count > 0 || (is_build && is_run)) {
 		println("--test can be used only with one of --build and --run and without --address, --memory and --tokens");
 		exit(2);
@@ -215,8 +217,8 @@ main :: () {
 	if with_bytecode { print_bytecode(); }
 
 	if target_system == "Web" {
-		if addresses.count > 0 { println("--address can't be used for wasm"); exit(2); }
 		check_wasm();
+		if addresses.count > 0 { create_wasm(); }
 	}
 	else {
 		if target_system == "Linux" { use_linux_calls(); }
@@ -235,8 +237,11 @@ main :: () {
 	written := false;
 	if target_system == "Linux" { written = write_elf(exe); }
 	else if target_system == "Web" {
-		if !ends_with(to_lower(exe), ".wasm") { exe = concat(exe, ".wasm"); }
-		written = File.write(exe, create_wasm());
+		is_page := ends_with(to_lower(exe), ".html");
+		if !is_page && !ends_with(to_lower(exe), ".wasm") { exe = concat(exe, ".wasm"); }
+		content := create_wasm();
+		if is_page { content = make_page(without_extension(name_of(exe)), content); }
+		written = File.write(exe, content);
 	}
 	else {
 		if !ends_with(to_lower(exe), ".exe") { exe = concat(exe, ".exe"); }

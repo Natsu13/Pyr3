@@ -1,12 +1,15 @@
-//Runtime of program for WebAssembly. System is there the page or Node, which starts it, everything what isn't in WebAssembly is in #foreign "web"
+//Runtime of program for WebAssembly. System is there the page or Node, which starts it by web.js, everything what isn't in WebAssembly is in #foreign "web"
 #import "runtime.pyr";
 
 //Library "wasm name" is directly instruction of WebAssembly
 memory_grow :: (pages: s32) -> s32 #foreign "wasm memory.grow";
 web_write :: (data: ptr, size: s64) #foreign "web";
 web_exit :: (code: s32) #foreign "web";		//never returns
+web_is_console :: () -> s32 #foreign "web";	//page is always console
+web_call :: (index: s32) -> s32 #foreign "web";	//position in the file for every opened call from the last one, 0 behind the last of them
 
 PAGE_SIZE :: 65536;
+FIRST_ADDRESS :: 1024;	//smaller addresses are out of the memory, compiler subtracts it from every address
 BLOCK_SIZE :: 1048576;
 free_memory := 0;		//the rest of the last block
 free_size := 0;
@@ -15,10 +18,21 @@ returned_big := 0;		//bigger ones, there is address of the next one and size
 
 start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string, globals: s64, globals_size: s64, stack_place: s64) {
 	remember(code, size, all_lines, count, place, globals, globals_size, stack_place);
+	is_console = web_is_console() != 0;
 }
 
 write_output :: (data: ptr, size: s64) { web_write(data, size); }
 exit_program :: (code: s32) { web_exit(code); }
+
+//As return address on other processors, that's why it's behind the call
+call_position :: (index: s64) -> s64 { return cast(s64) web_call(cast(s32) index) + 1; }
+
+//WebAssembly reported an error and all calls are already closed, but their positions are remembered
+on_trap :: (is_overflow: s64) {
+	message := "Access to invalid memory";
+	if is_overflow != 0 { message = "Stack overflow"; }
+	fail_in_code(call_position(0) - 1, 1, message);
+}
 
 // ---------------------------------------- memory
 //New memory is always filled with zeros, it can only grow
@@ -26,7 +40,7 @@ map_memory :: (size: s64) -> s64 {
 	pages := (size + PAGE_SIZE - 1) / PAGE_SIZE;
 	if pages > 65536 { return 0; }
 	first := memory_grow(cast(s32) pages);
-	return if first < 0 then 0 else cast(s64) first * PAGE_SIZE;
+	return if first < 0 then 0 else cast(s64) first * PAGE_SIZE + FIRST_ADDRESS;
 }
 
 round_size :: (size: s64) -> s64 { return if size == 0 then 16 else (size + 15) / 16 * 16; }

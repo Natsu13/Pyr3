@@ -26,7 +26,7 @@ It's built by the first one and it needs nothing else, no Visual Studio and no C
 Release\Pyr3.exe --build=library\pyr.exe compiler\pyr3.pyr
 library\pyr.exe examples\01_variables.pyr
 ```
-It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr`, `web.pyr` and `modules`, that's why it is in `library`.
+It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr`, `web.pyr`, `web.html`, `web.js` and `modules`, that's why it is in `library`.
 
 ### Linux
 Thanks to the compiler in Pyr the language works on Linux too. The first `pyr` for Linux can be downloaded from [releases](https://github.com/Natsu13/Pyr3/releases/latest)
@@ -58,7 +58,7 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
-- `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets)
+- `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets). `--build=name.html` uses `wasm` also without it
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
 - `--test --build` creates the exe only when all tests passed and prints only the failed ones. `--test --run` runs the program then
@@ -164,7 +164,7 @@ On Windows it also uses `kernel32.dll`, on Linux nothing else.
 | `windows-x64` | 64 bit Windows | `game.exe` | [Visual Studio](#debugging-in-visual-studio), `game.pdb` is next to it |
 | `linux-x64` | 64 bit Linux, also WSL | `game` | [gdb](#debugging-in-gdb), everything is in the program |
 | `linux-arm64` | 64 bit Linux on ARM, for example Raspberry Pi | `game` | [gdb](#debugging-in-gdb), everything is in the program |
-| `wasm` | [WebAssembly](#webassembly) | `game.wasm` | no |
+| `wasm` | [WebAssembly](#webassembly) | `game.wasm`, or page with `--build=game.html` | no |
 
 - All of them can be made on every system and both compilers make the same file. `Pyr3` makes `windows-x64` without `--target`, `pyr` makes programs for the computer where it runs.
 - Both programs for Linux have the same name, so use `--build=name` when you need both of them.
@@ -178,13 +178,16 @@ ssh -t name@address "chmod +x /tmp/game && /tmp/game"
 
 ### WebAssembly
 ```
+Pyr3 --build=donut.html examples\donut.pyr
 Pyr3 --build --target=wasm game.pyr
-node tests\web.js game.wasm
+node library\web.js game.wasm
 ```
-It's not finished yet: programs run only in Node by `tests\web.js`, there is no page for them. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
+Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
+and the program can wait by `Time.sleep`. It's made from `web.html` and `web.js`, they must be next to the compiler and you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
 - `#asm`, threads, files, input from keyboard and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
-- Modules which need the system (for example `math`, `random` and `time`) don't work yet.
-- Error in the program has its place, but not the procedures from which it was called. Pointer with address 0 and stack overflow aren't reported as errors of the program yet.
+- Modules `math` and `random` don't work yet, `time` and `console` do.
+- Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.
+- Memory of WebAssembly starts at address 1024 of the program, so JavaScript must subtract 1024 from every pointer.
 - `#foreign "web"` is procedure given by JavaScript and `#foreign "wasm f64.sqrt"` is directly the instruction:
 ```
 square_root :: (x: f64) -> f64 #foreign "wasm f64.sqrt";

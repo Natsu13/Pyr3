@@ -1,19 +1,22 @@
 //Changes bytecode to file with WebAssembly. Registers of the bytecode are local variables i64, numbers are always extended to the whole 64 bits and floats are there as their bits.
-//Addresses have 64 bits as everywhere, they are made shorter only for reading and writing of memory. Memory is: nothing for address 0, stack, globals, data and then what the program adds
+//Addresses have 64 bits as everywhere, they are made shorter only for reading and writing of memory. Memory is: stack, globals, data and then what the program adds.
+//Memory of WebAssembly starts at address WASM_STACK_START of the program, so smaller addresses are out of the memory and WebAssembly itself reports them
 
 #import "generator";
 #import "types";
 #import "arrays";
+#import "paths";
 
 WASM_PAGE :: 65536;
-WASM_STACK_END :: 8388608;		//it grows down, the first 1024 bytes are not used because of address 0
+WASM_STACK_START :: 1024;		//the first address of the program, it's 0 in memory of WebAssembly
+WASM_STACK_END :: 8388608;		//it grows down
 
 WASM_F64 :: 0x7C; WASM_F32 :: 0x7D; WASM_I64 :: 0x7E; WASM_I32 :: 0x7F; WASM_VOID :: 0x40; WASM_FUNCTION :: 0x60; WASM_TABLE :: 0x70;
 
 WASM_UNREACHABLE :: 0x00; WASM_BLOCK :: 0x02; WASM_LOOP :: 0x03; WASM_IF :: 0x04; WASM_ELSE :: 0x05; WASM_END :: 0x0B; WASM_BR :: 0x0C; WASM_BR_IF :: 0x0D; WASM_RETURN :: 0x0F;
 WASM_CALL :: 0x10; WASM_CALL_INDIRECT :: 0x11; WASM_GET :: 0x20; WASM_SET :: 0x21; WASM_TEE :: 0x22; WASM_GET_GLOBAL :: 0x23; WASM_SET_GLOBAL :: 0x24;
 WASM_LOAD :: 0x29; WASM_LOAD8 :: 0x31; WASM_LOAD16 :: 0x33; WASM_LOAD32 :: 0x35; WASM_STORE :: 0x37; WASM_STORE8 :: 0x3C; WASM_STORE16 :: 0x3D; WASM_STORE32 :: 0x3E;
-WASM_CONST_I32 :: 0x41; WASM_CONST_I64 :: 0x42; WASM_CONST_F64 :: 0x44; WASM_NOT :: 0x45; WASM_EQZ :: 0x50; WASM_EQ :: 0x51; WASM_NE :: 0x52; WASM_LT :: 0x53; WASM_LE :: 0x57; WASM_GE_U :: 0x5A;
+WASM_CONST_I32 :: 0x41; WASM_CONST_I64 :: 0x42; WASM_CONST_F64 :: 0x44; WASM_SUB_I32 :: 0x6B; WASM_OR_I32 :: 0x72; WASM_NOT :: 0x45; WASM_EQZ :: 0x50; WASM_EQ :: 0x51; WASM_NE :: 0x52; WASM_LT :: 0x53; WASM_LE :: 0x57; WASM_GE_U :: 0x5A;
 WASM_LT_F64 :: 0x63; WASM_GE_F64 :: 0x66; WASM_ADD :: 0x7C; WASM_SUB :: 0x7D; WASM_MUL :: 0x7E; WASM_DIV :: 0x7F; WASM_MOD :: 0x81; WASM_AND :: 0x83; WASM_OR :: 0x84; WASM_XOR :: 0x85; WASM_SHL :: 0x86; WASM_SHR :: 0x87;
 WASM_ABS_F64 :: 0x99; WASM_SUB_F64 :: 0xA1; WASM_WRAP :: 0xA7; WASM_WIDEN_S :: 0xAC; WASM_WIDEN :: 0xAD; WASM_TRUNC :: 0xB0; WASM_FLOAT_FROM_S64 :: 0xB4; WASM_FLOAT_FROM_U64 :: 0xB5; WASM_F32_FROM_F64 :: 0xB6;
 WASM_DOUBLE_FROM_S64 :: 0xB9; WASM_DOUBLE_FROM_U64 :: 0xBA; WASM_F64_FROM_F32 :: 0xBB; WASM_BITS_OF_F32 :: 0xBC; WASM_BITS_OF_F64 :: 0xBD; WASM_F32_OF_BITS :: 0xBE; WASM_F64_OF_BITS :: 0xBF;
@@ -46,6 +49,9 @@ wasm_memory_size := 0;
 wasm_result_count := 0;
 wasm_helper := 0;					//function which changes f64 to s64, behind it is the one for u64
 wasm_blocks: Array(*WasmBlock);
+wasm_values: Array(s64);			//places of constants in the code which are known at the end
+wasm_value_kinds: Array(s64);
+wasm_last_token: *Token;
 wasm_frames: Array(s64);			//opened blocks, for every one where the jump out of it goes, -1 for if
 
 //Instructions for #foreign "wasm name", all parameters and the result have the same kind
@@ -190,7 +196,7 @@ create_wasm :: () -> string {
 	}
 	wasm_helper = imports.count + count;
 
-	function_count := count + 3;
+	function_count := count + 4;
 	add_unsigned_number(&function_codes, function_count);
 	add_unsigned_number(&codes, function_count);
 	for i: 0..procedures.count - 1 {
@@ -200,15 +206,35 @@ create_wasm :: () -> string {
 	}
 	add_unsigned_number(&function_codes, wasm_type_index(1, 1));
 	add_unsigned_number(&function_codes, wasm_type_index(1, 1));
+	add_outside_line(codes.count, LINE_START | LINE_LIBRARY);
 	generate_float_helper(&codes, true);
 	generate_float_helper(&codes, false);
 	add_unsigned_number(&function_codes, wasm_type_index(0, 0));
+	add_outside_line(codes.count, LINE_OUTSIDE);
 	wasm_out.clear();
 	w(0);
 	for i: 0..startup.count - 1 { w(WASM_CALL); w_number(wasm_functions[startup[i]]); }
 	w(WASM_END);
 	add_with_size(&codes, wasm_out);
 
+	//Called with 1 for stack overflow and 0 for other errors reported by WebAssembly. Memory on the stack can be full too and it's needed again
+	trap_type: Array(u8);
+	trap_type.add(WASM_FUNCTION);
+	trap_type.add(1);
+	trap_type.add(WASM_I32);
+	trap_type.add(0);
+	add_unsigned_number(&function_codes, wasm_type_index(trap_type));
+	wasm_out.clear();
+	w(0);
+	w(WASM_GET_GLOBAL); w(0); w_constant(WASM_STACK_START); w(WASM_LT);
+	w(WASM_GET); w(0); w(WASM_OR_I32); w(WASM_WIDEN);
+	w_constant(WASM_STACK_END); w(WASM_SET_GLOBAL); w(0);
+	w(WASM_CALL); w_number(wasm_functions[trap_procedure]);
+	w(WASM_END);
+	add_with_size(&codes, wasm_out);
+
+	lines_start := image_data.count;
+	add_lines_to_data();
 	for i: 0..relocations.count - 1 {	//all of them are in data
 		it := relocations[i];
 		set_number(&image_data, it.offset, wasm_data(it.target.offset), 8);
@@ -231,7 +257,7 @@ create_wasm :: () -> string {
 
 	content.add(1);
 	content.add(0);
-	add_unsigned_number(&content, (wasm_data(image_data.count) + WASM_PAGE - 1) / WASM_PAGE);
+	add_unsigned_number(&content, (wasm_data(image_data.count) - WASM_STACK_START + WASM_PAGE - 1) / WASM_PAGE);
 	add_wasm_section(&file, 5, &content);
 
 	content.add(1);		//address of the stack
@@ -242,13 +268,17 @@ create_wasm :: () -> string {
 	content.add(WASM_END);
 	add_wasm_section(&file, 6, &content);
 
-	content.add(2);
+	content.add(3);
 	content.add(6);
 	add_text(&content, "memory");
 	content.add(2);
 	content.add(0);
 	content.add(5);
 	add_text(&content, "start");
+	content.add(0);
+	add_unsigned_number(&content, imports.count + function_count - 2);
+	content.add(4);
+	add_text(&content, "trap");
 	content.add(0);
 	add_unsigned_number(&content, imports.count + function_count - 1);
 	add_wasm_section(&file, 7, &content);
@@ -263,12 +293,24 @@ create_wasm :: () -> string {
 		for i: 0..wasm_table.count - 1 { add_unsigned_number(&content, wasm_functions[wasm_table[i]]); }
 		add_wasm_section(&file, 9, &content);
 	}
-	add_wasm_section(&file, 10, &codes);
+	file.add(10);
+	add_unsigned_number(&file, codes.count);
+	for i: 0..wasm_values.count - 1 {
+		value := line_positions.count;
+		switch cast(NativeValue) wasm_value_kinds[i] {
+			case NativeValue.CODE { value = file.count; }
+			case NativeValue.CODE_SIZE { value = codes.count; }
+			case NativeValue.LINES { value = wasm_data(lines_start); }
+		}
+		for q: 0..4 { codes.data[wasm_values[i] + q] = cast(u8) (value >> q * 7 & 127 | (if q < 4 then 128 else 0)); }
+	}
+	add_bytes(&file, codes);
+	image_code = codes;
 
 	content.add(1);
 	content.add(0);
 	content.add(WASM_CONST_I32);
-	add_signed_number(&content, wasm_data(0));
+	add_signed_number(&content, wasm_data(0) - WASM_STACK_START);
 	content.add(WASM_END);
 	add_with_size(&content, image_data);
 	add_wasm_section(&file, 11, &content);
@@ -324,17 +366,23 @@ w_pop :: (reg: s64) { w(WASM_SET); w_number(wasm_homes[reg]); }
 //b or constant
 w_push_last :: (it: *NativeInstruction) { if it.is_constant { w_constant(it.value); } else { w_push(it.b); } }
 
+//Address for memory of WebAssembly
+w_push_wrapped :: (reg: s64) {
+	w_push(reg); w(WASM_WRAP);
+	w(WASM_CONST_I32); add_signed_number(&wasm_out, WASM_STACK_START); w(WASM_SUB_I32);
+}
+
 //Returns offset for the instruction
 w_push_address :: (reg: s64, offset: s64) -> s64 {
-	w_push(reg);
-	if offset < 0 || offset > 2147483647 {
-		w_constant(offset);
-		w(WASM_ADD);
-		w(WASM_WRAP);
-		return 0;
+	if offset >= 0 && offset <= 2147483647 {
+		w_push_wrapped(reg);
+		return offset;
 	}
+	w_push(reg);
+	w_constant(offset - WASM_STACK_START);
+	w(WASM_ADD);
 	w(WASM_WRAP);
-	return offset;
+	return 0;
 }
 
 w_memory :: (operation: s64, offset: s64) {
@@ -366,14 +414,32 @@ w_extend :: (kind: Kind) {
 }
 
 // ---------------------------------------- procedures
+//Position is from the start of the code in the file, the browser says it for every call
+add_outside_line :: (position: s64, kind: s64) {
+	add_line(position, add_string(""), kind);
+	add_code_place(position, 0, -1, false);
+}
+
 generate_wasm_procedure :: (index: s64, codes: *Array(u8)) {
 	info := procedures[index];
+	name := "";
+	is_ours := info.procedure == 0 || !is_in_library(info.procedure.token);
+	if is_ours && info.procedure != 0 && is_debug { name = info.name; }
+	procedure_index_now = index;
+	line_frame = 0;
+	add_line(codes.count, add_string(name), LINE_START | (if is_ours then 0 else LINE_LIBRARY));
+	add_code_place(codes.count, code[info.address].token, index, false);
+	first_line := line_positions.count;
+	first_place := code_places.count;
+	first_value := wasm_values.count;
 	prepare_native(info, procedure_ends[index], result_counts);
 	in_runtime = info.is_runtime;
 	wasm_result_count = result_counts[index];
 	wasm_memory_size = align(info.memory_size, 16);
 	wasm_out.clear();
 	choose_wasm_homes();
+	wasm_last_token = native[0].token;
+	add_line(0, wasm_last_token);
 
 	if wasm_memory_size > 0 {
 		w(WASM_GET_GLOBAL); w(0);
@@ -398,6 +464,9 @@ generate_wasm_procedure :: (index: s64, codes: *Array(u8)) {
 	else { header.add(0); }
 	add_unsigned_number(codes, header.count + wasm_out.count);
 	add_bytes(codes, header);
+	for i: first_line..line_positions.count - 1 { line_positions.data[i] += codes.count; }
+	for i: first_place..code_places.count - 1 { code_places.data[i].position += codes.count; }
+	for i: first_value..wasm_values.count - 1 { wasm_values.data[i] += codes.count; }
 	add_bytes(codes, wasm_out);
 	header.free();
 }
@@ -585,7 +654,15 @@ go_to_wasm_block :: (from: s64, to: s64, is_last: bool) {
 
 generate_wasm_block :: (index: s64) {
 	block := wasm_blocks[index];
-	for i: block.start..block.end - 1 { if !native[i].is_removed { generate_wasm_instruction(native[i]); } }
+	for i: block.start..block.end - 1 {
+		it := native[i];
+		if it.is_removed { continue; }
+		if it.token != wasm_last_token {
+			wasm_last_token = it.token;
+			add_line(wasm_out.count, wasm_last_token);
+		}
+		generate_wasm_instruction(it);
+	}
 	if block.jump == 0 {
 		if block.target >= 0 { go_to_wasm_block(index, block.target, true); }
 		else if block.next >= 0 { go_to_wasm_block(index, block.next, true); }
@@ -676,6 +753,14 @@ generate_wasm_instruction :: (it: *NativeInstruction) {
 		case Op.NATIVE {
 			value := 0;
 			switch cast(NativeValue) it.imm {
+				case NativeValue.CODE, NativeValue.CODE_SIZE, NativeValue.LINES, NativeValue.LINE_COUNT {
+					w(WASM_CONST_I64);
+					wasm_values.add(wasm_out.count);
+					wasm_value_kinds.add(it.imm);
+					add_number(&wasm_out, 0, 5);
+					w_pop(it.r);
+					return;
+				}
 				case NativeValue.PLACE { value = wasm_data(current_place); }
 				case NativeValue.GLOBALS, NativeValue.STACK { value = WASM_STACK_END; }
 				case NativeValue.GLOBALS_SIZE { value = zero_size; }
@@ -819,7 +904,7 @@ generate_wasm_call :: (it: *NativeInstruction) {
 	is_value := it.op == Op.CALL_VALUE;
 	count := if is_value then it.b - 1 else it.b;
 	if !in_runtime && !is_value && procedures[it.imm].is_runtime {	//error can be there, but the place is here
-		w(WASM_CONST_I32); add_signed_number(&wasm_out, wasm_data(current_place));
+		w(WASM_CONST_I32); add_signed_number(&wasm_out, wasm_data(current_place) - WASM_STACK_START);
 		w_constant(wasm_data(place_of_token(it.token)));
 		w_memory(WASM_STORE, 0);
 	}
@@ -869,8 +954,8 @@ wasm_store_of :: (size: s64) -> s64 { return if size == 1 then WASM_STORE8 else 
 //Everything is read before writing, they can overlap
 generate_wasm_copy :: (to: s64, from: s64, size: s64) {
 	if size > 32 {
-		w_push(to); w(WASM_WRAP);
-		w_push(from); w(WASM_WRAP);
+		w_push_wrapped(to);
+		w_push_wrapped(from);
 		w(WASM_CONST_I32); add_signed_number(&wasm_out, size);
 		w(WASM_MEMORY); w(10); w(0); w(0);
 		return;
@@ -882,8 +967,8 @@ generate_wasm_copy :: (to: s64, from: s64, size: s64) {
 		part := wasm_part(size - offset);
 		offsets[count] = offset;
 		count++;
-		w_push(to); w(WASM_WRAP);
-		w_push(from); w(WASM_WRAP);
+		w_push_wrapped(to);
+		w_push_wrapped(from);
 		w_memory(if part == 8 then WASM_LOAD else if part == 4 then WASM_LOAD32 else if part == 2 then WASM_LOAD16 else WASM_LOAD8, offset);
 		offset += part;
 	}
@@ -892,7 +977,7 @@ generate_wasm_copy :: (to: s64, from: s64, size: s64) {
 
 generate_wasm_zero :: (to: s64, size: s64) {
 	if size > 32 {
-		w_push(to); w(WASM_WRAP);
+		w_push_wrapped(to);
 		w(WASM_CONST_I32); w(0);
 		w(WASM_CONST_I32); add_signed_number(&wasm_out, size);
 		w(WASM_MEMORY); w(11); w(0);
@@ -901,9 +986,67 @@ generate_wasm_zero :: (to: s64, size: s64) {
 	offset := 0;
 	while offset < size {
 		part := wasm_part(size - offset);
-		w_push(to); w(WASM_WRAP);
+		w_push_wrapped(to);
 		w_constant(0);
 		w_memory(wasm_store_of(part), offset);
 		offset += part;
 	}
+}
+
+// ---------------------------------------- page
+base64 :: (bytes: string) -> string {
+	letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	result: Array(u8);
+	result.reserve((bytes.count + 2) / 3 * 4);
+	i := 0;
+	while i < bytes.count {
+		count := min(bytes.count - i, 3);
+		value := 0;
+		for q: 0..2 { value = value << 8 | (if q < count then cast(s64) cast(u8) bytes[i + q] else 0); }
+		for q: 0..3 { result.add(cast(u8) (if q <= count then letters[value >> (18 - q * 6) & 63] else '=')); }
+		i += 3;
+	}
+	return to_string(cast(ptr) result.data, result.count);
+}
+
+html_text :: (text: string) -> string {
+	result: Array(u8);
+	for i: 0..text.count - 1 {
+		switch text[i] {
+			case '&' { add_text(&result, "&amp;"); }
+			case '<' { add_text(&result, "&lt;"); }
+			case '>' { add_text(&result, "&gt;"); }
+			else { result.add(cast(u8) text[i]); }
+		}
+	}
+	return to_string(cast(ptr) result.data, result.count);
+}
+
+read_page_file :: (name: string) -> string {
+	text, ok := File.read(join(folder_of(exe_file()), name));
+	if !ok { print("File '"); print(name); println("' is not next to the compiler"); exit(2); }
+	return text;
+}
+
+//web.html with name of the page, web.js and the program on places {{title}}, {{host}} and {{program}}
+make_page :: (title: string, program: string) -> string {
+	page := read_page_file("web.html");
+	host := read_page_file("web.js");
+	result: Array(u8);
+	from := 0;
+	while true {
+		start := find_text(page, "{{", from);
+		end := if start < 0 then -1 else find_text(page, "}}", start);
+		if end < 0 { break; }
+		name := substring(page, start + 2, end - start - 2);
+		add_text(&result, substring(page, from, start - from));
+		add_text(&result, if name == "title" then html_text(title) else if name == "host" then host else base64(program));
+		from = end + 2;
+	}
+	add_text(&result, substring(page, from, page.count - from));
+	return to_string(cast(ptr) result.data, result.count);
+}
+find_text :: (text: string, part: string, from: s64) -> s64 {
+	for i: from..text.count - part.count { if text[i] == part[0] && text[i + 1] == part[1] { return i; } }
+	return -1;
 }

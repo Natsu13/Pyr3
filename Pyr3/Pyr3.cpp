@@ -21,7 +21,7 @@ static void print_help() {
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
-		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm\n"
+		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm. --build=name.html is page with it\n"
 		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
 		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
 		"  --no-console        built exe is without console window\n"
@@ -68,7 +68,7 @@ static int run_tests(const Program& program, const vector<wstring>& names, bool 
 static int build_exe(const Program& program, const Target* target, const fs::path& source, const string& name, bool without_console) {
 	fs::path exe = name.empty() ? source.stem() : fs::path(name);
 	string extension = target->extension;
-	if (!extension.empty() && _stricmp(exe.extension().u8string().c_str(), extension.c_str()) != 0) exe += extension;
+	if (!extension.empty() && !(is_wasm(target) && is_page(exe)) && _stricmp(exe.extension().u8string().c_str(), extension.c_str()) != 0) exe += extension;
 
 	error_code error;
 	if (fs::equivalent(exe, Utils::exe_file(), error) || !target->build(program, exe, without_console)) {
@@ -194,7 +194,7 @@ int main(int argc, char* argv[])
 	string build_name;
 	bool is_debug = false;
 	vector<size_t> addresses;
-	const Target* target = find_target("");
+	const Target* target = NULL;
 	string prelude_name;
 	vector<int> memory_lines;
 
@@ -255,6 +255,7 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	if (target == NULL) target = find_target(is_page(fs::u8path(build_name)) ? "wasm" : "");
 	if (test && (!addresses.empty() || print_memory || !memory_lines.empty() || print_tokens || (build && run))) {
 		printf("--test can be used only with one of --build and --run and without --address, --memory and --tokens\n");
 		return 2;
@@ -371,18 +372,20 @@ int main(int argc, char* argv[])
 
 	double compile_time = miliseconds_since(start);
 	if (print_bytecode) BytecodeDebuger(*program, &type_resolver).debug();
-	if (build && is_wasm(target) && !test) {
-		if (!addresses.empty()) {
-			printf("--address can't be used for wasm\n");
-			return 2;
-		}
+	if ((build || !addresses.empty()) && is_wasm(target) && !test) {
 		if (!WasmGenerator(*program).check(&interpret)) {
 			printf("\nCan't run because error occured\n");
 			return 1;
 		}
 	}
 	if (!addresses.empty()) {
-		auto image = target->generate(*program, false);
+		NativeImage image;
+		if (is_wasm(target)) {
+			WasmGenerator generator(*program);
+			generator.generate();
+			image = generator.get_image();
+		}
+		else image = target->generate(*program, false);
 		bool is_found = true;
 		for (auto address : addresses) is_found &= print_address(*program, image, address);
 		return is_found ? 0 : 1;

@@ -2,7 +2,7 @@
 #include "TypeResolver.h"
 
 const int WASM_PAGE = 65536;
-const int STACK_START = 1024;			//under it is nothing, so address 0 isn't used
+const int STACK_START = 1024;			//the first address of the program, it's 0 in memory of WebAssembly
 const int STACK_END = 8 * 1024 * 1024;	//it grows down
 
 enum WasmType { WASM_F64 = 0x7C, WASM_F32 = 0x7D, WASM_I64 = 0x7E, WASM_I32 = 0x7F, WASM_VOID = 0x40, WASM_FUNCTION = 0x60, WASM_TABLE = 0x70 };
@@ -10,7 +10,7 @@ enum WasmCode {
 	WASM_UNREACHABLE = 0x00, WASM_BLOCK = 0x02, WASM_LOOP = 0x03, WASM_IF = 0x04, WASM_ELSE = 0x05, WASM_END = 0x0B, WASM_BR = 0x0C, WASM_BR_IF = 0x0D, WASM_RETURN = 0x0F,
 	WASM_CALL = 0x10, WASM_CALL_INDIRECT = 0x11, WASM_GET = 0x20, WASM_SET = 0x21, WASM_TEE = 0x22, WASM_GET_GLOBAL = 0x23, WASM_SET_GLOBAL = 0x24,
 	WASM_LOAD = 0x29, WASM_LOAD8 = 0x31, WASM_LOAD16 = 0x33, WASM_LOAD32 = 0x35, WASM_STORE = 0x37, WASM_STORE8 = 0x3C, WASM_STORE16 = 0x3D, WASM_STORE32 = 0x3E,
-	WASM_CONST_I32 = 0x41, WASM_CONST_I64 = 0x42, WASM_CONST_F64 = 0x44, WASM_NOT = 0x45, WASM_EQZ = 0x50, WASM_EQ = 0x51, WASM_NE = 0x52, WASM_LT = 0x53, WASM_LE = 0x57, WASM_GE_U = 0x5A,
+	WASM_CONST_I32 = 0x41, WASM_CONST_I64 = 0x42, WASM_CONST_F64 = 0x44, WASM_SUB_I32 = 0x6B, WASM_OR_I32 = 0x72, WASM_NOT = 0x45, WASM_EQZ = 0x50, WASM_EQ = 0x51, WASM_NE = 0x52, WASM_LT = 0x53, WASM_LE = 0x57, WASM_GE_U = 0x5A,
 	WASM_LT_F64 = 0x63, WASM_GE_F64 = 0x66, WASM_ADD = 0x7C, WASM_SUB = 0x7D, WASM_MUL = 0x7E, WASM_DIV = 0x7F, WASM_MOD = 0x81, WASM_AND = 0x83, WASM_OR = 0x84, WASM_XOR = 0x85, WASM_SHL = 0x86, WASM_SHR = 0x87,
 	WASM_ABS_F64 = 0x99, WASM_SUB_F64 = 0xA1, WASM_WRAP = 0xA7, WASM_WIDEN_S = 0xAC, WASM_WIDEN = 0xAD, WASM_TRUNC = 0xB0, WASM_FLOAT_FROM_S64 = 0xB4, WASM_FLOAT_FROM_U64 = 0xB5, WASM_F32_FROM_F64 = 0xB6,
 	WASM_DOUBLE_FROM_S64 = 0xB9, WASM_DOUBLE_FROM_U64 = 0xBA, WASM_F64_FROM_F32 = 0xBB, WASM_BITS_OF_F32 = 0xBC, WASM_BITS_OF_F64 = 0xBD, WASM_F32_OF_BITS = 0xBE, WASM_F64_OF_BITS = 0xBF,
@@ -125,21 +125,33 @@ string WasmGenerator::generate() {
 		if (results[i] == 0 && program.procedures[i].procedure != NULL) results[i] = (int)program.types->return_types(program.procedures[i].procedure).size();
 	}
 
-	int function_count = count + 3;
+	int function_count = count + 4;
 	add_unsigned(function_codes, function_count);
 	add_unsigned(codes, function_count);
 	for (int i = 0; i < (int)program.procedures.size(); i++) {
 		if (!used[i]) continue;
 		add_unsigned(function_codes, type_index(program.procedures[i].parameter_count, results[i]));
-		string code = generate_procedure(i);
-		add_unsigned(codes, code.size());
-		codes += code;
+		auto& info = program.procedures[i];
+		bool is_ours = info.procedure == NULL || !is_library(info.procedure->token);
+		procedure_index = i;
+		lines.push_back({ codes.size(), add_string(is_ours && info.procedure != NULL && program.is_debug ? info.name : ""), LINE_START | (is_ours ? 0 : LINE_LIBRARY) });
+		image.places.push_back({ codes.size(), program.code[info.address].token, i, false });
+		size_t first_line = lines.size(), first_place = image.places.size(), first_value = native_values.size();
+		string header = generate_procedure(i);
+		add_unsigned(codes, header.size() + out.size());
+		codes += header;
+		for (size_t q = first_line; q < lines.size(); q++) lines[q].position += codes.size();
+		for (size_t q = first_place; q < image.places.size(); q++) image.places[q].position += codes.size();
+		for (size_t q = first_value; q < native_values.size(); q++) native_values[q].first += codes.size();
+		codes += out;
 	}
 	add_unsigned(function_codes, type_index(1, 1));
 	add_unsigned(function_codes, type_index(1, 1));
+	add_outside_line(codes, LINE_START | LINE_LIBRARY);
 	generate_float_helper(codes, true);
 	generate_float_helper(codes, false);
 	add_unsigned(function_codes, type_index(0, 0));
+	add_outside_line(codes, LINE_OUTSIDE);
 	string entry(1, (char)0);
 	for (int it : program.startup) {
 		entry += (char)WASM_CALL;
@@ -148,6 +160,26 @@ string WasmGenerator::generate() {
 	entry += (char)WASM_END;
 	add_unsigned(codes, entry.size());
 	codes += entry;
+
+	//Called with 1 for stack overflow and 0 for other errors reported by WebAssembly. Memory on the stack can be full too and it's needed again
+	add_unsigned(function_codes, type_index(string{ (char)WASM_FUNCTION, 1, (char)WASM_I32, 0 }));
+	out.clear();
+	byte(0);
+	byte(WASM_GET_GLOBAL); byte(0); push_constant(STACK_START); byte(WASM_LT);
+	byte(WASM_GET); byte(0); byte(WASM_OR_I32); byte(WASM_WIDEN);
+	push_constant(STACK_END); byte(WASM_SET_GLOBAL); byte(0);
+	byte(WASM_CALL); unsigned_number(functions[program.trap_procedure]);
+	byte(WASM_END);
+	add_unsigned(codes, out.size());
+	codes += out;
+
+	size_t lines_start = image.data.size();
+	for (auto& it : lines) {
+		uint32_t values[] = { (uint32_t)it.position, (uint32_t)it.frame };
+		image.data.append((const char*)values, 8);
+		image.relocations.push_back({ SECTION_DATA, image.data.size(), it.place, true, 0 });
+		image.data.append(8, 0);
+	}
 
 	size_t data_start = STACK_END + image.zero_size;
 	for (auto& it : image.relocations) { //all of them are in data
@@ -168,7 +200,7 @@ string WasmGenerator::generate() {
 	add_section(file, 4, content);
 
 	content = string("\1\0", 2);
-	add_unsigned(content, (data_start + image.data.size() + WASM_PAGE - 1) / WASM_PAGE);
+	add_unsigned(content, (data_start - STACK_START + image.data.size() + WASM_PAGE - 1) / WASM_PAGE);
 	add_section(file, 5, content);
 
 	content = string("\1", 1) + (char)WASM_I64 + (char)1 + (char)WASM_CONST_I64;	//address of the stack
@@ -176,7 +208,9 @@ string WasmGenerator::generate() {
 	content += (char)WASM_END;
 	add_section(file, 6, content);
 
-	content = string("\2\6memory\2\0\5start\0", 17);
+	content = string("\3\6memory\2\0\5start\0", 17);
+	add_unsigned(content, import_count + function_count - 2);
+	content += string("\4trap\0", 6);
 	add_unsigned(content, import_count + function_count - 1);
 	add_section(file, 7, content);
 
@@ -186,10 +220,17 @@ string WasmGenerator::generate() {
 		for (int it : table_functions) add_unsigned(content, it);
 		add_section(file, 9, content);
 	}
-	add_section(file, 10, codes);
+	file += (char)10;
+	add_unsigned(file, codes.size());
+	for (auto& it : native_values) {
+		long long value = it.second == NATIVE_CODE ? file.size() : it.second == NATIVE_CODE_SIZE ? codes.size() : it.second == NATIVE_LINES ? address_of({ SECTION_DATA, lines_start }) : lines.size();
+		for (int i = 0; i < 5; i++) codes[it.first + i] = (char)(value >> i * 7 & 127 | (i < 4 ? 128 : 0));
+	}
+	file += codes;
+	image.code = move(codes);
 
 	content = string("\1\0", 2) + (char)WASM_CONST_I32;
-	add_signed(content, (long long)data_start);
+	add_signed(content, (long long)data_start - STACK_START);
 	content += (char)WASM_END;
 	add_unsigned(content, image.data.size());
 	content += image.data;
@@ -230,6 +271,20 @@ void WasmGenerator::generate_float_helper(string& code, bool is_signed) {
 
 // ---------------------------------------------------------------- procedures
 
+//Position is from the start of the code in the file, the browser says it for every call
+void WasmGenerator::add_line(Token* token) {
+	image.places.push_back({ out.size(), token, procedure_index, false });
+	if (!program.is_debug) return;
+	if ((lines.back().frame & LINE_OUTSIDE) != LINE_START && place_of(token).offset == lines.back().place.offset) return;
+	lines.push_back({ out.size(), place_of(token), is_library(token) ? LINE_LIBRARY : 0 });
+}
+
+void WasmGenerator::add_outside_line(const string& codes, int kind) {
+	lines.push_back({ codes.size(), add_string(""), kind });
+	image.places.push_back({ codes.size(), NULL, -1, false });
+}
+
+//Returns what is before the code in out
 string WasmGenerator::generate_procedure(int index) {
 	auto& procedure = program.procedures[index];
 	NativeCode prepared(program, index, ends[index], results);
@@ -239,6 +294,8 @@ string WasmGenerator::generate_procedure(int index) {
 	memory_size = (procedure.memory_size + 15) / 16 * 16;
 	out.clear();
 	choose_homes();
+	last_token = prepared.code[0].token;
+	add_line(last_token);
 
 	if (memory_size > 0) {
 		byte(WASM_GET_GLOBAL); byte(0);
@@ -260,7 +317,7 @@ string WasmGenerator::generate_procedure(int index) {
 		header += (char)WASM_I64;
 	}
 	else header += (char)0;
-	return header + out;
+	return header;
 }
 
 //Two registers can share one variable when they don't have value at the same time
@@ -419,7 +476,15 @@ void WasmGenerator::go_to(int from, int to, bool is_last) {
 
 void WasmGenerator::generate_code(int index) {
 	auto& block = code_blocks[index];
-	for (int i = block.start; i < block.end; i++) if (!native->code[i].removed) generate_instruction(native->code[i]);
+	for (int i = block.start; i < block.end; i++) {
+		auto& it = native->code[i];
+		if (it.removed) continue;
+		if (it.token != last_token) {
+			last_token = it.token;
+			add_line(last_token);
+		}
+		generate_instruction(it);
+	}
 	if (block.jump == NULL) {
 		if (block.target >= 0) go_to(index, block.target, true);
 		else if (block.next >= 0) go_to(index, block.next, true);
@@ -458,15 +523,20 @@ void WasmGenerator::push_last(const NativeInstruction& it) {
 	else push(it.b);
 }
 
+void WasmGenerator::push_wrapped(int reg) {
+	push(reg); byte(WASM_WRAP);
+	byte(WASM_CONST_I32); add_signed(out, STACK_START); byte(WASM_SUB_I32);
+}
+
 int WasmGenerator::push_address(int reg, long long offset) {
-	push(reg);
-	if (offset < 0 || offset > INT_MAX) {
-		push_constant(offset);
-		byte(WASM_ADD);
-		offset = 0;
+	if (offset >= 0 && offset <= INT_MAX) {
+		push_wrapped(reg);
+		return (int)offset;
 	}
+	push(reg);
+	push_constant(offset - STACK_START); byte(WASM_ADD);
 	byte(WASM_WRAP);
-	return (int)offset;
+	return 0;
 }
 
 void WasmGenerator::memory_access(int opcode, int offset) {
@@ -564,6 +634,12 @@ void WasmGenerator::generate_instruction(const NativeInstruction& it) {
 		break;
 	}
 	case OP_NATIVE:
+		if (imm == NATIVE_CODE || imm == NATIVE_CODE_SIZE || imm == NATIVE_LINES || imm == NATIVE_LINE_COUNT) {
+			byte(WASM_CONST_I64);
+			native_values.push_back({ out.size(), (int)imm });
+			out.append(5, 0);
+			break;
+		}
 		push_constant(imm == NATIVE_PLACE ? address_of(current_place) : imm == NATIVE_GLOBALS ? STACK_END : imm == NATIVE_GLOBALS_SIZE ? (long long)image.zero_size : imm == NATIVE_STACK ? STACK_END : 0);
 		break;
 	default:
@@ -709,7 +785,7 @@ void WasmGenerator::generate_call(const NativeInstruction& it) {
 	bool is_value = it.instruction == OP_CALL_VALUE;
 	int count = is_value ? it.b - 1 : it.b;
 	if (!is_runtime && !is_value && program.procedures[(size_t)it.imm._s64].is_runtime) { //error can be there, but the place is here
-		byte(WASM_CONST_I32); add_signed(out, address_of(current_place));
+		byte(WASM_CONST_I32); add_signed(out, address_of(current_place) - STACK_START);
 		push_constant(address_of(place_of(it.token)));
 		memory_access(WASM_STORE, 0);
 	}
@@ -756,8 +832,8 @@ void WasmGenerator::generate_foreign_call(const NativeInstruction& it) {
 //Everything is read before writing, they can overlap
 void WasmGenerator::generate_copy(int to, int from, long long size) {
 	if (size > 32) {
-		push(to); byte(WASM_WRAP);
-		push(from); byte(WASM_WRAP);
+		push_wrapped(to);
+		push_wrapped(from);
 		byte(WASM_CONST_I32); add_signed(out, size);
 		byte(WASM_MEMORY); byte(10); byte(0); byte(0);
 		return;
@@ -766,8 +842,8 @@ void WasmGenerator::generate_copy(int to, int from, long long size) {
 	for (int offset = 0; offset < size;) {
 		int part = size - offset >= 8 ? 8 : size - offset >= 4 ? 4 : size - offset >= 2 ? 2 : 1;
 		parts.push_back({ offset, part });
-		push(to); byte(WASM_WRAP);
-		push(from); byte(WASM_WRAP);
+		push_wrapped(to);
+		push_wrapped(from);
 		memory_access(part == 8 ? WASM_LOAD : part == 4 ? WASM_LOAD32 : part == 2 ? WASM_LOAD16 : WASM_LOAD8, offset);
 		offset += part;
 	}
@@ -777,7 +853,7 @@ void WasmGenerator::generate_copy(int to, int from, long long size) {
 
 void WasmGenerator::generate_zero(int to, long long size) {
 	if (size > 32) {
-		push(to); byte(WASM_WRAP);
+		push_wrapped(to);
 		byte(WASM_CONST_I32); byte(0);
 		byte(WASM_CONST_I32); add_signed(out, size);
 		byte(WASM_MEMORY); byte(11); byte(0);
@@ -785,7 +861,7 @@ void WasmGenerator::generate_zero(int to, long long size) {
 	}
 	for (int offset = 0; offset < size;) {
 		int part = size - offset >= 8 ? 8 : size - offset >= 4 ? 4 : size - offset >= 2 ? 2 : 1;
-		push(to); byte(WASM_WRAP);
+		push_wrapped(to);
 		push_constant(0);
 		memory_access(part == 8 ? WASM_STORE : part == 4 ? WASM_STORE32 : part == 2 ? WASM_STORE16 : WASM_STORE8, offset);
 		offset += part;

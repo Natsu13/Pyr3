@@ -227,6 +227,8 @@
     <CopyFileToFolders Include="..\library\windows.pyr" />
     <CopyFileToFolders Include="..\library\linux.pyr" />
     <CopyFileToFolders Include="..\library\web.pyr" />
+    <CopyFileToFolders Include="..\library\web.js" />
+    <CopyFileToFolders Include="..\library\web.html" />
     <CopyFileToFolders Include="..\library\runtime.pyr" />
     <CopyFileToFolders Include="..\library\modules\array.pyr" />
     <CopyFileToFolders Include="..\library\modules\arrays.pyr" />

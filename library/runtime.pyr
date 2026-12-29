@@ -32,6 +32,8 @@ LINE_START :: 2;		//start of procedure, place is its name. It's empty for librar
 LINE_ERRORS :: 4;		//calls of fail at the end of procedure, they have the right place as argument
 LINE_OUTSIDE :: 6;		//called by the system
 
+HAS_STACK :: ARCH == X64 || ARCH == ARM64;		//return addresses are in memory, in WebAssembly only the browser knows them
+
 code_start := 0;
 code_size := 0;
 lines: *Line = 0;
@@ -838,8 +840,10 @@ remember_failed :: (position: s64, stack: s64) -> string {
 		found := find_line(position);
 		failed.position = position + 1;
 		failed.stack = stack;
-		if lines[found].frame & LINE_OUTSIDE == LINE_START { failed.stack -= not_pushed(code_start + lines[found].position, position, lines[found].frame / 8 * 8); }
-		else { failed.stack -= already_popped(position, lines[found].frame / 8 * 8); }
+		#if HAS_STACK {
+			if lines[found].frame & LINE_OUTSIDE == LINE_START { failed.stack -= not_pushed(code_start + lines[found].position, position, lines[found].frame / 8 * 8); }
+			else { failed.stack -= already_popped(position, lines[found].frame / 8 * 8); }
+		}
 		#if IS_DEBUG {
 			if lines[found].frame & LINE_OUTSIDE == LINE_START { found++; }		//there is the first line
 			if lines[found].place.count > 0 { place = lines[found].place; }
@@ -917,7 +921,7 @@ else {
 Walk :: struct {
 	position: s64;		//in code, it's return address
 	address: s64;		//of the found call from the start of code
-	stack: s64;
+	stack: s64;			//in WebAssembly is it number of the next call
 	link: s64;			//address of return when it isn't on the stack, only on ARM64
 	place: string;		//line of the program which was found, empty when it isn't known
 	name: string;		//of the procedure
@@ -940,14 +944,20 @@ next_call :: (walk: *Walk) -> bool {
 		walk.name = lines[i].place;
 		is_ours := false;
 		#if !IS_DEBUG { is_ours = lines[i].frame & LINE_LIBRARY == 0; }
-		address: *s64 = cast(ptr) (walk.stack + frame / 8 * 8);
-		#if ARCH == ARM64 {
-			if walk.link != 0 { address = &walk.link; }
-			walk.position = *address;
-			walk.link = 0;
+		#if !HAS_STACK {
+			walk.position = call_position(walk.stack);
+			walk.stack++;
 		}
-		else { walk.position = *address; }
-		walk.stack += frame / 8 * 8 + 8;
+		else {
+			address: *s64 = cast(ptr) (walk.stack + frame / 8 * 8);
+			#if ARCH == ARM64 {
+				if walk.link != 0 { address = &walk.link; }
+				walk.position = *address;
+				walk.link = 0;
+			}
+			else { walk.position = *address; }
+			walk.stack += frame / 8 * 8 + 8;
+		}
 		if walk.place.count > 0 || walk.name.count > 0 || is_ours { return true; }
 	}
 	return false;
@@ -956,7 +966,7 @@ next_call :: (walk: *Walk) -> bool {
 //The last place in the program from which was the runtime called through the library
 user_place :: () -> string {
 	#if !IS_DEBUG { return allocated_at; }
-	if code_size == 0 { return allocated_at; }
+	if code_size == 0 || !HAS_STACK { return allocated_at; }
 	walk: Walk;
 	place_stack := 0;
 	#if ARCH == ARM64 { #asm { mov x0, sp; str x0, place_stack } } else #if ARCH == X64 { #asm { mov place_stack, rsp } }
@@ -976,10 +986,16 @@ print_calls :: (place: string) {
 	if walk.position == 0 {
 		calls_stack := 0;
 		#if ARCH == ARM64 { #asm { mov x0, sp; str x0, calls_stack } } else #if ARCH == X64 { #asm { mov calls_stack, rsp } }
-		this := print_calls;
-		address: *s64 = cast(ptr) &this;
-		walk.position = *address + 1;
-		walk.stack = calls_stack;
+		#if !HAS_STACK {
+			walk.position = call_position(0);
+			walk.stack = 1;
+		}
+		else {
+			this := print_calls;
+			address: *s64 = cast(ptr) &this;
+			walk.position = *address + 1;
+			walk.stack = calls_stack;
+		}
 	}
 	first := "";
 	is_first := true;

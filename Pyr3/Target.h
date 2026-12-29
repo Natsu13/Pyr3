@@ -18,5 +18,6 @@ struct Target {
 
 bool is_arm(const Target* target);
 bool is_wasm(const Target* target);
+bool is_page(const fs::path& file);		//game.html is page with the program in WebAssembly inside
 const Target* find_target(const string& name);	//the first one for empty name, NULL when not exists
 string target_names();

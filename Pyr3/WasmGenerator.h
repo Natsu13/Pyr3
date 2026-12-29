@@ -3,7 +3,8 @@
 #include "NativeCode.h"
 
 //Changes bytecode to file with WebAssembly. Registers of the bytecode are local variables i64, numbers are always extended to the whole 64 bits and floats are there as their bits.
-//Addresses have 64 bits as everywhere, they are made shorter only for reading and writing of memory. Memory is: nothing for address 0, stack, globals, data and then what the program adds
+//Addresses have 64 bits as everywhere, they are made shorter only for reading and writing of memory. Memory is: stack, globals, data and then what the program adds.
+//Memory of WebAssembly starts at address STACK_START of the program, so smaller addresses are out of the memory and WebAssembly itself reports them
 class WasmGenerator : private ImageGenerator {
 private:
 	//Jumps are changed to blocks and loops, they are found by the tree of dominators (Ramsey: Beyond Relooper)
@@ -19,7 +20,16 @@ private:
 		vector<int> joins;		//blocks which are placed behind this one, because more ways go there
 	};
 
+	struct Line {
+		size_t position;
+		Symbol place;
+		int frame;				//what is it, nothing is on the stack
+	};
+
 	int import_count = 0;
+	vector<Line> lines;			//sorted by position in the code
+	vector<pair<size_t, int>> native_values;	//constants in the code which are known at the end
+	int procedure_index = -1;
 	map<string, int> types;
 	vector<string> type_codes;
 	vector<int> functions;			//index of function for every procedure
@@ -31,6 +41,7 @@ private:
 	int memory_size = 0;
 	int result_count = 0;
 	bool is_runtime = false;
+	Token* last_token = NULL;
 	const NativeCode* native = NULL;
 	vector<CodeBlock> code_blocks;
 	vector<int> frames;				//opened blocks, for every one where the jump out of it goes, -1 for if
@@ -53,6 +64,10 @@ private:
 	void push_float(int reg, bool is_double);
 	void pop_float(int reg, bool is_double);
 	void extend(ValueKind kind);
+
+	void push_wrapped(int reg);		//address for memory of WebAssembly
+	void add_line(Token* token);
+	void add_outside_line(const string& codes, int kind);
 
 	string generate_procedure(int index);
 	void choose_homes();
@@ -77,4 +92,5 @@ public:
 	WasmGenerator(const Program& program) : ImageGenerator(program, false) {}
 	bool check(Interpret* interpret);	//what can't be in WebAssembly is reported as error
 	string generate();
+	const NativeImage& get_image() const { return image; }
 };

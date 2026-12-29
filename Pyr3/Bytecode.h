@@ -211,6 +211,7 @@ struct Program {
 	vector<int> startup;		//procedures called one after another
 	int fail_procedure = -1;	//gets place in source code and message
 	int fail_index_procedure = -1;	//gets place, index, count and if it was string
+	int trap_procedure = -1;		//only in WebAssembly, called when it reports an error, gets if it was stack overflow
 	set<string> runtime_files;
 	bool is_debug = true;		//lines and names of procedures are in the exe
 	bool is_testing = false;	//errors show also the code and there is no file for debugger

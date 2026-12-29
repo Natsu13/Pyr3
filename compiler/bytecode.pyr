@@ -177,6 +177,7 @@ with_variables := false;			//debugger sees variables, so each has its own place 
 startup: Array(s64);				//procedures called one after another
 fail_procedure := -1;				//gets place in source code and message
 fail_index_procedure := -1;			//gets place, index, count and if it was string
+trap_procedure := -1;				//only in WebAssembly, called when it reports an error, gets if it was stack overflow
 join_procedure := -1;				//for joining of texts, -1 when prelude doesn't have them
 concat_procedure := -1;
 runtime_files: Map(string, bool);

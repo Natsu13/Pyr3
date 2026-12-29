@@ -7,7 +7,7 @@
 #   testing\*.pyr  programs with #test, output without times must be same as in .expected and exit code 1 when there is FAIL
 #   errors\*.pyr   output must contain every line of .expected and exit code 1
 #   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
-#   -Target wasm   programs run in Node by web.js
+#   -Target wasm   programs run in Node by library\web.js
 #   -Target linux-arm64 -Remote name@address    programs for ARM64 run on other computer by ssh, there are also tests in arm64\.
 #                  They are in a temporary folder there, two run at the same time and at the end is the folder deleted
 #   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first. With linux-arm64 it runs on the other computer
@@ -141,7 +141,7 @@ $run_test = {
         $result = Start-Build $built
         if ($result.Code -eq 0) {
             if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }
-            elseif ($isWasm) { $result = Start-Program 'node' "`"$root\tests\web.js`" `"$built`" $arguments" $keyboard }
+            elseif ($isWasm) { $result = Start-Program 'node' "`"$root\library\web.js`" `"$built`" $arguments" $keyboard }
             else { $result = Start-Program $built $arguments $keyboard }
         }
     }
@@ -188,10 +188,10 @@ if ($isArm) { $folders += "$PSScriptRoot\arm64\*.pyr" }
 if ($isWasm) { $folders += "$PSScriptRoot\wasm\*.pyr" }
 $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'errors\run_asm', 'linux\syscall' #others for ARM64 are in arm64
 #Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
-$not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'console_module', 'file_module', 'folder_module', 'garbage_collector', 'input_module', 'memory_places', 'prelude_own', 'process_module',
+$not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'file_module', 'folder_module', 'garbage_collector', 'input_module', 'memory_places', 'prelude_own', 'process_module',
     'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow'
-#These aren't done yet: modules which need the system and errors with procedures from which it was called
-$not_in_wasm += 'math_module', 'ok\membersof_array', 'random_module', 'time_module', 'calls_deep', 'calls_free', 'calls_global', 'calls_index', 'calls_library', 'calls_memory', 'calls_small', 'null_pointer', 'stack_overflow'
+#These aren't done yet: modules which need the system
+$not_in_wasm += 'math_module', 'ok\membersof_array', 'random_module'
 $tests = foreach ($test in Get-ChildItem $folders) {
     $name = "$($test.Directory.Name)\$($test.BaseName)"
     if ($isArm -and $name -in $only_x64) { continue }
@@ -211,7 +211,7 @@ $tests = foreach ($test in Get-ChildItem $folders) {
 
     $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; keyboard = $keyboard; isAddresses = $false }
     @{ Name = $name; Values = $values }
-    if ($Build -and -not $isWasm -and (Test-Path ([IO.Path]::ChangeExtension($test.FullName, '.addresses')))) {
+    if ($Build -and (Test-Path ([IO.Path]::ChangeExtension($test.FullName, '.addresses')))) {
         $values = $values.Clone()
         $values.isAddresses = $true
         @{ Name = "$name addresses"; Values = $values }

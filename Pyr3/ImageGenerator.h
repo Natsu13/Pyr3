@@ -5,6 +5,12 @@
 bool is_system_call(const ForeignProcedure& foreign);
 bool is_wasm_instruction(const ForeignProcedure& foreign);
 
+//Table of lines, the same numbers are in runtime.pyr
+const int LINE_LIBRARY = 1;
+const int LINE_START = 2;
+const int LINE_ERRORS = 4;
+const int LINE_OUTSIDE = 6;
+
 //What is the same for machine code and WebAssembly: which procedures are used and data of the program
 class ImageGenerator {
 protected:

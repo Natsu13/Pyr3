@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+	:root { color-scheme: dark; }
+	* { box-sizing: border-box; }
+	body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: #14161a; color: #d7dae0; font: 14px/1.4 system-ui, sans-serif; }
+	header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid #2b2f37; }
+	h1 { margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#status { flex: 1; color: #969ca8; white-space: nowrap; }
+	#status.wrong { color: #ff8a80; }
+	button { padding: 4px 12px; border: 1px solid #434955; border-radius: 4px; background: #22262d; color: inherit; font: inherit; cursor: pointer; }
+	button:hover { background: #2d323b; }
+	button:focus-visible, #console:focus-visible { outline: 2px solid #7fb4ff; outline-offset: -2px; }
+	/* 80 letters are always in the width of the page */
+	#console { flex: 1; min-height: 0; margin: 0; padding: 12px 16px; overflow: auto; font: clamp(5px, calc((100vw - 52px) / 49), 15px)/1.2 Consolas, Menlo, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+	#console div { min-height: 1.2em; }
+</style>
+</head>
+<body>
+<header>
+	<h1>{{title}}</h1>
+	<span id="status" role="status"></span>
+	<button id="button" type="button"></button>
+</header>
+<div id="console" role="log" aria-live="off" aria-label="Output of the program" tabindex="0"></div>
+
+<script type="text/plain" id="host">
+{{host}}
+</script>
+<script type="text/plain" id="program">{{program}}</script>
+<script>
+const ROWS = 30;			//part of the output where the cursor can move, as in window of console
+const MAX_LINES = 5000;		//older ones are removed
+const COLORS = ['#3b4048', '#f0616d', '#7ec96f', '#e5c07b', '#5fa8f5', '#c678dd', '#4fc1cf', '#d7dae0', '#6b7280', '#ff8a80', '#a5e594', '#ffd98a', '#8cc4ff', '#e2a0f5', '#7fe0ec', '#ffffff'];
+
+const output = document.getElementById('console');
+const status_text = document.getElementById('status');
+const button = document.getElementById('button');
+
+// ---------------------------------------- console
+let lines, top_line, row, column, color, background, is_bold, style, rest, decoder;
+let is_waiting = false;
+
+function clear_console() {
+	output.textContent = '';
+	lines = [];
+	top_line = row = column = 0;
+	rest = '';
+	decoder = new TextDecoder();
+	reset_style();
+}
+function reset_style() { color = background = style = ''; is_bold = false; }
+
+function line_at(index) {
+	while (lines.length <= index) {
+		lines.push({ letters: [], styles: [], element: document.createElement('div'), is_changed: true });	//it's added to the page in show
+	}
+	const line = lines[index];
+	line.is_changed = true;
+	return line;
+}
+
+function new_line() {
+	column = 0;
+	row++;
+	if (row - top_line >= ROWS) top_line++;
+	line_at(row);
+	if (lines.length <= MAX_LINES + 500) return;
+	const count = lines.length - MAX_LINES;
+	for (const line of lines.splice(0, count)) line.element.remove();
+	row -= count;
+	top_line -= count;
+}
+
+function put(letter) {
+	const line = line_at(row);
+	while (line.letters.length < column) { line.letters.push(' '); line.styles.push(''); }
+	line.letters[column] = letter;
+	line.styles[column] = style;
+	column++;
+}
+
+function erase(line, from, to) {
+	if (to >= line.letters.length) { line.letters.length = line.styles.length = Math.min(from, line.letters.length); return; }
+	for (let i = from; i < to; i++) { line.letters[i] = ' '; line.styles[i] = ''; }
+}
+
+//38;2;r;g;b or 38;5;n, returns how many numbers it used
+function read_color(numbers, i) {
+	if (numbers[i] == 2) return [`rgb(${numbers[i + 1] || 0},${numbers[i + 2] || 0},${numbers[i + 3] || 0})`, 4];
+	const n = numbers[i + 1] || 0;
+	if (n < 16) return [COLORS[n], 2];
+	if (n >= 232) { const gray = n * 10 - 2312; return [`rgb(${gray},${gray},${gray})`, 2]; }
+	const part = (it) => it % 6 && it % 6 * 40 + 55;
+	return [`rgb(${part(Math.floor((n - 16) / 36))},${part(Math.floor((n - 16) / 6))},${part(n - 16)})`, 2];
+}
+
+function set_style(numbers) {
+	for (let i = 0; i < numbers.length; i++) {
+		const n = numbers[i];
+		if (n == 0) reset_style();
+		else if (n == 1) is_bold = true;
+		else if (n == 22) is_bold = false;
+		else if (n >= 30 && n <= 37) color = COLORS[n - 30];
+		else if (n >= 90 && n <= 97) color = COLORS[n - 82];
+		else if (n == 39) color = '';
+		else if (n >= 40 && n <= 47) background = COLORS[n - 40];
+		else if (n >= 100 && n <= 107) background = COLORS[n - 92];
+		else if (n == 49) background = '';
+		else if (n == 38 || n == 48) {
+			const [value, count] = read_color(numbers, i + 1);
+			if (n == 38) color = value; else background = value;
+			i += count;
+		}
+	}
+	style = (color && `color:${color};`) + (background && `background:${background};`) + (is_bold ? 'font-weight:bold;' : '');
+}
+
+function command(letter, text) {
+	if (text[0] == '?') return;		//hidden cursor, there is none
+	const numbers = text.split(';').map(Number);
+	const count = numbers[0] || 1;
+	switch (letter) {
+		case 'm': set_style(numbers); break;
+		case 'H': case 'f': row = top_line + Math.min(count, ROWS) - 1; column = (numbers[1] || 1) - 1; break;
+		case 'A': row = Math.max(row - count, top_line); break;
+		case 'B': row = Math.min(row + count, top_line + ROWS - 1); break;
+		case 'C': column += count; break;
+		case 'D': column = Math.max(column - count, 0); break;
+		case 'G': column = count - 1; break;
+		case 'K': erase(line_at(row), numbers[0] ? 0 : column, numbers[0] == 1 ? column + 1 : Infinity); break;
+		case 'J':
+			for (let i = numbers[0] ? top_line : row; i < (numbers[0] == 1 ? row + 1 : lines.length); i++) {
+				const is_part = i == row && numbers[0] < 2;
+				erase(line_at(i), is_part && !numbers[0] ? column : 0, is_part && numbers[0] ? column + 1 : Infinity);
+			}
+			break;
+	}
+}
+
+function write(bytes) {
+	const text = rest + decoder.decode(bytes, { stream: true });
+	const sequence = /\x1b\[([?0-9;]*)([@-~])/y;
+	rest = '';
+	for (let i = 0; i < text.length;) {
+		const letter = String.fromCodePoint(text.codePointAt(i));
+		if (letter == '\x1b') {
+			sequence.lastIndex = i;
+			const found = sequence.exec(text);
+			if (found) { command(found[2], found[1]); i += found[0].length; continue; }
+			if (/^\x1b(\[[?0-9;]*)?$/.test(text.slice(i, i + 64))) { rest = text.slice(i); break; }	//the end comes later
+		}
+		else if (letter == '\n') new_line();
+		else if (letter == '\r') column = 0;
+		else if (letter == '\b') column = Math.max(column - 1, 0);
+		else if (letter == '\t') column += 8 - column % 8;
+		else if (letter >= ' ') put(letter);
+		i += letter.length;
+	}
+	if (!is_waiting) { is_waiting = true; requestAnimationFrame(show); }
+}
+
+//Only changed lines, once for every picture of the browser
+function show() {
+	is_waiting = false;
+	const added = [];
+	const is_at_end = output.scrollHeight - output.scrollTop - output.clientHeight < 30;
+	for (const line of lines) {
+		if (!line.is_changed) continue;
+		line.is_changed = false;
+		const parts = [];
+		for (let start = 0; start < line.letters.length;) {
+			let end = start + 1;
+			while (end < line.letters.length && line.styles[end] == line.styles[start]) end++;
+			const text = line.letters.slice(start, end).join('');
+			if (line.styles[start]) {
+				const part = document.createElement('span');
+				part.style.cssText = line.styles[start];
+				part.textContent = text;
+				parts.push(part);
+			}
+			else parts.push(text);
+			start = end;
+		}
+		line.element.replaceChildren(...parts);
+		if (!line.element.parentNode) added.push(line.element);
+	}
+	output.append(...added);
+	if (is_at_end) output.scrollTop = output.scrollHeight;
+}
+
+// ---------------------------------------- program
+const program = Uint8Array.from(atob(document.getElementById('program').textContent), (it) => it.charCodeAt(0));
+const host = URL.createObjectURL(new Blob([document.getElementById('host').textContent], { type: 'text/javascript' }));
+let worker = null;
+
+function finish(text, is_wrong) {
+	worker.terminate();
+	worker = null;
+	status_text.textContent = text;
+	status_text.className = is_wrong ? 'wrong' : '';
+	button.textContent = 'Run again';
+}
+
+function start() {
+	clear_console();
+	status_text.textContent = 'Running';
+	status_text.className = '';
+	button.textContent = 'Stop';
+	worker = new Worker(host);
+	worker.onmessage = (event) => {
+		if (typeof event.data != 'number') write(event.data);
+		else if (event.data == 0) finish('Finished', false);
+		else finish(`Ended with code ${event.data}`, true);
+	};
+	worker.onerror = (event) => finish(event.message || "The program can't be started", true);
+	worker.postMessage(program);
+}
+
+button.onclick = () => { if (worker) finish('Stopped', false); else start(); };
+start();
+</script>
+</body>
+</html>
