@@ -251,6 +251,8 @@
     <CopyFileToFolders Include="..\library\modules\gl.pyr" />
     <CopyFileToFolders Include="..\library\modules\keyboard.pyr" />
     <CopyFileToFolders Include="..\library\modules\mouse.pyr" />
+    <CopyFileToFolders Include="..\library\modules\draw.pyr" />
+    <CopyFileToFolders Include="..\library\modules\png.pyr" />
     <CopyFileToFolders Include="..\library\modules\window.pyr" />
     <CopyFileToFolders Include="..\library\modules\time.pyr" />
     <CopyFileToFolders Include="..\library\modules\folder.pyr" />

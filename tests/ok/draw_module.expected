@@ -1,0 +1,39 @@
+background 0,0: 10 20 30
+rectangle 5,5: 255 128 0
+rectangle 24,14: 255 128 0
+beside 4,5: 10 20 30
+beside 25,14: 10 20 30
+circle 60,20: 0 0 255
+circle 51,20: 0 0 255
+beside 52,12: 10 20 30
+beside 48,20: 10 20 30
+line 100,10: 255 255 255
+line 119,10: 255 255 255
+beside 120,10: 10 20 30
+beside 110,9: 10 20 30
+beside 110,11: 10 20 30
+thick line 99,25: 255 255 255
+thick line 101,25: 255 255 255
+beside 102,25: 10 20 30
+skew line 140,20: 255 255 255
+beside 140,26: 10 20 30
+clear one 175,10: 59 67 75
+half 175,5: 34 43 52
+image 11,11: 255 0 0
+image 19,19: 255 0 0
+clear part 20,15: 255 255 255
+over 12,12: 0 0 255
+dark 60,0: 128 0 0
+dark 61,0: 0 0 0
+40 30
+true
+0
+41 27
+true
+true
+true
+true
+true
+5000
+true
+0

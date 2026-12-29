@@ -1,0 +1,88 @@
+//Game drawn by module draw: catch the coins by the arrows or by the mouse. Ends by Escape. In Windows and also in the browser:
+//  Pyr3.exe --build=coins.exe examples/coins.pyr
+//  Pyr3.exe --build=coins.html examples/coins.pyr
+Window :: #import "window";
+Draw :: #import "draw";
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+Random :: #import "random";
+#import "string";
+
+Coin :: struct { x: f64; y: f64; speed: f64; }
+
+SIZE :: 48.0;
+BASKET :: 110.0;
+
+picture: Draw.Image;
+coins: Coin[5];
+basket: f64;		//its middle
+score := 0;
+lives := 3;
+
+main :: () {
+	Window.open("Mince", 640, 480);
+	picture = Draw.load(#embed "images/coin.png");
+	basket = 320.0;
+	start();
+	Window.run(draw);
+}
+
+start :: () {
+	score = 0;
+	lives = 3;
+	for *coin, i: coins { throw_coin(coin); coin.y -= i * 130.0; }
+}
+
+//Somewhere above the window
+throw_coin :: (coin: *Coin) {
+	coin.x = Random.between(0, Window.width() - 48);
+	coin.y = -SIZE;
+	coin.speed = 130.0 + Random.between(0, 60) + score * 4.0;
+}
+
+draw :: (seconds: f64) {
+	width: f64 = Window.width();
+	height: f64 = Window.height();
+	if Keyboard.is_pressed(.Escape) { Window.close(); }
+	if Keyboard.is_down(.Left) { basket -= seconds * 500.0; }
+	if Keyboard.is_down(.Right) { basket += seconds * 500.0; }
+	if Mouse.is_down(.Left) { basket = Mouse.position().x; }
+	basket = min(max(basket, BASKET / 2.0), width - BASKET / 2.0);
+	top := height - 50.0;
+
+	if lives > 0 {
+		for *coin: coins {
+			coin.y += coin.speed * seconds;
+			if coin.y + SIZE > top && coin.y < top && abs(coin.x + SIZE / 2.0 - basket) < BASKET / 2.0 { score++; throw_coin(coin); }
+			else if coin.y > height { lives--; throw_coin(coin); }
+		}
+	}
+	else if Keyboard.is_pressed(.Space) { start(); }
+
+	Draw.clear(24, 28, 40);
+	Draw.color(255, 255, 255);
+	for coin: coins { Draw.image(picture, coin.x, coin.y); }
+
+	Draw.color(176, 112, 62);
+	Draw.rectangle(basket - BASKET / 2.0, top, BASKET, 34);
+	Draw.color(120, 72, 38);
+	for i: 1..2 { Draw.line(basket - BASKET / 2.0, top + i * 11, basket + BASKET / 2.0, top + i * 11, 2); }
+
+	Draw.color(255, 255, 255);
+	Draw.text(format("Skóre: %d", score), 16, 10, 26);
+	for i: 1..3 {
+		if i > lives { Draw.color(70, 76, 92); } else { Draw.color(235, 84, 84); }
+		Draw.circle(width - i * 32, 28, 10);
+	}
+	if lives <= 0 {
+		Draw.color(0, 0, 0, 150);
+		Draw.rectangle(0, 0, width, height);
+		Draw.color(255, 255, 255);
+		write_middle("Konec hry", height / 2.0 - 70.0, 60);
+		write_middle("Mezerník začne znovu", height / 2.0 + 20.0, 22);
+	}
+}
+
+write_middle :: (text: string, y: f64, size: f64) {
+	Draw.text(text, (cast(f64) Window.width() - Draw.text_width(text, size)) / 2.0, y, size);
+}

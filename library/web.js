@@ -125,6 +125,7 @@ function run_program(bytes, is_console, write, finish, canvas, tell) {
 	const bytes_of = (data, size) => new Uint8Array(exports.memory.buffer, Number(data) - FIRST_ADDRESS, size === undefined ? undefined : Number(size));
 	const text_of = (data, size) => new TextDecoder().decode(bytes_of(data, size));
 	const gl = make_gl(bytes_of);
+	let letter = null;
 
 	const web = {
 		web_write(data, size) { write(bytes_of(data, size)); },
@@ -147,6 +148,19 @@ function run_program(bytes, is_console, write, finish, canvas, tell) {
 			if (!gl.open(canvas)) return 0;
 			tell({ title: text_of(title, size), width, height });
 			return 1;
+		},
+		//Letter for module draw, white with the same number in all four bytes
+		web_draw_letter(text, count, size, x, y, side, to) {
+			if (!letter || letter.canvas.width !== side) letter = new OffscreenCanvas(side, side).getContext('2d', { willReadFrequently: true });
+			let value = text_of(text, count);
+			if (/\p{Extended_Pictographic}/u.test(value)) value += '\uFE0E';	// smile without own colors, only its shape is used
+			letter.clearRect(0, 0, side, side);
+			letter.font = `${size}px "Segoe UI", system-ui, sans-serif`;
+			letter.fillStyle = '#fff';
+			letter.fillText(value, x, y);
+			const from = letter.getImageData(0, 0, side, side).data, result = bytes_of(to, side * side * 4);
+			for (let i = 0; i < from.length; i++) result[i] = from[i | 3];
+			return Math.round(letter.measureText(value).width * 64);
 		},
 		web_window_title(title, size) { tell({ title: text_of(title, size) }); },
 		web_window_run(step) {

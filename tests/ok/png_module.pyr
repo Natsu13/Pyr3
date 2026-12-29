@@ -1,0 +1,40 @@
+//Every file has other kind of pixels, other way of packing and all filters
+Png :: #import "png";
+
+show :: (name: string, data: u8[..]) {
+	picture, error := Png.read(data);
+	if error != "" { print("%s: %s\n", name, error); return; }
+	sum := 0;
+	for value: picture.pixels { sum = (sum * 31 + value) % 1000003; }
+	print("%s %d %d %d\n", name, picture.width, picture.height, sum);
+	free(picture.pixels.data);
+}
+
+RGBA :: #embed "images/rgba.png";
+GRAY :: #embed "images/gray.png";
+
+main :: () {
+	show("rgba", RGBA);
+	show("rgb", #embed "images/rgb.png");
+	show("gray", GRAY);
+	show("gray_alpha16", #embed "images/gray_alpha16.png");
+	show("colors", #embed "images/colors.png");
+	show("bits", #embed "images/bits.png");
+	show("interlaced", #embed "images/interlaced.png");
+	show("short", RGBA[0..200]);
+	show("nothing", RGBA[0..5]);
+
+	//No damaged byte may end the program
+	wrong := 0;
+	data: u8[];
+	data.count = RGBA.count;
+	data.data = malloc(data.count);
+	for i: 0..data.count / 7 - 1 {
+		copy_memory(data.data, cast(ptr) RGBA, data.count);
+		data[i * 7] = cast(u8) (data[i * 7] ^ 85);
+		picture, error := Png.read(data);
+		if error != "" { wrong++; } else { free(picture.pixels.data); }
+	}
+	println(wrong > 100);
+	free(data.data);
+}

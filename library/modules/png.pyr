@@ -1,0 +1,316 @@
+//Pictures in PNG:
+//  Png :: #import "png";
+//  picture, error := Png.read(#embed "tree.png");
+//  if error != "" { println(error); return; }
+//  println(picture.width);  red := picture.pixels[(y * picture.width + x) * 4];		every pixel is red, green, blue and alpha from 0 to 255
+//  free(picture.pixels.data);
+//Module draw does it by Draw.load. Interlaced pictures aren't supported, from 16 bits are used the upper 8
+
+Picture :: struct {
+	width: s64;
+	height: s64;
+	pixels: u8[];		//from the upper row
+}
+
+LARGEST_SIDE :: 32768;
+
+read :: (data: u8[..]) -> Picture, string #must {
+	empty: Picture;
+	result: Picture;
+	start: u8[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+	if data.count < 33 { return empty, "It isn't PNG"; }
+	for value, i: start { if data[i] != value { return empty, "It isn't PNG"; } }
+	if !is_name(data, 12, "IHDR") { return empty, "PNG is damaged"; }
+
+	result.width = big(data, 16);
+	result.height = big(data, 20);
+	bits := cast(s64) data[24];
+	kind := cast(s64) data[25];
+	if result.width == 0 || result.height == 0 || result.width > LARGEST_SIDE || result.height > LARGEST_SIDE { return empty, "Wrong size of PNG"; }
+	if data[28] != 0 { return empty, "Interlaced PNG isn't supported"; }
+	channels := 0;
+	switch kind {
+		case 0, 3 { channels = 1; }		//gray, number of color from the list
+		case 2 { channels = 3; }
+		case 4 { channels = 2; }
+		case 6 { channels = 4; }
+	}
+	if channels == 0 || !(bits == 8 || (bits == 16 && kind != 3) || ((bits == 1 || bits == 2 || bits == 4) && channels == 1)) { return empty, "Unknown kind of PNG"; }
+
+	//Packed data can be in more parts
+	packed: u8[];
+	packed.data = malloc(data.count);
+	defer free(packed.data);
+	colors: u8[1024];		//list of colors, all of them are visible
+	for i: 0..255 { colors[i * 4 + 3] = 255; }
+	clear_color: s64[3] = { -1, -1, -1 };	//this one isn't visible
+	count := 0;
+	position := 8;
+	while position + 12 <= data.count {
+		size := big(data, position);
+		place := position + 8;
+		if size > data.count - place - 4 { return empty, "PNG isn't complete"; }
+		if is_name(data, position + 4, "IDAT") {
+			copy_memory(packed.data + count, cast(ptr) data + place, size);
+			count += size;
+		}
+		else if is_name(data, position + 4, "PLTE") {
+			for i: 0..min(size / 3, 256) - 1 { for q: 0..2 { colors[i * 4 + q] = data[place + i * 3 + q]; } }
+		}
+		else if is_name(data, position + 4, "tRNS") {
+			if kind == 3 { for i: 0..min(size, 256) - 1 { colors[i * 4 + 3] = data[place + i]; } }
+			else { for i: 0..min(size / 2, 3) - 1 { clear_color[i] = cast(s64) data[place + i * 2] * 256 + data[place + i * 2 + 1]; } }
+		}
+		else if is_name(data, position + 4, "IEND") { break; }
+		position = place + size + 4;
+	}
+	packed.count = count;
+
+	pixel := max(bits * channels / 8, 1);		//bytes between the same values of two pixels
+	row := (result.width * channels * bits + 7) / 8;
+	rows: u8[];
+	rows.count = (row + 1) * result.height;
+	rows.data = malloc(rows.count);
+	defer free(rows.data);
+	if rows.data == 0 || !unpack(packed, rows) { return empty, "PNG is damaged"; }
+	if !remove_filters(rows, row, result.height, pixel) { return empty, "PNG is damaged"; }
+
+	result.pixels.count = result.width * result.height * 4;
+	result.pixels.data = malloc(result.pixels.count);
+	to := result.pixels.data;
+	scale := if bits < 8 && kind == 0 then 255 / ((1 << bits) - 1) else 1;
+	for y: 0..result.height - 1 {
+		line := rows.data + y * (row + 1) + 1;
+		for x: 0..result.width - 1 {
+			values: s64[4];
+			is_clear := clear_color[0] != -1;
+			for q: 0..channels - 1 {
+				at := x * channels + q;
+				value := 0;
+				if bits == 8 { value = line[at]; }
+				else if bits == 16 { value = cast(s64) line[at * 2] * 256 + line[at * 2 + 1]; }
+				else { value = cast(s64) line[at * bits / 8] >> (8 - bits - at * bits % 8) & ((1 << bits) - 1); }
+				if q > 2 || clear_color[q] != value { is_clear = false; }
+				values[q] = if bits == 16 then value >> 8 else value * scale;
+			}
+			if kind == 3 { copy_memory(to, colors.data + values[0] * 4, 4); }
+			else {
+				is_gray := channels < 3;
+				to[0] = cast(u8) values[0];
+				to[1] = cast(u8) values[if is_gray then 0 else 1];
+				to[2] = cast(u8) values[if is_gray then 0 else 2];
+				to[3] = 255;
+				if channels == 2 || channels == 4 { to[3] = cast(u8) values[channels - 1]; }
+				else if is_clear { to[3] = 0; }
+			}
+			to = to + 4;
+		}
+	}
+	return result, "";
+}
+
+big :: (data: u8[..], place: s64) -> s64 { return cast(s64) data[place] << 24 | cast(s64) data[place + 1] << 16 | cast(s64) data[place + 2] << 8 | cast(s64) data[place + 3]; }
+
+is_name :: (data: u8[..], place: s64, name: string) -> bool {
+	for i: 0..3 { if data[place + i] != cast(u8) name[i] { return false; } }
+	return true;
+}
+
+//Every row has its own way how the values are changed by the ones on the left and above
+remove_filters :: (rows: u8[], row: s64, height: s64, pixel: s64) -> bool {
+	for y: 0..height - 1 {
+		start := y * (row + 1);
+		filter := cast(s64) rows[start];
+		if filter > 4 { return false; }
+		if filter == 0 { continue; }
+		line := rows.data + start + 1;
+		above := line - (row + 1);
+		for x: 0..row - 1 {
+			left := 0;
+			up := 0;
+			corner := 0;
+			if x >= pixel { left = line[x - pixel]; }
+			if y > 0 {
+				up = above[x];
+				if x >= pixel { corner = above[x - pixel]; }
+			}
+			added := 0;
+			switch filter {
+				case 1 { added = left; }
+				case 2 { added = up; }
+				case 3 { added = (left + up) / 2; }
+				case 4 {	//the one nearest to left + up - corner
+					a := abs(up - corner);
+					b := abs(left - corner);
+					c := abs(left + up - corner * 2);
+					added = if a <= b && a <= c then left else (if b <= c then up else corner);
+				}
+			}
+			line[x] = cast(u8) (line[x] + added);
+		}
+	}
+	return true;
+}
+
+// ---------------------------------------- packed data
+Reader :: struct {
+	data: u8[..];
+	position: s64;
+	rest: s64;			//bits which were read from data and not used yet
+	rest_count: s64;
+	is_wrong: bool;
+}
+
+//Lengths of codes say everything about them
+Codes :: struct {
+	counts: s64[16];	//how many codes have this length
+	symbols: s64[288];	//ordered by the codes
+}
+
+//zlib, the unpacked data must have exactly the size of the result
+unpack :: (data: u8[..], to: u8[]) -> bool {
+	if data.count < 2 || (data[0] & 15) != 8 || (cast(s64) data[0] * 256 + data[1]) % 31 != 0 || (data[1] & 32) != 0 { return false; }
+	reader: Reader;
+	reader.data = data;
+	reader.position = 2;
+	count := 0;
+	is_last := false;
+	letters: Codes;
+	distances: Codes;
+	while !is_last {
+		is_last = bits_of(&reader, 1) != 0;
+		switch bits_of(&reader, 2) {
+			case 0 {
+				reader.rest_count = 0;
+				reader.rest = 0;
+				size := bits_of(&reader, 16);
+				bits_of(&reader, 16);
+				if reader.is_wrong || size > data.count - reader.position || size > to.count - count { return false; }
+				copy_memory(to.data + count, cast(ptr) data + reader.position, size);
+				reader.position += size;
+				count += size;
+			}
+			case 1 {
+				lengths: s64[288];
+				for i: 0..287 { lengths[i] = if i < 144 then 8 else (if i < 256 then 9 else (if i < 280 then 7 else 8)); }
+				make_codes(&letters, lengths);
+				same: s64[30];
+				for i: 0..29 { same[i] = 5; }
+				make_codes(&distances, same);
+				count = unpack_block(&reader, to, count, &letters, &distances);
+			}
+			case 2 {
+				if !read_codes(&reader, &letters, &distances) { return false; }
+				count = unpack_block(&reader, to, count, &letters, &distances);
+			}
+			else { return false; }
+		}
+		if count < 0 || reader.is_wrong { return false; }
+	}
+	return count == to.count;
+}
+
+bits_of :: (reader: *Reader, count: s64) -> s64 {
+	while reader.rest_count < count {
+		if reader.position >= reader.data.count { reader.is_wrong = true; return 0; }
+		reader.rest = reader.rest | cast(s64) reader.data[reader.position] << reader.rest_count;
+		reader.position++;
+		reader.rest_count += 8;
+	}
+	result := reader.rest & ((1 << count) - 1);
+	reader.rest = reader.rest >> count;
+	reader.rest_count -= count;
+	return result;
+}
+
+make_codes :: (codes: *Codes, lengths: s64[]) {
+	for i: 0..15 { codes.counts[i] = 0; }
+	for length: lengths { codes.counts[length]++; }
+	codes.counts[0] = 0;
+	places: s64[16];
+	for i: 1..14 { places[i + 1] = places[i] + codes.counts[i]; }
+	for length, symbol: lengths {
+		if length == 0 { continue; }
+		codes.symbols[places[length]] = symbol;
+		places[length]++;
+	}
+}
+
+//-1 when there is no such code
+symbol_of :: (reader: *Reader, codes: *Codes) -> s64 {
+	code := 0;
+	first := 0;
+	index := 0;
+	for length: 1..15 {
+		code = code | bits_of(reader, 1);
+		count := codes.counts[length];
+		if code - first < count { return codes.symbols[index + code - first]; }
+		index += count;
+		first = (first + count) * 2;
+		code *= 2;
+	}
+	return -1;
+}
+
+//Lengths of codes are packed too
+read_codes :: (reader: *Reader, letters: *Codes, distances: *Codes) -> bool {
+	letter_count := bits_of(reader, 5) + 257;
+	distance_count := bits_of(reader, 5) + 1;
+	count := bits_of(reader, 4) + 4;
+	if letter_count > 286 || distance_count > 30 { return false; }
+	order: s64[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+	small: s64[19];
+	for i: 0..count - 1 { small[order[i]] = bits_of(reader, 3); }
+	codes: Codes;
+	make_codes(&codes, small);
+
+	lengths: s64[320];
+	i := 0;
+	while i < letter_count + distance_count {
+		symbol := symbol_of(reader, &codes);
+		if symbol < 0 || reader.is_wrong { return false; }
+		if symbol < 16 { lengths[i] = symbol; i++; continue; }
+		value := 0;
+		times := 0;
+		if symbol == 16 {
+			if i == 0 { return false; }
+			value = lengths[i - 1];
+			times = 3 + bits_of(reader, 2);
+		}
+		else if symbol == 17 { times = 3 + bits_of(reader, 3); }
+		else { times = 11 + bits_of(reader, 7); }
+		if i + times > letter_count + distance_count { return false; }
+		for 1..times { lengths[i] = value; i++; }
+	}
+	make_codes(letters, lengths[0..letter_count - 1]);
+	make_codes(distances, lengths[letter_count..letter_count + distance_count - 1]);
+	return true;
+}
+
+//Returns new count of the bytes in the result or -1
+unpack_block :: (reader: *Reader, to: u8[], start: s64, letters: *Codes, distances: *Codes) -> s64 {
+	sizes: s64[29] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 };
+	steps: s64[30] = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 };
+	count := start;
+	while true {
+		symbol := symbol_of(reader, letters);
+		if symbol < 0 || symbol > 285 || reader.is_wrong { return -1; }
+		if symbol == 256 { return count; }
+		if symbol < 256 {
+			if count >= to.count { return -1; }
+			to[count] = cast(u8) symbol;
+			count++;
+			continue;
+		}
+		symbol -= 257;
+		size := sizes[symbol];
+		if symbol >= 8 && symbol < 28 { size += bits_of(reader, symbol / 4 - 1); }
+		far := symbol_of(reader, distances);
+		if far < 0 || far > 29 { return -1; }
+		distance := steps[far];
+		if far >= 4 { distance += bits_of(reader, far / 2 - 1); }
+		if reader.is_wrong || distance > count || size > to.count - count { return -1; }
+		for 1..size { to[count] = to[count - distance]; count++; }		//it can read also what it has just written
+	}
+	return -1;
+}

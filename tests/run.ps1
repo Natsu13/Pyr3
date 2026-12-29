@@ -189,7 +189,7 @@ if ($isWasm) { $folders += "$PSScriptRoot\wasm\*.pyr" }
 $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'errors\run_asm', 'linux\syscall' #others for ARM64 are in arm64
 #Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
 $not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'file_module', 'folder_module', 'garbage_collector', 'input_module', 'memory_places', 'prelude_own', 'process_module',
-    'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow', 'window_module'
+    'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow', 'window_module', 'draw_module'
 $tests = foreach ($test in Get-ChildItem $folders) {
     $name = "$($test.Directory.Name)\$($test.BaseName)"
     if ($isArm -and $name -in $only_x64) { continue }
@@ -205,7 +205,7 @@ $tests = foreach ($test in Get-ChildItem $folders) {
     if (($Pyr -or (Split-Path $Exe -Leaf) -eq 'pyr.exe') -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
     if (($Build -or $isLinux) -and $test.BaseName -in 'missing_library', 'missing_procedure') { continue }
     if (($isLinux -or $isWasm) -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
-    if ($isLinux -and $test.BaseName -eq 'window_module') { continue }
+    if ($isLinux -and $test.BaseName -in 'window_module', 'draw_module') { continue }
     if ($isWasm -and ($test.BaseName -in $not_in_wasm -or $name -in $not_in_wasm)) { continue }
 
     $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; keyboard = $keyboard; isAddresses = $false }

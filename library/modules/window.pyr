@@ -20,6 +20,7 @@ window_width := 0;
 window_height := 0;
 picture: (seconds: f64);
 last_time: f64;
+after_picture: ();		//module draw finishes its work here
 
 //Size of the place for drawing in pixels, without border. In Windows it can be changed by the user
 open :: (title: string, width: s64, height: s64) {
@@ -49,6 +50,7 @@ draw_picture :: () {
 	seconds := now - last_time;
 	last_time = now;
 	picture(if seconds > LONGEST_TIME then cast(f64) LONGEST_TIME else seconds);
+	if cast(ptr) after_picture != 0 { after_picture(); }
 	Keyboard.next_picture();
 	Mouse.next_picture();
 	#if !IS_MEMORY_RUN { runtime.flush(); }

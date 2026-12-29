@@ -311,6 +311,38 @@ draw :: (seconds: f64) {
 - `Window.width()` and `height()` change with the window in Windows. In the browser the place has always the size from `open` and it's only shown smaller when it's bigger than the page.
 - It isn't for Linux yet and it can't be used with `--memory`. File with the name `window.pyr` next to your program is found before the module.
 
+### Drawing
+```
+Window :: #import "window";
+Draw :: #import "draw";
+
+coin: Draw.Image;
+
+main :: () {
+    Window.open("Game", 640, 480);
+    coin = Draw.load(#embed "coin.png");
+    Window.run(draw);
+}
+draw :: (seconds: f64) {
+    Draw.clear(20, 22, 26);
+    Draw.color(255, 128, 0);
+    Draw.rectangle(100, 100, 50, 30);
+    Draw.circle(300, 200, 40);
+    Draw.line(0, 0, 640, 480, 3);
+    Draw.color(255, 255, 255);
+    Draw.image(coin, 200, 100);
+    Draw.text("Skóre: 5", 10, 10, 24);
+}
+```
+It's the same in Windows and in the browser, `examples/coins.pyr` is small game with it.
+- Coordinates are pixels from the left upper corner as in `Mouse.position()`, they can have also part behind the dot. What is drawn later is above.
+- `Draw.color(red, green, blue, alpha = 255)` is for everything what is drawn next. Images are multiplied by it, so for white they stay as they are.
+- `Draw.image(coin, x, y, width, height)` changes the size. `Draw.load(data, false)` keeps visible pixels in the enlarged picture.
+  Wrong file ends the program, for files from the user there is `Png.read` and `Draw.create(picture)`. `Draw.delete(coin)` returns the memory.
+- Text has the letters of the system, Segoe UI in Windows. The height is `20` when it isn't given, `\n` starts new line. `Draw.text_width("Skóre", 24)` and `Draw.line_height(24)` help with its place.
+  In the browser the widths can differ a bit. Arabic letters aren't joined and text always goes from the left.
+- Everything is collected and drawn at once at the end of the picture. Who uses also `GL` calls `Draw.flush()` before it, and sets again own program, `BLEND`, `DEPTH_TEST` and `CULL_FACE`.
+
 ## Assembler
 Instructions of the processor can be written directly in procedure. Every one is on its own line or ends with `;`:
 ```
@@ -397,6 +429,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   gives always the same numbers. It isn't for passwords
 - `window` opens window with OpenGL in Windows and in the browser, the same program works in both. [Example](#window-with-opengl) is below
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
+- `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
   and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
 - `gl` is OpenGL in the version which is the same everywhere (WebGL 2, in Windows it's OpenGL 3.3), `glDrawArrays(GL_TRIANGLES, 0, 3)` is `GL.draw_arrays(GL.TRIANGLES, 0, 3)`
 - `time`: `now()` and `utc()` give `Date`, `timestamp()` seconds from year 1970, `local` and `to_date` change it to `Date` and `to_timestamp` back,
