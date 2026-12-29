@@ -1,7 +1,7 @@
 //All directives in one place. Directive starts with # and it's an instruction for the compiler
 //
 //  Files         #import  #param  #program  #runtime
-//  Compilation   #if  #run  #embed  #embed_text
+//  Compilation   #if  #run  #embed  #embed_text  #text
 //  Place         #file  #line  #column  #procedure
 //  Procedures    #inline  #caller  #expand  #block  #method  #must  #implicit
 //  Switch        #complete
@@ -61,10 +61,18 @@ SQUARES :: #run make_squares();
 DATA :: #embed "lib/hello.txt";
 HELLO :: #embed_text "lib/hello.txt";
 
+//#text is string with everything up to the matching }, without the common indentation. The name is only for colors in the editor
+PAGE :: #text html {
+	<p class="hello">
+		"Quotes" and \n stay as they are
+	</p>
+}
+
 compilation :: () {
-	title("#if, #run, #embed, #embed_text");
+	title("#if, #run, #embed, #embed_text, #text");
 	println(SQUARES);
 	print("%d bytes: %s\n", DATA.count, HELLO);
+	println(PAGE);
 	print("system is known: %s\n", SYSTEM != "other");
 	describe("hello");
 	describe(Color.GREEN);

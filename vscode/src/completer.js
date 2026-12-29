@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Analyzer, BASIC_TYPES, KEYWORDS } = require('./analyzer');
+const glsl = require('./glsl');
 
 const DIRECTIVES = {
 	import: 'Adds declarations from other file, `Name :: #import "file" (PARAM = value);` puts them to own namespace',
@@ -33,8 +34,12 @@ const DIRECTIVES = {
 	assert: 'Condition checked in compilation, `#assert(sizeof(T) == 8, "%s has %d bytes", T.name, sizeof(T));`. Text doesn\'t have to be there. Values from #run can be there too, `#assert(#run double(2) == 4);`',
 	embed: 'Content of the file is in the program as `u8[..]`, `DATA :: #embed "file";`',
 	embed_text: 'Content of the file is in the program as string',
+	text: 'Text exactly as it is written up to the matching `}`, `SHADER :: #text glsl { void main() { } }`. The name is only for colors in the editor, without it is `#text { }`',
 	compile_error: 'Error with own text in compilation, `#if !T.is_struct { #compile_error("%s is not struct", T.name); }`. In unused branch of #if it does nothing',
 };
+
+// Names behind #text, colors are from pyr3.tmLanguage.json
+const LANGUAGES = { glsl: 'Shader for OpenGL', html: '', css: '', js: 'JavaScript', json: '', sql: '', xml: '', md: 'Markdown', c: '' };
 
 const SNIPPETS = {
 	if: 'if ${1:condition} {\n\t$0\n}',
@@ -357,6 +362,7 @@ class Completer {
 			return { value: found && found.type.k === 'array' && found.type.size === '' ? { ...found, type: { ...found.type, size: '..' } } : found, next: end };
 		}
 		if (v === '#' && doc.v(i + 1) === 'embed') return this.postfix({ is: 'value', type: { k: 'array', of: { k: 'name', name: 'u8' }, size: '..' }, ctx: null }, i + 3, end, ctx, result);
+		if (v === '#' && doc.v(i + 1) === 'text') return this.postfix(basic('string'), doc.v(i + 2) === undefined ? i + 3 : i + 4, end, ctx, result);
 		if (v === '#') return { value: basic(['line', 'column'].includes(doc.v(i + 1)) ? 's64' : 'string'), next: i + 2 };
 		if (v === 'true' || v === 'false' || v === '!') return { value: basic('bool'), next: i + 1 };
 		if (v === '-' || v === '~') return this.primary(i + 1, end, ctx);
@@ -755,20 +761,30 @@ class Completer {
 		return result;
 	}
 
+	// Calls action with text of the block from #text glsl { } and position in it. undefined when the position isn't there
+	in_text(doc, position, action) {
+		const token = doc && doc.tokens[doc.token_before(position)];
+		if (!token || !token.is_text || position <= token.s || position >= token.e) return undefined;
+		return token.language === 'glsl' ? action(token.v.slice(1, -1), position - token.s - 1) : null;
+	}
+
 	complete(file, position) {
 		this.known.clear();
 		const doc = this.load(file);
+		const inside = this.in_text(doc, position, glsl.complete);
+		if (inside !== undefined) return inside || [];
 		if (!doc || doc.in_comment(position)) return [];
 		let i = doc.token_before(position);
 		const current = doc.tokens[i];
 		if (current && position <= current.e) {
 			if (current.kind === 'num') return [];
-			if (current.kind === 'str' && (position < current.e || !/^"[^]*"$/.test(current.v)))
+			if (current.kind === 'str' && !current.is_text && (position < current.e || !/^"[^]*"$/.test(current.v)))
 				return doc.v(i - 1) === 'import' ? this.complete_import(doc, doc.text.slice(current.s + 1, position)) : [];
 			if (current.kind === 'id') i--;	// name which is being written
 		}
 
 		const before = doc.v(i), ctx = { doc, pos: position, subst: EMPTY };
+		if (before === 'text' && doc.v(i - 1) === '#') return Object.entries(LANGUAGES).map(([name, text]) => ({ name, kind: 'keyword', detail: '', doc: text, order: 0 }));
 		if (before === '#') return Object.entries(DIRECTIVES).map(([name, text]) => ({ name, kind: 'directive', detail: '#' + name, doc: text, order: 0 }));
 		if (before === '@') return [...this.items(this.outer_symbols(ctx), 0).values()];
 		if (before === '$' || before === '::' && doc.v(i - 2) === 'operator') return [];
@@ -1051,6 +1067,7 @@ class Completer {
 			const imported = this.find_import(doc, token.v.replace(/^"|"$/g, ''));
 			return imported ? [{ path: imported.path, line: 0, column: 0 }] : [];
 		}
+		if (this.in_text(doc, position, () => null) !== undefined) return [];
 		const at = this.symbols_at(doc, position);
 		if (!at) return [];
 		return at.found.map((it) => it.symbol.origin || it.symbol).filter((it) => it.doc && it.s !== undefined).map((it) => {
@@ -1064,7 +1081,12 @@ class Completer {
 		this.known.clear();
 		const doc = this.load(file);
 		if (!doc) return null;
+		const inside = this.in_text(doc, position + 1, (text, at) => glsl.hover(text, at - 1));
 		const i = doc.token_before(position + 1), token = doc.tokens[i];
+		if (inside) return { ...inside, start: inside.start + token.s + 1, end: inside.end + token.s + 1 };
+		if (inside === null) return null;
+		if (token && token.kind === 'id' && doc.v(i - 1) === 'text' && doc.v(i - 2) === '#' && position <= token.e)
+			return { start: token.s, end: token.e, parts: [{ code: '#text ' + token.v, doc: LANGUAGES[token.v] || DIRECTIVES.text }] };
 		if (token && doc.v(i - 1) === '#' && position <= token.e && DIRECTIVES[token.v] && !doc.in_comment(position))
 			return { start: token.s, end: token.e, parts: [{ code: '#' + token.v, doc: DIRECTIVES[token.v] }] };
 		const at = this.symbols_at(doc, position);
@@ -1081,7 +1103,7 @@ class Completer {
 		if (symbol.kind === 'procedure') return `${symbol.name} :: ${detail}`;
 		if (symbol.kind === 'type' || symbol.kind === 'module' || (symbol.kind === 'constant' && symbol.value)) {
 			const doc = symbol.doc, first = doc.token_before(symbol.s + 1);
-			let last = doc.find(first, doc.tokens.length, symbol.kind === 'type' ? ['{', ';'] : [';']);
+			let last = symbol.value && symbol.value.range ? symbol.value.range[1] : doc.find(first, doc.tokens.length, symbol.kind === 'type' ? ['{', ';'] : [';']);
 			if (doc.v(last) === '{') last = doc.close.get(last) + 1;
 			const lines = doc.text.slice(symbol.s, doc.tokens[Math.min(last, doc.tokens.length) - 1].e).split(/\r?\n/);
 			const indent = /^\s*/.exec(lines[lines.length - 1])[0];
@@ -1104,6 +1126,8 @@ class Completer {
 	signature(file, position) {
 		this.known.clear();
 		const doc = this.load(file);
+		const inside = this.in_text(doc, position, glsl.signature);
+		if (inside !== undefined) return inside;
 		if (!doc || doc.in_comment(position)) return null;
 		let argument = 0;
 		for (let i = doc.token_before(position); i >= 0; i--) {

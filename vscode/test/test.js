@@ -375,6 +375,40 @@ complete(TYPES + 'main :: () { list := membersof(Point); for m: list { | } }', '
 complete(TYPES + 'main :: () { m := membersof(Point)[0]; m.type.| }', 'size: s64', 'kind: Type_Kind', '!is_view');
 complete('Member :: enum { A; }\nP :: struct { x: s64; }\nmain :: () { m := membersof(P)[0]; m.| }', 'offset: s64');
 definition(REPEAT + 'main :: () { repeat(5) { ind|ex; } }', '_test.pyr:1:39');
+// ---------------------------------------- #text
+const SHADER = 'S :: #text glsl {\n\tlayout(location = 0) in vec3 place;\n\tuniform mat4 matrix, other;\n\tstruct Light { vec3 color; float power; };\n\tuniform Light light;\n\tfloat half_of(float x, float y) { float inner = x; return inner; }\n\tvoid main() { vec2 p = place.xy; ~ }\n}\nafter :: 5;\nmain :: () { }';
+const shader = (code) => SHADER.replace('~', code);
+complete(shader('|'), 'place: vec3', 'matrix: mat4', 'light: Light', 'p: vec2', 'half_of', 'sin', 'vec4', 'uniform', 'gl_Position: vec4', '!inner', '!x', '!after', '!color', '!print');
+complete(shader('place.|'), 'x: float', 'z: float', 'xy: vec2', 'rgb: vec3', '!w', '!sin');
+complete(shader('p.|'), 'y: float', '!z');
+complete(shader('light.|'), 'color: vec3', 'power: float', '!x');
+complete(shader('light.color.|'), 'z: float', '!power');
+complete(shader('place.xy.|'), 'y: float', '!z');
+complete(shader('gl_Position.|'), 'w: float');
+complete(shader('// p|'), '!place');
+complete(shader('').replace('return inner', 'return |'), 'x: float', 'y: float', 'inner: float', '!p');
+complete(shader('') .replace('main :: () { }', 'main :: () { | }'), 'S: string', 'after: s64', '!place', '!half_of');
+complete('main :: () { a := #text glsl { x }; | }', 'a: string');
+complete('main :: () { a := #text { x }; #text html { <p|> } }', '!main', '!p');
+complete('S :: #text g|', 'glsl', 'html', '!main');
+complete('S :: #text glsl {\n\tvoid main() { si| \n}\nmain :: () { }', 'sin');	// it isn't closed yet
+signature(shader('mix(p, vec2(1.0, 2.0), |)'), 'T mix(T x, T y, T a)', 2);
+signature(shader('half_of(1.0, |)'), 'float half_of(float x, float y)', 1);
+signature(shader('p = |p;'), null);
+const in_shader = (code) => { const found = completer.hover(main, open(shader(code))); return found && `${text.slice(found.start, found.end)}: ${found.parts[0].code}`; };
+for (const [code, wanted] of [['si|n(1.0);', 'sin: T sin(T angle)'], ['pla|ce;', 'place: layout(location = 0) in vec3 place'], ['light.pow|er;', 'power: float power'], ['gl_Pos|ition;', 'gl_Position: out vec4 gl_Position'], ['noth|ing;', null]])
+	check(code, in_shader(code) === wanted, `found ${in_shader(code)}`);
+for (const [code, wanted] of [
+	['FIR|ST :: #text glsl {\n\ta { }\n}\n\nSECOND :: #text { b }\ncount := 0;', 'FIRST : string : #text glsl {\n\ta { }\n}'],
+	['FIRST :: #text glsl {\n\ta\n}\n\nSEC|OND :: #text {\n\tb\n}\n\ncount := 0;', 'SECOND : string : #text {\n\tb\n}'],
+	['FIR|ST :: #text { a };\ncount := 0;', 'FIRST : string : #text { a }'],
+]) {
+	const found = completer.hover(main, open(code));
+	check(code, found && found.parts[0].code.startsWith(wanted) && !/SECOND ::.*FIRST|count/s.test(found.parts[0].code) && (code.startsWith('FIR|') ? !found.parts[0].code.includes('SECOND') : true), `found ${found && found.parts[0].code}`);
+}
+complete('S :: #text { a }\nprogram := 0;\nmain :: () { a := #text { x }\n\tb := 1.5;\n\t| }', 'program: s64', 'a: string', 'b: float', 'S: string');
+check('variable behind #text', completer.hover(main, open('S :: #text { a }\nprog|ram := 0;')).parts[0].code === 'program: s64', 'other hover');
+check('#text glsl', (completer.hover(main, open('S :: #text gl|sl { }')) || { parts: [{}] }).parts[0].doc === 'Shader for OpenGL', 'no hover');
 definition(REPEAT + 'main :: () { repeat(5) row: { r|ow; } }', '_test.pyr:3:24');
 definition(REPEAT + 'main :: () { repeat(5) r|ow: { } }', '_test.pyr:3:24');
 

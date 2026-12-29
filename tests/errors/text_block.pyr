@@ -1,0 +1,6 @@
+main :: () {
+	println(#text glsl {
+		void main() {
+			if (true) {
+	});
+}

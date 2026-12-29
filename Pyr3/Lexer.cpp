@@ -187,6 +187,59 @@ char Lexer::lex_escape(Token* token) {
 	interpret->fail(token, "Unknown escape sequence '\\%c'", escaped);
 }
 
+//Next is '{' and before it #text or #text name
+bool Lexer::is_text_block() {
+	size_t count = tokens.size() - 1; //the last one is the new token
+	auto is_start = [&](size_t end) { return end >= 2 && tokens[end - 2]->type == TOKEN_DIRECTIVE && tokens[end - 1]->type == TOKEN_IDENT && tokens[end - 1]->value == "text"; };
+	return is_start(count) || (count > 0 && tokens[count - 1]->type == TOKEN_IDENT && is_start(count - 1));
+}
+
+static bool is_blank(const string& line) { return line.find_first_not_of(" \t") == string::npos; }
+
+//Everything to the matching '}' is text exactly as it is, only without the same indentation of all lines and without empty line behind '{' and before '}'
+void Lexer::lex_text_block(Token* token) {
+	token->type = TOKEN_STRING;
+	eat_character(); //eat {
+
+	vector<string> lines(1);
+	int depth = 0;
+	while (depth > 0 || peek() != '}') {
+		if (pos >= code.size()) {
+			token->length = 1;
+			interpret->fail(token, "Text is not closed, expected '}'");
+		}
+		char c = peek();
+		if (c == '{') depth++;
+		else if (c == '}') depth--;
+		if (c == '\n') {
+			if (!lines.back().empty() && lines.back().back() == '\r') lines.back().pop_back();
+			lines.push_back("");
+		}
+		else lines.back() += c;
+		eat_character();
+	}
+	eat_character(); //eat }
+
+	string indentation;
+	bool is_first = true;
+	for (size_t i = 1; i < lines.size(); i++) {
+		if (is_blank(lines[i])) continue;
+		if (is_first) indentation = lines[i].substr(0, lines[i].find_first_not_of(" \t"));
+		is_first = false;
+		size_t same = 0;
+		while (same < indentation.size() && same < lines[i].size() && indentation[same] == lines[i][same]) same++;
+		indentation.resize(same);
+	}
+
+	for (size_t i = 0; i < lines.size(); i++) {
+		string line = is_blank(lines[i]) ? "" : lines[i].substr(i == 0 ? lines[i].find_first_not_of(" \t") : indentation.size());
+		if (i == lines.size() - 1) line.resize(line.find_last_not_of(" \t") + 1);
+		if (i == 0 && line.empty()) continue;
+		token->value += line;
+		if (i != lines.size() - 1) token->value += '\n';
+	}
+}
+
 //'a', it's only one byte
 void Lexer::lex_char(Token* token) {
 	token->type = TOKEN_CHAR;
@@ -264,6 +317,7 @@ void Lexer::lex() {
 		char c = peek();
 		if (c == '"') lex_string(token);
 		else if (c == '\'') lex_char(token);
+		else if (c == '{' && is_text_block()) lex_text_block(token);
 		else if (is_digit(c)) lex_number(token);
 		else if (is_identity(c)) lex_word(token);
 		else token->type = lex_symbol(token);

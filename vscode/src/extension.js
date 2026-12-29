@@ -27,7 +27,8 @@ function read(file) {
 function to_item(it, has_parenthesis) {
 	const item = new vscode.CompletionItem({ label: it.name, description: it.kind === 'procedure' ? undefined : it.detail || undefined }, it.detail === 'enum' ? Kind.Enum : KINDS[it.kind]);
 	item.sortText = it.order + it.name;
-	if (it.detail) item.detail = it.kind === 'procedure' ? `${it.name} :: ${it.detail}${it.overloads ? ` (+${it.overloads})` : ''}` : it.detail;
+	if (it.full) item.detail = it.full;
+	else if (it.detail) item.detail = it.kind === 'procedure' ? `${it.name} :: ${it.detail}${it.overloads ? ` (+${it.overloads})` : ''}` : it.detail;
 	if (it.doc) item.documentation = new vscode.MarkdownString(it.doc.replace(/\n/g, '  \n'));
 	if (it.snippet) item.insertText = new vscode.SnippetString(it.snippet);
 	else if (it.kind === 'procedure' && !has_parenthesis) {
@@ -59,7 +60,7 @@ function activate(context) {
 				const found = completer.hover(document.uri.fsPath, document.offsetAt(position));
 				if (!found) return null;
 				const texts = found.parts.map((it) => {
-					const text = new vscode.MarkdownString().appendCodeblock(it.code, 'pyr3');
+					const text = new vscode.MarkdownString().appendCodeblock(it.code, it.language || 'pyr3');
 					return it.doc ? text.appendText(it.doc) : text;
 				});
 				return new vscode.Hover(texts, new vscode.Range(document.positionAt(found.start), document.positionAt(found.end)));

@@ -26,6 +26,8 @@ private:
 	void lex_string(Token* token);
 	void lex_char(Token* token);
 	char lex_escape(Token* token);	//letter behind backslash
+	bool is_text_block();
+	void lex_text_block(Token* token);
 	void lex_word(Token* token);
 	int lex_symbol(Token* token);
 

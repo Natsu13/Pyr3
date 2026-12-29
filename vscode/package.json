@@ -2,7 +2,7 @@
   "name": "pyr3",
   "displayName": "Pyr3",
   "description": "Syntax highlighting, code completion and tests for the Pyr3 language",
-  "version": "0.3.23",
+  "version": "0.3.24",
   "publisher": "natsu13",
   "private": true,
   "engines": { "vscode": "^1.75.0" },
@@ -22,7 +22,17 @@
     "grammars": [{
       "language": "pyr3",
       "scopeName": "source.pyr3",
-      "path": "./syntaxes/pyr3.tmLanguage.json"
+      "path": "./syntaxes/pyr3.tmLanguage.json",
+      "embeddedLanguages": {
+        "meta.embedded.block.css": "css",
+        "meta.embedded.block.javascript": "javascript",
+        "meta.embedded.block.json": "json",
+        "meta.embedded.block.c": "c",
+        "meta.embedded.block.html": "html",
+        "meta.embedded.block.xml": "xml",
+        "meta.embedded.block.sql": "sql",
+        "meta.embedded.block.markdown": "markdown"
+      }
     }],
     "configuration": {
       "title": "Pyr3",

@@ -31,6 +31,8 @@ LETTER_0 :: 48;
 LETTER_9 :: 57;
 LETTER_BACKSLASH :: 92;
 LETTER_UNDERSCORE :: 95;
+LETTER_BLOCK_START :: 123;
+LETTER_BLOCK_END :: 125;
 
 keywords := create_keywords();
 
@@ -55,6 +57,7 @@ lex :: (source: *Source) -> Array(*Token) {
 		letter := peek(&lexer, 0);
 		if letter == LETTER_QUOTE { lex_string(&lexer, token); }
 		else if letter == LETTER_APOSTROPHE { lex_char(&lexer, token); }
+		else if letter == LETTER_BLOCK_START && is_text_block(tokens) { lex_text_block(&lexer, token); }
 		else if is_number(letter) { lex_number(&lexer, token); }
 		else if is_identity(letter) { lex_word(&lexer, token); }
 		else { token.type = lex_symbol(&lexer, token); }
@@ -226,6 +229,82 @@ lex_escape :: (lexer: *Lexer, token: *Token) -> s64 {
 	}
 	fail(token, "Unknown escape sequence '\\%'", letter_to_string(letter));
 	return 0;
+}
+
+//Next is '{' and before it #text or #text name
+is_text_block :: (tokens: Array(*Token)) -> bool {
+	count := tokens.count - 1;		//the last one is the new token
+	return is_text_start(tokens, count) || (count > 0 && tokens[count - 1].type == TokenType.IDENT && is_text_start(tokens, count - 1));
+}
+is_text_start :: (tokens: Array(*Token), end: s64) -> bool {
+	return end >= 2 && tokens[end - 2].type == TokenType.DIRECTIVE && tokens[end - 1].type == TokenType.IDENT && tokens[end - 1].value == "text";
+}
+
+//Everything to the matching '}' is text exactly as it is, only without the same indentation of all lines and without empty line behind '{' and before '}'
+lex_text_block :: (lexer: *Lexer, token: *Token) {
+	token.type = TokenType.STRING;
+	eat(lexer);
+
+	lines: Array(string);
+	start := lexer.position;
+	depth := 0;
+	while depth > 0 || peek(lexer, 0) != LETTER_BLOCK_END {
+		if lexer.position >= lexer.code.count {
+			token.length = 1;
+			fail(token, "Text is not closed, expected '}'");
+		}
+		letter := peek(lexer, 0);
+		if letter == LETTER_BLOCK_START { depth++; }
+		else if letter == LETTER_BLOCK_END { depth--; }
+		else if letter == LETTER_NEW_LINE {
+			end := lexer.position;
+			if end > start && lexer.code[end - 1] == LETTER_RETURN { end--; }
+			lines.add(to_string(lexer.code.data + start, end - start));
+			start = lexer.position + 1;
+		}
+		eat(lexer);
+	}
+	lines.add(part_of_code(lexer, start));
+	size := lexer.position - token.position;
+	eat(lexer);
+
+	//The first line is behind '{', so it has no indentation
+	indentation := -1;
+	first := "";
+	for i: 1..lines.count - 1 {
+		line := lines[i];
+		if text_start(line) == line.count { continue; }
+		if indentation == -1 {
+			indentation = text_start(line);
+			first = line;
+		}
+		same := 0;
+		while same < indentation && same < line.count && first[same] == line[same] { same++; }
+		indentation = same;
+	}
+
+	data: *char = malloc(size + 1);
+	count := 0;
+	for i: 0..lines.count - 1 {
+		line := lines[i];
+		start = text_start(line);
+		end := line.count;
+		if start != end && i != 0 { start = indentation; }
+		if i == lines.count - 1 { while end > start && is_space(line[end - 1]) { end--; } }
+		if i == 0 && start == end { continue; }
+		copy_memory(data + count, line.data + start, end - start);
+		count += end - start;
+		if i != lines.count - 1 { data[count] = cast(char) LETTER_NEW_LINE; count++; }
+	}
+	lines.free();
+	token.value = to_string(data, count);
+}
+
+is_space :: (letter: char) -> bool { return letter == LETTER_SPACE || letter == LETTER_TAB; }
+text_start :: (line: string) -> s64 {
+	start := 0;
+	while start < line.count && is_space(line[start]) { start++; }
+	return start;
 }
 
 //'a', it's only one byte

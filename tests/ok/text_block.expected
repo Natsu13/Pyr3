@@ -1,0 +1,24 @@
+117 '#version 330
+uniform vec4 a;		// 0x1Fu, 'c' and "quotes" \n stay
+
+void main() {
+	if (a.x > 1.) { a = vec4(1.0f); }
+}
+'
+8 'one line'
+0 ''
+35 'select *
+  from table
+where x = '@''
+39 '#version 1
+<p class="a">\t{{name}}</p>
+'
+27 'Žluťoučký kůň €😀'
+3 'ab
+'
+15 '{ "a": [1, 2] }'
+1 'x'
+x
+4
+default
+5

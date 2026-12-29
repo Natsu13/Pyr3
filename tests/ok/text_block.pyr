@@ -1,0 +1,38 @@
+//Text exactly as it is written, only without the common indentation
+SHADER :: #text glsl {
+	#version 330
+	uniform vec4 a;		// 0x1Fu, 'c' and "quotes" \n stay
+
+	void main() {
+		if (a.x > 1.) { a = vec4(1.0f); }
+	}
+}
+ONE :: #text { one line }
+EMPTY :: #text { }
+MIXED :: #text sql { select *
+	  from table
+	where x = '@'   }
+add_version :: (text: string) -> string { return "#version 1\n" + text; }
+MADE :: #run add_version(#text html {
+	<p class="a">\t{{name}}</p>
+});
+LETTERS :: #text { Žluťoučký kůň €😀 };
+Named :: struct { text: string = #text { default }; }
+
+show :: (text: string) { print("%d '%s'\n", text.count, text); }
+text :: (text: string) -> s64 { return text.count; }		//the name can be still used
+
+main :: () {
+	show(SHADER);
+	show(ONE); show(EMPTY); show(MIXED); show(MADE); show(LETTERS);
+	show(#text { a } + #text {
+		b
+	});
+	list: string[2] = { #text json { { "a": [1, 2] } }, #text { x } };
+	for it: list { show(it); }
+	switch "x" { case #text { x } { println("x"); } }
+	println(text(#text { four }));
+	value: Named;
+	println(value.text);
+	print(#text { %d } + "\n", 5);
+}

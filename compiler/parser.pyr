@@ -644,6 +644,11 @@ parse_operand :: () -> *Node {
 				stored.value = parse_operand();
 				return stored;
 			}
+			if name.value == "text" {	//#text glsl { }, the lexer made one string from the block and the name is only for the editor
+				if is(TokenType.IDENT) { eat(); }
+				if !is(TokenType.STRING) { fail(token(), "Expected '{' with the text after #text"); }
+				return parse_operand();
+			}
 			literal := make_literal(start, Literal.TEXT);
 			switch name.value {
 				case "file" { literal.location = Location.FILE; }

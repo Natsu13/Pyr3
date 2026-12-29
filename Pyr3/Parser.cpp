@@ -649,6 +649,11 @@ AST_Expression* Parser::parse_operand() {
 			stored->value = parse_operand();
 			return stored;
 		}
+		if (name->value == "text") { //#text glsl { }, the lexer made one string from the block and the name is only for the editor
+			if (is(TOKEN_IDENT)) eat();
+			if (!is(TOKEN_STRING)) interpret->fail(token(), "Expected '{' with the text after #text");
+			return parse_operand();
+		}
 		auto literal = make<AST_Literal>(start);
 		if (name->value == "file") literal->location = LOCATION_FILE;
 		else if (name->value == "line") literal->location = LOCATION_LINE;

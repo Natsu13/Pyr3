@@ -4,6 +4,9 @@ Syntax highlighting, code completion, hints for arguments, hover, go to definiti
 Completion knows variables, procedures, types, members behind the dot, enums, modules with their parameters (`Numbers.Array` with `T = s64`),
 values given to blocks (`repeat(5) { index }`), directives and files for `#import`. Comments next to declarations are shown as help.
 
+Text in `#text glsl { }` has colors by the name, there can be `glsl`, `html`, `css`, `js`, `json`, `sql`, `xml`, `md` and `c`. In `glsl` are also completed
+functions, types, own variables and members (`place.xy`), with hover and hints for arguments.
+
 ## Install
 ```
 node build.js

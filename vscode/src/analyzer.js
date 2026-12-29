@@ -8,7 +8,19 @@ const RESERVED = new Set([...BASIC_TYPES, ...KEYWORDS, 'new', 'static', 'no_chec
 
 const TOKEN = /\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)|'(?:\\[^]|[^'\\\n])*'|"(?:\\[^]|[^"\\])*(?:"|$)|0[xX][0-9a-fA-F]+l?|0[bB][01]+l?|\d+(?:\.(?!\.)\d*)?l?|[A-Za-z_]\w*|::|:=|->|\.\.\.?|==|!=|<=|>=|&&|\|\||<<=?|>>=?|\+\+|--|[-+*\/%&|^]=|[^\s]/g;
 
-// Tokens have kind: id, num, str, char, sym
+// End of the text from #text { }. While it's being written, it can end also by '}' at the start of a line, null when it isn't closed
+function text_end(text, start) {
+	let depth = 0;
+	for (let i = start; i < text.length; i++) {
+		if (text[i] === '{') depth++;
+		else if (text[i] === '}' && --depth === 0) return i + 1;
+	}
+	const found = /\n\}/g;
+	found.lastIndex = start;
+	return found.test(text) ? found.lastIndex : null;
+}
+
+// Tokens have kind: id, num, str, char, sym. The block of #text is str with is_text and language, '' without name
 function tokenize(text) {
 	const tokens = [], comments = [];
 	TOKEN.lastIndex = 0;
@@ -20,6 +32,15 @@ function tokenize(text) {
 			continue;
 		}
 		let kind = 'sym';
+		if (c === '{') {
+			const last = tokens.length - 1, is_text = (i) => i > 0 && tokens[i].v === 'text' && tokens[i - 1].v === '#';
+			const end = is_text(last) || last > 0 && tokens[last].kind === 'id' && is_text(last - 1) ? text_end(text, s) : null;
+			if (end !== null) {
+				tokens.push({ kind: 'str', v: text.slice(s, end), s, e: end, is_text: true, language: is_text(last) ? '' : tokens[last].v });
+				TOKEN.lastIndex = end;
+				continue;
+			}
+		}
 		if (c === '"') {
 			kind = 'str';
 			if (s + v.length === text.length && !/^"(?:\\[^]|[^"\\])*"$/.test(v)) { // not closed yet, the rest of the file is still a code
@@ -157,7 +178,7 @@ class Analyzer {
 		// for *it: array, for << it: array
 		const is_address = before === '*' && (this.v(i - 2) === 'for' || (this.v(i - 2) === '<<' && this.v(i - 3) === 'for'));
 		const is_reversed = before === '<<' && this.v(i - 2) === 'for';
-		if (!(i === 0 || is_param || is_address || is_reversed || before === 'for' || before === ';' || before === '{' || before === '}')) return i + 1;
+		if (!(i === 0 || is_param || is_address || is_reversed || before === 'for' || before === ';' || before === '{' || before === '}' || this.tokens[i - 1].is_text)) return i + 1;
 
 		const names = [i];
 		let at = i + 1;
@@ -166,7 +187,7 @@ class Analyzer {
 		if ((before === 'for' || is_reversed || is_address) && this.v(at) === ':') return this.walk_for(names, at + 1, end, scope, is_address, is_reversed || (is_address && this.v(i - 2) === '<<'));
 		if (is_address || is_reversed) return i + 1;
 		if (this.v(at) === ':=') {
-			const stop = this.find(at + 1, end, [';']);
+			const stop = this.value_end(at + 1, end);
 			const values = this.split(at + 1, stop);
 			names.forEach((name, k) => {
 				const value = values.length === names.length ? { range: values[k], result: 0 } : { range: values[0], result: k };
@@ -291,9 +312,18 @@ class Analyzer {
 			this.add(scope, 'program', i);
 			return value + 2;
 		}
-		const stop = this.find(value, end, [';']);
+		const stop = this.value_end(value, end);
 		this.add(scope, 'constant', i, { value: { range: [value, stop], result: 0 }, visible: this.start(stop) });
 		return stop;
+	}
+
+	// Index behind the value. #text glsl { } needs no ';' when the next thing is on other line
+	value_end(i, end) {
+		if (this.v(i) === '#' && this.v(i + 1) === 'text') {
+			const block = [i + 2, i + 3].find((it) => this.tokens[it] && this.tokens[it].is_text);
+			if (block !== undefined && this.text.slice(this.tokens[block].e, this.start(block + 1)).includes('\n') && this.v(block + 1) !== ';') return block + 1;
+		}
+		return this.find(i, end, [';']);
 	}
 
 	is_procedure(i) {

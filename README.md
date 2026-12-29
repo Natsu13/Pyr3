@@ -591,6 +591,10 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `|`, `&`, `^` and `~` work with bits, `0b1010` is binary number. All of them have also short version: `|=`, `&=`, `^=`, `<<=`, `>>=` and `%=`.
 - `<<` and `>>` move bits, the result has type of the left side: `a: u8 = 200;` and `a << 1` is 144. `>>` of negative number stays negative.
   Shift is 0 to 63. They are calculated after `+` and before `&`, `x >> 4 & 15` is `(x >> 4) & 15`.
+- `HELP :: #text { ... }` is `string` with everything up to the matching `}`, nothing inside is changed: `"`, `\n` and `#` stay as they are written.
+  Indentation which all lines have and empty line behind `{` and before `}` aren't there. Ends of lines are always `\n`. It can be anywhere as other texts, also `#run add_version(#text { ... })`.
+  - `#text glsl { ... }` says what is inside. The compiler ignores it, the [editor](vscode/README.md) has colors for it: `glsl`, `html`, `css`, `js`, `json`, `sql`, `xml`, `md` and `c`. For `glsl` also completion.
+  - Brackets `{` and `}` are only counted, so also the ones in comments must be in pairs. Other texts must be in `"`.
 - Procedure with `#block` as the last parameter is called with block behind it: `repeat(10) { }`. Everything is placed directly where it's called,
   so it's as fast as normal loop and the block can read and change variables around it. It doesn't see variables of the procedure.
   - `continue` ends the block, `break` ends the whole call and `return` ends the procedure where the block is written.

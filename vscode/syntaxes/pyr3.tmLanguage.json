@@ -8,6 +8,7 @@
         { "include": "#comments" },
         { "include": "#strings" },
         { "include": "#assembler" },
+        { "include": "#texts" },
         { "include": "#declarations" },
         { "include": "#directives" },
         { "include": "#types" },
@@ -110,6 +111,259 @@
         { "include": "#names" },
         { "include": "#operators" }
       ]
+    },
+    "texts": {
+      "patterns": [
+        {
+          "begin": "(#\\s*text)\\s+(glsl)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.glsl",
+          "patterns": [{ "include": "#glsl" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(css)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.css",
+          "patterns": [{ "include": "#braces-css" }, { "include": "source.css" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(js|javascript)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.javascript",
+          "patterns": [{ "include": "source.js" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(json)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.json",
+          "patterns": [{ "include": "source.json" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(c)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.c",
+          "patterns": [{ "include": "source.c" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(html)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.html",
+          "patterns": [{ "include": "#braces-html" }, { "include": "text.html.basic" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(xml)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.xml",
+          "patterns": [{ "include": "#braces-xml" }, { "include": "text.xml" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(sql)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.sql",
+          "patterns": [{ "include": "#braces-sql" }, { "include": "source.sql" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+(md|markdown)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "meta.embedded.block.markdown",
+          "patterns": [{ "include": "#braces-md" }, { "include": "text.html.markdown" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s+([A-Za-z_]\\w*)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "entity.name.type.language.pyr3" },
+            "3": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "string.unquoted.block.pyr3",
+          "patterns": [{ "include": "#braces-text" }]
+        },
+        {
+          "begin": "(#\\s*text)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.pyr3" },
+            "2": { "name": "punctuation.section.block.pyr3" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.pyr3" } },
+          "contentName": "string.unquoted.block.pyr3",
+          "patterns": [{ "include": "#braces-text" }]
+        }
+      ]
+    },
+    "braces-text": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces-text" }] },
+    "braces-html": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces-html" }, { "include": "text.html.basic" }] },
+    "braces-xml": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces-xml" }, { "include": "text.xml" }] },
+    "braces-sql": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces-sql" }, { "include": "source.sql" }] },
+    "braces-md": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces-md" }, { "include": "text.html.markdown" }] },
+    "glsl": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "match": "^\\s*(#\\s*[a-z]+)\\b(.*)$",
+          "captures": {
+            "1": {
+              "name": "keyword.control.directive.glsl"
+            },
+            "2": {
+              "patterns": [
+                {
+                  "include": "#comments"
+                },
+                {
+                  "include": "#glsl-numbers"
+                },
+                {
+                  "name": "entity.name.function.preprocessor.glsl",
+                  "match": "\\b[A-Z_][A-Z0-9_]*\\b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.block.glsl"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.block.glsl"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#glsl"
+            }
+          ]
+        },
+        {
+          "match": "\\b(struct)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.struct.glsl"
+            },
+            "2": {
+              "name": "entity.name.type.glsl"
+            }
+          }
+        },
+        {
+          "name": "keyword.control.glsl",
+          "match": "\\b(?:if|else|for|while|do|switch|case|default|break|continue|return|discard)\\b"
+        },
+        {
+          "name": "storage.modifier.glsl",
+          "match": "\\b(?:in|out|inout|uniform|const|layout|flat|smooth|precision|highp|mediump|lowp|location|std140|centroid|invariant)\\b"
+        },
+        {
+          "name": "constant.language.glsl",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "storage.type.glsl",
+          "match": "\\b(?:void|bool|u?int|float|[iub]?vec[234]|mat[234](?:x[234])?|[iu]?sampler(?:2D|3D|Cube|2DArray|2DShadow|CubeShadow|2DArrayShadow))\\b"
+        },
+        {
+          "name": "variable.language.glsl",
+          "match": "\\bgl_\\w+\\b"
+        },
+        {
+          "include": "#glsl-numbers"
+        },
+        {
+          "name": "support.function.glsl",
+          "match": "\\b(?:radians|degrees|sin|cos|tan|asin|acos|atan|pow|exp|log|exp2|log2|sqrt|inversesqrt|abs|sign|floor|ceil|trunc|round|fract|mod|min|max|clamp|mix|step|smoothstep|isnan|isinf|length|distance|dot|cross|normalize|reflect|refract|faceforward|matrixCompMult|transpose|determinant|inverse|lessThan|greaterThan|equal|any|all|not|texture|textureLod|textureOffset|texelFetch|textureSize|dFdx|dFdy|fwidth)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.glsl",
+          "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()"
+        },
+        {
+          "match": "(\\.)\\s*([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.glsl"
+            },
+            "2": {
+              "name": "variable.other.member.glsl"
+            }
+          }
+        },
+        {
+          "name": "variable.other.glsl",
+          "match": "\\b[A-Za-z_]\\w*\\b"
+        },
+        {
+          "name": "keyword.operator.glsl",
+          "match": "[-+*/%=<>!&|^~?:]+"
+        }
+      ]
+    },
+    "glsl-numbers": {
+      "name": "constant.numeric.glsl",
+      "match": "(?<![\\w.])(?:0[xX][0-9a-fA-F]+[uU]?|(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?[uUfF]?)"
     },
     "directives": {
       "name": "keyword.control.directive.pyr3",
