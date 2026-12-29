@@ -1,0 +1,229 @@
+//Text copied between programs, module window must be opened:
+//  Clipboard :: #import "clipboard";
+//  if Keyboard.is_down(.Control) && Keyboard.is_pressed(.C) { Clipboard.write("text"); }
+//  if Keyboard.is_down(.Control) && Keyboard.is_pressed(.V) { Clipboard.ask(); }
+//  text, is_there := Clipboard.answer();		in every picture, is_there is true only once after ask
+//  if is_there { println(text); free(text.data); }
+//The answer can take some pictures, other program or the browser gives it. It's empty when there is no text or it isn't allowed.
+//In the browser do both only after key or click. For Ctrl+V it doesn't ask the user, for own button it can.
+//On Linux the text is there only while the program runs, other programs take it from its window
+
+Window :: #import "window";
+#import "system";
+
+write :: (text: string) {
+	check_window();
+	system_write(text);
+}
+
+//The last question is valid, older one without answer is forgotten
+ask :: () {
+	check_window();
+	forget();
+	system_ask();
+}
+
+//The text belongs to the program
+answer :: () -> string, bool {
+	system_answer();
+	if !is_answered { return "", false; }
+	is_answered = false;
+	result := received;
+	received = "";
+	return result, true;
+}
+
+// ----------------------------------------
+received := "";			//own copy or nothing
+is_answered := false;
+
+check_window :: () { if !Window.is_opened { runtime.fail_here("Clipboard needs opened window"); } }
+
+forget :: () {
+	if is_answered && received.count > 0 { free(received.data); }
+	received = "";
+	is_answered = false;
+}
+
+//Zero is behind it for C
+copy_of :: (text: *char, count: s64) -> string {
+	result: *char = malloc(count + 1);
+	copy_memory(result, text, count);
+	result[count] = cast(char) 0;
+	return to_string(result, count);
+}
+
+//Copies it
+receive :: (text: *char, count: s64) {
+	forget();
+	is_answered = true;
+	if count <= 0 { return; }
+	received = copy_of(text, count);
+}
+
+#if OS == Windows {
+	OpenClipboard :: (window: ptr) -> s32 #foreign "user32.dll";
+	CloseClipboard :: () -> s32 #foreign "user32.dll";
+	EmptyClipboard :: () -> s32 #foreign "user32.dll";
+	SetClipboardData :: (format: u32, data: ptr) -> ptr #foreign "user32.dll";
+	GetClipboardData :: (format: u32) -> ptr #foreign "user32.dll";
+	GlobalAlloc :: (flags: u32, size: s64) -> ptr #foreign "kernel32.dll";
+	GlobalFree :: (data: ptr) -> ptr #foreign "kernel32.dll";
+	GlobalLock :: (data: ptr) -> ptr #foreign "kernel32.dll";
+	GlobalUnlock :: (data: ptr) -> s32 #foreign "kernel32.dll";
+	UNICODE_TEXT :: 13;
+
+	//Other program can have it opened for a moment
+	open_clipboard :: () -> bool {
+		for 1..20 {
+			if OpenClipboard(Window.window) != 0 { return true; }
+			Sleep(5);
+		}
+		return false;
+	}
+
+	system_write :: (text: string) {
+		count := if text.count == 0 then cast(s32) 0 else MultiByteToWideChar(65001, 0, text, cast(s32) text.count, 0, 0);
+		data := GlobalAlloc(2, (cast(s64) count + 1) * 2);			//it can be moved, the clipboard wants it
+		if data == 0 { return; }
+		letters: *u16 = GlobalLock(data);
+		if count > 0 { MultiByteToWideChar(65001, 0, text, cast(s32) text.count, letters, count); }
+		letters[count] = 0;
+		GlobalUnlock(data);
+		if !open_clipboard() { GlobalFree(data); return; }
+		EmptyClipboard();
+		if SetClipboardData(UNICODE_TEXT, data) == 0 { GlobalFree(data); }		//otherwise it belongs to the system
+		CloseClipboard();
+	}
+
+	system_ask :: () {
+		receive(0, 0);
+		if !open_clipboard() { return; }
+		data := GetClipboardData(UNICODE_TEXT);
+		letters := if data == 0 then cast(ptr) 0 else GlobalLock(data);
+		if letters != 0 {
+			size := cast(s64) WideCharToMultiByte(65001, 0, letters, -1, 0, 0, 0, 0);
+			if size > 1 {				//zero at the end is there too
+				text: *char = malloc(size);
+				WideCharToMultiByte(65001, 0, letters, -1, text, cast(s32) size, 0, 0);
+				receive(text, size - 1);
+				free(text);
+			}
+			GlobalUnlock(data);
+		}
+		CloseClipboard();
+	}
+	system_answer :: () { }
+}
+//X11 has no memory for it. The window says that it has the text and gives it to everyone who asks
+else #if OS == Linux {
+	XSetSelectionOwner :: (display: ptr, selection: s64, window: s64, time: s64) -> s32 #foreign "libX11.so.6";
+	XGetSelectionOwner :: (display: ptr, selection: s64) -> s64 #foreign "libX11.so.6";
+	XConvertSelection :: (display: ptr, selection: s64, type: s64, property: s64, window: s64, time: s64) -> s32 #foreign "libX11.so.6";
+	XGetWindowProperty :: (display: ptr, window: s64, property: s64, offset: s64, size: s64, is_deleted: s32, wanted: s64, type: *s64, bits: *s32, count: *s64, rest: *s64, data: *ptr) -> s32 #foreign "libX11.so.6";
+	XSendEvent :: (display: ptr, window: s64, is_spread: s32, mask: s64, event: ptr) -> s32 #foreign "libX11.so.6";
+	XSetErrorHandler :: (handler: ptr) -> ptr #foreign "libX11.so.6";
+	XFree :: (data: ptr) -> s32 #foreign "libX11.so.6";
+
+	written := "";			//own copy
+	is_ready := false;
+	clipboard := 0;			//numbers of the names
+	utf8 := 0;
+	targets := 0;
+	place := 0;
+
+	prepare :: () {
+		if is_ready { return; }
+		is_ready = true;
+		clipboard = Window.XInternAtom(Window.display, "CLIPBOARD", 0);
+		utf8 = Window.XInternAtom(Window.display, "UTF8_STRING", 0);
+		targets = Window.XInternAtom(Window.display, "TARGETS", 0);
+		place = Window.XInternAtom(Window.display, "PYR3_CLIPBOARD", 0);
+		Window.other_event = on_event;
+		XSetErrorHandler(cast(ptr) on_error);
+	}
+	//The program which asked can be already closed, X11 would end this one for it
+	on_error :: (display: ptr, error: ptr, unused1: ptr, unused2: ptr) -> ptr #c_call { return 0; }
+
+	system_write :: (text: string) {
+		prepare();
+		if written.count > 0 { free(written.data); }
+		written = "";
+		if text.count > 0 { written = copy_of(text.data, text.count); }
+		XSetSelectionOwner(Window.display, clipboard, Window.window, 0);
+		Window.XFlush(Window.display);
+	}
+
+	system_ask :: () {
+		prepare();
+		owner := XGetSelectionOwner(Window.display, clipboard);
+		if owner == Window.window { receive(written.data, written.count); return; }
+		if owner == 0 { receive(0, 0); return; }
+		XConvertSelection(Window.display, clipboard, utf8, place, Window.window, 0);
+		Window.XFlush(Window.display);
+	}
+	system_answer :: () { }
+
+	on_event :: (event: *s64) {
+		small: *s32 = cast(ptr) event;
+		if small[0] == 30 { give(event); }
+		if small[0] == 31 { take(event[7]); }
+	}
+
+	give :: (event: *s64) {
+		window := event[5];
+		type := event[7];
+		property := if event[8] == 0 then type else event[8];		//old programs don't say it
+		if type == targets {
+			known: s64[2] = { targets, utf8 };
+			Window.XChangeProperty(Window.display, window, property, 4, 32, 0, known.data, 2);
+		}
+		else if type == utf8 { Window.XChangeProperty(Window.display, window, property, utf8, 8, 0, written.data, cast(s32) written.count); }
+		else { property = 0; }
+		reply: s64[24];
+		small: *s32 = cast(ptr) reply.data;
+		small[0] = 31;
+		reply[3] = event[3];
+		reply[4] = window;
+		reply[5] = event[6];
+		reply[6] = type;
+		reply[7] = property;
+		reply[8] = event[9];
+		XSendEvent(Window.display, window, 0, 0, reply.data);
+		Window.XFlush(Window.display);
+	}
+
+	//Texts in more parts (INCR), which are longer than about megabyte, aren't supported and are empty
+	take :: (property: s64) {
+		if property == 0 { receive(0, 0); return; }
+		type := 0;
+		bits: s32 = 0;
+		count := 0;
+		rest := 0;
+		data: ptr;
+		if XGetWindowProperty(Window.display, Window.window, property, 0, 0x4000000, 1, 0, &type, &bits, &count, &rest, &data) != 0 { receive(0, 0); return; }
+		receive(cast(*char) data, if type == utf8 && bits == 8 then count else 0);
+		if data != 0 { XFree(data); }
+	}
+}
+else #if OS == Web {
+	web_clipboard_write :: (text: ptr, count: s64) #foreign "web";
+	web_clipboard_ask :: () #foreign "web";
+	web_clipboard_size :: () -> s64 #foreign "web";		//-1 is no answer yet
+	web_clipboard_read :: (to: ptr) #foreign "web";
+
+	is_asked := false;
+
+	system_write :: (text: string) { web_clipboard_write(text.data, text.count); }
+	system_ask :: () { is_asked = true; web_clipboard_ask(); }
+	system_answer :: () {
+		if !is_asked { return; }
+		size := web_clipboard_size();
+		if size < 0 { return; }
+		is_asked = false;
+		text: *char = malloc(size + 1);
+		web_clipboard_read(text);
+		receive(text, size);
+		free(text);
+	}
+}

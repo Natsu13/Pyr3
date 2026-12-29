@@ -1,6 +1,7 @@
 //Second page of synth.pyr: sound from blocks which are joined by cables, as in real modular synthesizers.
 //Everything on the cables are numbers, 48000 of them in second: sound is from -1 to 1, tick is 1 or 0 and tone is in half tones from the middle C.
 //So any output can go to any input and also back to block which is before it.
+//"Překvap mě" makes whole song from random blocks, Ctrl+Z returns the last change.
 Draw :: #import "draw";
 Keyboard :: #import "keyboard";
 Mouse :: #import "mouse";
@@ -10,14 +11,20 @@ Random :: #import "random";
 Math :: #import "math";
 File :: #import "file";
 Json :: #import "json";
+Clipboard :: #import "clipboard";
 #import "arrays";
 
 RATE :: 48000.0;
 MOST_BLOCKS :: 128;
 STEPS :: 16;
 
-Kind :: enum { None; Ticker; Divider; Rhythm; Melody; Chance; Keys; Oscillator; Noise; Kick; Waves; Envelope; Filter; Distortion; Echo; Room; Mixer; Output; }
-Unit :: enum { Percent; Number; Hertz; Seconds; HalfTones; Wave; Scale; Pass; }
+Kind :: enum {
+	None;
+	Ticker; Divider; Rhythm; Euclid; Melody; Chance; Arpeggio; Keys; Glide; Adjust; Chord; Swarm;
+	Oscillator; String; Noise; Kick; Snare; Hat; Clap; Waves; Envelope; Pump; Multiply; Filter;
+	Vowels; Phaser; Chorus; Distortion; Crusher; Echo; Room; Sides; Mixer; Spectrum; Output;
+}
+Unit :: enum { Percent; Number; Decimal; Hertz; Seconds; HalfTones; Wave; Scale; Pass; Chord; Way; Vowel; }
 
 Knob :: struct {
 	name: string;
@@ -38,6 +45,7 @@ Description :: struct {
 	input_count: s64;
 	output_count: s64;
 	knob_count: s64;
+	tick: s64;			//which output gives ticks, -1 is none
 }
 
 Block :: struct {
@@ -51,25 +59,39 @@ Block :: struct {
 	shown: f64[2];			//the biggest since the last picture
 	was_tick: bool;
 	step: s64;
-	state: f64[10];			//everything what the block remembers
+	state: f64[24];			//everything what the block remembers
 	memory: float[];		//sound of echo, room and picture of output
 	place: s64;
+
+	//Only for the picture
+	trace: float[64];		//the last sound in both outputs, cables move by it
+	was_sent: bool;
+	sent: f64[4];			//seconds from the last ticks
+	next_sent: s64;
+	flash: f64;				//1 when a tick came
 }
 
 //What is in the file
 SavedBlock :: struct { kind: Kind; x: f64; y: f64; knobs: f64[4]; steps: s64[16]; inputs: s64[4]; }
 Saved :: struct { blocks: Array(SavedBlock); }
 
-kinds: Description[18];
+kinds: Description[36];
 blocks: Block[128];
 order: s64[128];				//blocks which give something are before these which take it
 order_count := 0;
+stack: s64[128];				//the last one is drawn above the others
+stack_count := 0;
 
 is_playing := false;
 sound: Sound.Stream;
 has_sound := false;
 prepared: float[960];
-status := "";				//for the last line
+TRACE :: 32;
+trace_count := 0;
+loudness: f64;				//of the last picture
+is_recording := false;
+recorded: Array(float);
+LONGEST_RECORD :: 28800000;	//five minutes
 message := "";
 message_time: f64;
 
@@ -83,10 +105,10 @@ prepare :: () {
 	it = describe(.Rhythm, "Rytmus", "pustí tiky, které jsou zapnuté", 255, 205, 86);
 	it.add_input("tik"); it.add_output("tik"); it.add_knob("Kroků", 1, 16, 16, .Number);
 	it = describe(.Melody, "Melodie", "s každým tikem další tón, úplně dole je pauza", 255, 160, 92);
-	it.add_input("tik"); it.add_output("tón"); it.add_output("tik"); it.add_knob("Kroků", 1, 16, 16, .Number); it.add_knob("Stupn.", 0, 3, 1, .Scale); it.add_knob("Posun", -24, 24, 0, .HalfTones);
+	it.add_input("tik"); it.add_output("tón"); it.add_output("tik"); it.add_knob("Kroků", 1, 16, 16, .Number); it.add_knob("Stupn.", 0, 3, 1, .Scale); it.add_knob("Posun", -36, 36, 0, .HalfTones);
 	it = describe(.Chance, "Náhoda", "s každým tikem náhodný tón ze stupnice", 255, 160, 92);
-	it.add_input("tik"); it.add_output("tón"); it.add_output("tik"); it.add_knob("Rozsah", 1, 14, 8, .Number); it.add_knob("Stupn.", 0, 3, 2, .Scale); it.add_knob("Posun", -24, 24, 0, .HalfTones); it.add_knob("Šance", 0, 1, 0.8, .Percent);
-	it = describe(.Keys, "Klávesy", "hraje se na ně písmeny A až K", 255, 160, 92);
+	it.add_input("tik"); it.add_output("tón"); it.add_output("tik"); it.add_knob("Rozsah", 1, 14, 8, .Number); it.add_knob("Stupn.", 0, 3, 2, .Scale); it.add_knob("Posun", -36, 36, 0, .HalfTones); it.add_knob("Šance", 0, 1, 0.8, .Percent);
+	it = describe(.Keys, "Klávesy", "klavír, hraje se na něj myší nebo písmeny A až L, černé klávesy jsou nad nimi", 255, 160, 92);
 	it.add_output("tón"); it.add_output("tik"); it.add_knob("Posun", -24, 24, 0, .HalfTones);
 	it = describe(.Oscillator, "Oscilátor", "vyrábí tón, FM ho zkresluje jiným zvukem", 98, 208, 160);
 	it.add_input("tón"); it.add_input("FM"); it.add_output("zvuk"); it.add_knob("Vlna", 0, 3, 2, .Wave); it.add_knob("Výška", -36, 36, 0, .HalfTones); it.add_knob("Doladit", -1, 1, 0, .Number); it.add_knob("Hlasit.", 0, 1, 0.5, .Percent);
@@ -108,6 +130,42 @@ prepare :: () {
 	it.add_input("zvuk"); it.add_output("zvuk"); it.add_knob("Velik.", 0, 1, 0.7, .Percent); it.add_knob("Poměr", 0, 1, 0.35, .Percent);
 	it = describe(.Mixer, "Mixér", "sečte až čtyři zvuky", 170, 178, 200);
 	it.add_input("1"); it.add_input("2"); it.add_input("3"); it.add_input("4"); it.add_output("zvuk"); it.add_knob("1", 0, 1, 0.7, .Percent); it.add_knob("2", 0, 1, 0.7, .Percent); it.add_knob("3", 0, 1, 0.7, .Percent); it.add_knob("4", 0, 1, 0.7, .Percent);
+	it = describe(.Euclid, "Euklid", "rozloží údery do kroků co nejrovnoměrněji, tak vzniká spousta známých rytmů", 255, 205, 86);
+	it.add_input("tik"); it.add_output("tik"); it.add_knob("Kroků", 1, 16, 16, .Number); it.add_knob("Úderů", 0, 16, 5, .Number); it.add_knob("Posun", 0, 15, 0, .Number);
+	it = describe(.Arpeggio, "Arpeggio", "rozloží akord do jednotlivých tónů", 255, 160, 92);
+	it.add_input("tik"); it.add_input("tón"); it.add_output("tón"); it.add_output("tik"); it.add_knob("Akord", 0, 3, 1, .Chord); it.add_knob("Oktáv", 1, 4, 2, .Number); it.add_knob("Směr", 0, 3, 0, .Way);
+	it = describe(.Glide, "Klouzání", "z tónu do tónu nebo ze změny do změny se jede pomalu", 255, 160, 92);
+	it.add_input("co"); it.add_output("co"); it.add_knob("Čas", 0.005, 3, 0.1, .Seconds, true);
+	it = describe(.Adjust, "Upravit", "vynásobí a posune, co přijde, třeba aby vlnění měnilo výšku tónu", 255, 160, 92);
+	it.add_input("co"); it.add_input("plus"); it.add_output("co"); it.add_knob("Krát", -12, 12, 1, .Decimal); it.add_knob("Posun", -24, 24, 0, .HalfTones);
+	it = describe(.Chord, "Akord", "z jednoho tónu zahraje čtyři najednou", 98, 208, 160);
+	it.add_input("tón"); it.add_output("zvuk"); it.add_knob("Vlna", 0, 3, 2, .Wave); it.add_knob("Akord", 0, 3, 1, .Chord); it.add_knob("Výška", -36, 36, 0, .HalfTones); it.add_knob("Hlasit.", 0, 1, 0.5, .Percent);
+	it = describe(.Swarm, "Roj", "sedm trochu rozladěných pil najednou, zní obrovsky", 98, 208, 160);
+	it.add_input("tón"); it.add_output("zvuk"); it.add_knob("Rozlad.", 0, 1, 0.35, .Percent); it.add_knob("Výška", -36, 36, 0, .HalfTones); it.add_knob("Hlasit.", 0, 1, 0.5, .Percent);
+	it = describe(.String, "Struna", "drnkne jako kytara nebo harfa", 98, 208, 160);
+	it.add_input("tik"); it.add_input("tón"); it.add_output("zvuk"); it.add_knob("Délka", 0.1, 10, 2, .Seconds, true); it.add_knob("Jas", 0, 1, 0.6, .Percent); it.add_knob("Výška", -36, 36, 0, .HalfTones); it.add_knob("Hlasit.", 0, 1, 0.7, .Percent);
+	it = describe(.Snare, "Virbl", "s každým tikem jeden úder", 98, 208, 160);
+	it.add_input("tik"); it.add_output("zvuk"); it.add_knob("Výška", 100, 400, 185, .Hertz, true); it.add_knob("Délka", 0.05, 0.6, 0.18, .Seconds, true); it.add_knob("Šustí", 0, 1, 0.6, .Percent); it.add_knob("Hlasit.", 0, 1, 0.6, .Percent);
+	it = describe(.Hat, "Činel", "s každým tikem jeden úder, krátký nebo dlouhý", 98, 208, 160);
+	it.add_input("tik"); it.add_output("zvuk"); it.add_knob("Délka", 0.02, 1.5, 0.06, .Seconds, true); it.add_knob("Kov", 0, 1, 0.4, .Percent); it.add_knob("Hlasit.", 0, 1, 0.4, .Percent);
+	it = describe(.Clap, "Tlesk", "s každým tikem tleskne pár lidí", 98, 208, 160);
+	it.add_input("tik"); it.add_output("zvuk"); it.add_knob("Délka", 0.05, 0.8, 0.2, .Seconds, true); it.add_knob("Hlasit.", 0, 1, 0.6, .Percent);
+	it = describe(.Pump, "Pumpa", "s každým tikem zvuk ztiší a zase pustí, s tiky kopáku to dýchá", 206, 128, 255);
+	it.add_input("tik"); it.add_input("zvuk"); it.add_output("zvuk"); it.add_knob("Síla", 0, 1, 0.8, .Percent); it.add_knob("Návrat", 0.03, 1.5, 0.25, .Seconds, true);
+	it = describe(.Multiply, "Násobič", "vynásobí dva zvuky, zní to jako robot nebo zvon", 206, 128, 255);
+	it.add_input("a"); it.add_input("b"); it.add_output("zvuk"); it.add_knob("Hlasit.", 0, 2, 1, .Percent);
+	it = describe(.Vowels, "Hláska", "zvuk vyslovuje a, e, i, o, u", 92, 170, 255);
+	it.add_input("zvuk"); it.add_input("změna"); it.add_output("zvuk"); it.add_knob("Hláska", 0, 4, 0, .Vowel); it.add_knob("Změna", 0, 1, 0.8, .Percent); it.add_knob("Hlasit.", 0, 1, 0.7, .Percent);
+	it = describe(.Phaser, "Fázer", "zvuk se převaluje jako v tunelu", 92, 170, 255);
+	it.add_input("zvuk"); it.add_output("zvuk"); it.add_knob("Rychl.", 0.02, 8, 0.25, .Hertz, true); it.add_knob("Hloub.", 0, 1, 0.8, .Percent); it.add_knob("Rezon.", 0, 0.9, 0.5, .Percent);
+	it = describe(.Chorus, "Sbor", "z jednoho hlasu udělá víc, vlevo a vpravo jinak", 92, 170, 255);
+	it.add_input("zvuk"); it.add_output("levý"); it.add_output("pravý"); it.add_knob("Rychl.", 0.05, 6, 0.6, .Hertz, true); it.add_knob("Hloub.", 0, 1, 0.5, .Percent); it.add_knob("Poměr", 0, 1, 0.5, .Percent);
+	it = describe(.Crusher, "Drtič", "zvuk jako ze staré herní konzole", 92, 170, 255);
+	it.add_input("zvuk"); it.add_output("zvuk"); it.add_knob("Bitů", 1, 12, 5, .Number); it.add_knob("Hrubost", 1, 60, 8, .Number);
+	it = describe(.Sides, "Strany", "posune zvuk vlevo nebo vpravo, změnou i sám", 170, 178, 200);
+	it.add_input("zvuk"); it.add_input("změna"); it.add_output("levý"); it.add_output("pravý"); it.add_knob("Strana", -1, 1, 0, .Decimal);
+	it = describe(.Spectrum, "Spektrum", "ukáže, které tóny ve zvuku jsou, vlevo jsou hluboké", 170, 178, 200);
+	it.add_input("zvuk"); it.add_output("zvuk");
 	it = describe(.Output, "Výstup", "co sem přijde, to je slyšet, bez pravého kabelu hraje levý na obou stranách", 255, 124, 108);
 	it.add_input("levý"); it.add_input("pravý"); it.add_knob("Hlasit.", 0, 1, 0.7, .Percent);
 }
@@ -117,10 +175,15 @@ describe :: (kind: Kind, name: string, help: string, red: s64, green: s64, blue:
 	it.name = name;
 	it.help = help;
 	it.color = { red, green, blue };
+	it.tick = -1;
 	return it;
 }
 add_input :: (it: *Description, name: string) { it.inputs[it.input_count] = name; it.input_count++; }
-add_output :: (it: *Description, name: string) { it.outputs[it.output_count] = name; it.output_count++; }
+add_output :: (it: *Description, name: string) {
+	if name == "tik" { it.tick = it.output_count; }
+	it.outputs[it.output_count] = name;
+	it.output_count++;
+}
 add_knob :: (it: *Description, name: string, low: f64, high: f64, start: f64, unit: Unit, is_log: bool = false) {
 	it.knobs[it.knob_count] = { name, low, high, start, unit, is_log };
 	it.knob_count++;
@@ -128,7 +191,7 @@ add_knob :: (it: *Description, name: string, low: f64, high: f64, start: f64, un
 kind_of :: (it: *Block) -> *Description { return &kinds[cast(s64) it.kind]; }
 
 is_whole_number :: (it: *Knob) -> bool {
-	return it.unit == .HalfTones || it.unit == .Wave || it.unit == .Scale || it.unit == .Pass || (it.unit == .Number && !it.is_log && it.high > 1.0);
+	return it.unit == .HalfTones || it.unit == .Wave || it.unit == .Scale || it.unit == .Pass || it.unit == .Chord || it.unit == .Way || (it.unit == .Number && !it.is_log && it.high > 1.0);
 }
 //Position of the knob from 0 to 1
 part_of :: (it: *Knob, value: f64) -> f64 {
@@ -141,19 +204,26 @@ value_of :: (it: *Knob, part: f64) -> f64 {
 
 //The text must be freed
 text_of :: (it: *Knob, value: f64) -> string {
-	waves: string[4] = { "sinus", "trojúh.", "pila", "obdéln." };
-	scales: string[4] = { "dur", "moll", "pentat.", "všechny" };
-	passes: string[3] = { "nízké", "vysoké", "střed" };
+	waves : string[] : { "sinus", "trojúh.", "pila", "obdéln." };
+	scales : string[] : { "dur", "moll", "pentat.", "všechny" };
+	passes : string[] : { "nízké", "vysoké", "střed" };
+	chords : string[] : { "dur", "moll", "sus4", "sept" };
+	ways : string[] : { "nahoru", "dolů", "tam a zp.", "náhoda" };
+	vowels : string[] : { "a", "e", "i", "o", "u" };
 	number := cast(s64) Math.round(value);
 	switch #complete it.unit {
 		case .Percent { return format("%.0f %%", value * 100.0); }
 		case .Number { return if is_whole_number(it) then format("%d", number) else format("%.2f", value); }
+		case .Decimal { return format("%.2f", value); }
 		case .Hertz { return if value < 20.0 then format("%.2f Hz", value) else format("%.0f Hz", value); }
 		case .Seconds { return if value < 1.0 then format("%.0f ms", value * 1000.0) else format("%.2f s", value); }
 		case .HalfTones { return format("%d", number); }
 		case .Wave { return format("%s", waves[number]); }
 		case .Scale { return format("%s", scales[number]); }
 		case .Pass { return format("%s", passes[number]); }
+		case .Chord { return format("%s", chords[number]); }
+		case .Way { return format("%s", ways[number]); }
+		case .Vowel { return format("%s", vowels[number]); }
 	}
 }
 
@@ -170,13 +240,15 @@ add_block :: (kind: Kind, x: f64, y: f64) -> s64 {
 		for q: 0..3 { it.inputs[q] = -1; it.knobs[q] = about.knobs[q].start; }
 		if kind == .Rhythm { for q: 0..3 { it.steps[q * 4 + 2] = 1; } }
 		if kind == .Melody { for q: 0..STEPS - 1 { it.steps[q] = if q % 2 == 0 then 1 + q % 8 else 0; } }
-		size := if kind == .Echo then 96000 else if kind == .Room then 8192 else if kind == .Output then 512 else 0;
+		size := if kind == .Echo then 96000 else if kind == .Room then 8192 else if kind == .Output then 512 else if kind == .String || kind == .Chorus then 4096 else if kind == .Spectrum then SPECTRUM else 0;
 		if size > 0 {
 			it.memory.data = malloc(size * sizeof(float));
 			it.memory.count = size;
 		}
 		reset(it);
 		sort_blocks();
+		stack[stack_count] = i;
+		stack_count++;
 		return i;
 	}
 	say("Víc bloků už se sem nevejde");
@@ -190,6 +262,18 @@ remove_block :: (index: s64) {
 	empty: Block;
 	*it = empty;
 	sort_blocks();
+	take_from_stack(index);
+}
+
+take_from_stack :: (index: s64) {
+	count := 0;
+	for i: 0..stack_count - 1 { if stack[i] != index { stack[count] = stack[i]; count++; } }
+	stack_count = count;
+}
+to_front :: (index: s64) {
+	take_from_stack(index);
+	stack[stack_count] = index;
+	stack_count++;
 }
 
 remove_all :: () { for i: 0..MOST_BLOCKS - 1 { if blocks[i].kind != .None { remove_block(i); } } }
@@ -222,6 +306,9 @@ reset :: (it: *Block) {
 	it.was_tick = false;
 	it.step = -1;
 	it.place = 0;
+	it.was_sent = false;
+	for *value: it.sent { *value = 10.0; }
+	for *value: it.trace { *value = 0.0; }
 }
 
 // ---------------------------------------- counting of the sound
@@ -239,18 +326,19 @@ stop :: () {
 //In every picture, it counts what will be soon heard
 play :: () {
 	for *it: blocks { it.shown[0] = 0.0; it.shown[1] = 0.0; }
+	loudness *= 0.85;
 	if !is_playing { return; }
 	count := sound.wanted();
 	while count > 0 {
 		part := min(count, prepared.count / 2);
 		count_samples(prepared[0..part * 2 - 1]);
 		sound.add(prepared[0..part * 2 - 1]);
+		if is_recording && recorded.count < LONGEST_RECORD { for i: 0..part * 2 - 1 { recorded.add(prepared[i]); } }
 		count -= part;
 	}
 }
 
 count_samples :: (to: float[]) {
-	read_keys();
 	for i: 0..to.count / 2 - 1 {
 		left: f64;
 		right: f64;
@@ -261,11 +349,30 @@ count_samples :: (to: float[]) {
 				*value = clamp(*value, -100.0, 100.0);			//cables around can make it louder and louder
 				it.shown[k] = max(it.shown[k], abs(*value));
 			}
+			tick := kinds[cast(s64) it.kind].tick;
+			if tick >= 0 {
+				is_tick := it.outputs[tick] > 0.5;
+				if is_tick && !it.was_sent { it.sent[it.next_sent] = 0.0; it.next_sent = (it.next_sent + 1) % 4; }
+				it.was_sent = is_tick;
+			}
+			if i % 12 == 0 {
+				it.trace[trace_count % TRACE] = cast(float) it.outputs[0];
+				it.trace[TRACE + trace_count % TRACE] = cast(float) it.outputs[1];
+			}
 			if it.kind == .Output { left += it.outputs[0]; right += it.outputs[1]; }
 		}
-		to[i * 2] = cast(float) left;
-		to[i * 2 + 1] = cast(float) right;
+		if i % 12 == 0 { trace_count++; }
+		to[i * 2] = cast(float) limited(left);
+		to[i * 2 + 1] = cast(float) limited(right);
+		loudness = max(loudness, abs(cast(f64) to[i * 2]));
 	}
+}
+
+//Loud sound is only a bit pressed, simple cut would crackle
+limited :: (value: f64) -> f64 {
+	if abs(value) < 0.7 { return value; }
+	more := (abs(value) - 0.7) / 0.3;
+	return Math.sign(value) * (0.7 + 0.3 * more / (1.0 + more));
 }
 
 input :: (it: *Block, number: s64) -> f64 {
@@ -277,6 +384,7 @@ is_ticked :: (it: *Block) -> bool {
 	is_tick := input(it, 0) > 0.5;
 	result := is_tick && !it.was_tick;
 	it.was_tick = is_tick;
+	if result { it.flash = 1.0; }
 	return result;
 }
 noise :: () -> f64 { return Random.fraction() * 2.0 - 1.0; }
@@ -298,13 +406,34 @@ edge :: (phase: f64, step: f64) -> f64 {
 
 //Half tones of the tone in the scale
 scale_tone :: (scale: f64, index: s64) -> f64 {
-	major: s64[7] = { 0, 2, 4, 5, 7, 9, 11 };
-	minor: s64[7] = { 0, 2, 3, 5, 7, 8, 10 };
-	five: s64[5] = { 0, 3, 5, 7, 10 };
+	major : s64[] : { 0, 2, 4, 5, 7, 9, 11 };
+	minor : s64[] : { 0, 2, 3, 5, 7, 8, 10 };
+	five : s64[] : { 0, 3, 5, 7, 10 };
 	if scale < 0.5 { return index / 7 * 12 + major[index % 7]; }
 	if scale < 1.5 { return index / 7 * 12 + minor[index % 7]; }
 	if scale < 2.5 { return index / 5 * 12 + five[index % 5]; }
 	return index;
+}
+
+chord_tone :: (chord: f64, index: s64) -> f64 {
+	tones : s64[] : { 0, 4, 7, 12, 0, 3, 7, 12, 0, 5, 7, 12, 0, 3, 7, 10 };
+	return tones[cast(s64) chord * 4 + index];
+}
+
+//Hits are as far from each other as it's possible
+is_hit :: (it: *Block, step: s64) -> bool {
+	count := cast(s64) it.knobs[0];
+	return (step + cast(s64) it.knobs[2]) * cast(s64) it.knobs[1] % count < min(cast(s64) it.knobs[1], count);
+}
+
+//Only tones around one place, it needs two numbers in state
+band :: (state: *f64, first: s64, sample: f64, step: f64, width: f64) -> f64 {
+	part := 1.0 / (1.0 + step * (step + width));
+	middle := part * (state[first] + step * (sample - state[first + 1]));
+	low := state[first + 1] + step * middle;
+	state[first] = without_tiny(middle * 2.0 - state[first]);
+	state[first + 1] = without_tiny(low * 2.0 - state[first + 1]);
+	return middle * width;
 }
 
 //How much stays after one sample when it should be nearly quiet after the time
@@ -343,8 +472,12 @@ count_block :: (it: *Block) {
 			it.outputs[1] = input(it, 0) * state[0];
 		}
 		case .Keys {
-			if last_key >= 0 { it.outputs[0] = scale_tone(0.0, last_key) + knobs[0]; }
-			it.outputs[1] = if is_key_held then 1.0 else 0.0;
+			is_mine := is_key_held && (piano_block < 0 || &blocks[piano_block] == it);
+			if is_mine { it.outputs[0] = held_key + knobs[0]; }
+			//Short silence before every key, so the next block knows about it also when the last one is still held
+			if state[0] != key_presses { state[0] = key_presses; state[1] = 32.0; }
+			state[1] = max(state[1] - 1.0, 0.0);
+			it.outputs[1] = if is_mine && state[1] == 0.0 then 1.0 else 0.0;
 		}
 		case .Oscillator {
 			//Power is slow, so only when the tone changes
@@ -425,7 +558,7 @@ count_block :: (it: *Block) {
 		}
 		case .Room {
 			//Four echoes with different length and two which only mix them together
-			lengths: s64[6] = { 1557, 1617, 1491, 1422, 556, 225 };
+			lengths : s64[] : { 1557, 1617, 1491, 1422, 556, 225 };
 			sample := input(it, 0);
 			start := 0;
 			sum: f64;
@@ -452,6 +585,196 @@ count_block :: (it: *Block) {
 			for i: 0..3 { sum += input(it, i) * knobs[i]; }
 			it.outputs[0] = sum;
 		}
+		case .Euclid {
+			if is_ticked(it) { it.step = (it.step + 1) % cast(s64) knobs[0]; }
+			it.outputs[0] = if it.step >= 0 && is_hit(it, it.step) then input(it, 0) else 0.0;
+		}
+		case .Arpeggio {
+			if is_ticked(it) {
+				in_chord := if knobs[0] > 2.5 then 4 else 3;		//the fourth tone of others is only the first one higher
+				count := in_chord * cast(s64) knobs[1];
+				it.step++;
+				step := it.step % count;
+				if knobs[2] > 2.5 { step = Random.between(0, count - 1); }
+				else if knobs[2] > 1.5 && count > 1 {				//there and back
+					step = it.step % (count * 2 - 2);
+					if step >= count { step = count * 2 - 2 - step; }
+				}
+				else if knobs[2] > 0.5 { step = count - 1 - step; }
+				state[0] = chord_tone(knobs[0], step % in_chord) + step / in_chord * 12;
+			}
+			it.outputs[0] = input(it, 1) + state[0];
+			it.outputs[1] = input(it, 0);
+		}
+		case .Glide {
+			if state[1] != knobs[0] { state[1] = knobs[0]; state[2] = fade_of(knobs[0]); }
+			it.outputs[0] = without_tiny(input(it, 0) + (it.outputs[0] - input(it, 0)) * state[2]);
+		}
+		case .Adjust { it.outputs[0] = input(it, 0) * knobs[0] + input(it, 1) + knobs[1]; }
+		case .Chord {
+			tone := input(it, 0) + knobs[2];
+			if tone != state[8] || knobs[1] != state[9] || state[4] == 0.0 {
+				state[8] = tone;
+				state[9] = knobs[1];
+				for i: 0..3 { state[4 + i] = min(frequency_of(tone + chord_tone(knobs[1], i)) / RATE, 0.45); }
+			}
+			sum: f64;
+			for i: 0..3 {
+				sum += wave(knobs[0], state[i], state[4 + i]);
+				state[i] += state[4 + i];
+				if state[i] >= 1.0 { state[i] -= 1.0; }
+			}
+			it.outputs[0] = sum * 0.35 * knobs[3];
+		}
+		case .Swarm {
+			tone := input(it, 0) + knobs[1];
+			if state[7] == 0.0 { for i: 0..6 { state[i] = Random.fraction(); } }		//together they would start with a bang
+			if tone != state[8] || state[7] == 0.0 { state[8] = tone; state[7] = min(frequency_of(tone) / RATE, 0.4); }
+			sum: f64;
+			for i: 0..6 {
+				step := state[7] * (1.0 + (i - 3) * knobs[0] * 0.012);
+				sum += wave(2.0, state[i], step);
+				state[i] += step;
+				if state[i] >= 1.0 { state[i] -= 1.0; }
+			}
+			it.outputs[0] = sum * 0.28 * knobs[2];
+		}
+		case .String {
+			//Short noise goes around and around and loses its high tones
+			if is_ticked(it) {
+				state[0] = clamp(RATE / frequency_of(input(it, 1) + knobs[2]) - 0.5, 2.0, 4000.0);
+				state[1] = Math.floor(state[0]);							//how many samples of noise
+				state[6] = 0.0;												//sum of them
+				state[2] = Math.exp(-7.0 * state[0] / (knobs[0] * RATE));
+				state[5] = 1.0;												//the last tone ends quickly, otherwise it would click
+			}
+			if state[0] > 0.0 {
+				behind := it.place - state[0] + it.memory.count;
+				index := cast(s64) behind;
+				first := it.memory[index % it.memory.count];
+				late := first + (it.memory[(index + 1) % it.memory.count] - first) * (behind - index);
+				soft := (late + state[3]) * 0.5;
+				state[3] = late;
+				next := soft * state[2];
+				if state[1] > 0.0 {
+					state[4] += (noise() - state[4]) * (0.15 + knobs[1] * 0.85);
+					next = next * 0.3 + state[4] * 0.8;
+				}
+				is_last := state[1] > 0.0 && state[1] < 2.0;
+				if state[1] > 0.0 { state[1] -= 1.0; state[6] += next; }
+				it.memory[it.place] = cast(float) without_tiny(next);
+				//The middle of the noise must be zero, it would go around also when the tone is already silent
+				if is_last {
+					count := cast(s64) state[0];
+					for i: 0..count - 1 { it.memory[(it.place - i + it.memory.count) % it.memory.count] -= cast(float) (state[6] / count); }
+				}
+				it.place = (it.place + 1) % it.memory.count;
+				it.outputs[0] = next * knobs[3];
+			}
+		}
+		case .Snare {
+			if is_ticked(it) { state[0] = 0.0; state[1] = 1.0; state[2] = 1.0; state[3] = fade_of(knobs[1]); state[4] = fade_of(knobs[1] * 0.6); }
+			it.outputs[0] = (Math.sin(state[0] * Math.TAU) * state[2] * (1.0 - knobs[2] * 0.6) + noise() * state[1] * knobs[2] * 0.8) * knobs[3];
+			state[0] += knobs[0] * (1.0 + state[2] * 0.6) / RATE;
+			if state[0] >= 1.0 { state[0] -= 1.0; }
+			state[1] = without_tiny(state[1] * state[3]);
+			state[2] = without_tiny(state[2] * state[4]);
+		}
+		case .Hat {
+			if is_ticked(it) { state[1] = 1.0; state[2] = fade_of(knobs[0]); }
+			//Metal are squares which don't fit together
+			metal: f64;
+			for i: 0..3 {
+				state[4 + i] += (3100.0 + i * i * 730.0 + i * 1170.0) / RATE;
+				if state[4 + i] >= 1.0 { state[4 + i] -= 1.0; }
+				metal += if state[4 + i] < 0.5 then 0.35 else -0.35;
+			}
+			sample := noise() * (1.0 - knobs[1]) + metal * knobs[1];
+			state[0] += (sample - state[0]) * 0.55;		//low tones, they are taken away
+			it.outputs[0] = (sample - state[0]) * state[1] * knobs[2] * 1.4;
+			state[1] = without_tiny(state[1] * state[2]);
+		}
+		case .Clap {
+			//Three short claps and one longer
+			if is_ticked(it) { state[2] = 1.0; it.place = 0; state[3] = fade_of(knobs[0]); state[4] = fade_of(0.015); }
+			if it.place < 1440 { if it.place % 480 == 0 { state[2] = 1.0; } state[2] *= state[4]; }
+			else if it.place == 1440 { state[2] = 1.0; }
+			else { state[2] = without_tiny(state[2] * state[3]); }
+			if it.step < 0 && !it.was_tick && it.place == 0 { state[2] = 0.0; }
+			else { it.step = 0; it.place++; }
+			it.outputs[0] = band(state, 0, noise(), 0.075, 0.5) * state[2] * knobs[1] * 1.6;
+		}
+		case .Pump {
+			if is_ticked(it) { state[0] = 1.0; state[1] = 1.0 / (knobs[1] * RATE); }
+			state[0] = max(state[0] - state[1], 0.0);
+			state[2] += (state[0] - state[2]) * 0.01;		//so it doesn't click
+			it.outputs[0] = input(it, 1) * (1.0 - knobs[0] * state[2]);
+		}
+		case .Multiply { it.outputs[0] = input(it, 0) * input(it, 1) * knobs[0]; }
+		case .Vowels {
+			//Mouth makes three tones louder, these are for a, e, i, o, u
+			if it.place % 32 == 0 {
+				places : f64[] : { 800, 1150, 2900, 400, 1600, 2700, 250, 2300, 3000, 450, 800, 2830, 325, 700, 2530 };
+				vowel := clamp(knobs[0] + input(it, 1) * knobs[1] * 4.0, 0.0, 3.999);
+				index := cast(s64) vowel;
+				for i: 0..2 {
+					first := places[index * 3 + i];
+					state[6 + i] = Math.tan(Math.TAU * 0.5 * (first + (places[index * 3 + 3 + i] - first) * (vowel - index)) / RATE);
+				}
+			}
+			it.place++;
+			sample := input(it, 0);
+			it.outputs[0] = (band(state, 0, sample, state[6], 0.12) + band(state, 2, sample, state[7], 0.1) * 0.6 + band(state, 4, sample, state[8], 0.08) * 0.35) * knobs[2] * 2.0;
+		}
+		case .Phaser {
+			if it.place % 16 == 0 {
+				step := Math.tan(Math.TAU * 0.5 * 350.0 * Math.pow(2.0, (Math.sin(state[8] * Math.TAU) * 0.5 + 0.5) * knobs[1] * 4.0) / RATE);
+				state[9] = (step - 1.0) / (step + 1.0);
+				state[8] += knobs[0] * 16.0 / RATE;
+				if state[8] >= 1.0 { state[8] -= 1.0; }
+			}
+			it.place++;
+			sample := input(it, 0);
+			moved := sample + state[7] * knobs[2];
+			for i: 0..5 {
+				next := state[9] * moved + state[i];
+				state[i] = without_tiny(moved - state[9] * next);
+				moved = next;
+			}
+			state[7] = clamp(moved, -4.0, 4.0);
+			it.outputs[0] = (sample + moved) * 0.6;
+		}
+		case .Chorus {
+			sample := input(it, 0);
+			it.memory[it.place] = cast(float) sample;
+			for i: 0..1 {
+				behind := it.place - (720.0 + Math.sin((state[0] + i * 0.25) * Math.TAU) * knobs[1] * 480.0) + it.memory.count;
+				index := cast(s64) behind;
+				first := it.memory[index % it.memory.count];
+				late := first + (it.memory[(index + 1) % it.memory.count] - first) * (behind - index);
+				it.outputs[i] = sample * (1.0 - knobs[2] * 0.5) + late * knobs[2];
+			}
+			it.place = (it.place + 1) % it.memory.count;
+			state[0] += knobs[0] / RATE;
+			if state[0] >= 1.0 { state[0] -= 1.0; }
+		}
+		case .Crusher {
+			if it.place % cast(s64) knobs[1] == 0 {
+				if state[1] != knobs[0] { state[1] = knobs[0]; state[2] = Math.pow(2.0, knobs[0] - 1.0); }
+				it.outputs[0] = Math.round(input(it, 0) * state[2]) / state[2];
+			}
+			it.place++;
+		}
+		case .Sides {
+			side := clamp(knobs[0] + input(it, 1), -1.0, 1.0);
+			it.outputs[0] = input(it, 0) * min(1.0 - side, 1.0);
+			it.outputs[1] = input(it, 0) * min(1.0 + side, 1.0);
+		}
+		case .Spectrum {
+			it.outputs[0] = input(it, 0);
+			it.memory[it.place % it.memory.count] = cast(float) it.outputs[0];
+			it.place++;
+		}
 		case .Output {
 			it.outputs[0] = input(it, 0) * knobs[0];
 			it.outputs[1] = if it.inputs[1] < 0 then it.outputs[0] else input(it, 1) * knobs[0];
@@ -464,17 +787,59 @@ count_block :: (it: *Block) {
 without_tiny :: (value: f64) -> f64 { return if abs(value) < 0.000000001 then 0.0 else value; }
 
 // ---------------------------------------- keys
-last_key := -1;
+PIANO_KEYS :: 15;			//half tones from C
+WHITE_KEYS :: 9;
+PIANO_LETTERS :: "AWSEDFTGZHUJKOL";		//as they are on Czech keyboard, on others is Y instead of Z
+held_key := -1;				//the last pressed one which is still held
 is_key_held := false;
+key_presses := 0;
+piano_block := -1;			//where the mouse plays, letters play on all of them
+mouse_key := -1;
+was_down: bool[15];
+
+is_black :: (key: s64) -> bool { tone := key % 12; return tone == 1 || tone == 3 || tone == 6 || tone == 8 || tone == 10; }
+//White keys before it
+white_before :: (key: s64) -> s64 {
+	count := 0;
+	for i: 0..key - 1 { if !is_black(i) { count++; } }
+	return count;
+}
+
+is_letter_down :: (letter: s64) -> bool {
+	key := cast(Keyboard.Key) letter;
+	return Keyboard.is_down(key) || Keyboard.is_pressed(key);		//it can be already released
+}
+
+press_key :: (key: s64) {
+	held_key = key;
+	key_presses++;
+	if !is_playing { start(); }
+}
 
 read_keys :: () {
-	letters := "ASDFGHJK";
-	is_key_held = false;
-	for i: 0..letters.count - 1 {
-		key := cast(Keyboard.Key) cast(s64) letters[i];
-		if Keyboard.is_pressed(key) { last_key = i; }
+	has_piano := false;
+	for *it: blocks { if it.kind == .Keys { has_piano = true; } }
+	last_down := -1;
+	is_held := false;
+	for i: 0..PIANO_KEYS - 1 {
+		letter := cast(s64) PIANO_LETTERS[i];
+		is_down := has_piano && !Keyboard.is_down(.Control) && (is_letter_down(letter) || (letter == 'Z' && is_letter_down('Y')));
+		if is_down && !was_down[i] { piano_block = -1; press_key(i); }
+		was_down[i] = is_down;
+		if is_down { last_down = i; if i == held_key { is_held = true; } }
 	}
-	if last_key >= 0 { is_key_held = Keyboard.is_down(cast(Keyboard.Key) cast(s64) letters[last_key]); }
+	if piano_block >= 0 { is_key_held = mouse_key >= 0; return; }
+	if !is_held && last_down >= 0 { press_key(last_down); is_held = true; }		//back to the one which stayed
+	is_key_held = is_held;
+}
+
+//The mouse can also slide over them
+play_piano :: (index: s64) {
+	key := piano_key_under(&blocks[index]);
+	if key == mouse_key && piano_block == index { return; }
+	piano_block = index;
+	mouse_key = key;
+	if key >= 0 { press_key(key); }
 }
 
 // ---------------------------------------- examples and file
@@ -490,6 +855,7 @@ put_steps :: (index: s64, text: string) {
 }
 
 first_example :: () {
+	remember();
 	remove_all();
 	reset_view();
 	ticker := put(.Ticker, 0, 0, 122, 4);
@@ -513,10 +879,12 @@ first_example :: () {
 	join(melody, 0, tone, 0); join(tone, 0, filter, 0); join(waves, 0, filter, 1);
 	join(filter, 0, envelope, 1); join(melody, 1, envelope, 0); join(envelope, 0, echo, 0);
 	join(echo, 0, mixer, 0); join(kick, 0, mixer, 1); join(high, 0, mixer, 2); join(mixer, 0, output, 0);
+	show_all();
 }
 
 //Plays alone and never the same
 second_example :: () {
+	remember();
 	remove_all();
 	reset_view();
 	ticker := put(.Ticker, 0, 0, 80, 2);
@@ -536,17 +904,187 @@ second_example :: () {
 	join(high, 0, bell, 0); join(high, 0, other, 0); join(other, 0, bell, 1); join(low, 0, bass, 0);
 	join(high, 1, bell_envelope, 0); join(bell, 0, bell_envelope, 1); join(low, 1, bass_envelope, 0); join(bass, 0, bass_envelope, 1);
 	join(bell_envelope, 0, echo, 0); join(echo, 0, mixer, 0); join(bass_envelope, 0, mixer, 1); join(mixer, 0, room, 0); join(room, 0, output, 0);
+	show_all();
+}
+
+//Whole song, it's random, but all its tones belong together
+surprise :: () {
+	remember();
+	remove_all();
+	key: f64 = Random.between(-5, 6);
+	is_sad := Random.chance(0.6);				//only chords which have the same tones as the scale
+	chord: f64 = if is_sad then 1.0 else 2.0;
+	tempo: f64 = Random.between(88, 138);
+
+	ticker := put(.Ticker, 0, 0, tempo, 4);
+	bar := put(.Divider, 0, 1, 16);
+	half := put(.Divider, 0, 3, 2);
+
+	kick_steps := if Random.chance(0.6) then put(.Divider, 1, 0, 4) else put(.Euclid, 1, 0, 16, Random.between(3, 6), 0);
+	hat_steps := put(.Euclid, 1, 1, 16, Random.between(5, 12), Random.between(0, 7));
+	snare_steps := put(.Divider, 1, 2, 8, 4);
+	roots := put(.Melody, 1, 3, 4, 1, key);
+	for i: 1..3 { sad : s64[] : { 1, 4, 5, 4 }; open : s64[] : { 4, 5, 7, 5 }; blocks[roots].steps[i] = if is_sad then sad[Random.between(0, 3)] else open[Random.between(0, 3)]; }
+	blocks[roots].steps[0] = 1;
+	bass_notes := put(.Melody, 1, 4, 16, 2, key - 24.0);
+	for i: 0..STEPS - 1 { low : s64[] : { 1, 1, 1, 4, 5, 6 }; blocks[bass_notes].steps[i] = if i == 0 then 1 else if Random.chance(0.45) then low[Random.between(0, 5)] else 0; }
+	join(ticker, 0, bar, 0); join(ticker, 0, half, 0); join(ticker, 0, kick_steps, 0); join(ticker, 0, hat_steps, 0); join(ticker, 0, snare_steps, 0);
+	join(bar, 0, roots, 0); join(ticker, 0, bass_notes, 0);
+
+	kick := put(.Kick, 2, 0, Random.between(42, 58), 0.3, 0.6, 0.85);
+	hat := put(.Hat, 2, 1, 0.04 + Random.fraction() * 0.08, Random.fraction(), 0.35);
+	snare := if Random.chance(0.5) then put(.Snare, 2, 2) else put(.Clap, 2, 2);
+	drums := put(.Mixer, 3, 0, 0.9, 0.55, 0.5);
+	join(kick_steps, 0, kick, 0); join(hat_steps, 0, hat, 0); join(snare_steps, 0, snare, 0);
+	join(kick, 0, drums, 0); join(snare, 0, drums, 1); join(hat, 0, drums, 2);
+
+	//Melody, sometimes it's the chord in parts, sometimes random tones
+	notes := if Random.chance(0.6) then put(.Arpeggio, 2, 3, chord, Random.between(1, 3), Random.between(0, 3)) else put(.Chance, 2, 3, 9, 2, key, 0.65);
+	if blocks[notes].kind == .Arpeggio { join(roots, 0, notes, 1); }
+	join(if Random.chance(0.6) then half else ticker, 0, notes, 0);
+	echo := put(.Echo, 5, 3, 45.0 / tempo, 0.45, 0.4);
+	if Random.chance(0.45) {
+		plucked := put(.String, 3, 3, 1.5, 0.3 + Random.fraction() * 0.6, 12, 0.8);
+		join(notes, 1, plucked, 0); join(notes, 0, plucked, 1); join(plucked, 0, echo, 0);
+	}
+	else {
+		voice := if Random.chance(0.4) then put(.Swarm, 3, 3, 0.35, 0, 0.45) else put(.Oscillator, 3, 3, Random.between(0, 3), 12, 0, 0.4);
+		envelope := put(.Envelope, 4, 3, 0.004, 0.12 + Random.fraction() * 0.25, 0.15, 0.3);
+		join(notes, 0, voice, 0); join(notes, 1, envelope, 0); join(voice, 0, envelope, 1); join(envelope, 0, echo, 0);
+	}
+
+	//Chord behind everything
+	pad := put(.Chord, 3, 1, Random.between(1, 2), chord, -12, 0.55);
+	slow := put(.Waves, 3, 2, 0, 0.05 + Random.fraction() * 0.2, 0.5);
+	effects : Kind[] : { .Vowels, .Phaser, .Filter };
+	effect := put(effects[Random.between(0, 2)], 4, 1);
+	if kind_of(&blocks[effect]).input_count > 1 { join(slow, 0, effect, 1); }
+	chorus := put(.Chorus, 5, 1);
+	pump := put(.Pump, 6, 1, 0.75, 0.3);
+	join(roots, 0, pad, 0); join(pad, 0, effect, 0); join(effect, 0, chorus, 0); join(chorus, 0, pump, 1); join(kick_steps, 0, pump, 0);
+
+	bass := put(.Oscillator, 2, 4, Random.between(1, 3), 0, 0, 0.6);
+	filter := put(.Filter, 3, 4, 0, 250 + Random.between(0, 500), 0.3 + Random.fraction() * 0.5, 0.5);
+	bass_envelope := put(.Envelope, 4, 4, 0.004, 0.2, 0.4, 0.12);
+	join(bass_notes, 0, bass, 0); join(bass, 0, filter, 0); join(slow, 0, filter, 1); join(filter, 0, bass_envelope, 1); join(bass_notes, 1, bass_envelope, 0);
+
+	mixer := put(.Mixer, 6, 2, 0.8, 0.65, 0.5, 0.45);
+	room := put(.Room, 7, 2, 0.6, 0.2);
+	spectrum := put(.Spectrum, 7, 1);
+	output := put(.Output, 8, 1);
+	join(drums, 0, mixer, 0); join(bass_envelope, 0, mixer, 1); join(echo, 0, mixer, 2); join(pump, 0, mixer, 3);
+	join(mixer, 0, room, 0); join(room, 0, spectrum, 0); join(spectrum, 0, output, 0);
+	show_all();
+	if !is_playing { start(); }
+}
+
+//Blocks without free places, the last one is above the others
+pack :: () -> Saved {
+	result: Saved;
+	numbers: s64[128];
+	for i: 0..stack_count - 1 {
+		it := &blocks[stack[i]];
+		numbers[stack[i]] = i;
+		result.blocks.add({ it.kind, it.x, it.y, it.knobs, it.steps, it.inputs });
+	}
+	for i: 0..result.blocks.count - 1 {
+		it := &result.blocks.data[i];
+		for q: 0..3 { if it.inputs[q] >= 0 { it.inputs[q] = numbers[it.inputs[q] / 2] * 2 + it.inputs[q] % 2; } }
+	}
+	return result;
+}
+
+//The file could be changed by hand, so nothing in it is sure
+unpack :: (saved: *Saved) {
+	remove_all();
+	count := min(saved.blocks.count, MOST_BLOCKS);
+	for i: 0..count - 1 {
+		from := &saved.blocks.data[i];
+		index := add_block(if from.kind == .None then .Mixer else from.kind, clamp(from.x, -100000.0, 100000.0), clamp(from.y, -100000.0, 100000.0));
+		it := &blocks[index];
+		about := kind_of(it);
+		for q: 0..about.knob_count - 1 { it.knobs[q] = clamp(from.knobs[q], about.knobs[q].low, about.knobs[q].high); }
+		for q: 0..STEPS - 1 { it.steps[q] = clamp(from.steps[q], 0, HIGHEST_STEP); }
+	}
+	for i: 0..count - 1 {
+		for q: 0..kind_of(&blocks[i]).input_count - 1 {
+			from := saved.blocks.data[i].inputs[q];
+			if from >= 0 && from / 2 < count && from % 2 < kind_of(&blocks[from / 2]).output_count { blocks[i].inputs[q] = from; }
+		}
+	}
+	sort_blocks();
+}
+
+is_same :: (a: *Saved, b: *Saved) -> bool {
+	if a.blocks.count != b.blocks.count { return false; }
+	for i: 0..a.blocks.count - 1 {
+		x := &a.blocks.data[i];
+		y := &b.blocks.data[i];
+		if x.kind != y.kind || x.x != y.x || x.y != y.y { return false; }
+		for q: 0..3 { if x.knobs[q] != y.knobs[q] || x.inputs[q] != y.inputs[q] { return false; } }
+		for q: 0..STEPS - 1 { if x.steps[q] != y.steps[q] { return false; } }
+	}
+	return true;
+}
+
+// ---------------------------------------- one step back
+MOST_HISTORY :: 40;
+history: Saved[40];
+history_count := 0;
+
+//Before every change
+remember :: () {
+	now := pack();
+	if history_count > 0 && is_same(&now, &history[history_count - 1]) { now.blocks.free(); return; }
+	if history_count == MOST_HISTORY {
+		history[0].blocks.free();
+		for i: 1..MOST_HISTORY - 1 { history[i - 1] = history[i]; }
+		history_count--;
+	}
+	history[history_count] = now;
+	history_count++;
+}
+
+undo :: () {
+	now := pack();
+	is_changed := false;
+	while history_count > 0 && !is_changed {		//some clicks changed nothing
+		history_count--;
+		if !is_same(&now, &history[history_count]) { unpack(&history[history_count]); is_changed = true; }
+		history[history_count].blocks.free();
+	}
+	now.blocks.free();
+	if !is_changed { say("Není co vrátit"); }
+}
+
+//The whole song is short text, so it can be sent to anyone and he pastes it here
+copy :: () {
+	saved := pack();
+	text := Json.write(saved);
+	Clipboard.write(text);
+	free(text.data);
+	saved.blocks.free();
+	say("Zapojení je ve schránce, vlož ho třeba do zprávy");
+}
+
+paste :: () {
+	text, is_there := Clipboard.answer();
+	if !is_there { return; }
+	if text.count == 0 { say("Ve schránce není text, nebo k ní prohlížeč nepustil"); return; }
+	saved, ok, error := Json.parse(Saved, text);
+	free(text.data);
+	if !ok { error.free(); say("Ve schránce není zapojení"); return; }
+	if saved.blocks.count == 0 { say("Ve schránce není zapojení"); return; }
+	remember();
+	unpack(&saved);
+	saved.blocks.free();
+	show_all();
+	say("Vloženo ze schránky, Zpět vrátí, co tu bylo");
 }
 
 #if OS == Windows || OS == Linux {
 	save :: () {
-		saved: Saved;
-		numbers: s64[128];		//in the file aren't free places
-		for *it, i: blocks { if it.kind != .None { numbers[i] = saved.blocks.count; saved.blocks.add({ it.kind, it.x, it.y, it.knobs, it.steps, it.inputs }); } }
-		for i: 0..saved.blocks.count - 1 {
-			it := &saved.blocks.data[i];
-			for q: 0..3 { if it.inputs[q] >= 0 { it.inputs[q] = numbers[it.inputs[q] / 2] * 2 + it.inputs[q] % 2; } }
-		}
+		saved := pack();
 		text := Json.write(saved, "  ");
 		say(if File.write("bloky.json", text) then "Uloženo do bloky.json" else "Uložit se to nepodařilo");
 		free(text.data);
@@ -559,40 +1097,58 @@ second_example :: () {
 		saved, ok, error := Json.parse(Saved, text);
 		free(text.data);
 		if !ok { error.free(); say("Soubor bloky.json nejde přečíst"); return false; }
-		remove_all();
-		//The file could be changed by hand, so nothing in it is sure
-		count := min(saved.blocks.count, MOST_BLOCKS);
-		for i: 0..count - 1 {
-			from := &saved.blocks.data[i];
-			index := add_block(if from.kind == .None then .Mixer else from.kind, from.x, from.y);
-			it := &blocks[index];
-			about := kind_of(it);
-			for q: 0..about.knob_count - 1 { it.knobs[q] = clamp(from.knobs[q], about.knobs[q].low, about.knobs[q].high); }
-			for q: 0..STEPS - 1 { it.steps[q] = clamp(from.steps[q], 0, HIGHEST_STEP); }
-		}
-		for i: 0..count - 1 {
-			for q: 0..kind_of(&blocks[i]).input_count - 1 {
-				from := saved.blocks.data[i].inputs[q];
-				if from >= 0 && from / 2 < count && from % 2 < kind_of(&blocks[from / 2]).output_count { blocks[i].inputs[q] = from; }
-			}
-		}
-		sort_blocks();
+		remember();
+		unpack(&saved);
 		saved.blocks.free();
 		show_all();
 		return true;
+	}
+
+	record :: () {
+		if !is_recording {
+			recorded.clear();
+			is_recording = true;
+			if !is_playing { start(); }
+			return;
+		}
+		is_recording = false;
+		say(if write_wav("bloky.wav", recorded.list()) then "Nahráno do bloky.wav" else "Uložit se to nepodařilo");
+		recorded.free();
+	}
+
+	write_wav :: (name: string, samples: float[]) -> bool {
+		size := samples.count * 2;
+		file: *u8 = malloc(44 + size);
+		copy_memory(file, "RIFF    WAVEfmt                     data".data, 40);
+		put :: (to: *u8, value: s64, count: s64) { for i: 0..count - 1 { to[i] = cast(u8) (value >> (i * 8) & 255); } }
+		put(file + 4, 36 + size, 4);
+		put(file + 16, 16, 4);
+		put(file + 20, 1, 2);				//PCM
+		put(file + 22, 2, 2);				//channels
+		put(file + 24, cast(s64) RATE, 4);
+		put(file + 28, cast(s64) RATE * 4, 4);
+		put(file + 32, 4, 2);
+		put(file + 34, 16, 2);
+		put(file + 40, size, 4);
+		for i: 0..samples.count - 1 { put(file + 44 + i * 2, cast(s64) (clamp(cast(f64) samples[i], -1.0, 1.0) * 32767.0), 2); }
+		result := File.write(name, to_string(cast(ptr) file, 44 + size));
+		free(file);
+		return result;
 	}
 }
 
 say :: (text: string) { message = text; message_time = 4.0; }
 
 // ---------------------------------------- picture
-TOP :: 156.0;				//of the place for blocks
+TOP :: 178.0;				//of the place for blocks
 WIDTH :: 150.0;
 HEADER :: 22.0;
 JACK :: 18.0;				//height of one row with input and output
 KNOB :: 37.0;
 KNOBS_HEIGHT :: 50.0;
 STEPS_HEIGHT :: 62.0;
+SPECTRUM :: 1024;			//samples for one picture
+BARS :: 24;
 HIGHEST_STEP :: 15;
 
 //Blocks have place for more than the window. Their coordinates are pixels when zoom is 1, view is what is in the left upper corner of the window
@@ -645,7 +1201,7 @@ show_all :: () {
 		bottom = max(bottom, it.y + height_of(it));
 	}
 	width := Window.width() - 40.0;
-	height := Window.height() - 26.0 - TOP - 20.0;
+	height := Window.height() - TOP - 20.0;
 	zoom = clamp(min(width / (right - left), height / (bottom - top)), SMALLEST_ZOOM, 1.0);
 	view_x = (left + right) / 2.0 - Window.width() / 2.0 / zoom;
 	view_y = (top + bottom) / 2.0 - (TOP + 10.0 + height / 2.0) / zoom;
@@ -653,7 +1209,8 @@ show_all :: () {
 
 //Without it wouldn't be seen that the empty place moves
 draw_background :: () {
-	Draw.color(30, 33, 43);
+	light := cast(s64) (loudness * 22.0);				//it breathes with the sound
+	Draw.color(30 + light, 33 + light, 43 + light * 2);
 	step := if zoom < 0.6 then 200.0 else 50.0;
 	x := Math.ceil(view_x / step) * step;
 	while (x - view_x) * zoom < Window.width() { Draw.rectangle((x - view_x) * zoom, TOP, 1, Window.height()); x += step; }
@@ -661,7 +1218,7 @@ draw_background :: () {
 	while (y - view_y) * zoom < Window.height() { Draw.rectangle(0, (y - view_y) * zoom, Window.width(), 1); y += step; }
 }
 
-Drag :: enum { None; Block; Cable; Knob; Step; View; }
+Drag :: enum { None; Block; Cable; Knob; Step; Piano; View; }
 drag: Drag;
 drag_block := -1;
 drag_item := 0;				//knob, output or what is drawn to steps
@@ -687,62 +1244,220 @@ button :: (text: string, x: f64, y: f64, width: f64, is_on: bool = false, height
 
 rows_of :: (about: *Description) -> s64 { return max(about.input_count, about.output_count); }
 knobs_top :: (it: *Block) -> f64 { return it.y + HEADER + rows_of(kind_of(it)) * JACK + 4.0; }
-has_picture :: (it: *Block) -> bool { return it.kind == .Melody || it.kind == .Rhythm || it.kind == .Output; }
+has_picture :: (it: *Block) -> bool { return it.kind == .Melody || it.kind == .Rhythm || it.kind == .Euclid || it.kind == .Keys || it.kind == .Spectrum || it.kind == .Output; }
+has_steps :: (it: *Block) -> bool { return it.kind == .Melody || it.kind == .Rhythm; }
 height_of :: (it: *Block) -> f64 { return knobs_top(it) - it.y + KNOBS_HEIGHT + (if has_picture(it) then STEPS_HEIGHT else 0.0); }
 jack_y :: (it: *Block, number: s64) -> f64 { return it.y + HEADER + (number + 0.5) * JACK + 2.0; }
 
 draw :: (seconds: f64) {
 	prepare();
 	message_time -= seconds;
+	last_turn += seconds;
+	for *it: blocks {
+		it.flash = max(it.flash - seconds * 3.0, 0.0);
+		for *value: it.sent { *value += seconds; }
+	}
+	if Keyboard.is_pressed(.Z) && Keyboard.is_down(.Control) && drag == .None { undo(); }
+	if Keyboard.is_pressed(.C) && Keyboard.is_down(.Control) { copy(); }
+	if Keyboard.is_pressed(.V) && Keyboard.is_down(.Control) && drag == .None { Clipboard.ask(); }
+	paste();
 	if Keyboard.is_pressed(.Space) { if is_playing { stop(); } else { start(); } }
-	status = "Kabel táhni z výstupu vpravo do vstupu vlevo. Knoflík se točí tažením nahoru a dolů, pravé tlačítko maže. Kolečko přibližuje, prázdné místo posouvá.";
+	tip_now = -1;
+	read_keys();
 	use_mouse();
 	draw_background();
-	for *it: blocks { if it.kind != .None { draw_block(it); } }
+	for i: 0..stack_count - 1 { draw_ring(&blocks[stack[i]]); }
+	for i: 0..stack_count - 1 { draw_block(&blocks[stack[i]]); }
 	draw_cables();
+	if order_count < 2 { draw_hint(); }
 	draw_controls();
+	draw_message();
+	draw_tip(seconds);
+}
+
+//Only when there is nearly nothing
+draw_hint :: () {
+	lines : string[] : { "Bloky vytáhni z nabídky nahoře.", "Kabel táhni z výstupu vpravo do vstupu vlevo.", "Kolečko přibližuje, tažení prázdného místa posouvá.", "Mezerník hraje, Ctrl+Z vrátí poslední změnu." };
+	Draw.color(110, 116, 136);
+	for line, i: lines { Draw.text(line, (Window.width() - Draw.text_width(line, 17)) / 2.0, 330.0 + i * 28.0, 17); }
+}
+
+draw_message :: () {
+	if message_time <= 0.0 { return; }
+	width := Draw.text_width(message, 15) + 28.0;
+	x := (Window.width() - width) / 2.0;
+	y := Window.height() - 48.0;
+	Draw.color(78, 116, 190, cast(s64) (min(message_time, 1.0) * 240.0));
+	Draw.rectangle(x, y, width, 32);
+	Draw.color(255, 255, 255, cast(s64) (min(message_time, 1.0) * 255.0));
+	Draw.text(message, x + 14.0, y + 6.0, 15);
+}
+
+// ---------------------------------------- help at the mouse
+tip_now := -1;				//what is under the mouse in this picture, every thing has own number
+tip_last := -1;
+tip_time: f64;
+tip_name := "";				//own copies
+tip_text := "";
+is_tip_own := false;
+TIP_WIDTH :: 280.0;
+
+set_tip :: (number: s64, name: string, about: string, more: string = "") {
+	tip_now = number;
+	if is_tip_own { free(tip_name.data); free(tip_text.data); }
+	is_tip_own = true;
+	tip_name = format("%s", name);
+	tip_text = format(if more == "" then "%s%s" else "%s. %s", about, more);
+}
+tip_over :: (number: s64, x: f64, y: f64, width: f64, height: f64, name: string, about: string, more: string = "") {
+	if drag == .None && is_over(x, y, width, height) { set_tip(number, name, about, more); }
+}
+
+//Block, its knob or place for cable
+tip_block :: (index: s64) {
+	it := &blocks[index];
+	about := kind_of(it);
+	number := index * 20;
+	knob := if drag == .Knob then drag_item else knob_under(it);
+	if knob >= 0 {
+		value := text_of(&about.knobs[knob], it.knobs[knob]);
+		name := format("%s: %s", about.knobs[knob].name, value);
+		set_tip(number + 1 + knob, name, if drag == .Knob then "" else "Táhni nahoru a dolů, nebo zatoč kolečkem.");
+		free(value.data);
+		free(name.data);
+		return;
+	}
+	jack := jack_under(it, it.x + WIDTH, about.output_count);
+	if jack >= 0 { set_tip(number + 6 + jack, about.outputs[jack], "Výstup. Odsud táhni kabel, může jich být víc."); return; }
+	jack = jack_under(it, it.x, about.input_count);
+	if jack >= 0 { set_tip(number + 10 + jack, about.inputs[jack], if it.inputs[jack] < 0 then "Vstup. Sem přetáhni kabel z výstupu." else "Vstup. Tažením kabel odpojíš, pravé tlačítko ho smaže."); return; }
+	if has_steps(it) && mouse_place().y >= knobs_top(it) + KNOBS_HEIGHT { set_tip(number + 15, "Kroky", if it.kind == .Melody then "Nakresli výšky tónů, úplně dole je pauza." else "Klikni nebo táhni, svítící krok hraje."); return; }
+	if it.kind == .Keys && piano_key_under(it) >= 0 { set_tip(number + 16, "Klavír", "Klikni nebo přejeď myší. Na klávesnici hrají A až L bílé klávesy a W E T Z U O černé."); return; }
+	set_tip(number, about.name, about.help, "Pravé tlačítko na jméně blok smaže.");
+}
+
+//Draws the text in more lines or only says how high they are
+draw_lines :: (value: string, x: f64, y: f64, size: f64, is_drawn: bool) -> f64 {
+	start := 0;
+	space := -1;
+	height: f64;
+	for i: 0..value.count {
+		if i < value.count && value[i] != ' ' { continue; }
+		if space > start && Draw.text_width(to_string(value.data + start, i - start), size) > TIP_WIDTH {
+			if is_drawn { Draw.text(to_string(value.data + start, space - start), x, y + height, size); }
+			height += Draw.line_height(size);
+			start = space + 1;
+		}
+		space = i;
+	}
+	if start < value.count {
+		if is_drawn { Draw.text(to_string(value.data + start, value.count - start), x, y + height, size); }
+		height += Draw.line_height(size);
+	}
+	return height;
+}
+
+//It waits a while, so it doesn't disturb. Value of the held knob is there immediately
+draw_tip :: (seconds: f64) {
+	if tip_now != tip_last { tip_time = 0.0; }
+	tip_last = tip_now;
+	tip_time += seconds;
+	if tip_now < 0 || (tip_time < 0.45 && drag != .Knob) { return; }
+	mouse := Mouse.position();
+	width := max(min(Draw.text_width(tip_text, 13), TIP_WIDTH), Draw.text_width(tip_name, 15)) + 20.0;
+	height := draw_lines(tip_text, 0, 0, 13, false) + Draw.line_height(15) + 14.0;
+	x: f64 = min(Window.width() - width - 4.0, mouse.x + 16.0);
+	y: f64 = mouse.y + 20.0;
+	if y + height > Window.height() { y = mouse.y - height - 8.0; }
+	Draw.color(96, 104, 130);
+	Draw.rectangle(x - 1.0, y - 1.0, width + 2.0, height + 2.0);
+	Draw.color(16, 18, 25);
+	Draw.rectangle(x, y, width, height);
+	Draw.color(255, 255, 255);
+	Draw.text(tip_name, x + 10.0, y + 6.0, 15);
+	Draw.color(178, 184, 202);
+	draw_lines(tip_text, x + 10.0, y + 7.0 + Draw.line_height(15), 13, true);
 }
 
 draw_controls :: () {
 	Draw.color(22, 24, 32);
 	Draw.rectangle(0, 0, Window.width(), TOP);
-	Draw.rectangle(0, Window.height() - 26.0, Window.width(), 26);
 	if button(if is_playing then "Zastavit" else "Přehrát", 16, 54, 100, is_playing) { if is_playing { stop(); } else { start(); } }
-	if button("Ukázka", 136, 54, 90) { first_example(); }
-	if button("Samohrající", 232, 54, 110) { second_example(); }
-	if button("Prázdné", 348, 54, 90) { remove_all(); reset_view(); add_block(.Output, 827, TOP + 182.0); }
-	if button("Vše vidět", 454, 54, 90) { show_all(); }
+	if button("Překvap mě", 122, 54, 110) { surprise(); }
+	if button("Ukázka", 244, 54, 80) { first_example(); }
+	if button("Samohrající", 330, 54, 104) { second_example(); }
+	if button("Prázdné", 440, 54, 80) { remember(); remove_all(); reset_view(); add_block(.Output, 827, TOP + 182.0); }
+	if button("Zpět", 532, 54, 56) { undo(); }
+	if button("Vše vidět", 594, 54, 86) { show_all(); }
 	percent := format("%.0f %%", zoom * 100.0);
 	Draw.color(140, 146, 164);
-	Draw.text(percent, 556, 59, 16);
+	Draw.text(percent, 686, 61, 13);
 	free(percent.data);
+	if button("Kopírovat", 736, 8, 94) { copy(); }
+	if button("Vložit", 836, 8, 74) { Clipboard.ask(); }
 	#if OS == Windows || OS == Linux {
-		if button("Uložit", 780, 54, 90) { save(); }
-		if button("Otevřít", 880, 54, 90) { if !open() && message_time <= 0.0 { say("Soubor bloky.json tu není"); } }
+		if button(if is_recording then "Dost" else "Nahrát", 736, 54, 80, is_recording) { record(); }
+		if button("Uložit", 822, 54, 74) { save(); }
+		if button("Otevřít", 902, 54, 80) { if !open() && message_time <= 0.0 { say("Soubor bloky.json tu není"); } }
 	}
 
 	//New block is dragged right from its button
 	for i: 1..kinds.count - 1 {
-		x := 16.0 + (i - 1) % 9 * 106.5;
-		y := 96.0 + (i - 1) / 9 * 28.0;
-		if button(kinds[i].name, x, y, 102, false, 24, 13) {
+		x := 16.0 + (i - 1) % 12 * 80.7;
+		y := 96.0 + (i - 1) / 12 * 27.0;
+		if button(kinds[i].name, x, y, 78, false, 24, 12) {
 			mouse := mouse_place();
+			remember();
 			drag_block = add_block(cast(Kind) i, mouse.x - 40.0, mouse.y - 10.0);
 			if drag_block >= 0 { drag = .Block; drag_x = -40.0; drag_y = -10.0; }
 		}
 		Draw.color(kinds[i].color[0], kinds[i].color[1], kinds[i].color[2]);
-		Draw.rectangle(x, y + 22.0, 102, 2);
-		if is_over(x, y, 102, 24) { status = kinds[i].help; }
+		Draw.rectangle(x, y + 22.0, 78, 2);
+		tip_over(10000 + i, x, y, 78, 24, kinds[i].name, kinds[i].help, "Vytáhni ho na plochu.");
 	}
-	Draw.color(140, 146, 164);
-	Draw.text(if message_time > 0.0 then message else status, 16, Window.height() - 23.0, 14);
+	tip_over(20000, 16, 54, 100, 32, "Přehrát a zastavit", "Jde to i mezerníkem.");
+	tip_over(20001, 122, 54, 110, 32, "Překvap mě", "Složí celou skladbu, pokaždé jinou. Tlačítko Zpět vrátí, co tu bylo.");
+	tip_over(20002, 244, 54, 80, 32, "Ukázka", "Otevře hotové zapojení s melodií a bicími.");
+	tip_over(20003, 330, 54, 104, 32, "Samohrající", "Klidná hudba, která hraje sama a nikdy stejně.");
+	tip_over(20004, 440, 54, 80, 32, "Prázdné", "Smaže všechny bloky. Tlačítko Zpět je vrátí.");
+	tip_over(20005, 532, 54, 56, 32, "Zpět", "Vrátí poslední změnu, jako Ctrl+Z.");
+	tip_over(20006, 594, 54, 86, 32, "Vše vidět", "Posune a přiblíží plochu tak, aby byly vidět všechny bloky.");
+	tip_over(20010, 736, 8, 94, 32, "Kopírovat", "Dá celé zapojení do schránky jako text, jde to i Ctrl+C.");
+	tip_over(20011, 836, 8, 74, 32, "Vložit", "Otevře zapojení ze schránky, jde to i Ctrl+V.");
+	#if OS == Windows || OS == Linux {
+		tip_over(20007, 736, 54, 80, 32, "Nahrát", "Zapíše, co právě hraje, do souboru bloky.wav. Nejvýš pět minut.");
+		tip_over(20008, 822, 54, 74, 32, "Uložit", "Zapíše zapojení do souboru bloky.json.");
+		tip_over(20009, 902, 54, 80, 32, "Otevřít", "Přečte zapojení ze souboru bloky.json.");
+	}
+}
+
+//Drums send a wave around them
+draw_ring :: (it: *Block) {
+	is_drum := it.kind == .Kick || it.kind == .Snare || it.kind == .Clap || it.kind == .String;
+	if !is_drum || it.flash <= 0.0 { return; }
+	about := kind_of(it);
+	x := it.x + WIDTH / 2.0;
+	y := it.y + height_of(it) / 2.0;
+	radius := 60.0 + (1.0 - it.flash) * (if it.kind == .Kick then 260.0 else 130.0);
+	Draw.color(about.color[0], about.color[1], about.color[2], cast(s64) (it.flash * it.flash * 90.0));
+	for i: 0..47 {
+		a := i * Math.TAU / 48.0;
+		b := (i + 1) * Math.TAU / 48.0;
+		line(x + Math.cos(a) * radius, y + Math.sin(a) * radius, x + Math.cos(b) * radius, y + Math.sin(b) * radius, 1.0 + it.flash * 5.0);
+	}
 }
 
 draw_block :: (it: *Block) {
 	about := kind_of(it);
+	is_held := drag == .Block && &blocks[drag_block] == it;
+	if is_held { Draw.color(0, 0, 0, 90); rectangle(it.x + 7.0, it.y + 9.0, WIDTH, height_of(it)); }
+	Draw.color(about.color[0], about.color[1], about.color[2], if is_held then 220 else cast(s64) (max(it.flash * 0.8, min(it.shown[0], 1.0) * 0.45) * 200.0));
+	rectangle(it.x - 2.0, it.y - 2.0, WIDTH + 4.0, height_of(it) + 4.0);
 	Draw.color(38, 42, 55);
 	rectangle(it.x, it.y, WIDTH, height_of(it));
 	Draw.color(about.color[0], about.color[1], about.color[2]);
+	rectangle(it.x, it.y, WIDTH, HEADER - 2.0);
+	Draw.color(255, 255, 255, cast(s64) (it.flash * 150.0));
 	rectangle(it.x, it.y, WIDTH, HEADER - 2.0);
 	Draw.color(24, 27, 36);
 	text(about.name, it.x + 8.0, it.y + 1.0, 14);
@@ -751,6 +1466,8 @@ draw_block :: (it: *Block) {
 	for i: 0..about.output_count - 1 { draw_jack(it.x + WIDTH, jack_y(it, i), about.outputs[i], true); }
 	for i: 0..about.knob_count - 1 { draw_knob(it, i); }
 	if it.kind == .Output { draw_sound(it); }
+	else if it.kind == .Spectrum { draw_spectrum(it); }
+	else if it.kind == .Keys { draw_piano(it); }
 	else if has_picture(it) { draw_steps(it); }
 }
 
@@ -784,6 +1501,45 @@ draw_knob :: (it: *Block, number: s64) {
 	free(value.data);
 }
 
+//Place of the key inside of the block, black ones are over the white
+piano_place :: (it: *Block, key: s64) -> f64, f64, f64, f64 {
+	white := (WIDTH - 10.0) / WHITE_KEYS;
+	x := it.x + 5.0 + white_before(key) * white;
+	y := knobs_top(it) + KNOBS_HEIGHT;
+	if is_black(key) { return x - white * 0.32, y, white * 0.64, (STEPS_HEIGHT - 6.0) * 0.6; }
+	return x, y, white - 1.0, STEPS_HEIGHT - 6.0;
+}
+
+piano_key_under :: (it: *Block) -> s64 {
+	for is_black_turn: 0..1 {
+		for key: 0..PIANO_KEYS - 1 {
+			x, y, width, height := piano_place(it, key);
+			if is_black(key) == (is_black_turn == 0) && is_near(x, y, width + 1.0, height) { return key; }
+		}
+	}
+	return -1;
+}
+
+draw_piano :: (it: *Block) {
+	about := kind_of(it);
+	is_mine := is_key_held && (piano_block < 0 || &blocks[piano_block] == it);
+	for turn: 0..1 {
+		for key: 0..PIANO_KEYS - 1 {
+			if is_black(key) != (turn == 1) { continue; }
+			x, y, width, height := piano_place(it, key);
+			is_lit := is_mine && key == held_key;
+			if is_lit { Draw.color(about.color[0], about.color[1], about.color[2]); }
+			else if turn == 1 { Draw.color(20, 22, 30); }
+			else { Draw.color(232, 234, 240); }
+			rectangle(x, y, width, height);
+			letter := PIANO_LETTERS[key..key];
+			if turn == 1 && !is_lit { Draw.color(190, 195, 210); } else { Draw.color(60, 64, 78); }
+			size := if turn == 1 then 8.0 else 10.0;
+			text(letter, x + (width - text_width(letter, size)) / 2.0, y + height - size - 5.0, size);
+		}
+	}
+}
+
 draw_steps :: (it: *Block) {
 	y := knobs_top(it) + KNOBS_HEIGHT;
 	width := (WIDTH - 10.0) / STEPS;
@@ -796,7 +1552,8 @@ draw_steps :: (it: *Block) {
 		rectangle(x, y, width - 1.0, STEPS_HEIGHT - 6.0);
 		Draw.color(about.color[0], about.color[1], about.color[2], if i >= cast(s64) it.knobs[0] then 70 else 255);
 		full := STEPS_HEIGHT - 6.0;
-		if it.kind == .Rhythm { if it.steps[i] != 0 { rectangle(x, y + 4.0, width - 1.0, full - 8.0); } }
+		is_on := if it.kind == .Euclid then i < cast(s64) it.knobs[0] && is_hit(it, i) else it.steps[i] != 0;
+		if it.kind != .Melody { if is_on { rectangle(x, y + 4.0, width - 1.0, full - 8.0); } }
 		else if it.steps[i] > 0 {
 			size := full * it.steps[i] / HIGHEST_STEP;
 			rectangle(x, y + full - size, width - 1.0, size);
@@ -824,6 +1581,33 @@ draw_sound :: (it: *Block) {
 	}
 }
 
+//How strong are 24 tones, every one is about a third of octave higher
+draw_spectrum :: (it: *Block) {
+	x := it.x + 5.0;
+	y := knobs_top(it) + KNOBS_HEIGHT;
+	height := STEPS_HEIGHT - 6.0;
+	Draw.color(24, 27, 36);
+	rectangle(x, y - KNOBS_HEIGHT + 4.0, WIDTH - 10.0, height + KNOBS_HEIGHT - 4.0);
+	height += KNOBS_HEIGHT - 8.0;
+	width := (WIDTH - 10.0) / BARS;
+	for i: 0..BARS - 1 {
+		step := Math.TAU * 45.0 * Math.pow(2.0, i * 0.35) / RATE;
+		twice := Math.cos(step) * 2.0;
+		a: f64;
+		b: f64;
+		for q: 0..SPECTRUM - 1 {
+			c := it.memory[(it.place + q) % SPECTRUM] * min(min(q, SPECTRUM - q) / 200.0, 1.0) + twice * a - b;
+			b = a;
+			a = c;
+		}
+		power := Math.sqrt(max(a * a + b * b - twice * a * b, 0.0)) / SPECTRUM * 2.0;
+		level := clamp((Math.log10(power + 0.00001) + 3.2) / 2.9, 0.0, 1.0);
+		it.state[i] = max(level, it.state[i] - 0.03);		//down it goes slowly
+		Draw.color(90 + i * 6, 220 - i * 5, 160 + i * 3);
+		rectangle(x + i * width, y - KNOBS_HEIGHT + 6.0 + height * (1.0 - it.state[i]), width - 1.0, height * it.state[i]);
+	}
+}
+
 draw_cables :: () {
 	for *it: blocks {
 		if it.kind == .None { continue; }
@@ -846,28 +1630,63 @@ draw_cable :: (from: *Block, output: s64, x: f64, y: f64, alpha: s64) {
 	start_x := from.x + WIDTH;
 	start_y := jack_y(from, output);
 	bend := max(min(abs(x - start_x) / 2.0 + abs(y - start_y) / 6.0, 90.0), 14.0);
+
+	//Sound moves the cable as a string, only what isn't still the same is seen
+	trace := from.trace.data + output * TRACE;
+	middle: f64;
+	for i: 0..TRACE - 1 { middle += trace[i] / 32.0; }
+	is_moving := is_playing && about.tick != output;
 	last_x := start_x;
 	last_y := start_y;
-	for i: 1..20 {
-		a := i / 20.0;
-		b := 1.0 - a;
-		next_x := start_x * b * b * b + (start_x + bend) * 3.0 * b * b * a + (x - bend) * 3.0 * b * a * a + x * a * a * a;
-		next_y := start_y * b * b * b + start_y * 3.0 * b * b * a + y * 3.0 * b * a * a + y * a * a * a;
-		line(last_x, last_y, next_x, next_y, 3);
-		last_x = next_x;
-		last_y = next_y;
+	for i: 1..TRACE {
+		a := i / 32.0;
+		place := cable_place(start_x, start_y, x, y, bend, a);
+		if is_moving && i < TRACE {
+			next := cable_place(start_x, start_y, x, y, bend, a + 0.01);
+			way_x := next.x - place.x;
+			way_y := next.y - place.y;
+			length := max(Math.length(way_x, way_y), 0.001);
+			move := clamp(trace[(trace_count + i) % TRACE] - middle, -1.0, 1.0) * 14.0 * Math.sin(a * Math.TAU / 2.0);
+			place.x -= way_y / length * move;
+			place.y += way_x / length * move;
+		}
+		line(last_x, last_y, place.x, place.y, 3);
+		last_x = place.x;
+		last_y = place.y;
+	}
+	if about.tick == output {
+		for i: 0..3 {
+			a := from.sent[i] / 0.22;
+			if a >= 1.0 { continue; }
+			place := cable_place(start_x, start_y, x, y, bend, a);
+			Draw.color(about.color[0], about.color[1], about.color[2], 90);
+			circle(place.x, place.y, 9);
+			Draw.color(255, 255, 255);
+			circle(place.x, place.y, 4.5);
+		}
+		Draw.color(about.color[0], about.color[1], about.color[2]);
 	}
 	circle(start_x, start_y, 4);
 	circle(x, y, 4);
 }
 
+//Part is from 0 to 1
+cable_place :: (start_x: f64, start_y: f64, x: f64, y: f64, bend: f64, a: f64) -> Place {
+	b := 1.0 - a;
+	return {
+		start_x * b * b * b + (start_x + bend) * 3.0 * b * b * a + (x - bend) * 3.0 * b * a * a + x * a * a * a,
+		start_y * b * b * b + start_y * 3.0 * b * b * a + y * 3.0 * b * a * a + y * a * a * a
+	};
+}
+
 // ---------------------------------------- mouse
-//Last blocks are drawn above the others
+last_turn: f64;			//seconds from the last turn of the wheel over a knob
+
 block_under :: () -> s64 {
-	i := MOST_BLOCKS - 1;
+	i := stack_count - 1;
 	while i >= 0 {
-		it := &blocks[i];
-		if it.kind != .None && is_near(it.x - 7.0, it.y, WIDTH + 14.0, height_of(it)) { return i; }
+		it := &blocks[stack[i]];
+		if is_near(it.x - 7.0, it.y, WIDTH + 14.0, height_of(it)) { return stack[i]; }
 		i--;
 	}
 	return -1;
@@ -879,13 +1698,13 @@ jack_under :: (it: *Block, x: f64, count: s64) -> s64 {
 
 use_mouse :: () {
 	mouse := Mouse.position();
-	is_inside := mouse.y >= TOP && mouse.y < Window.height() - 26;
+	is_inside := mouse.y >= TOP;
 	index := if is_inside then block_under() else -1;
-	if index >= 0 && drag == .None { status = kind_of(&blocks[index]).help; }
 	if is_inside && Mouse.wheel() != 0.0 && (drag == .None || drag == .Cable) {
 		if index < 0 || drag == .Cable || !turn_knob(&blocks[index], Mouse.wheel()) { change_zoom(Math.pow(1.15, Mouse.wheel())); }
 	}
 	if is_inside && drag == .None && Mouse.is_pressed(.Right) && index >= 0 {
+		remember();
 		it := &blocks[index];
 		number := jack_under(it, it.x, kind_of(it).input_count);
 		if number >= 0 { it.inputs[number] = -1; sort_blocks(); }
@@ -894,6 +1713,8 @@ use_mouse :: () {
 	if is_inside && drag == .None && Mouse.is_pressed(.Left) { start_drag(index); }
 	if drag != .None { move_drag(); }
 	if !Mouse.is_down(.Left) && drag != .None { end_drag(); }
+	if drag == .Knob { tip_block(drag_block); }
+	if drag == .None && is_inside { index = block_under(); if index >= 0 { tip_block(index); } }
 }
 
 //False when there is no knob under the mouse
@@ -901,6 +1722,8 @@ turn_knob :: (it: *Block, wheel: f64) -> bool {
 	number := knob_under(it);
 	if number < 0 { return false; }
 	knob := &kind_of(it).knobs[number];
+	if last_turn > 1.0 { remember(); }
+	last_turn = 0.0;
 	if is_whole_number(knob) { it.knobs[number] = clamp(it.knobs[number] + Math.sign(wheel), knob.low, knob.high); }
 	else { it.knobs[number] = value_of(knob, clamp(part_of(knob, it.knobs[number]) + wheel * 0.03, 0.0, 1.0)); }
 	return true;
@@ -916,6 +1739,8 @@ start_drag :: (index: s64) {
 	drag_x = Mouse.position().x;
 	drag_y = Mouse.position().y;
 	if index < 0 { drag = .View; return; }
+	remember();
+	to_front(index);
 	it := &blocks[index];
 	about := kind_of(it);
 	number := jack_under(it, it.x + WIDTH, about.output_count);
@@ -936,12 +1761,13 @@ start_drag :: (index: s64) {
 		drag_part = part_of(&about.knobs[number], it.knobs[number]);
 		return;
 	}
-	if (it.kind == .Melody || it.kind == .Rhythm) && mouse.y >= knobs_top(it) + KNOBS_HEIGHT {
+	if has_steps(it) && mouse.y >= knobs_top(it) + KNOBS_HEIGHT {
 		drag = .Step;
 		drag_step = step_under(it);
 		drag_item = 1 - min(it.steps[step_under(it)], 1);		//for rhythm, the first one says what the whole drag does
 		return;
 	}
+	if it.kind == .Keys && piano_key_under(it) >= 0 { drag = .Piano; return; }
 	drag = .Block;
 	drag_x = it.x - mouse.x;
 	drag_y = it.y - mouse.y;
@@ -959,6 +1785,7 @@ move_drag :: () {
 	}
 	place := mouse_place();
 	it := &blocks[drag_block];
+	if drag == .Piano { play_piano(drag_block); }
 	if drag == .Block { it.x = place.x + drag_x; it.y = place.y + drag_y; }
 	if drag == .Knob { it.knobs[drag_item] = value_of(&kind_of(it).knobs[drag_item], clamp(drag_part + (drag_y - mouse.y) / 160.0, 0.0, 1.0)); }
 	if drag == .Step {
@@ -971,6 +1798,7 @@ move_drag :: () {
 }
 
 end_drag :: () {
+	if drag == .Piano { mouse_key = -1; }
 	if drag == .Cable {
 		index := block_under();
 		if index >= 0 {

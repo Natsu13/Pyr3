@@ -1,0 +1,12 @@
+false
+empty '' 0
+false
+text 'Žluťoučký kůň 😀
+second line' 36
+false
+nothing '' 0
+false
+big 'long' 250000
+false
+own 'last' 4
+false

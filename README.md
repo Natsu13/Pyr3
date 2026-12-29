@@ -230,7 +230,7 @@ console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
 - What can't be in [WebAssembly](#webassembly) can't be there either.
 - It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`, with downloading from `http.js` and with sounds from `sound.js`. Older `geometry.js` is replaced only when Pyr3 created it.
 
-Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse`, `draw` and `sound` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
+Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse`, `draw`, `sound` and `clipboard` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
 ```js
 import page, { play } from './coins.js';
 page.canvas = document.querySelector('canvas');
@@ -505,6 +505,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `window` opens window with OpenGL in Windows, in Linux and in the browser, the same program works in all of them. [Example](#window-with-opengl) is below
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
   and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
+- `clipboard` copies text between programs, it needs opened window. `Clipboard.write(text);` copies, `Clipboard.ask();` wants the text and in one of the next pictures
+  `text, is_there := Clipboard.answer();` has it, because other program or the browser gives it. In the browser do it after key or click
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
 - `font` reads fonts `.ttf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
   Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.otf` and `.woff` aren't supported and the letters aren't moved closer to each other (kerning)
@@ -512,7 +514,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `music := Sound.play(song, loop = true);` returns the playing with `set_volume`, `set_pan`, `set_speed`, `pause`, `resume`, `stop`, `is_playing` and `wait`. `Sound.set_volume(0.5)` and `Sound.stop_all()` are for everything.
   - `Sound.tone(440.0, 0.2)` is tone without file and `Sound.make(samples, 48000)` is from own `float[..]`. Sound must exist until it's played, `clip.free()` stops it.
   `examples/synth.pyr` is small synthesizer with own instruments, notes are clicked by mouse and the song can be written to `.wav`.
-  Its second page has blocks joined by cables, as real modular synthesizers.
+  Its second page has blocks joined by cables, as real modular synthesizers, and "Překvap mě" there makes whole song from them.
+  Blocks are copied to the clipboard as text, so they can be sent to someone.
   - `stream := Sound.stream();` is sound which the program counts while it plays. In every picture ask `count := stream.wanted();` how many pairs are missing and give them by `stream.add(samples);`, `float[..]` with left, right, left...
     Changes are heard after 0.08 seconds, `Sound.stream(0.04)` is faster, but slow picture makes gaps there. `stream.playing` has `set_volume`, `pause`, `resume` and `stop`, `stream.free()` ends it.
   - Files are `.wav` with 8, 16, 24 or 32 bits or floats, mono or stereo. Wrong file ends the program, for files from the user is `clip, error := Sound.read(data);`. `.mp3` and `.ogg` aren't supported.

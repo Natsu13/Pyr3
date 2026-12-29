@@ -185,6 +185,10 @@
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\web\clipboard.js">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\web\http.js">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)web</DestinationFolders>
@@ -289,6 +293,10 @@
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\modules\png.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\clipboard.pyr">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>

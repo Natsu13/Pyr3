@@ -33,6 +33,7 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 	const text_of = (data, size) => new TextDecoder().decode(bytes_of(data, size));
 	const gl = typeof make_gl === 'function' ? make_gl(bytes_of) : null;		//it's in graphics.js, which is only in the page
 	const sound = tell && typeof make_sound_calls === 'function' ? make_sound_calls(bytes_of, (...command) => tell({ sound: command })) : null;		//also only in the page
+	const clipboard = tell && typeof make_clipboard_calls === 'function' ? make_clipboard_calls(bytes_of, (...command) => tell({ clipboard: command })) : null;
 	let http = null;
 
 	const web = {
@@ -78,7 +79,8 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 	};
 	const for_http = (name) => name.startsWith('web_http_') && (http = http || load_http(bytes_of))[name];
 	const for_sound = (name) => name.startsWith('web_sound_') && (sound ? sound[name] : () => { });
-	const all = new Proxy(web, { get: (target, name) => target[name] || for_http(name) || for_sound(name) || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
+	const for_clipboard = (name) => name.startsWith('web_clipboard_') && (clipboard ? clipboard[name] : () => -1n);
+	const all = new Proxy(web, { get: (target, name) => target[name] || for_http(name) || for_sound(name) || for_clipboard(name) || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
 
 	//Error of WebAssembly is reported by the program itself, it ends by web_exit
 	function guard(action) {
@@ -108,7 +110,7 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 		exports.start();
 		throw new Exit(0);
 	});
-	return (event) => events.push(event);
+	return (event) => { if (event.pasted === undefined) events.push(event); else clipboard.receive(event.pasted); };
 }
 
 if (typeof require === 'function') {

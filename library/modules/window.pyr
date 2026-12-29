@@ -22,6 +22,7 @@ window_height := 0;
 picture: (seconds: f64);
 last_time: f64;
 after_picture: ();		//module draw finishes its work here
+other_event: (event: *s64);		//only on Linux, module clipboard needs it
 
 //Size of the place for drawing in pixels, without border. In Windows and Linux it can be changed by the user
 open :: (title: string, width: s64, height: s64) {
@@ -438,6 +439,7 @@ else #if OS == Linux {
 				}
 			}
 			case 33 { if event[7] == close_message { is_opened = false; } }
+			else { if cast(ptr) other_event != 0 { other_event(event); } }
 		}
 		XFilterEvent(event, 0);
 	}

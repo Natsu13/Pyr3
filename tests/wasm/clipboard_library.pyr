@@ -1,0 +1,13 @@
+//Library with module clipboard, clipboard_library.mjs only pretends the page
+Window :: #import "window";
+Clipboard :: #import "clipboard";
+Keyboard :: #import "keyboard";
+
+start :: () #export { Window.open("Clipboard", 100, 100); Window.run(draw); }
+
+draw :: (seconds: f64) {
+	if Keyboard.is_pressed(.C) { Clipboard.write("Kůň 😀"); }
+	if Keyboard.is_pressed(.V) { Clipboard.ask(); }
+	text, is_there := Clipboard.answer();
+	if is_there { println("answer '%s' %d", text, text.count); if text.count > 0 { free(text.data); } }
+}

@@ -50,6 +50,8 @@ const threads = typeof make_http === 'function' && typeof XMLHttpRequest === 'un
 let http = null;
 const sound = typeof make_sound === 'function' && typeof AudioContext === 'function' ? make_sound() : null;		//without it (in Node) is only nothing heard
 const sound_calls = typeof make_sound_calls === 'function' ? make_sound_calls(bytes_of, (...command) => { if (sound) sound(...command); }) : {};
+const clipboard_calls = typeof make_clipboard_calls === 'function' ? make_clipboard_calls(bytes_of, (...command) => { if (clipboard) clipboard(...command); }) : {};
+const clipboard = typeof make_clipboard === 'function' && typeof document === 'object' ? make_clipboard(clipboard_calls.receive) : null;
 const for_http = (name) => typeof make_http === 'function' && (http = http || make_http(bytes_of, threads))[name];
 const events = [];
 let canvas = null;
@@ -118,7 +120,7 @@ const web = {
 		return 1;
 	},
 };
-const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || sound_calls[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
+const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || sound_calls[name] || clipboard_calls[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
 
 //Runtime error is error of JavaScript, the program can't go on after it
 function run(action) {

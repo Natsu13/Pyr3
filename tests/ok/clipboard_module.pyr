@@ -1,0 +1,70 @@
+//The clipboard of the user stays as it was: on Windows the test has own one in other window station, on Linux own name of it
+Clipboard :: #import "clipboard";
+Window :: #import "window";
+#import "system";
+
+pictures := 0;
+part := 0;
+
+#if OS == Windows {
+	CreateWindowStationW :: (name: ptr, flags: u32, access: u32, security: ptr) -> ptr #foreign "user32.dll";
+	SetProcessWindowStation :: (station: ptr) -> s32 #foreign "user32.dll";
+
+	main :: () {
+		station := CreateWindowStationW(0, 0, 0x37F, 0);
+		if station == 0 || SetProcessWindowStation(station) == 0 { println("There is no own clipboard"); return; }
+		Window.is_opened = true;		//real window isn't needed here
+		Clipboard.open_clipboard();		//it can stay there from the last time
+		Clipboard.EmptyClipboard();
+		Clipboard.CloseClipboard();
+		while true { draw(0.0); }
+	}
+	ask :: () { Clipboard.ask(); }
+	finish :: () { runtime.flush(); ExitProcess(0); }
+}
+else #if OS == Linux {
+	main :: () {
+		Window.open("Clipboard", 100, 100);
+		Clipboard.prepare();
+		Clipboard.clipboard = Window.XInternAtom(Window.display, "PYR3_TEST_CLIPBOARD", 0);
+		event: s64[24];
+		Clipboard.XSendEvent(Window.display, 0x7FFFFFF, 0, 0, event.data);		//window which isn't there doesn't end the program
+		Window.run(draw);
+	}
+	//The window asks itself as if it was other program
+	ask :: () {
+		Clipboard.forget();
+		Clipboard.XConvertSelection(Window.display, Clipboard.clipboard, Clipboard.utf8, Clipboard.place, Window.window, 0);
+	}
+	finish :: () { Window.close(); }
+}
+
+show :: (name: string) -> bool {
+	text, is_there := Clipboard.answer();
+	if !is_there { return false; }
+	println("%s '%s' %d", name, if text.count > 100 then "long" else text, text.count);
+	if text.count > 0 { free(text.data); }
+	again, is_again := Clipboard.answer();
+	println(is_again);
+	return true;
+}
+
+draw :: (seconds: f64) {
+	pictures++;
+	if pictures > 2000 { println("no answer"); finish(); return; }
+	switch part {
+		case 0 { text, is_there := Clipboard.answer(); println(is_there); Clipboard.ask(); part++; }
+		case 1 { if show("empty") { Clipboard.write("Žluťoučký kůň 😀\nsecond line"); ask(); part++; } }
+		case 2 { if show("text") { Clipboard.write(""); ask(); part++; } }
+		case 3 { if show("nothing") { big := repeated("abcž", 50000); Clipboard.write(big); free(big.data); ask(); part++; } }
+		case 4 { if show("big") { Clipboard.write("first"); Clipboard.write("last"); Clipboard.ask(); Clipboard.ask(); part++; } }
+		case 5 { if show("own") { part++; finish(); } }
+	}
+}
+
+repeated :: (text: string, times: s64) -> string {
+	count := text.count * times;
+	result: *char = malloc(count);
+	for i: 0..count - 1 { result[i] = text[i % text.count]; }
+	return to_string(result, count);
+}

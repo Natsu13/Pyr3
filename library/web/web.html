@@ -211,6 +211,7 @@ let worker = null;
 {{events}}
 {{sound}}
 const sound = make_sound();
+const clipboard = make_clipboard((pasted) => { if (worker) worker.postMessage({ pasted }); });
 //Program draws to canvas directly from its worker, that's why every start needs a new one
 function make_window() {
 	const canvas = document.createElement('canvas');
@@ -251,6 +252,7 @@ function start() {
 	worker = new Worker(host);
 	worker.onmessage = (event) => {
 		if (event.data.sound) sound(...event.data.sound);
+		else if (event.data.clipboard) clipboard(...event.data.clipboard);
 		else if (event.data.title !== undefined) show_window(event.data);
 		else if (typeof event.data != 'number') write(event.data);
 		else if (event.data == 0) finish('Finished', false);

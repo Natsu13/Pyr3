@@ -234,6 +234,7 @@
     <CopyFileToFolders Include="..\library\web\library.js" />
     <CopyFileToFolders Include="..\library\web\graphics.js" />
     <CopyFileToFolders Include="..\library\web\sound.js" />
+    <CopyFileToFolders Include="..\library\web\clipboard.js" />
     <CopyFileToFolders Include="..\library\web\http.js" />
     <CopyFileToFolders Include="..\library\web\events.js" />
     <CopyFileToFolders Include="..\library\web\web.html" />
@@ -261,6 +262,7 @@
     <CopyFileToFolders Include="..\library\modules\mouse.pyr" />
     <CopyFileToFolders Include="..\library\modules\draw.pyr" />
     <CopyFileToFolders Include="..\library\modules\png.pyr" />
+    <CopyFileToFolders Include="..\library\modules\clipboard.pyr" />
     <CopyFileToFolders Include="..\library\modules\font.pyr" />
     <CopyFileToFolders Include="..\library\modules\window.pyr" />
     <CopyFileToFolders Include="..\library\modules\sound.pyr" />
