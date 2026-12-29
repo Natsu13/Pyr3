@@ -232,6 +232,8 @@
     <CopyFileToFolders Include="..\library\web.pyr" />
     <CopyFileToFolders Include="..\library\web.js" />
     <CopyFileToFolders Include="..\library\library.js" />
+    <CopyFileToFolders Include="..\library\graphics.js" />
+    <CopyFileToFolders Include="..\library\events.js" />
     <CopyFileToFolders Include="..\library\web.html" />
     <CopyFileToFolders Include="..\library\runtime.pyr" />
     <CopyFileToFolders Include="..\library\modules\array.pyr" />

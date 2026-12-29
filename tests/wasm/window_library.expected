@@ -1,0 +1,30 @@
+TypeError: canvas must be element <canvas>
+aria-label Hra s oknem
+opened
+undefined 200 100
+Error: Canvas can't be changed when the window is opened
+webgl2 1 0 0 1
+space,  
+mouse 100 50
+true
+webgl2 0.5 0 0 1
+left
+true
+webgl2 0.5 0 0 1
+true
+webgl2 0.5 0 0 1
+space,  
+end
+false 4
+aria-label Podruhé
+opened
+webgl2 0.5 0 0 1
+true
+webgl2 0.5 0 0 1
+false 6
+aria-label Chyba
+opened
+webgl2 -1 0 0 1
+window_library.pyr:29,46 runtime error: Index 7 is out of array with 2 elements
+null
+Error: The library already ended by an error

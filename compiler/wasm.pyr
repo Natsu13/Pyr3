@@ -1043,7 +1043,8 @@ make_page :: (title: string, program: string) -> string {
 	names: Array(string);
 	values: Array(string);
 	names.add("title"); values.add(html_text(title));
-	names.add("host"); values.add(read_page_file("web.js"));
+	names.add("host"); values.add(read_page_file("web.js") + "\n" + read_page_file("graphics.js"));
+	names.add("events"); values.add(read_page_file("events.js"));
 	names.add("program"); values.add(base64(program));
 	return fill_template(read_page_file("web.html"), names, values);
 }
@@ -1053,6 +1054,11 @@ make_script :: (program: string) -> string {
 	values: Array(string);
 	names.add("program"); values.add(base64(program));
 	names.add("procedures"); values.add(script_procedures);
+	window := "";
+	for it: imports.list() {
+		if it.name == "web_window_open" { window = "export { page as default };\n\n" + read_page_file("graphics.js") + "\n" + read_page_file("events.js") + "\n"; }
+	}
+	names.add("window"); values.add(window);
 	return fill_template(read_page_file("library.js"), names, values);
 }
 

@@ -72,9 +72,17 @@ static string fill_template(const string& text, const map<string, string>& value
 }
 
 static bool build_wasm(const Program& program, const fs::path& file, bool) {
-	string content = WasmGenerator(program).generate();
-	if (is_page(file)) content = fill_template(load_template("web.html"), { { "title", html_text(file.stem().u8string()) }, { "host", load_template("web.js") }, { "program", base64(content) } });
-	if (is_script(file) && !program.exports.empty()) content = fill_template(load_template("library.js"), { { "program", base64(content) }, { "procedures", program.header } });
+	WasmGenerator generator(program);
+	string content = generator.generate();
+	if (is_page(file)) content = fill_template(load_template("web.html"), {
+		{ "title", html_text(file.stem().u8string()) }, { "host", load_template("web.js") + "\n" + load_template("graphics.js") }, { "events", load_template("events.js") }, { "program", base64(content) }
+	});
+	if (is_script(file) && !program.exports.empty()) {
+		auto& imports = generator.get_image().imports;
+		bool with_window = any_of(imports.begin(), imports.end(), [](const ForeignProcedure& it) { return it.name == "web_window_open"; });
+		string window = with_window ? "export { page as default };\n\n" + load_template("graphics.js") + "\n" + load_template("events.js") + "\n" : "";
+		content = fill_template(load_template("library.js"), { { "program", base64(content) }, { "procedures", program.header }, { "window", window } });
+	}
 	ofstream output(file, ios::binary | ios::trunc);
 	output.write(content.data(), (streamsize)content.size());
 	output.close();

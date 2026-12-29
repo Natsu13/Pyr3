@@ -26,7 +26,7 @@ It's built by the first one and it needs nothing else, no Visual Studio and no C
 Release\Pyr3.exe --build=library\pyr.exe compiler\pyr3.pyr
 library\pyr.exe examples\01_variables.pyr
 ```
-It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr`, `web.pyr`, `web.html`, `web.js`, `library.js` and `modules`, that's why it is in `library`.
+It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr`, `web.pyr`, `web.html`, `web.js`, `library.js`, `graphics.js`, `events.js` and `modules`, that's why it is in `library`.
 
 ### Linux
 Thanks to the compiler in Pyr the language works on Linux too. The first `pyr` for Linux can be downloaded from [releases](https://github.com/Natsu13/Pyr3/releases/latest)
@@ -214,8 +214,20 @@ console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
 - `#c_struct` is object `{ x: 1, y: 2 }`, also in arrays. Pointer to it takes object and writes changes back. Returned pointers are only numbers, which can be given back to the library.
 - Wrong type is `TypeError`. Runtime error is `Error` with its text, then the library can't be used anymore, but the page goes on.
 - Code outside of procedures runs when the module is imported. `print` writes to the console.
-- What can't be in [WebAssembly](#webassembly) can't be there either, also modules `window` and `draw` don't work in the library for now.
-- It's made from `library.js` next to the compiler. Older `geometry.js` is replaced only when Pyr3 created it.
+- What can't be in [WebAssembly](#webassembly) can't be there either.
+- It's made from `library.js` next to the compiler, with window also from `graphics.js` and `events.js`. Older `geometry.js` is replaced only when Pyr3 created it.
+
+Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse` and `draw` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
+```js
+import page, { play } from './coins.js';
+page.canvas = document.querySelector('canvas');
+play();             // Window.open and Window.run inside
+page.stop();        // closes it as Window.close
+```
+- Without `page.canvas` is new canvas added to the end of the page. It has as many pixels as `Window.open` wants, but style of the page can show it in other size and the mouse is still right.
+- Procedure with `Window.run` returns to JavaScript immediately and the browser calls the program for every picture. Code behind `Window.run` never runs, as everywhere.
+- Other procedures can be called when the window is opened, for example from buttons in the page. After closing it can be opened again, but only one can be opened at once.
+- The program has keyboard only when the canvas has focus, click on it is enough. Until then the wheel moves the page.
 
 ### WebAssembly
 ```
@@ -224,7 +236,7 @@ Pyr3 --build --target=wasm game.pyr
 node library\web.js game.wasm
 ```
 Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
-and the program can wait by `Time.sleep`. It's made from `web.html` and `web.js`, they must be next to the compiler and you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
+and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js` and `events.js`, they must be next to the compiler and you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
 - `#asm`, threads, files, input from keyboard in the console and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
 - Modules which don't need the system work, also `math`, `random`, `time` and `console`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
 - Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.

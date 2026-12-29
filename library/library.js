@@ -4,6 +4,7 @@ const FIRST_ADDRESS = 1024;		//memory starts at this address of the program
 
 // ---------------------------------------- program
 class Exit extends Error { constructor(code) { super(); this.code = code; } }
+class Stay extends Error { }		//the window is opened and the browser calls the program for every picture
 const calls_of = (error) => Array.from(String(error.stack).matchAll(/wasm-function\[\d+\]:0x([0-9a-f]+)/g), (it) => parseInt(it[1], 16));
 
 let wasm;
@@ -11,11 +12,13 @@ let view;				//of the whole memory, it must be new when the memory grows
 let calls = null;		//opened when the error happened
 let error_text = null;	//what is written since the error
 let is_ended = false;	//after runtime error
+let is_staying = false;	//the last call ended by Window.run, so its variables are still used
 const errors = new TextDecoder();
 const texts = new TextDecoder('utf-8', { ignoreBOM: true });
 
 const memory = () => view && view.buffer === wasm.memory.buffer ? view : view = new DataView(wasm.memory.buffer);
-const bytes_of = (address, size) => new Uint8Array(wasm.memory.buffer, Number(address) - FIRST_ADDRESS, Number(size));
+//Without size is it everything to the end of the memory
+const bytes_of = (address, size) => new Uint8Array(wasm.memory.buffer, Number(address) - FIRST_ADDRESS, size === undefined ? undefined : Number(size));
 
 //Node writes it directly, console of the browser has only whole lines
 const output = new TextDecoder();
@@ -39,6 +42,29 @@ function sleep(milliseconds) {
 	}
 }
 
+//Only one can be opened and it runs in the page itself. OpenGL and events are in the module only when the program needs them
+const gl = typeof make_gl === 'function' ? make_gl(bytes_of) : null;
+const events = [];
+let canvas = null;
+let stop_listening = null;		//when the window is opened
+function close_window() {
+	if (stop_listening) stop_listening();
+	stop_listening = null;
+}
+
+//Default export of library with window
+const page = {
+	/** Where the window is, without it a new one is added to the end of the page @type {HTMLCanvasElement | null} */
+	get canvas() { return canvas; },
+	set canvas(value) {
+		if (stop_listening) throw new Error("Canvas can't be changed when the window is opened");
+		if (value !== null && typeof (value && value.getContext) !== 'function') throw new TypeError('canvas must be element <canvas>');
+		canvas = value;
+	},
+	/** Closes the window as Window.close, it can be opened again */
+	stop() { if (stop_listening) events.push([EVENT.Close, 0, 0]); },
+};
+
 const web = {
 	web_write(data, size) { if (error_text === null) write(bytes_of(data, size)); else error_text += errors.decode(bytes_of(data, size), { stream: true }); },
 	web_error() { if (error_text === null) error_text = ''; },
@@ -53,13 +79,42 @@ const web = {
 	web_random: () => BigInt(Math.floor(Math.random() * 2 ** 53)),
 	web_sleep: sleep,
 	web_offset: (timestamp) => -60 * new Date(Number(timestamp) * 1000).getTimezoneOffset() | 0,
-	web_window_open: () => 0,
+
+	web_window_open(title, size, width, height) {
+		if (!canvas && typeof document === 'object') document.body.append(canvas = document.createElement('canvas'));
+		if (!gl || !canvas) return 0;
+		canvas.width = width;
+		canvas.height = height;
+		if (!gl.open(canvas)) return 0;
+		web.web_window_title(title, size);
+		events.splice(0, events.length, [EVENT.FocusLost, 0, 0]);		//nothing is pressed from the last time
+		stop_listening = listen(canvas, () => ({ width, height }), (...event) => events.push(event));
+		return 1;
+	},
+	web_window_title(title, size) { canvas.setAttribute('aria-label', texts.decode(bytes_of(title, size))); },
+	web_window_run(step) {
+		const procedure = wasm.table.get(Number(step));		//value of procedure is its place in the table
+		const next = () => {
+			run(procedure);
+			if (stop_listening) requestAnimationFrame(next);
+		};
+		requestAnimationFrame(next);
+		throw new Stay();
+	},
+	web_window_end: close_window,
+	web_next_event(to) {
+		if (!events.length) return 0;
+		const place = Number(to) - FIRST_ADDRESS;
+		events.shift().forEach((value, i) => memory().setBigInt64(place + i * 8, BigInt(Math.round(value)), true));
+		return 1;
+	},
 };
-const imports = new Proxy(web, { get: (target, name) => target[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
+const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || (() => { throw new Error(`'${name}' can't be used in library`); }) });
 
 //Runtime error is error of JavaScript, the program can't go on after it
 function run(action) {
 	if (is_ended) throw new Error('The library already ended by an error');
+	is_staying = false;
 	const limit = Error.stackTraceLimit;
 	Error.stackTraceLimit = Infinity;	//all calls are needed for errors
 	let failed;
@@ -71,12 +126,16 @@ function run(action) {
 			wasm.trap(error instanceof RangeError ? 1 : 0);
 		}
 	}
-	catch (error) { failed = error; }
+	catch (error) {
+		if (error instanceof Stay) { is_staying = true; return; }
+		failed = error;
+	}
 	finally {
 		Error.stackTraceLimit = limit;
 		end_line();
 	}
 	is_ended = true;
+	close_window();
 	throw failed instanceof Exit ? new Error(error_text === null ? `The library ended with code ${failed.code}` : error_text.trim()) : failed;
 }
 
@@ -212,6 +271,7 @@ function procedure(name, parameters, result) {
 			const count_place = has_count ? allocate(8) : 0;
 			if (has_count) numbers.push(BigInt(count_place));
 			const returned = run(() => wasm['$' + name](...numbers));
+			if (is_staying) { blocks.length = 0; return; }
 			for (const it of changed) it();
 			if (!result) return;
 			if (!has_count) return from_bits(result, returned);
@@ -227,7 +287,7 @@ function procedure(name, parameters, result) {
 	return Object.defineProperty(call, 'name', { value: name });
 }
 
-const program = Uint8Array.from(atob('{{program}}'), (it) => it.charCodeAt(0));
+{{window}}const program = Uint8Array.from(atob('{{program}}'), (it) => it.charCodeAt(0));
 wasm = (await WebAssembly.instantiate(program, { web: imports })).instance.exports;
 run(() => wasm.start());
 

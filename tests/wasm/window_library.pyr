@@ -1,0 +1,30 @@
+//Library with window, window_library.mjs has only something similar to canvas
+Window :: #import "window";
+GL :: #import "gl";
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+
+pictures := 0;
+speed: f64 = 1.0;
+
+start :: (title: string, limit: s64) #export {
+	Window.open(title, 200, 100);
+	most := limit;
+	place = &most;
+	println("opened");
+	Window.run(draw);
+	println("never");
+}
+place: *s64;
+set_speed :: (value: f64) #export { speed = value; }
+count :: () -> s64 #export { return pictures; }
+
+draw :: (seconds: f64) {
+	pictures++;
+	GL.clear_color(speed, 0.0, 0.0, 1.0);
+	if Keyboard.is_pressed(.Space) { println("space, %s", Keyboard.text()); }
+	if Keyboard.is_down(.Left) { println("left"); }
+	if Mouse.is_pressed(.Left) { position := Mouse.position(); println("mouse %d %d", position.x, position.y); }
+	if pictures == *place { println("end"); Window.close(); }
+	if speed < 0.0 { list: s64[2]; println(list[pictures]); }
+}

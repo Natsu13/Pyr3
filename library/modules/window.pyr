@@ -1,4 +1,4 @@
-//Window with OpenGL, in the browser it's place in the page made by --build=name.html:
+//Window with OpenGL, in the browser it's place in the page made by --build=name.html or canvas given to the module made by --build=name.js:
 //  Window :: #import "window";
 //  GL :: #import "gl";
 //  main :: () { Window.open("Game", 800, 600);  Window.run(draw); }
@@ -44,7 +44,7 @@ run :: (draw: (seconds: f64)) {
 	system_run();
 }
 
-//The program ends after this picture
+//The program ends after this picture. Module for JavaScript stays and can open the window again
 close :: () { is_opened = false; }
 
 draw_picture :: () {
@@ -62,7 +62,11 @@ draw_picture :: () {
 	web_window_open :: (title: ptr, size: s64, width: s32, height: s32) -> s32 #foreign "web";
 	web_window_title :: (title: ptr, size: s64) #foreign "web";
 	web_window_run :: (step: ()) #foreign "web";		//never returns, the browser calls the procedure
-	web_next_event :: (to: *s64) -> s32 #foreign "web";	//kind and two numbers, 0 when there isn't any
+	web_next_event :: (to: *s64) -> s32 #foreign "web";	//Event and two numbers, 0 when there isn't any
+	web_window_end :: () #foreign "web";				//only the library goes on without the window
+
+	//The same numbers are in events.js
+	Event :: enum { KeyDown :: 1; KeyUp :: 2; Text :: 3; MouseMove :: 4; MouseDown :: 5; MouseUp :: 6; Wheel :: 7; FocusLost :: 8; Close :: 9; }
 
 	system_open :: (title: string, width: s64, height: s64) -> bool { return web_window_open(title.data, title.count, cast(s32) width, cast(s32) height) != 0; }
 	system_title :: (title: string) { web_window_title(title.data, title.count); }
@@ -71,19 +75,20 @@ draw_picture :: () {
 	step :: () {
 		event: s64[3];
 		while web_next_event(event.data) != 0 {
-			switch event[0] {
-				case 1 { Keyboard.change(event[1], true); }
-				case 2 { Keyboard.change(event[1], false); }
-				case 3 { Keyboard.write(event[1]); }
-				case 4 { Mouse.move(event[1], event[2]); }
-				case 5 { Mouse.change(cast(Mouse.Button) event[1], true); }
-				case 6 { Mouse.change(cast(Mouse.Button) event[1], false); }
-				case 7 { Mouse.turn(cast(f64) event[1] / 120.0); }
-				case 8 { Keyboard.release_all(); Mouse.release_all(); }
+			switch cast(Event) event[0] {
+				case .KeyDown { Keyboard.change(event[1], true); }
+				case .KeyUp { Keyboard.change(event[1], false); }
+				case .Text { Keyboard.write(event[1]); }
+				case .MouseMove { Mouse.move(event[1], event[2]); }
+				case .MouseDown { Mouse.change(cast(Mouse.Button) event[1], true); }
+				case .MouseUp { Mouse.change(cast(Mouse.Button) event[1], false); }
+				case .Wheel { Mouse.turn(cast(f64) event[1] / 120.0); }
+				case .FocusLost { Keyboard.release_all(); Mouse.release_all(); }
+				case .Close { close(); }
 			}
 		}
 		draw_picture();
-		if !is_opened { runtime.finish(); }
+		if !is_opened { #if IS_LIBRARY { web_window_end(); } else { runtime.finish(); } }
 	}
 }
 else #if OS == Windows {

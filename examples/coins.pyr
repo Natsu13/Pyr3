@@ -1,6 +1,9 @@
 //Game drawn by module draw: catch the coins by the arrows or by the mouse. Ends by Escape. In Windows, in Linux and in the browser:
 //  Pyr3.exe --build=coins.exe examples/coins.pyr
 //  Pyr3.exe --build=coins.html examples/coins.pyr
+//Or as module in own page:
+//  Pyr3.exe --build=coins.js examples/coins.pyr
+//  import page, { play } from './coins.js';  page.canvas = document.querySelector('canvas');  play();
 Window :: #import "window";
 Draw :: #import "draw";
 Keyboard :: #import "keyboard";
@@ -27,6 +30,8 @@ main :: () {
 	start();
 	Window.run(draw);
 }
+
+play :: () #export { main(); }
 
 start :: () {
 	score = 0;

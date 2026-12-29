@@ -208,38 +208,17 @@ const host = URL.createObjectURL(new Blob([document.getElementById('host').textC
 let worker = null;
 
 // ---------------------------------------- window
-//Program draws to canvas directly from its worker, that's why every start needs a new one. Events are for web_next_event: kind and two numbers
+{{events}}
+//Program draws to canvas directly from its worker, that's why every start needs a new one
 function make_window() {
 	const canvas = document.createElement('canvas');
-	canvas.tabIndex = 0;
 	canvas.setAttribute('role', 'application');
 	place.replaceChildren(canvas);
 	place.onmousedown = (event) => { event.preventDefault(); canvas.focus(); };		//click next to it doesn't take the keyboard
 	let drawn;
 	try { drawn = canvas.transferControlToOffscreen(); } catch (error) { return null; }
 
-	const send = (kind, first = 0, second = 0) => { if (worker) worker.postMessage([kind, first, second]); };
-	const move = (event) => {
-		const area = canvas.getBoundingClientRect();
-		send(4, Math.floor((event.clientX - area.left) * window_size.width / area.width), Math.floor((event.clientY - area.top) * window_size.height / area.height));
-	};
-	const BUTTONS = [0, 2, 1];		//left, middle and right are Left, Middle and Right from mouse.pyr
-	canvas.onpointermove = move;
-	canvas.onpointerdown = (event) => { canvas.focus(); canvas.setPointerCapture(event.pointerId); };
-	//Pointer events come only for the first pressed button
-	canvas.onmousedown = (event) => { move(event); if (event.button < 3) send(5, BUTTONS[event.button]); event.preventDefault(); canvas.focus(); };
-	canvas.onmouseup = (event) => { move(event); if (event.button < 3) send(6, BUTTONS[event.button]); };
-	canvas.oncontextmenu = (event) => event.preventDefault();
-	canvas.addEventListener('wheel', (event) => { event.preventDefault(); send(7, -event.deltaY * (event.deltaMode == 1 ? 40 : event.deltaMode == 2 ? 800 : 1.2)); }, { passive: false });
-	canvas.onkeydown = (event) => {
-		const is_text = !event.isComposing && [...event.key].length == 1 && (!(event.ctrlKey || event.metaKey) || event.getModifierState('AltGraph'));
-		send(1, event.keyCode);
-		if (is_text) send(3, event.key.codePointAt(0));
-		//Tab goes out of the canvas and shortcuts of the browser work
-		if (event.key != 'Tab' && !event.ctrlKey && !event.metaKey && !(event.keyCode >= 112 && event.keyCode <= 123)) event.preventDefault();
-	};
-	canvas.onkeyup = (event) => send(2, event.keyCode);
-	canvas.onblur = () => send(8);
+	listen(canvas, () => window_size, (...event) => { if (worker) worker.postMessage(event); });
 	return drawn;
 }
 

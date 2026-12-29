@@ -175,6 +175,12 @@
     <CopyFileToFolders Include="..\library\library.js">
       <FileType>Document</FileType>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\graphics.js">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\events.js">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\web.html">
       <FileType>Document</FileType>
     </CopyFileToFolders>
