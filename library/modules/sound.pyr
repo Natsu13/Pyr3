@@ -7,6 +7,12 @@
 //  music.set_volume(0.3);  music.pause();  music.resume();  music.stop();
 //  beep := Sound.tone(440.0, 0.2);                                   without file: how high and how long in seconds
 //  own := Sound.make(samples, 48000);                                float[..] from -1 to 1
+//
+//Sound which the program counts while it plays, for example synthesizer. Do it in every picture:
+//  stream := Sound.stream();                         once at the start
+//  count := stream.wanted();                         how many pairs (left and right side) are missing now
+//  stream.add(samples);                              float[..] with left, right, left...
+//
 //The program doesn't wait for sounds and they end with it, a program without window needs music.wait().
 //Without sound card (or on Linux without PulseAudio and PipeWire) is everything the same, only nothing is heard, is_available says it.
 //It can't be used in #run and with --memory. In the browser it starts after the first click or key, sounds which should already play then continue from the right place.
@@ -102,9 +108,74 @@ free :: (clip: *Clip) {
 	clip.samples.count = 0;
 }
 
+// ---------------------------------------- counted sound
+//It plays what was added and when there is nothing, it's silent and waits. With playing it can be paused, stopped or have other volume
+Stream :: struct {
+	playing: Playing;
+	samples: *float;
+	size: s64;			//pairs
+}
+
+//Changes are heard after so many seconds, but with less there are gaps when the program is late with next samples
+stream :: (ahead: f64 = 0.08) -> Stream {
+	result: Stream;
+	result.size = max(cast(s64) (ahead * RATE), 1);
+	result.samples = malloc(result.size * 2 * sizeof(float));
+	clip: Clip;
+	clip.samples.data = result.samples;
+	clip.samples.count = result.size * 2;
+	clip.channels = 2;
+	clip.rate = RATE;
+	result.playing = play_voice(clip, 1.0, 0.0, 1.0, true, true);
+	return result;
+}
+
+//Zero when it's paused or stopped
+wanted :: (stream: *Stream) -> s64 {
+	enter();
+	voice := find_voice(&stream.playing);
+	result := if voice == 0 || voice.is_paused then 0 else free_place(stream, voice);
+	leave();
+	return result;
+}
+
+//More than wanted is thrown away
+add :: (stream: *Stream, samples: float[..]) {
+	enter();
+	voice := find_voice(&stream.playing);
+	if voice != 0 {
+		count := min(samples.count / 2, free_place(stream, voice));
+		for i: 0..count - 1 {
+			place := (voice.count + i) % stream.size * 2;
+			stream.samples[place] = samples[i * 2];
+			stream.samples[place + 1] = samples[i * 2 + 1];
+		}
+		voice.count += count;
+		if count > 0 { stream_added(stream.playing.number % MOST_VOICES, cast(*float) samples, count); }
+	}
+	leave();
+}
+
+//Stops it too
+free :: (stream: *Stream) {
+	enter();
+	voice := &voices[stream.playing.number % MOST_VOICES];
+	if voice.number != 0 && voice.number == stream.playing.number { voice.number = 0; voice_ended(stream.playing.number % MOST_VOICES); }
+	leave();
+	free(stream.samples);
+	stream.samples = 0;
+	stream.playing.number = 0;
+}
+
+free_place :: (stream: *Stream, voice: *Voice) -> s64 { return stream.size - (voice.count - cast(s64) voice.position); }
+
 // ---------------------------------------- playing
 //Volume 1 is as in the file, pan is from -1 (left) to 1 (right) and speed 2 is twice as fast and one octave higher
 play :: (clip: Clip, volume: f64 = 1.0, pan: f64 = 0.0, speed: f64 = 1.0, loop: bool = false) -> Playing {
+	return play_voice(clip, volume, pan, speed, loop, false);
+}
+
+play_voice :: (clip: Clip, volume: f64, pan: f64, speed: f64, loop: bool, is_stream: bool) -> Playing {
 	result: Playing;
 	count := frames_of(&clip);
 	if count == 0 { return result; }
@@ -116,7 +187,9 @@ play :: (clip: Clip, volume: f64 = 1.0, pan: f64 = 0.0, speed: f64 = 1.0, loop: 
 	last_number += MOST_VOICES;
 	voice.number = last_number + place;
 	voice.samples = clip.samples.data;
-	voice.count = count;
+	voice.count = if is_stream then 0 else count;
+	voice.size = count;
+	voice.is_stream = is_stream;
 	voice.channels = clip.channels;
 	voice.rate = clip.rate;
 	voice.clip = clip.number;
@@ -209,7 +282,8 @@ FASTEST :: 100.0;
 Voice :: struct {
 	number: s64;		//of the playing, 0 is free place
 	samples: *float;
-	count: s64;			//for one channel
+	count: s64;			//for one channel, of stream is it everything what was added
+	size: s64;			//of the memory, stream uses it around and around
 	channels: s64;
 	rate: s64;
 	clip: s64;
@@ -220,6 +294,7 @@ Voice :: struct {
 	left: f64;			//volumes which are just heard
 	right: f64;
 	is_loop: bool;
+	is_stream: bool;
 	is_paused: bool;
 	is_ending: bool;	//it's stopped, only the last block is quieter and quieter
 }
@@ -302,6 +377,7 @@ mix_voice :: (voice: *Voice, to: *float, frames: s64) {
 	}
 	left_step := (voice.left - left) / frames;
 	right_step := (voice.right - right) / frames;
+	if voice.is_stream { mix_stream(voice, to, frames, left, right, left_step, right_step); return; }
 	step := voice.speed * voice.rate / RATE;
 	samples := voice.samples;
 	channels := voice.channels;
@@ -331,6 +407,17 @@ mix_voice :: (voice: *Voice, to: *float, frames: s64) {
 	voice.position = position;
 	if voice.is_ending || (position >= voice.count && !voice.is_loop) { voice.number = 0; }
 }
+mix_stream :: (voice: *Voice, to: *float, frames: s64, left: f64, right: f64, left_step: f64, right_step: f64) {
+	position := cast(s64) voice.position;
+	count := min(frames, voice.count - position);
+	for i: 0..count - 1 {
+		place := (position + i) % voice.size * 2;
+		to[i * 2] += cast(float) (voice.samples[place] * (left + left_step * (i + 1)));
+		to[i * 2 + 1] += cast(float) (voice.samples[place + 1] * (right + right_step * (i + 1)));
+	}
+	voice.position = position + count;
+	if voice.is_ending { voice.number = 0; }
+}
 first_position :: (voice: *Voice, position: f64) -> f64 { return position - Math.floor(position / voice.count) * voice.count; }
 
 //The same time without sound
@@ -339,6 +426,7 @@ skip :: (frames: f64) {
 		if voice.number == 0 { continue; }
 		if voice.is_ending { voice.number = 0; continue; }
 		if voice.is_paused { continue; }
+		if voice.is_stream { voice.position = min(voice.position + frames, cast(f64) voice.count); continue; }
 		voice.position += frames * voice.speed * voice.rate / RATE;
 		if voice.position < voice.count { continue; }
 		if voice.is_loop { voice.position = first_position(voice, voice.position); }
@@ -434,6 +522,7 @@ empty_clip :: (count: s64, rate: s64, channels: s64) -> Clip {
 	web_sound_clip :: (clip: s32, samples: ptr, count: s64, channels: s32, rate: s32) #foreign "web";
 	web_sound_free :: (clip: s32) #foreign "web";
 	web_sound_start :: (place: s32, clip: s32, seconds: f64, speed: f64, left: f64, right: f64, is_loop: s32) #foreign "web";		//seconds is where in the sound it starts
+	web_sound_stream :: (place: s32, samples: ptr, count: s64) #foreign "web";		//next pairs behind the last ones
 	web_sound_change :: (place: s32, speed: f64, left: f64, right: f64) #foreign "web";
 	web_sound_stop :: (place: s32) #foreign "web";
 	web_sound_volume :: (volume: f64) #foreign "web";
@@ -448,6 +537,7 @@ empty_clip :: (count: s64, rate: s64, channels: s64) -> Clip {
 		it := &voices[place];
 		if !by_hand && !it.is_paused { web_sound_change(cast(s32) place, it.speed, left_of(it), right_of(it)); }
 	}
+	stream_added :: (place: s64, samples: *float, count: s64) { if !by_hand { web_sound_stream(cast(s32) place, samples, count); } }
 	voice_ended :: (place: s64) { if !by_hand { web_sound_stop(cast(s32) place); } }
 	main_volume_changed :: () { web_sound_volume(main_volume); }
 }
@@ -479,6 +569,7 @@ else #if OS == Windows || OS == Linux {
 	add_clip :: (clip: *Clip) { }
 	remove_clip :: (clip: *Clip) { }
 	voice_started :: (place: s64) { }
+	stream_added :: (place: s64, samples: *float, count: s64) { }
 	voice_changed :: (place: s64) { }
 	voice_ended :: (place: s64) { }
 	main_volume_changed :: () { }
@@ -605,7 +696,7 @@ else #if OS == Windows || OS == Linux {
 		packet_size: s64;
 		input: u8[4096];
 		channel: s64;
-		wanted: s64;				//bytes which the server wants
+		wanted_bytes: s64;				//bytes which the server wants
 		is_lost: bool;
 
 		open_device :: () -> bool {
@@ -652,18 +743,18 @@ else #if OS == Windows || OS == Linux {
 			add_byte('N');
 			if !ask(3) { return false; }
 			channel = u32_at(11);
-			wanted = u32_at(21);
+			wanted_bytes = u32_at(21);
 			return true;
 		}
 
 		use_device :: () {
 			while !is_lost && silence < LONGEST_SILENCE {
-				while wanted >= 4 && !is_lost {
-					frames := min(wanted / 4, BLOCK);
+				while wanted_bytes >= 4 && !is_lost {
+					frames := min(wanted_bytes / 4, BLOCK);
 					fill(cast(ptr) (packet.data + 20), frames);
 					packet_size = 20 + frames * 4;
 					send_packet(channel);
-					wanted -= frames * 4;
+					wanted_bytes -= frames * 4;
 				}
 				start := Time.clock();
 				if !receive(500) && !is_lost {		//nothing is wanted, so only the time goes on
@@ -697,7 +788,7 @@ else #if OS == Windows || OS == Linux {
 			while rest > 0 { if !read_bytes(waste.data, min(rest, waste.count)) { return false; } rest -= waste.count; }
 			if size < 10 { for i: size..19 { input[i] = 0; } }
 			command := u32_at(1);
-			if command == REQUEST && size >= 20 && u32_at(11) == channel { wanted += u32_at(16); }
+			if command == REQUEST && size >= 20 && u32_at(11) == channel { wanted_bytes += u32_at(16); }
 			if command == KILLED { is_lost = true; }
 			return true;
 		}

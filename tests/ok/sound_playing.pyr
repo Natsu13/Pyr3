@@ -24,4 +24,20 @@ Sound.play(tone, volume = 0.0, loop = true);
 Sound.stop_all();
 tone.free();
 Sound.is_available();		//it's different in every computer
+
+//Counted while it plays
+stream := Sound.stream(0.05);
+stream.playing.set_volume(0.0);
+silence: float[4800];
+added := 0;
+start = Time.clock();
+while Time.clock() - start < 0.5 {
+	count := stream.wanted();
+	if count > 0 { stream.add(silence[0..count * 2 - 1]); }
+	added += count;
+	Time.sleep(5);
+}
+println("%s %s", stream.playing.is_playing(), added > 12000 && added < 48000);
+stream.free();
+println("%s %d", stream.playing.is_playing(), stream.wanted());
 println("end");

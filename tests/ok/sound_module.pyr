@@ -142,4 +142,28 @@ main :: () {
 	println(playing.is_playing());
 	clip.free();
 	stereo.free();
+
+	//Sound counted while it plays, it has place for four pairs
+	stream := Sound.stream(4.0 / 48000.0);
+	print("%d ", stream.wanted());
+	pairs: float[12] = { 0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4, 0.5, -0.5, 0.6, -0.6 };
+	stream.add(pairs[0..5]);
+	print("%d ", stream.wanted());
+	stream.add(pairs[6..11]);
+	println(stream.wanted());
+	show_mix(2);
+	println(stream.wanted());
+	stream.add(pairs[8..11]);
+	show_mix(6);						//silence behind the end
+	println("%d %s", stream.wanted(), stream.playing.is_playing());
+	stream.add(pairs);
+	show_mix(4);
+	stream.playing.pause();
+	println(stream.wanted());
+	stream.playing.resume();
+	println(stream.wanted());
+	stream.playing.stop();
+	println("%d %s", stream.wanted(), stream.playing.is_playing());
+	stream.add(pairs);
+	stream.free();
 }

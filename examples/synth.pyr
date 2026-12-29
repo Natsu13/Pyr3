@@ -1,0 +1,490 @@
+//Small synthesizer: click notes to the grid and it plays them around and around. In Windows, in Linux and in the browser:
+//  Pyr3.exe examples/synth.pyr
+//  Pyr3.exe --build=synth.html examples/synth.pyr
+//Left button adds and removes notes, it can be also dragged, right one only removes. Every row is one tone, columns are time.
+//Space plays and stops, 1 to 5 choose the instrument, arrows up and down change the tempo and letters A to K play it by hand.
+//The song has four parts, "Celá skladba" plays all which aren't empty. In Windows and Linux "Uložit" keeps it in skladba.json,
+//which is opened at the next start, and "Do .wav" writes it to skladba.wav
+//The page "Bloky" is for those who want more, it's in synth_blocks.pyr
+Window :: #import "window";
+Draw :: #import "draw";
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+Sound :: #import "sound";
+Random :: #import "random";
+Math :: #import "math";
+File :: #import "file";
+Json :: #import "json";
+Blocks :: #import "synth_blocks";
+
+STEPS :: 32;			//in one part, four are one beat
+ROWS :: 15;				//two octaves of C major
+DRUMS :: 3;
+PARTS :: 4;
+LAYERS :: 5;			//four instruments and drums
+DRUM_LAYER :: 4;
+
+//Every step of every layer has number, where bit is one row from the lowest
+Song :: struct {
+	tempo := 110;
+	notes: s64[640];	//PARTS * LAYERS * STEPS
+}
+
+Color :: struct { red: s64; green: s64; blue: s64; }
+
+NAMES :: #run names();
+names :: () -> string[5] { result: string[5] = { "Zvonek", "Čip", "Struna", "Basa", "Bicí" }; return result; }
+
+song: Song;
+sounds: Sound.Clip[4];		//every one is tone C, other tones are only faster
+drums: Sound.Clip[3];
+colors: Color[5];
+glow: f64[90];				//ROWS + DRUMS places for every layer, it's 1 when the tone starts
+
+is_blocks := false;			//page with blocks
+layer := 0;
+part := 0;
+is_whole := false;			//all parts are played
+volume := 0.7;
+is_moving_volume := false;
+is_dragging := false;
+is_adding := false;			//what does the drag
+is_removing := false;
+last_cell := -1;
+drag_x := 0;
+drag_y := 0;
+message := "";
+message_time: f64;
+
+is_playing := false;
+step := 0;					//which is just heard
+rest: f64;					//seconds to the next one
+
+main :: () {
+	Window.open("Syntetizátor", 1000, 690);
+	make_sounds();
+	first_song();
+	Blocks.prepare();
+	Blocks.first_example();
+	#if OS == Windows || OS == Linux { open_song(); }
+	Sound.set_volume(volume);
+	Window.run(draw);
+}
+
+// ---------------------------------------- sounds
+RATE :: 48000;
+BASE :: 261.6256;		//C in the middle
+
+//Loudness of the harmonics makes the color of the sound, every one is quieter and quieter in its own speed
+make_sound :: (pitch: f64, seconds: f64, level: f64, loudness: (harmonic: s64) -> f64, speed: (harmonic: s64) -> f64) -> Sound.Clip {
+	samples: float[];
+	samples.count = cast(s64) (seconds * RATE);
+	samples.data = malloc(samples.count * sizeof(float));
+	for i: 0..samples.count - 1 { samples[i] = 0.0; }
+	for harmonic: 1..12 {
+		loud := loudness(harmonic) * level;
+		if loud == 0.0 { continue; }
+		quieter := Math.exp(-speed(harmonic) / RATE);
+		for i: 0..samples.count - 1 {
+			samples[i] += cast(float) (Math.sin(cast(f64) i * pitch * harmonic * Math.TAU / RATE) * loud);
+			loud *= quieter;
+		}
+	}
+	smooth_edges(samples);
+	result := Sound.make(samples, RATE);
+	free(samples.data);
+	return result;
+}
+
+//Sudden start or end would click
+smooth_edges :: (samples: float[]) {
+	for i: 0..95 { samples[i] *= cast(float) i / 96.0; }
+	for i: 0..1999 { samples[samples.count - 1 - i] *= cast(float) i / 2000.0; }
+}
+
+make_drum :: (seconds: f64, sample: (time: f64) -> f64) -> Sound.Clip {
+	samples: float[];
+	samples.count = cast(s64) (seconds * RATE);
+	samples.data = malloc(samples.count * sizeof(float));
+	for i: 0..samples.count - 1 { samples[i] = cast(float) sample(cast(f64) i / RATE); }
+	smooth_edges(samples);
+	result := Sound.make(samples, RATE);
+	free(samples.data);
+	return result;
+}
+
+make_sounds :: () {
+	sounds[0] = make_sound(BASE, 1.2, 0.17, (n: s64) -> f64 { return if n == 1 then 1.0 else if n == 3 then 0.4 else if n == 8 then 0.2 else 0.0; }, (n: s64) -> f64 { return 2.5 + n * 1.5; });
+	sounds[1] = make_sound(BASE, 0.4, 0.14, (n: s64) -> f64 { return if n % 2 == 1 then 1.0 / n else 0.0; }, (n: s64) -> f64 { return 5.0; });
+	sounds[2] = make_sound(BASE, 1.0, 0.15, (n: s64) -> f64 { return 1.0 / n; }, (n: s64) -> f64 { return 1.5 + n * 2.0; });
+	sounds[3] = make_sound(BASE / 4.0, 0.7, 0.26, (n: s64) -> f64 { return 1.0 / (n * n) + 0.05; }, (n: s64) -> f64 { return 3.0 + n; });
+	drums[0] = make_drum(0.35, (time: f64) -> f64 { return Math.sin(Math.TAU * (45.0 * time + 6.0 * (1.0 - Math.exp(time * -25.0)))) * Math.exp(time * -9.0) * 0.55; });
+	drums[1] = make_drum(0.25, (time: f64) -> f64 { return (noise() * 0.28 + Math.sin(Math.TAU * 190.0 * time) * 0.2) * Math.exp(time * -20.0); });
+	drums[2] = make_drum(0.09, (time: f64) -> f64 { return noise() * 0.15 * Math.exp(time * -60.0); });
+}
+noise :: () -> f64 { return Random.fraction() * 2.0 - 1.0; }
+
+//Rows are white keys of the piano, numbers are half tones from the first C
+speed_of :: (row: s64) -> f64 {
+	half_tones: s64[7] = { 0, 2, 4, 5, 7, 9, 11 };
+	return Math.pow(2.0, cast(f64) (row / 7 * 12 + half_tones[row % 7]) / 12.0);
+}
+
+play_note :: (from: s64, row: s64) {
+	if from == DRUM_LAYER { Sound.play(drums[row]); }
+	else { Sound.play(sounds[from], speed = speed_of(row), pan = cast(f64) (from - 1) * 0.2); }
+	glow[from * (ROWS + DRUMS) + row] = 1.0;
+}
+
+// ---------------------------------------- song
+place_of :: (in_part: s64, in_layer: s64, in_step: s64) -> s64 { return (in_part * LAYERS + in_layer) * STEPS + in_step; }
+
+is_empty :: (in_part: s64) -> bool {
+	for i: 0..LAYERS * STEPS - 1 { if song.notes[place_of(in_part, 0, 0) + i] != 0 { return false; } }
+	return true;
+}
+
+next_part :: (from: s64) -> s64 {
+	for i: 1..PARTS { if !is_empty((from + i) % PARTS) { return (from + i) % PARTS; } }
+	return from;
+}
+
+play_step :: () {
+	for from: 0..LAYERS - 1 {
+		notes := song.notes[place_of(part, from, step)];
+		for row: 0..ROWS - 1 { if (notes >> row & 1) != 0 { play_note(from, row); } }
+	}
+}
+
+step_seconds :: () -> f64 { return 15.0 / song.tempo; }
+
+start :: () {
+	is_playing = true;
+	if is_whole { part = next_part(PARTS - 1); }
+	step = 0;
+	rest = step_seconds();
+	play_step();
+}
+
+move_time :: (seconds: f64) {
+	if !is_playing { return; }
+	rest -= seconds;
+	while rest <= 0.0 {
+		rest += step_seconds();
+		step++;
+		if step == STEPS {
+			step = 0;
+			if is_whole { part = next_part(part); }
+		}
+		play_step();
+	}
+}
+
+//Every letter is one step, 0 to 9 and a to e are rows
+write_notes :: (to_part: s64, to_layer: s64, text: string) {
+	for i: 0..min(text.count, STEPS) - 1 {
+		row := -1;
+		if text[i] >= '0' && text[i] <= '9' { row = cast(s64) (text[i] - 48); }
+		if text[i] >= 'a' && text[i] <= 'e' { row = cast(s64) (text[i] - 87); }
+		if row >= 0 { song.notes[place_of(to_part, to_layer, i)] |= 1 << row; }
+	}
+}
+
+//So there is something to change
+first_song :: () {
+	write_notes(0, 0, "7...9...b...9...8...6...4.......");
+	write_notes(0, 2, "0.2.4.2.0.2.4.2.4.6.8.6.4.6.8.6.");
+	write_notes(0, 3, "0.....0.0.......4.....4.4.......");
+	write_notes(0, 4, "0...1...0.0.1...0...1...0.0.1...");
+	write_notes(0, 4, "2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.22");
+	write_notes(1, 0, "c...b...9...7...a...9...8.7.8...");
+	write_notes(1, 1, "................3.5.7.5.4.6.8.6.");
+	write_notes(1, 2, "5.7.9.7.5.7.9.7.3.5.7.5.4.6.8.6.");
+	write_notes(1, 3, "5.....5.5.......3.....3.4...4...");
+	write_notes(1, 4, "0...1...0.0.1...0...1...0.0.1.11");
+	write_notes(1, 4, "2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.22");
+}
+
+#if OS == Windows || OS == Linux {
+	open_song :: () {
+		text, is_there := File.read("skladba.json");
+		if !is_there { return; }
+		opened, ok, error := Json.parse(Song, text);
+		free(text.data);
+		if !ok { error.free(); say("Soubor skladba.json nejde přečíst"); return; }
+		song = opened;
+		song.tempo = clamp(song.tempo, 40, 240);
+	}
+
+	save_song :: () {
+		text := Json.write(song);
+		say(if File.write("skladba.json", text) then "Uloženo do skladba.json" else "Uložit se to nepodařilo");
+		free(text.data);
+	}
+
+	//The same as plays, but at once and to a file
+	export_song :: () {
+		parts: s64[4];
+		count := 0;
+		for i: 0..PARTS - 1 { if !is_empty(i) && (is_whole || i == part) { parts[count] = i; count++; } }
+		if count == 0 { say("Není co uložit"); return; }
+		size := cast(s64) ((count * STEPS * step_seconds() + 1.5) * RATE);		//the last tones end behind it
+		samples: float[];
+		samples.count = size * 2;
+		samples.data = malloc(samples.count * sizeof(float));
+		for i: 0..samples.count - 1 { samples[i] = 0.0; }
+		for i: 0..count * STEPS - 1 {
+			for from: 0..LAYERS - 1 {
+				notes := song.notes[place_of(parts[i / STEPS], from, i % STEPS)];
+				for row: 0..ROWS - 1 {
+					if (notes >> row & 1) == 0 { continue; }
+					place := cast(s64) (i * step_seconds() * RATE);
+					if from == DRUM_LAYER { add_sound(samples, place, &drums[row], 1.0, 0.0); }
+					else { add_sound(samples, place, &sounds[from], speed_of(row), cast(f64) (from - 1) * 0.2); }
+				}
+			}
+		}
+		is_written := write_wav("skladba.wav", samples);
+		say(if is_written then "Hotovo, skladba.wav" else "Uložit se to nepodařilo");
+		free(samples.data);
+	}
+
+	add_sound :: (to: float[], place: s64, clip: *Sound.Clip, speed: f64, pan: f64) {
+		left := min(1.0 - pan, 1.0) * volume;
+		right := min(1.0 + pan, 1.0) * volume;
+		position: f64;
+		i := place;
+		while position < clip.samples.count - 1 && i * 2 + 1 < to.count {
+			index := cast(s64) position;
+			value := clip.samples[index] + (clip.samples[index + 1] - clip.samples[index]) * (position - index);
+			to[i * 2] += cast(float) (value * left);
+			to[i * 2 + 1] += cast(float) (value * right);
+			position += speed;
+			i++;
+		}
+	}
+
+	write_wav :: (name: string, samples: float[]) -> bool {
+		size := samples.count * 2;
+		file: *u8 = malloc(44 + size);
+		copy_memory(file, "RIFF    WAVEfmt                     data".data, 40);
+		put :: (to: *u8, value: s64, count: s64) { for i: 0..count - 1 { to[i] = cast(u8) (value >> (i * 8) & 255); } }
+		put(file + 4, 36 + size, 4);
+		put(file + 16, 16, 4);
+		put(file + 20, 1, 2);				//PCM
+		put(file + 22, 2, 2);				//channels
+		put(file + 24, RATE, 4);
+		put(file + 28, RATE * 4, 4);
+		put(file + 32, 4, 2);
+		put(file + 34, 16, 2);
+		put(file + 40, size, 4);
+		for i: 0..samples.count - 1 { put(file + 44 + i * 2, cast(s64) (clamp(cast(f64) samples[i], -1.0, 1.0) * 32767.0), 2); }
+		result := File.write(name, to_string(cast(ptr) file, 44 + size));
+		free(file);
+		return result;
+	}
+}
+
+say :: (text: string) { message = text; message_time = 4.0; }
+
+// ---------------------------------------- picture
+LEFT :: 96.0;			//corner of the grid
+TOP :: 152.0;
+CELL_WIDTH :: 27.0;
+CELL_HEIGHT :: 22.0;
+DRUM_TOP :: 496.0;		//TOP + ROWS * CELL_HEIGHT and small space
+
+set_color :: (it: Color, alpha: s64 = 255) { Draw.color(it.red, it.green, it.blue, alpha); }
+
+//Upper side of the row, the highest tone is first
+row_top :: (is_drum: bool, row: s64) -> f64 {
+	return if is_drum then DRUM_TOP + (DRUMS - 1 - row) * CELL_HEIGHT else TOP + (ROWS - 1 - row) * CELL_HEIGHT;
+}
+
+draw :: (seconds: f64) {
+	Draw.clear(22, 24, 32);
+	Blocks.play();
+	if is_blocks { Blocks.draw(seconds); }
+	else { draw_song(seconds); }
+	if Blocks.button("Noty", 16, 8, 100, !is_blocks) { is_blocks = false; Blocks.stop(); }
+	if Blocks.button("Bloky", 120, 8, 100, is_blocks) { is_blocks = true; is_playing = false; }
+}
+
+draw_song :: (seconds: f64) {
+	read_keyboard();
+	move_time(seconds);
+	for *it: glow { *it = max(*it - seconds * 4.0, 0.0); }
+	message_time -= seconds;
+
+	colors = { { 255, 205, 86 }, { 98, 208, 160 }, { 92, 170, 255 }, { 206, 128, 255 }, { 255, 124, 108 } };
+	draw_controls();
+	draw_grid();
+	change_notes();
+}
+
+read_keyboard :: () {
+	if Keyboard.is_pressed(.Space) { if is_playing { is_playing = false; } else { start(); } }
+	if Keyboard.is_pressed(.Up) { song.tempo = min(song.tempo + 5, 240); }
+	if Keyboard.is_pressed(.Down) { song.tempo = max(song.tempo - 5, 40); }
+	for event: Keyboard.events() {
+		if !event.is_down || event.is_repeated { continue; }
+		code := cast(s64) event.key;
+		if code >= 49 && code <= 53 { layer = code - 49; }		//1 to 5
+		letters := "ASDFGHJK";
+		for i: 0..letters.count - 1 { if code == cast(s64) letters[i] { play_note(layer, if layer == DRUM_LAYER then i % DRUMS else i); } }
+	}
+}
+
+draw_controls :: () {
+	if Blocks.button(if is_playing then "Zastavit" else "Přehrát", 16, 54, 100, is_playing) { if is_playing { is_playing = false; } else { start(); } }
+
+	if Blocks.button("-", 136, 54, 32) { song.tempo = max(song.tempo - 5, 40); }
+	tempo := format("Tempo %d", song.tempo);
+	Draw.text(tempo, 176, 59, 16);
+	free(tempo.data);
+	if Blocks.button("+", 266, 54, 32) { song.tempo = min(song.tempo + 5, 240); }
+
+	//Volume
+	Draw.text("Hlasitost", 326, 59, 16);
+	Draw.color(44, 49, 63);
+	Draw.rectangle(404, 67, 120, 6);
+	Draw.color(78, 116, 190);
+	Draw.rectangle(404, 67, 120.0 * volume, 6);
+	Draw.color(236, 238, 244);
+	Draw.circle(404.0 + 120.0 * volume, 70, 8);
+	if Mouse.is_pressed(.Left) { is_moving_volume = Blocks.is_over(394, 54, 140, 32); }
+	if !Mouse.is_down(.Left) { is_moving_volume = false; }
+	if is_moving_volume {
+		volume = cast(float) clamp((Mouse.position().x - 404.0) / 120.0, 0.0, 1.0);
+		Sound.set_volume(volume);
+	}
+
+	if Blocks.button("Smazat část", 560, 54, 120) { for i: 0..LAYERS * STEPS - 1 { song.notes[place_of(part, 0, 0) + i] = 0; } }
+	#if OS == Windows || OS == Linux {
+		if Blocks.button("Uložit", 780, 54, 90) { save_song(); }
+		if Blocks.button("Do .wav", 880, 54, 90) { export_song(); }
+	}
+
+	for i: 0..LAYERS - 1 {
+		x := LEFT + i * 120;
+		if Blocks.button(NAMES[i], x, 102, 110, i == layer) { layer = i; }
+		set_color(colors[i]);
+		Draw.rectangle(x, 134, 110, 3);
+	}
+
+	for i: 0..PARTS - 1 {
+		name := format("Část %d", i + 1);
+		if Blocks.button(name, LEFT + i * 90, 588, 82, i == part) {
+			part = i;
+			is_whole = false;
+		}
+		free(name.data);
+		if !is_empty(i) { Draw.color(98, 208, 160); Draw.circle(LEFT + i * 90 + 74, 596, 3); }
+	}
+	if Blocks.button("Celá skladba", LEFT + 380, 588, 130, is_whole) { is_whole = !is_whole; }
+
+	Draw.color(140, 146, 164);
+	Draw.text(if message_time > 0.0 then message else "Klikáním přidáš a smažeš noty. Mezerník hraje, 1 až 5 vybírá nástroj, písmena A až K na něj zahrají.", LEFT, 638, 15);
+}
+
+draw_grid :: () {
+	for is_drum: 0..1 {
+		rows := if is_drum == 1 then DRUMS else ROWS;
+		for row: 0..rows - 1 {
+			y := row_top(is_drum == 1, row);
+			draw_key(is_drum == 1, row, y);
+			for i: 0..STEPS - 1 {
+				light := if i / 4 % 2 == 0 then 40 else 34;
+				if row % 7 == 0 && is_drum == 0 { light += 8; }		//every C is lighter
+				if is_playing && i == step { light += 22; }
+				Draw.color(light, light + 3, light + 14);
+				Draw.rectangle(LEFT + i * CELL_WIDTH, y, CELL_WIDTH - 1.0, CELL_HEIGHT - 1.0);
+			}
+		}
+	}
+
+	//Notes of the chosen instrument are last, so they are above the others
+	for i: 1..LAYERS {
+		from := (layer + i) % LAYERS;
+		is_chosen := from == layer || from == DRUM_LAYER;
+		for q: 0..STEPS - 1 {
+			notes := song.notes[place_of(part, from, q)];
+			if notes == 0 { continue; }
+			for row: 0..ROWS - 1 {
+				if (notes >> row & 1) == 0 { continue; }
+				x := LEFT + q * CELL_WIDTH;
+				y := row_top(from == DRUM_LAYER, row);
+				set_color(colors[from], if is_chosen then 255 else 90);
+				if is_chosen { Draw.rectangle(x + 2.0, y + 2.0, CELL_WIDTH - 5.0, CELL_HEIGHT - 5.0); }
+				else { Draw.rectangle(x + 7.0, y + 6.0, CELL_WIDTH - 15.0, CELL_HEIGHT - 13.0); }
+				if is_playing && q == step {
+					Draw.color(255, 255, 255, cast(s64) (glow[from * (ROWS + DRUMS) + row] * 200.0));
+					Draw.rectangle(x + 2.0, y + 2.0, CELL_WIDTH - 5.0, CELL_HEIGHT - 5.0);
+				}
+			}
+		}
+	}
+}
+
+//Name of the tone, it also plays it
+draw_key :: (is_drum: bool, row: s64, y: f64) {
+	tones: string[7] = { "C", "D", "E", "F", "G", "A", "H" };
+	drum_names: string[3] = { "Kopák", "Virbl", "Činel" };
+	from := if is_drum then DRUM_LAYER else layer;
+	is_under := Blocks.is_over(16, y, 74, CELL_HEIGHT);
+	if is_under { Draw.color(255, 255, 255); } else { Draw.color(214, 218, 228); }
+	Draw.rectangle(16, y, 74, CELL_HEIGHT - 1.0);
+	if is_drum || layer != DRUM_LAYER {
+		set_color(colors[from], cast(s64) (glow[from * (ROWS + DRUMS) + row] * 255.0));
+		Draw.rectangle(16, y, 74, CELL_HEIGHT - 1.0);
+		if is_under && Mouse.is_pressed(.Left) { play_note(from, row); }
+	}
+	Draw.color(34, 38, 50);
+	Draw.text(if is_drum then drum_names[row] else tones[row % 7], 24, y + 1.0, 14);
+}
+
+//All moves since the last picture, so also fast drag doesn't skip any place
+change_notes :: () {
+	for event: Mouse.events() {
+		if event.kind == .Up { is_dragging = false; }
+		if event.kind == .Down && event.button != .Middle {
+			last_cell = -1;
+			is_removing = event.button == .Right;
+			is_dragging = change_note(event.x, event.y);
+		}
+		if event.kind == .Move && is_dragging {
+			parts := max(max(abs(event.x - drag_x), abs(event.y - drag_y)) / 10, 1);
+			for i: 1..parts { change_note(drag_x + (event.x - drag_x) * i / parts, drag_y + (event.y - drag_y) * i / parts); }
+		}
+		drag_x = event.x;
+		drag_y = event.y;
+	}
+}
+
+//False when there is no place for note
+change_note :: (x: s64, y: s64) -> bool {
+	column := cast(s64) Math.floor((x - LEFT) / CELL_WIDTH);
+	if column < 0 || column >= STEPS { return false; }
+	//Drums have their own rows, tones go to the chosen instrument
+	to := layer;
+	row := ROWS - 1 - cast(s64) Math.floor((y - TOP) / CELL_HEIGHT);
+	if y >= DRUM_TOP {
+		to = DRUM_LAYER;
+		row = DRUMS - 1 - cast(s64) Math.floor((y - DRUM_TOP) / CELL_HEIGHT);
+	}
+	if row < 0 || row >= (if to == DRUM_LAYER && y >= DRUM_TOP then DRUMS else ROWS) { return false; }
+	if to == DRUM_LAYER && y < DRUM_TOP { say("Bicí mají svoje řádky dole"); return false; }
+
+	cell := place_of(part, to, column) * ROWS + row;
+	if cell == last_cell { return true; }
+	note := &song.notes[place_of(part, to, column)];
+	is_there := (*note >> row & 1) != 0;
+	if last_cell < 0 { is_adding = !is_removing && !is_there; }		//the first one says what the whole drag does
+	last_cell = cell;
+	if is_adding {
+		*note |= 1 << row;
+		if !is_playing && !is_there { play_note(to, row); }
+	}
+	else { *note &= ~(1 << row); }
+	return true;
+}

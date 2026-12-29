@@ -511,6 +511,10 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `sound` plays sounds: `jump := Sound.load(#embed "jump.wav");` and `Sound.play(jump);`, more of them at once. `Sound.play(jump, volume = 0.5, pan = -1.0, speed = 1.2)` is quieter, on the left side and higher.
   - `music := Sound.play(song, loop = true);` returns the playing with `set_volume`, `set_pan`, `set_speed`, `pause`, `resume`, `stop`, `is_playing` and `wait`. `Sound.set_volume(0.5)` and `Sound.stop_all()` are for everything.
   - `Sound.tone(440.0, 0.2)` is tone without file and `Sound.make(samples, 48000)` is from own `float[..]`. Sound must exist until it's played, `clip.free()` stops it.
+  `examples/synth.pyr` is small synthesizer with own instruments, notes are clicked by mouse and the song can be written to `.wav`.
+  Its second page has blocks joined by cables, as real modular synthesizers.
+  - `stream := Sound.stream();` is sound which the program counts while it plays. In every picture ask `count := stream.wanted();` how many pairs are missing and give them by `stream.add(samples);`, `float[..]` with left, right, left...
+    Changes are heard after 0.08 seconds, `Sound.stream(0.04)` is faster, but slow picture makes gaps there. `stream.playing` has `set_volume`, `pause`, `resume` and `stop`, `stream.free()` ends it.
   - Files are `.wav` with 8, 16, 24 or 32 bits or floats, mono or stereo. Wrong file ends the program, for files from the user is `clip, error := Sound.read(data);`. `.mp3` and `.ogg` aren't supported.
   - It needs no library on Linux, it talks with PulseAudio or PipeWire. Without them or without sound card is only nothing heard, `Sound.is_available()` says it. It can't be used in `#run` and with `--memory`.
   - The browser allows sound after the first click or key in the page. What should already play then continues from the right place.
