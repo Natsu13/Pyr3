@@ -1,0 +1,86 @@
+//Small web server with notes, open http://localhost:8080 in the browser. It ends by Ctrl + C. Notes can be also added by other program:
+//  answer, ok := Http.post("http://localhost:8080/notes", "{\"text\": \"Buy milk\"}", "application/json");
+Http :: #import "http";
+Json :: #import "json";
+Threads :: #import "thread";
+#import "arrays";
+#import "memory";
+
+Note :: struct { text: string; is_done: bool; }
+
+notes: Array(Note);
+lock: Threads.Lock;		//answer is called by more threads at once
+
+PAGE :: #text html {
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Notes</title>
+<style>
+	body { font: 18px sans-serif; max-width: 30em; margin: 3em auto; padding: 0 1em; }
+	input { font: inherit; width: 100%; box-sizing: border-box; padding: .4em; }
+	li { cursor: pointer; margin: .5em 0; }
+	.done { text-decoration: line-through; color: gray; }
+</style>
+<h1>Notes</h1>
+<form><input placeholder="New note" aria-label="New note" autofocus></form>
+<ul></ul>
+<script>
+	const input = document.querySelector('input'), list = document.querySelector('ul');
+	async function show(answer) {
+		const notes = await (await answer).json();
+		list.replaceChildren(...notes.map((note, index) => {
+			const item = document.createElement('li');
+			item.textContent = note.text;
+			item.className = note.is_done ? 'done' : '';
+			item.onclick = () => show(fetch('/done?index=' + index, { method: 'POST' }));
+			return item;
+		}));
+	}
+	document.querySelector('form').onsubmit = (event) => {
+		event.preventDefault();
+		if (input.value) { show(fetch('/notes', { method: 'POST', body: JSON.stringify({ text: input.value }) })); }
+		input.value = '';
+	};
+	show(fetch('/notes'));
+</script>
+</html>
+}
+
+main :: () {
+	gc: GarbageCollector;	//texts are freed alone
+	gc.use() {
+		println("Notes are on http://localhost:8080");
+		if !Http.serve(8080, answer) { println("Port 8080 is already used"); }
+	}
+}
+
+answer :: (request: *Http.Request) -> Http.Response {
+	if request.path == "/" { return Http.html(PAGE); }
+	is_post := request.method == "POST";
+	if request.path == "/notes" {
+		if is_post {
+			note, ok, error := Json.parse(Note, request.text);
+			if !ok { return Http.text("Wrong note: " + error.text, 400); }
+			lock.use() { notes.add(note); }
+		}
+		return list();
+	}
+	if request.path == "/done" && is_post {
+		text, ok := request.value("index");
+		index := to_number(text);
+		lock.use() {
+			if !ok || index < 0 || index >= notes.count { return Http.not_found(); }
+			note := notes[index];
+			note.is_done = !note.is_done;
+			notes[index] = note;
+		}
+		return list();
+	}
+	return Http.not_found();
+}
+
+list :: () -> Http.Response {
+	lock.use() { return Http.json(Json.write(notes)); }
+	return Http.not_found();
+}

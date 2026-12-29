@@ -1,0 +1,618 @@
+//Connections to other programs and computers by TCP. For web pages is module http
+//  Net :: #import "net";
+//  connection, ok := Net.connect("example.com", 80);        the name can be also address as 192.168.1.5 or ::1
+//  if !ok { println(connection.error); }
+//  connection.write("hello\n");                             false when it can't be sent
+//  data: u8[1024];
+//  count := connection.read(data.data, 1024);               waits at least for something, 0 when the other side ended, -1 for error
+//  connection.close();
+//
+//  server, ok := Net.listen(5000);                          only for programs in this computer, listen(5000, everywhere = true) for the whole network
+//  while true { client, ok := server.accept();  if ok { client.write("hi\n"); client.close(); } }
+//Nothing waits longer than connection.timeout, it's in thousandths of second, only searching of the name can take few seconds more. One connection can't be used by more threads at once.
+//Data can come in other parts than they were sent, so the program must know alone where its message ends
+
+System :: #import "system";
+#import "memory";
+Files :: #import "file";
+Time :: #import "time";
+
+Connection :: struct {
+	socket := -1;
+	timeout := 30000;	//how long can one read or write wait, -1 is without limit
+	end: f64;				//everything must be done until this Time.clock(), 0 is without limit
+	error := "";		//why it isn't connected or why the last read or write failed
+}
+Server :: struct {
+	socket := -1;
+	port: s64;			//listen(0) chooses a free one
+	error := "";
+}
+
+//All addresses of the name are tried
+connect :: (name: string, port: s64, timeout: s64 = 30000) -> Connection, bool {
+	result: Connection;
+	result.timeout = timeout;
+	if port < 1 || port > 65535 { result.error = "Wrong number of port"; return result, false; }
+	if !start_system() { result.error = "Network isn't available"; return result, false; }
+
+	addresses: Address[MOST_ADDRESSES];
+	count := find_addresses(name, addresses.data);
+	result.error = "Name wasn't found";
+	for i: 0..count - 1 {
+		set_port(&addresses[i], port);
+		if connect_to(&result, &addresses[i]) { result.error = ""; return result, true; }
+	}
+	return result, false;
+}
+
+//How many bytes was read, at most size
+read :: (it: *Connection, data: ptr, size: s64) -> s64 {
+	if it.socket < 0 { it.error = NOT_OPENED; return -1; }
+	if size <= 0 { return 0; }
+	while true {
+		count := receive(it.socket, data, min(size, MAX_PART));
+		if count >= 0 { return count; }
+		if count == FAILED { it.error = "Connection was interrupted"; return -1; }
+		if !wait_for(it, false) { return -1; }
+	}
+	return -1;
+}
+
+//Everything is sent or it's false
+write :: (it: *Connection, text: string) -> bool { return write(it, text.data, text.count); }
+write :: (it: *Connection, data: ptr, size: s64) -> bool {
+	if it.socket < 0 { it.error = NOT_OPENED; return false; }
+	position := 0;
+	while position < size {
+		count := transmit(it.socket, data + position, min(size - position, MAX_PART));
+		if count == FAILED { it.error = "Connection was interrupted"; return false; }
+		if count == NOT_READY { if !wait_for(it, true) { return false; } }
+		else { position += count; }
+	}
+	return true;
+}
+
+//The other side gets the end, but it can be still read from it
+end_writing :: (it: *Connection) { if it.socket >= 0 { end_sending(it.socket); } }
+
+close :: (it: *Connection) {
+	if it.socket >= 0 { close_socket(it.socket); }
+	it.socket = -1;
+}
+
+//False when somebody else has the port
+listen :: (port: s64, everywhere: bool = false) -> Server, bool {
+	result: Server;
+	result.port = port;
+	if port < 0 || port > 65535 { result.error = "Wrong number of port"; return result, false; }
+	if !start_system() { result.error = "Network isn't available"; return result, false; }
+
+	address: Address;
+	set_ipv4(&address, if everywhere then 0 else 127, 0, 0, if everywhere then 0 else 1);
+	set_port(&address, port);
+	socket := open_socket(IPV4, STREAM);
+	if socket < 0 { result.error = "Network isn't available"; return result, false; }
+	if !listen_on(socket, &address) {
+		close_socket(socket);
+		result.error = "Port is already used or it isn't allowed";
+		return result, false;
+	}
+	result.socket = socket;
+	size: s32 = 28;
+	socket_name(socket, address.data.data, &size);
+	result.port = cast(s64) address.data[2] << 8 | cast(s64) address.data[3];
+	return result, true;
+}
+
+//Waits for the next connection, without timeout until it comes
+accept :: (server: *Server, timeout: s64 = -1) -> Connection, bool {
+	result: Connection;
+	end := Time.clock() + cast(f64) timeout / 1000.0;
+	while server.socket >= 0 {
+		socket := accept_socket(server.socket);
+		if socket >= 0 { result.socket = socket; prepare(socket); return result, true; }
+		if socket == FAILED { result.error = "Connection can't be accepted"; return result, false; }
+		rest := if timeout < 0 then -1 else max(cast(s64) ((end - Time.clock()) * 1000.0), 0);
+		if !wait_for_socket(server.socket, false, rest) { result.error = TOO_LONG; return result, false; }
+	}
+	result.error = NOT_OPENED;
+	return result, false;
+}
+close :: (server: *Server) {
+	if server.socket >= 0 { close_socket(server.socket); }
+	server.socket = -1;
+}
+
+// ----------------------------------------
+NOT_OPENED :: "Connection isn't opened";
+TOO_LONG :: "The other side didn't answer in time";
+MAX_PART :: 1048576;
+MOST_ADDRESSES :: 16;
+FAILED :: -1;			//results of receive, transmit and accept_socket
+NOT_READY :: -2;
+IPV4 :: 2;
+STREAM :: 1;
+DATAGRAM :: 2;
+
+//As the system wants it: family, port and then address
+Address :: struct { data: u8[28]; size: s64; }
+
+set_ipv4 :: (it: *Address, a: s64, b: s64, c: s64, d: s64) {
+	it.size = 16;
+	it.data[0] = cast(u8) IPV4;
+	it.data[1] = 0;
+	it.data[4] = cast(u8) a;
+	it.data[5] = cast(u8) b;
+	it.data[6] = cast(u8) c;
+	it.data[7] = cast(u8) d;
+}
+set_port :: (it: *Address, port: s64) {
+	it.data[2] = cast(u8) (port >> 8);
+	it.data[3] = cast(u8) (port & 255);
+}
+
+connect_to :: (it: *Connection, address: *Address) -> bool {
+	socket := open_socket(cast(s64) address.data[0], STREAM);
+	if socket < 0 { it.error = "Network isn't available"; return false; }
+	it.socket = socket;
+	state := start_connect(socket, address);
+	if state == NOT_READY {
+		if !wait_for(it, true) { close(it); return false; }
+		state = if socket_error(socket) == 0 then 0 else FAILED;
+	}
+	if state != 0 { it.error = "The other side refused the connection or it isn't reachable"; close(it); return false; }
+	prepare(socket);
+	return true;
+}
+
+//Small parts are sent immediately
+prepare :: (socket: s64) {
+	value: s32 = 1;
+	set_option(socket, 6, 1, &value);		//TCP_NODELAY
+}
+
+wait_for :: (it: *Connection, for_write: bool) -> bool {
+	time := it.timeout;
+	if it.end != 0.0 {
+		rest := max(cast(s64) ((it.end - Time.clock()) * 1000.0), 0);
+		time = if time < 0 then rest else min(time, rest);
+	}
+	if wait_for_socket(it.socket, for_write, time) { return true; }
+	it.error = TOO_LONG;
+	return false;
+}
+
+#if OS == Linux {
+	IPV6 :: 10;
+	INTERRUPTED :: -4;
+	AGAIN :: -11;
+	IN_PROGRESS :: -115;
+
+	start_system :: () -> bool { return true; }
+	open_socket :: (family: s64, type: s64) -> s64 { return System.sys_socket(family, type | 0x80800, 0); }		//SOCK_NONBLOCK, SOCK_CLOEXEC
+	close_socket :: (socket: s64) { System.sys_close(socket); }
+	set_option :: (socket: s64, level: s64, name: s64, value: *s32) { System.sys_setsockopt(socket, level, name, value, 4); }
+	socket_error :: (socket: s64) -> s64 {
+		value: s32;
+		size: s32 = 4;
+		if System.sys_getsockopt(socket, 1, 4, &value, &size) < 0 { return FAILED; }		//SO_ERROR
+		return value;
+	}
+	socket_name :: (socket: s64, address: ptr, size: *s32) { System.sys_getsockname(socket, address, size); }
+	end_sending :: (socket: s64) { System.sys_shutdown(socket, 1); }
+	start_connect :: (socket: s64, address: *Address) -> s64 { return state_of(System.sys_connect(socket, address.data.data, address.size)); }
+	listen_on :: (socket: s64, address: *Address) -> bool {
+		value: s32 = 1;
+		set_option(socket, 1, 2, &value);		//SO_REUSEADDR, port of ended program can be used immediately
+		return System.sys_bind(socket, address.data.data, address.size) >= 0 && System.sys_listen(socket, 128) >= 0;
+	}
+	accept_socket :: (socket: s64) -> s64 {
+		result := System.sys_accept(socket, 0, 0, 0x80800);
+		if result == -103 { return NOT_READY; }		//ECONNABORTED, it's already gone
+		return state_of(result);
+	}
+	receive :: (socket: s64, data: ptr, size: s64) -> s64 { return state_of(System.sys_recvfrom(socket, data, size, 0, 0, 0)); }
+	transmit :: (socket: s64, data: ptr, size: s64) -> s64 { return state_of(System.sys_sendto(socket, data, size, 0x4000, 0, 0)); }		//MSG_NOSIGNAL
+
+	state_of :: (result: s64) -> s64 {
+		if result >= 0 { return result; }
+		return if result == AGAIN || result == IN_PROGRESS || result == INTERRUPTED then NOT_READY else FAILED;
+	}
+
+	wait_for_socket :: (socket: s64, for_write: bool, milliseconds: s64) -> bool {
+		end := Time.clock() + cast(f64) milliseconds / 1000.0;
+		rest := milliseconds;
+		while true {
+			state := socket | (if for_write then 4 else 1) << 32;	//file and events, the system adds what happened
+			result := System.sys_poll(&state, 1, rest);
+			if result != INTERRUPTED { return result > 0; }
+			if milliseconds >= 0 { rest = max(cast(s64) ((end - Time.clock()) * 1000.0), 0); }
+		}
+		return false;
+	}
+
+	// ---------------------------------------- names
+	//There is no library, so it does the same alone: address, /etc/hosts, .local in this network and servers from /etc/resolv.conf
+	find_addresses :: (name: string, to: *Address) -> s64 {
+		if name.count == 0 || name.count > 253 { return 0; }
+		count := 0;
+		arena: Arena;		//for all the small texts
+		arena.use() { count = search(name, to); }
+		arena.free();
+		return count;
+	}
+	search :: (name: string, to: *Address) -> s64 {
+		if read_ipv4(name, to) || read_ipv6(name, to) { return 1; }
+		if same_name(name, "localhost") { set_ipv4(to, 127, 0, 0, 1); return 1; }
+
+		count := find_in_hosts(name, to);
+		if count > 0 { return count; }
+		if name.count > 6 && same_name(part_of(name, name.count - 6, 6), ".local") {
+			server: Address;
+			set_ipv4(&server, 224, 0, 0, 251);
+			set_port(&server, 5353);
+			for 1..3 {
+				count = ask(&server, name, "", 1, to, 1000, false);
+				if count > 0 { return count; }
+			}
+			return 0;
+		}
+
+		settings, ok := Files.read("/etc/resolv.conf");
+		if !ok { return 0; }
+		//Name without dot is mostly in the local network
+		if find(name, ".") < 0 {
+			position := 0;
+			while position < settings.count {
+				line := next_line(settings, &position);
+				words: string[8];
+				word_count := split_line(line, words.data);
+				if word_count < 2 || (words[0] != "search" && words[0] != "domain") { continue; }
+				for i: 1..word_count - 1 {
+					if words[i] == "." { continue; }
+					count = ask_servers(settings, name, words[i], to);
+					if count > 0 { return count; }
+				}
+			}
+		}
+		return ask_servers(settings, name, "", to);
+	}
+
+	ask_servers :: (settings: string, name: string, domain: string, to: *Address) -> s64 {
+		types: s64[2] = { 1, 28 };		//A and AAAA, the second one only when there is nothing else
+		for 1..2 {
+			position := 0;
+			while position < settings.count {
+				words: string[8];
+				server: Address;
+				if split_line(next_line(settings, &position), words.data) < 2 || words[0] != "nameserver" { continue; }
+				if !read_ipv4(words[1], &server) && !read_ipv6(words[1], &server) { continue; }
+				set_port(&server, 53);
+				is_answered := true;
+				for type: types {
+					count := ask(&server, name, domain, type, to, 2500, true);
+					if count > 0 { return count; }
+					if count < 0 { is_answered = false; break; }
+				}
+				if is_answered { return 0; }		//there is no such name
+			}
+		}
+		return 0;
+	}
+
+	//Count of found addresses, -1 when nobody answered
+	ask :: (server: *Address, name: string, domain: string, type: s64, to: *Address, milliseconds: s64, is_only_one: bool) -> s64 {
+		packet: u8[1500];
+		System.sys_getrandom(packet.data, 2, 0);
+		first: u8 = packet[0];
+		second: u8 = packet[1];
+		packet[2] = 1;		//server asks others when it doesn't know
+		packet[5] = 1;		//one question
+		size := add_name(packet.data, 12, name);
+		if size > 0 && domain.count > 0 { size = add_name(packet.data, size, domain); }
+		if size < 0 || size > 300 { return 0; }
+		size++;				//empty part is the end
+		packet[size + 1] = cast(u8) type;
+		packet[size + 3] = 1;
+		size += 4;
+
+		socket := open_socket(cast(s64) server.data[0], DATAGRAM);
+		if socket < 0 { return -1; }
+		defer close_socket(socket);
+		//Then answers from others aren't even received. For .local answers somebody else than was asked
+		if is_only_one && System.sys_connect(socket, server.data.data, server.size) < 0 { return -1; }
+		target: ptr = 0;
+		if !is_only_one { target = server.data.data; }
+		if System.sys_sendto(socket, packet.data, size, 0x4000, target, if is_only_one then 0 else server.size) < 0 { return -1; }
+
+		question := size;
+		asked: u8[320];
+		for i: 0..question - 1 { asked[i] = packet[i]; }
+		end := Time.clock() + cast(f64) milliseconds / 1000.0;
+		while true {
+			rest := cast(s64) ((end - Time.clock()) * 1000.0);
+			if rest <= 0 || !wait_for_socket(socket, false, rest) { return -1; }
+			count := System.sys_recvfrom(socket, packet.data, 1500, 0, 0, 0);
+			if count == AGAIN || count == INTERRUPTED { continue; }
+			if count < 0 { return -1; }
+			if count < 12 || packet[0] != first || packet[1] != second || packet[2] < 128 { continue; }
+			position := 12;
+			if number_at(packet.data, 4) == 1 {		//it must be answer to our question
+				if count < question { continue; }
+				is_same := true;
+				for i: 12..question - 1 { if small_letter(packet[i]) != small_letter(asked[i]) { is_same = false; } }
+				if !is_same { continue; }
+				position = question;
+			}
+			else if is_only_one { continue; }
+			state := cast(s64) packet[3] & 15;
+			if state == 2 || state == 5 { return -1; }		//this server can't do it, next one maybe
+			return read_answers(packet.data, count, position, number_at(packet.data, 6), type, to);
+		}
+		return -1;
+	}
+
+	//Every part of the name has its size before it. Returns the next position or -1
+	add_name :: (to: *u8, position: s64, name: string) -> s64 {
+		start := position;
+		count := 0;
+		for i: 0..name.count {
+			if i < name.count && name[i] != '.' { count++; continue; }
+			if count == 0 && i == name.count { break; }		//dot at the end
+			if count == 0 || count > 63 || start + count > 290 { return -1; }
+			to[start] = cast(u8) count;
+			for q: 1..count { to[start + q] = cast(u8) name[i - count + q - 1]; }
+			start += count + 1;
+			count = 0;
+		}
+		return start;
+	}
+
+	//It's from the network, so anything can be there
+	read_answers :: (data: *u8, size: s64, from: s64, answers: s64, type: s64, to: *Address) -> s64 {
+		position := from;
+		count := 0;
+		for 1..answers {
+			position = skip_name(data, size, position);
+			if position < 0 || position + 10 > size { break; }
+			found := number_at(data, position);
+			length := number_at(data, position + 8);
+			position += 10;
+			if position + length > size { break; }
+			if found == type && count < MOST_ADDRESSES {
+				address := to + count;
+				if type == 1 && length == 4 {
+					set_ipv4(address, data[position], data[position + 1], data[position + 2], data[position + 3]);
+					count++;
+				}
+				if type == 28 && length == 16 {
+					start_ipv6(address);
+					for i: 0..15 { address.data[8 + i] = data[position + i]; }
+					count++;
+				}
+			}
+			position += length;
+		}
+		return count;
+	}
+	skip_name :: (data: *u8, size: s64, from: s64) -> s64 {
+		position := from;
+		while position < size {
+			count := cast(s64) data[position];
+			if count == 0 { return position + 1; }
+			if count >= 192 { return position + 2; }		//the rest is elsewhere
+			position += count + 1;
+		}
+		return -1;
+	}
+	number_at :: (data: *u8, position: s64) -> s64 { return cast(s64) data[position] << 8 | cast(s64) data[position + 1]; }
+
+	find_in_hosts :: (name: string, to: *Address) -> s64 {
+		text, ok := Files.read("/etc/hosts");
+		if !ok { return 0; }
+		position := 0;
+		while position < text.count {
+			words: string[8];
+			count := split_line(next_line(text, &position), words.data);
+			for i: 1..count - 1 { if same_name(words[i], name) && (read_ipv4(words[0], to) || read_ipv6(words[0], to)) { return 1; } }
+		}
+		return 0;
+	}
+	//Parts of text without copy
+	part_of :: (text: string, start: s64, count: s64) -> string { return to_string(text.data + start, count); }
+	next_line :: (text: string, position: *s64) -> string {
+		start := *position;
+		end := start;
+		while end < text.count && text[end] != '\n' { end++; }
+		*position = end + 1;
+		return part_of(text, start, end - start);
+	}
+	split_line :: (line: string, words: *string) -> s64 {
+		count := 0;
+		position := 0;
+		while count < 8 {
+			while position < line.count && (line[position] == ' ' || line[position] == '\t' || line[position] == '\r') { position++; }
+			if position >= line.count || line[position] == '#' || line[position] == ';' { break; }
+			start := position;
+			while position < line.count && line[position] != ' ' && line[position] != '\t' && line[position] != '\r' { position++; }
+			words[count] = part_of(line, start, position - start);
+			count++;
+		}
+		return count;
+	}
+
+	small_letter :: (letter: u8) -> u8 { return if letter >= 65 && letter <= 90 then letter + 32 else letter; }
+	same_name :: (a: string, b: string) -> bool {
+		if a.count != b.count { return false; }
+		for i: 0..a.count - 1 { if small_letter(cast(u8) a[i]) != small_letter(cast(u8) b[i]) { return false; } }
+		return true;
+	}
+
+	read_ipv4 :: (text: string, to: *Address) -> bool {
+		numbers: s64[4];
+		index := 0;
+		digits := 0;
+		for i: 0..text.count - 1 {
+			if text[i] == '.' {
+				if digits == 0 || index == 3 { return false; }
+				index++;
+				digits = 0;
+				continue;
+			}
+			if !is_digit(text[i]) || digits == 3 { return false; }
+			numbers[index] = numbers[index] * 10 + cast(s64) (text[i] - 48);
+			if numbers[index] > 255 { return false; }
+			digits++;
+		}
+		if index != 3 || digits == 0 { return false; }
+		set_ipv4(to, numbers[0], numbers[1], numbers[2], numbers[3]);
+		return true;
+	}
+
+	start_ipv6 :: (it: *Address) {
+		for i: 0..27 { it.data[i] = 0; }
+		it.data[0] = cast(u8) IPV6;
+		it.size = 28;
+	}
+	read_ipv6 :: (text: string, to: *Address) -> bool {
+		groups: s64[8];
+		count := 0;
+		gap := -1;			//here is :: with as many zeros as is needed
+		position := 0;
+		if text.count < 2 || find(text, ":") < 0 { return false; }
+		if text[0] == ':' && text[1] != ':' { return false; }
+		while position < text.count {
+			if text[position] == ':' {
+				if position + 1 < text.count && text[position + 1] == ':' {
+					if gap >= 0 { return false; }
+					gap = count;
+					position += 2;
+					continue;
+				}
+				position++;
+				if position >= text.count { return false; }
+			}
+			value := 0;
+			digits := 0;
+			while position < text.count && text[position] != ':' {
+				digit := hexadecimal(text[position]);
+				if digit < 0 || digits == 4 { return false; }
+				value = value * 16 + digit;
+				digits++;
+				position++;
+			}
+			if digits == 0 || count == 8 { return false; }
+			groups[count] = value;
+			count++;
+		}
+		if (gap < 0 && count != 8) || (gap >= 0 && count == 8) { return false; }
+		start_ipv6(to);
+		for i: 0..count - 1 {
+			place := if gap >= 0 && i >= gap then 8 - count + i else i;
+			to.data[8 + place * 2] = cast(u8) (groups[i] >> 8);
+			to.data[9 + place * 2] = cast(u8) (groups[i] & 255);
+		}
+		return true;
+	}
+	hexadecimal :: (letter: char) -> s64 {
+		if is_digit(letter) { return cast(s64) (letter - 48); }
+		small := cast(s64) small_letter(cast(u8) letter);
+		return if small >= 97 && small <= 102 then small - 87 else -1;
+	}
+}
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
+	WOULD_BLOCK :: 10035;
+	is_started := false;
+
+	start_system :: () -> bool {
+		if is_started { return true; }
+		data: u8[408];
+		if System.WSAStartup(0x202, data.data) != 0 { return false; }		//more threads can do it at once
+		is_started = true;
+		return true;
+	}
+	open_socket :: (family: s64, type: s64) -> s64 {
+		socket := System.WSASocketW(cast(s32) family, cast(s32) type, 0, 0, 0, 0x81);		//started programs don't get it
+		if socket >= 0 { set_not_waiting(socket); }
+		return socket;
+	}
+	set_not_waiting :: (socket: s64) {
+		value: u32 = 1;
+		System.ioctlsocket(socket, 0x8004667E, &value);		//FIONBIO
+	}
+	close_socket :: (socket: s64) { System.closesocket(socket); }
+	set_option :: (socket: s64, level: s64, name: s64, value: *s32) { System.setsockopt(socket, cast(s32) level, cast(s32) name, value, 4); }
+	socket_error :: (socket: s64) -> s64 {
+		value: s32;
+		size: s32 = 4;
+		if System.getsockopt(socket, 0xFFFF, 0x1007, &value, &size) != 0 { return FAILED; }		//SO_ERROR
+		return value;
+	}
+	socket_name :: (socket: s64, address: ptr, size: *s32) { System.getsockname(socket, address, size); }
+	end_sending :: (socket: s64) { System.shutdown(socket, 1); }
+	start_connect :: (socket: s64, address: *Address) -> s64 {
+		if System.connect(socket, address.data.data, cast(s32) address.size) == 0 { return 0; }
+		state := last_state();
+		//Waiting in the system takes milliseconds also when it's ready sooner, as in this computer
+		if state == NOT_READY { for 1..200 { if wait_for_socket(socket, true, 0) { break; } } }
+		return state;
+	}
+	listen_on :: (socket: s64, address: *Address) -> bool {
+		value: s32 = 1;
+		set_option(socket, 0xFFFF, -5, &value);		//SO_EXCLUSIVEADDRUSE, nobody can take the port from us
+		return System.bind(socket, address.data.data, cast(s32) address.size) == 0 && System.listen(socket, 128) == 0;
+	}
+	accept_socket :: (socket: s64) -> s64 {
+		result := System.accept(socket, 0, 0);
+		if result < 0 { return if System.WSAGetLastError() == 10054 then NOT_READY else last_state(); }		//it's already gone
+		set_not_waiting(result);
+		return result;
+	}
+	receive :: (socket: s64, data: ptr, size: s64) -> s64 {
+		count := cast(s64) System.recv(socket, data, cast(s32) size, 0);
+		return if count >= 0 then count else last_state();
+	}
+	transmit :: (socket: s64, data: ptr, size: s64) -> s64 {
+		count := cast(s64) System.send(socket, data, cast(s32) size, 0);
+		return if count >= 0 then count else last_state();
+	}
+	last_state :: () -> s64 { return if System.WSAGetLastError() == WOULD_BLOCK then NOT_READY else FAILED; }
+
+	wait_for_socket :: (socket: s64, for_write: bool, milliseconds: s64) -> bool {
+		place: s64[2] = { 1, socket };		//count and sockets
+		errors := place;					//connection which wasn't made is only here
+		time: s32[2] = { cast(s32) (milliseconds / 1000), cast(s32) (milliseconds % 1000 * 1000) };
+		limit: *s32 = 0;
+		if milliseconds >= 0 { limit = time.data; }
+		if for_write { return System.select(0, 0, place.data, errors.data, limit) > 0; }
+		return System.select(0, place.data, 0, 0, limit) > 0;
+	}
+
+	//Addresses of the older kind are first, they work everywhere
+	find_addresses :: (name: string, to: *Address) -> s64 {
+		if name.count == 0 { return 0; }
+		Found :: struct { flags: s32; family: s32; type: s32; protocol: s32; size: s64; name: ptr; address: *u8; next: *Found; }
+		hints: Found;
+		hints.type = STREAM;
+		list: ptr = 0;
+		text := substring(name, 0, name.count);		//with zero at the end
+		defer free(text.data);
+		if System.getaddrinfo(text, 0, &hints, &list) != 0 { return 0; }
+		count := 0;
+		for is_newer: 0..1 {
+			it: *Found = list;
+			while it != 0 {
+				if (it.family == IPV4) == (is_newer == 0) && it.size <= 28 && count < MOST_ADDRESSES {
+					address := to + count;
+					address.size = it.size;
+					for i: 0..it.size - 1 { address.data[i] = it.address[i]; }
+					count++;
+				}
+				it = it.next;
+			}
+		}
+		System.freeaddrinfo(list);
+		return count;
+	}
+}

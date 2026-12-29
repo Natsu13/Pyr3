@@ -1,0 +1,80 @@
+true true
+false Port is already used or it isn't allowed
+/hello: true 200 [Hello] text/plain; charset=utf-8 
+/hello#part: true 200 [Hello] text/plain; charset=utf-8 
+/%C5%BElu%C5%A5ou%C4%8Dk%C3%BD kůň?x=1&name=Eva+%26+Jan%20ě: true 200 [/žluťoučký kůň|Eva & Jan ě|true|false|0] text/html; charset=utf-8 
+/nothing: true 404 [Not found] text/plain; charset=utf-8 
+/own: true 200 [literal] text/plain; charset=utf-8 
+/empty: true 204 []  
+/old/page: true 200 [Hello] text/plain; charset=utf-8 
+/a/relative: true 200 [q=1] text/plain; charset=utf-8 
+/hello/../nothing/./../hello: true 200 [Hello] text/plain; charset=utf-8 
+/a/b/c/..?q=/../2: true 200 [/a/b/q=/../2] text/plain; charset=utf-8 
+/../../hello/.: true 404 [Not found] text/plain; charset=utf-8 
+/circle: false 0 []  Too many redirects
+/safe: false 0 []  Address with https isn't supported yet
+: true 404 [Not found] text/plain; charset=utf-8 
+POST /echo: true 200 [POST new data] 
+PUT /echo: true 200 [PUT new ] 
+DELETE /echo: true 200 [DELETE new ] 
+HEAD /hello: true 200 [] 
+POST /see: true 200 [GET new ] 
+POST /again: true 200 [POST new data] 
+GET /x /echo: false 0 [] Wrong method
+one  X-Bad: two | 0 | a=1
+2
+1+1,x y
+201 {"name":"Eva","age":31}
+400 wrong
+200 100000
+true 413
+true 3000000 9
+false 0 It's bigger than the limit
+false The other side didn't answer in time
+HTTP/1.1 200 OK | Hello
+HTTP/1.1 200 OK | Hello
+HTTP/1.1 200 OK | POST  abc0123456789
+HTTP/1.1 100 Continue | POST  ab
+HTTP/1.1 200 OK | 
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 413 Content Too Large | Content Too Large
+ | 
+HTTP/1.1 400 Bad Request | Bad Request
+HTTP/1.1 431 Request Header Fields Too Large | Request Header Fields Too Large
+true 200 [abc] 
+true 200 [until the end] 
+true 200 [abcdef] 
+false 0 [] Connection ended too early
+false 0 [] Connection ended too early
+true 200 [] 
+false 0 [] It's bigger than the limit
+false 0 [] Connection ended too early
+false 0 [] The answer isn't HTTP
+false 0 [] Connection ended too early
+true 301 [no] 
+wrong 0
+true
+false 0 The other side refused the connection or it isn't reachable
+https://a.cz/: false Address with https isn't supported yet
+ftp://a.cz/: false Address must start with http://
+a.cz: false Address must start with http://
+http://: false Wrong address
+http://:80/: false Wrong address
+http://a.cz:99999/: false Wrong address
+http://a.cz:8x/: false Wrong address
+http://eva@a.cz/: false Wrong address
+http://a b.cz/: false Wrong address
+http://[::1/: false Wrong address
+http://[::1]x/: false Wrong address
+a%20b%26c%3D%C5%BE%2F~
+a b&%zz%4
+true path /x

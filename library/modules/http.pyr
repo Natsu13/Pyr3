@@ -1,0 +1,841 @@
+//Web pages and data by HTTP, downloading and also own server. Addresses with https aren't supported yet
+//  Http :: #import "http";
+//  response, ok := Http.get("http://example.com/data.json");
+//  if ok && response.status == 200 { println(response.text); }      page which isn't there is ok too, its status is 404
+//  if !ok { println(response.error); }                              nobody answered or the answer isn't right
+//  response.free();
+//  response, ok = Http.post(url, Json.write(person), "application/json");
+//
+//Everything else is in Request:
+//  request: Http.Request = { method = "PUT", url = address, text = data, timeout = 5000 };
+//  request.set_header("Authorization", key);
+//  response, ok := Http.send(&request);
+//  request.free();
+//  url := "http://example.com/?name=" + Http.encode("Eva Malá");
+//
+//Server, procedure answer is called by more threads at once, so what they share needs Lock from module thread:
+//  answer :: (request: *Http.Request) -> Http.Response {
+//      if request.path == "/hello" { return Http.text("Hello"); }
+//      return Http.not_found();
+//  }
+//  if !Http.serve(8080, answer) { println("Port 8080 is already used"); }      it doesn't end, page is http://localhost:8080/hello
+//  server, ok := Http.start(8080, answer);  server.stop();                     runs next to the program
+//Only this computer can use it, serve(8080, answer, everywhere = true) is for the whole network.
+//Request and response are freed by the server, own texts are freed by the program or by GarbageCollector: gc.use() { Http.serve(8080, answer); }
+
+#import "arrays";
+String :: #import "string";
+Net :: #import "net";
+Threads :: #import "thread";
+Time :: #import "time";
+
+Header :: struct { name: string; value: string; }
+
+Request :: struct {
+	method := "GET";
+	url := "";				//whole address, in the server only the part behind the name of computer
+	path := "";				//only in the server: /my file.txt, there is never .. in it
+	query := "";			//only in the server: name=Eva&age=30, single values are read by request.value("name")
+	text := "";				//data which are sent
+	headers: Array(Header);
+	timeout := 30000;		//how long can it wait for the other side, in thousandths of second
+	redirects := 10;		//how many times can be the page elsewhere
+	limit := 1073741824;	//longer answer is error
+}
+
+Response :: struct {
+	status := 200;
+	text := "";
+	headers: Array(Header);
+	error := "";			//why it isn't ok
+	memory: ptr;			//of the text, 0 when it belongs to somebody else
+}
+free :: (response: *Response) {
+	free(response.memory);
+	response.memory = 0;
+	response.text = "";
+	free_headers(&response.headers);
+}
+free :: (request: *Request) { free_headers(&request.headers); }		//texts belong to who wrote them there
+
+//Empty text when it isn't there. Big and small letters are the same and it's valid until free
+header :: (request: *Request, name: string) -> string { return find_header(&request.headers, name); }
+header :: (response: *Response, name: string) -> string { return find_header(&response.headers, name); }
+//Old one with the same name is replaced
+set_header :: (request: *Request, name: string, value: string) { replace_header(&request.headers, name, value); }
+set_header :: (response: *Response, name: string, value: string) { replace_header(&response.headers, name, value); }
+//The same name can be there more times, it's for Set-Cookie
+add_header :: (response: *Response, name: string, value: string) { append_header(&response.headers, name, value); }
+
+// ---------------------------------------- downloading
+get :: (url: string) -> Response, bool {
+	request: Request;
+	request.url = url;
+	response, ok := send(&request);
+	return response, ok;
+}
+post :: (url: string, text: string, type: string = "text/plain; charset=utf-8") -> Response, bool {
+	request: Request;
+	request.method = "POST";
+	request.url = url;
+	request.text = text;
+	request.set_header("Content-Type", type);
+	response, ok := send(&request);
+	request.free();
+	return response, ok;
+}
+
+send :: (request: *Request) -> Response, bool {
+	response: Response;
+	place: Place;
+	method := request.method;
+	text := request.text;
+	response.error = read_url(request.url, &place);
+	if response.error == "" && !is_name(method) { response.error = "Wrong method"; }
+	is_other := false;			//other computer can't get passwords for the first one
+	for i: 0..max(request.redirects, 0) {
+		if response.error != "" { break; }
+		response.error = send_once(request, &place, method, text, is_other, &response);
+		if response.error != "" || !is_redirect(response.status) { break; }
+		target := response.header("Location");
+		if target == "" || request.redirects <= 0 { break; }
+		if i == request.redirects { response.error = "Too many redirects"; break; }
+
+		if response.status == 303 || (response.status <= 302 && method == "POST") {
+			if method != "HEAD" { method = "GET"; }
+			text = "";
+		}
+		next: Place;
+		address := join_url(&place, target);
+		response.error = read_url(address, &next);
+		free(address.data);
+		if next.host != place.host || next.port != place.port { is_other = true; }
+		free(&place);
+		place = next;
+		if response.error == "" { response.free(); }
+	}
+	free(&place);
+	if response.error != "" {
+		error := response.error;
+		response.free();
+		response.status = 0;
+		response.error = error;
+		return response, false;
+	}
+	return response, true;
+}
+
+//Text for one part of address: "a b&c" is a%20b%26c. The result is always new text
+encode :: (text: string) -> string {
+	result: String.Builder;
+	for i: 0..text.count - 1 {
+		letter := cast(s64) cast(u8) text[i];
+		if is_letter(letter) || letter == '-' || letter == '_' || letter == '.' || letter == '~' { String.add(&result, text[i]); }
+		else { add_encoded(&result, letter); }
+	}
+	return finish(&result);
+}
+//Back from it, wrong % stays as it is
+decode :: (text: string) -> string { return decode(text, false); }
+
+// ---------------------------------------- server
+Server :: struct {
+	port: s64;				//start(0, answer) chooses a free one
+	error := "";
+	state: *State;
+}
+
+//Ends only when the port can't be used, then it's false
+serve :: (port: s64, answer: (request: *Request) -> Response, everywhere: bool = false, threads: s64 = 32, limit: s64 = 16777216) -> bool {
+	server, ok := start(port, answer, everywhere, threads, limit);
+	if !ok { return false; }
+	while true { Time.sleep(1000000); }
+	return true;
+}
+
+//So many threads answer at once. Request with more than limit bytes is refused
+start :: (port: s64, answer: (request: *Request) -> Response, everywhere: bool = false, threads: s64 = 32, limit: s64 = 16777216) -> Server, bool {
+	result: Server;
+	listener, ok := Net.listen(port, everywhere);
+	result.error = listener.error;
+	if !ok { return result, false; }
+	state: *State = malloc(sizeof(State));
+	state.listener = listener;
+	state.answer = answer;
+	state.limit = limit;
+	state.count = clamp(threads, 1, MOST_THREADS);
+	for i: 0..state.count - 1 { state.threads[i] = Threads.start(work, state); }
+	result.port = listener.port;
+	result.state = state;
+	return result, true;
+}
+
+//Waits for answers which are just made
+stop :: (server: *Server) {
+	state := server.state;
+	if state == 0 { return; }
+	Threads.write(&state.is_stopped, 1);
+	for i: 0..state.count - 1 {
+		while state.threads[i].is_running() {	//every thread waits for a connection, so it gets one
+			connection, ok := Net.connect("127.0.0.1", server.port, 1000);
+			connection.close();
+			Time.sleep(1);
+		}
+		state.threads[i].wait();
+	}
+	state.listener.close();
+	free(state);
+	server.state = 0;
+}
+
+//Answers, the text is copied
+text :: (text: string, status: s64 = 200) -> Response { return make(text, "text/plain; charset=utf-8", status); }
+html :: (text: string, status: s64 = 200) -> Response { return make(text, "text/html; charset=utf-8", status); }
+json :: (text: string, status: s64 = 200) -> Response { return make(text, "application/json", status); }
+make :: (text: string, type: string, status: s64 = 200) -> Response {
+	result: Response;
+	result.status = status;
+	copy := substring(text, 0, text.count);
+	result.text = copy;
+	result.memory = copy.data;
+	result.set_header("Content-Type", type);
+	return result;
+}
+not_found :: () -> Response { return text("Not found", 404); }
+redirect :: (url: string, status: s64 = 302) -> Response {
+	result := text("", status);
+	result.set_header("Location", url);
+	return result;
+}
+
+//Value from the address (?name=Eva) or from sent form. The first one is always new text
+value :: (request: *Request, name: string) -> string, bool {
+	result, ok := find_value(request.query, name);
+	if ok || !starts_with_name(request.header("Content-Type"), "application/x-www-form-urlencoded") { return result, ok; }
+	free(result.data);
+	result, ok = find_value(request.text, name);
+	return result, ok;
+}
+
+// ----------------------------------------
+MOST_THREADS :: 256;
+MOST_HEADERS :: 65536;		//bytes
+BUFFER_SIZE :: 16384;
+AGENT :: "Pyr3";
+TOO_EARLY :: "Connection ended too early";
+WRONG_ANSWER :: "The answer isn't HTTP";
+TOO_BIG :: "It's bigger than the limit";
+
+State :: struct {
+	listener: Net.Server;
+	answer: (request: *Request) -> Response;
+	limit: s64;
+	count: s64;
+	is_stopped: s64;
+	threads: Threads.Thread[256];
+}
+
+work :: (state: *State) {
+	while Threads.read(&state.is_stopped) == 0 {
+		connection, ok := state.listener.accept();
+		if !ok { Time.sleep(10); continue; }		//the system has nothing free for it
+		if Threads.read(&state.is_stopped) == 0 { answer_connection(state, &connection); }
+		connection.close();
+	}
+}
+
+answer_connection :: (state: *State, connection: *Net.Connection) {
+	reader: Reader;
+	reader.connection = connection;
+	reader.data = malloc(BUFFER_SIZE);
+	defer free(reader.data);
+	connection.timeout = 10000;
+	connection.end = Time.clock() + 10.0;
+
+	request: Request;
+	request.method = "";
+	status := read_request(&reader, &request, state.limit);
+	connection.end = 0.0;
+	connection.timeout = 30000;
+	own := request;		//the program can change it
+	if status == 200 {
+		response := state.answer(&request);
+		send_response(connection, &response, request.method == "HEAD");
+		response.free();
+	}
+	else if status != 0 {
+		response := text(status_text(status), status);
+		if send_response(connection, &response, false) {
+			//Unread data would cancel the answer before the other side reads it
+			connection.end_writing();
+			connection.end = Time.clock() + 1.0;
+			while connection.read(reader.data, BUFFER_SIZE) > 0 { }
+		}
+		response.free();
+	}
+	free_text(own.method);
+	free_text(own.url);
+	free_text(own.path);
+	free_text(own.query);
+	free_text(own.text);
+	request.free();
+}
+
+//Status for the answer, 0 when there is nobody for it
+read_request :: (reader: *Reader, request: *Request, limit: s64) -> s64 {
+	line: String.Builder;
+	defer String.free(&line);
+	reader.rest = MOST_HEADERS;
+	if !read_line(reader, &line) { return if reader.rest < 0 then 431 else 0; }
+	first := find_letter(&line, ' ', 0);
+	second := find_letter(&line, ' ', first + 1);
+	if first <= 0 || second <= first + 1 || line.count != second + 9 { return 400; }
+	request.method = piece(&line, 0, first);
+	request.url = piece(&line, first + 1, second - first - 1);
+	version := piece(&line, second + 1, 8);
+	is_right := starts_with_name(version, "HTTP/1.");
+	free(version.data);
+	if !is_right || !is_name(request.method) { return 400; }
+
+	//Address can be also whole
+	start := 0;
+	if starts_with_name(request.url, "http://") {
+		start = 7;
+		while start < request.url.count && request.url[start] != '/' && request.url[start] != '?' { start++; }
+	}
+	end := start;
+	while end < request.url.count && request.url[end] != '?' && request.url[end] != '#' { end++; }
+	raw := substring(request.url, start, end - start);
+	request.path = if raw.count == 0 then substring("/", 0, 1) else decode(raw, false);
+	free(raw.data);
+	if end + 1 < request.url.count && request.url[end] == '?' { request.query = substring(request.url, end + 1, request.url.count); }
+	if !is_safe_path(request.path) { return 400; }
+
+	if !read_headers(reader, &line, &request.headers) { return if reader.rest < 0 then 431 else if reader.is_ended then 0 else 400; }
+	size, is_chunked, ok := read_size(&request.headers);
+	if !ok { return 400; }
+	if size > limit { return 413; }
+	if size <= 0 && !is_chunked { return 200; }
+	if starts_with_name(request.header("Expect"), "100-continue") { reader.connection.write("HTTP/1.1 100 Continue\r\n\r\n"); }
+	reader.connection.end = Time.clock() + 60.0;
+	body: String.Builder;
+	defer String.free(&body);
+	error := read_body(reader, &body, size, is_chunked, limit);
+	if error == TOO_BIG { return 413; }
+	if error != "" { return if reader.is_ended then 0 else 400; }
+	if body.count > 0 { request.text = String.to_string(&body); }
+	return 200;
+}
+
+send_response :: (connection: *Net.Connection, response: *Response, is_only_head: bool) -> bool {
+	status := if response.status >= 200 && response.status <= 999 then response.status else 500;
+	head: String.Builder;
+	defer String.free(&head);
+	String.add(&head, "HTTP/1.1 ");
+	String.add(&head, status);
+	String.add(&head, " ");
+	String.add(&head, status_text(status));
+	String.add(&head, "\r\n");
+	has_text := status != 204 && status != 304;
+	if has_text && response.text.count > 0 && response.header("Content-Type") == "" { add_header_line(&head, "Content-Type", "text/plain; charset=utf-8"); }
+	add_headers(&head, &response.headers, false);
+	if has_text { String.add(&head, "Content-Length: "); String.add(&head, response.text.count); String.add(&head, "\r\n"); }
+	String.add(&head, "Connection: close\r\n\r\n");
+	return send_both(connection, &head, if has_text && !is_only_head then response.text else "");
+}
+
+//Small text goes together with the headers
+send_both :: (connection: *Net.Connection, head: *String.Builder, text: string) -> bool {
+	if text.count <= BUFFER_SIZE { String.add(head, text); return connection.write(head.data, head.count); }
+	return connection.write(head.data, head.count) && connection.write(text);
+}
+
+// ---------------------------------------- one question
+//Returns the error or empty text
+send_once :: (request: *Request, place: *Place, method: string, text: string, is_other: bool, response: *Response) -> string {
+	connection, ok := Net.connect(place.host, place.port, request.timeout);
+	if !ok { return connection.error; }
+	defer connection.close();
+
+	head: String.Builder;
+	defer String.free(&head);
+	String.add(&head, method);
+	String.add(&head, " ");
+	String.add(&head, place.path);
+	String.add(&head, " HTTP/1.1\r\n");
+	if find_header(&request.headers, "Host") == "" || is_other {
+		String.add(&head, "Host: ");
+		add_host(&head, place);
+		String.add(&head, "\r\n");
+	}
+	if find_header(&request.headers, "User-Agent") == "" { add_header_line(&head, "User-Agent", AGENT); }
+	if find_header(&request.headers, "Accept") == "" { add_header_line(&head, "Accept", "*/*"); }
+	add_headers(&head, &request.headers, is_other);
+	if text.count > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
+		String.add(&head, "Content-Length: ");
+		String.add(&head, text.count);
+		String.add(&head, "\r\n");
+	}
+	String.add(&head, "Connection: close\r\n\r\n");
+	is_sent := send_both(&connection, &head, text);		//server can refuse long data before the end, so the answer is read anyway
+
+	reader: Reader;
+	reader.connection = &connection;
+	reader.data = malloc(BUFFER_SIZE);
+	defer free(reader.data);
+	line: String.Builder;
+	defer String.free(&line);
+	while true {
+		reader.rest = MOST_HEADERS;
+		if !read_line(&reader, &line) { return if !is_sent || connection.error != "" then connection.error else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
+		status := read_status(&line);
+		if status < 0 { return WRONG_ANSWER; }
+		response.status = status;
+		if !read_headers(&reader, &line, &response.headers) { return if connection.error != "" then connection.error else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
+		if status >= 200 { break; }
+		free_headers(&response.headers);	//only information that the right one will come
+	}
+	if method == "HEAD" || response.status == 204 || response.status == 304 { return ""; }
+
+	size, is_chunked, is_right := read_size(&response.headers);
+	if !is_right { return WRONG_ANSWER; }
+	if size > request.limit { return TOO_BIG; }
+	body: String.Builder;
+	defer String.free(&body);
+	error := read_body(&reader, &body, size, is_chunked, request.limit);
+	if error != "" { return if error == TOO_EARLY && connection.error != "" then connection.error else error; }
+	copy := String.to_string(&body);
+	response.text = copy;
+	response.memory = copy.data;
+	return "";
+}
+
+//HTTP/1.1 200 OK
+read_status :: (line: *String.Builder) -> s64 {
+	start := piece(line, 0, 7);
+	is_right := start == "HTTP/1.";
+	free(start.data);
+	if !is_right || line.count < 12 || line.data[8] != ' ' || (line.count > 12 && line.data[12] != ' ') { return -1; }
+	result := 0;
+	for i: 9..11 {
+		if !is_digit(line.data[i]) { return -1; }
+		result = result * 10 + cast(s64) (line.data[i] - 48);
+	}
+	return if result < 100 then -1 else result;
+}
+is_redirect :: (status: s64) -> bool { return status == 301 || status == 302 || status == 303 || status == 307 || status == 308; }
+
+// ---------------------------------------- address
+Place :: struct {
+	host := "";
+	path := "";			//with ?, ready for sending
+	port: s64;
+}
+free :: (place: *Place) {
+	free_text(place.host);
+	free_text(place.path);
+	place.host = "";
+	place.path = "";
+}
+
+//Returns the error or empty text
+read_url :: (url: string, to: *Place) -> string {
+	if starts_with_name(url, "https://") { return "Address with https isn't supported yet"; }
+	if !starts_with_name(url, "http://") { return "Address must start with http://"; }
+	start := 7;
+	end := start;
+	while end < url.count && url[end] != '/' && url[end] != '?' && url[end] != '#' { end++; }
+	host_end := end;
+	port := 80;
+	colon := end;
+	if start < end && url[start] == '[' {	//[::1]:80
+		close := start;
+		while close < end && url[close] != ']' { close++; }
+		if close == end { return "Wrong address"; }
+		start++;
+		host_end = close;
+		colon = close + 1;
+		if colon < end && url[colon] != ':' { return "Wrong address"; }
+	}
+	else {
+		for i: start..end - 1 { if url[i] == ':' { colon = i; host_end = i; break; } }
+	}
+	if colon + 1 < end {
+		port = 0;
+		for i: colon + 1..end - 1 {
+			if !is_digit(url[i]) || port > 65535 { return "Wrong address"; }
+			port = port * 10 + cast(s64) (url[i] - 48);
+		}
+	}
+	if host_end <= start || port < 1 || port > 65535 { return "Wrong address"; }
+	for i: start..host_end - 1 {
+		letter := cast(s64) cast(u8) url[i];
+		if letter <= 32 || letter >= 127 || letter == '@' || letter == '%' { return "Wrong address"; }
+	}
+
+	path: String.Builder;
+	if end == url.count || url[end] != '/' { String.add(&path, "/"); }
+	for i: end..url.count - 1 {
+		if url[i] == '#' { break; }
+		letter := cast(s64) cast(u8) url[i];
+		if letter <= 32 || letter >= 127 { add_encoded(&path, letter); }
+		else { String.add(&path, url[i]); }
+	}
+	to.host = substring(url, start, host_end - start);
+	remove_dots(&path);
+	to.path = finish(&path);
+	to.port = port;
+	return "";
+}
+
+//Path /a/b/../c is /a/c
+remove_dots :: (path: *String.Builder) {
+	count := 0;
+	i := 0;
+	while i < path.count && path.data[i] != '?' {
+		end := i + 1;		//every part starts with /
+		while end < path.count && path.data[end] != '/' && path.data[end] != '?' { end++; }
+		is_last := end == path.count || path.data[end] == '?';
+		is_here := end - i == 2 && path.data[i + 1] == '.';
+		is_up := end - i == 3 && path.data[i + 1] == '.' && path.data[i + 2] == '.';
+		if is_up {
+			while count > 0 && path.data[count - 1] != '/' { count--; }
+			if count > 0 { count--; }
+		}
+		if !is_here && !is_up { while i < end { path.data[count] = path.data[i]; count++; i++; } }
+		else if is_last { path.data[count] = '/'; count++; }
+		i = end;
+	}
+	while i < path.count { path.data[count] = path.data[i]; count++; i++; }
+	path.count = count;
+}
+
+//Address from Location, it can be only a part. Always new text
+join_url :: (place: *Place, target: string) -> string {
+	result: String.Builder;
+	scheme := 0;
+	while scheme < target.count && is_letter(cast(s64) cast(u8) target[scheme]) { scheme++; }
+	if scheme == 0 || scheme + 2 >= target.count || target[scheme] != ':' || target[scheme + 1] != '/' {
+		String.add(&result, "http:");
+		if !starts_with_name(target, "//") {
+			String.add(&result, "//");
+			add_host(&result, place);
+			if target.count == 0 || target[0] != '/' {
+				end := 0;
+				while end < place.path.count && place.path[end] != '?' { end++; }
+				if target.count > 0 && target[0] != '?' { while place.path[end - 1] != '/' { end--; } }
+				for i: 0..end - 1 { String.add(&result, place.path[i]); }
+			}
+		}
+	}
+	String.add(&result, target);
+	return finish(&result);
+}
+
+add_host :: (to: *String.Builder, place: *Place) {
+	is_newer := find(place.host, ":") >= 0;
+	if is_newer { String.add(to, "["); }
+	String.add(to, place.host);
+	if is_newer { String.add(to, "]"); }
+	if place.port != 80 { String.add(to, ":"); String.add(to, place.port); }
+}
+
+add_encoded :: (to: *String.Builder, letter: s64) {
+	digits := "0123456789ABCDEF";
+	String.add(to, "%");
+	String.add(to, digits[letter >> 4]);
+	String.add(to, digits[letter & 15]);
+}
+
+//In forms is + space
+decode :: (text: string, is_form: bool) -> string {
+	result: String.Builder;
+	i := 0;
+	while i < text.count {
+		letter := text[i];
+		if letter == '%' && i + 2 < text.count {
+			high := hexadecimal(text[i + 1]);
+			low := hexadecimal(text[i + 2]);
+			if high >= 0 && low >= 0 { letter = cast(char) (high * 16 + low); i += 2; }
+		}
+		else if letter == '+' && is_form { letter = ' '; }
+		String.add(&result, letter);
+		i++;
+	}
+	return finish(&result);
+}
+
+find_value :: (text: string, name: string) -> string, bool {
+	start := 0;
+	while start < text.count {
+		end := start;
+		while end < text.count && text[end] != '&' { end++; }
+		middle := start;
+		while middle < end && text[middle] != '=' { middle++; }
+		raw := substring(text, start, middle - start);
+		found := decode(raw, true);
+		is_same := found == name;
+		free(raw.data);
+		free(found.data);
+		if is_same {
+			raw = substring(text, middle + 1, end - middle - 1);
+			result := decode(raw, true);
+			free(raw.data);
+			return result, true;
+		}
+		start = end + 1;
+	}
+	return new_text(0), false;
+}
+
+//Programs make names of files from it, so it can't go out of their folder
+is_safe_path :: (path: string) -> bool {
+	if path.count == 0 || (path[0] != '/' && path != "*") { return false; }
+	start := 1;
+	for i: 1..path.count {
+		if i < path.count {
+			if cast(u8) path[i] < 32 { return false; }
+			if path[i] != '/' && path[i] != '\\' { continue; }
+		}
+		if i - start == 2 && path[start] == '.' && path[start + 1] == '.' { return false; }
+		start = i + 1;
+	}
+	return true;
+}
+
+// ---------------------------------------- headers
+free_headers :: (headers: *Array(Header)) {
+	for it: headers.list() { free(it.name.data); free(it.value.data); }
+	headers.free();
+}
+find_header :: (headers: *Array(Header), name: string) -> string {
+	for it: headers.list() { if same_name(it.name, name) { return it.value; } }
+	return "";
+}
+replace_header :: (headers: *Array(Header), name: string, value: string) {
+	i := 0;
+	while i < headers.count {
+		if same_name(headers.data[i].name, name) {
+			old := headers.remove(i);
+			free(old.name.data);
+			free(old.value.data);
+		}
+		else { i++; }
+	}
+	append_header(headers, name, value);
+}
+append_header :: (headers: *Array(Header), name: string, value: string) #caller {
+	if !is_name(name) { runtime.fail_here("Wrong name of header"); }
+	it: Header;
+	it.name = substring(name, 0, name.count);
+	it.value = substring(value, 0, value.count);
+	for i: 0..it.value.count - 1 { if cast(u8) it.value[i] < 32 && it.value[i] != '\t' { it.value.data[i] = ' '; } }	//end of line would be other header
+	headers.add(it);
+}
+
+//These with size are always from us
+add_headers :: (to: *String.Builder, headers: *Array(Header), is_other: bool) {
+	for it: headers.list() {
+		if same_name(it.name, "Content-Length") || same_name(it.name, "Transfer-Encoding") || same_name(it.name, "Connection") { continue; }
+		if is_other && (same_name(it.name, "Authorization") || same_name(it.name, "Cookie") || same_name(it.name, "Host")) { continue; }
+		add_header_line(to, it.name, it.value);
+	}
+}
+add_header_line :: (to: *String.Builder, name: string, value: string) {
+	String.add(to, name);
+	String.add(to, ": ");
+	String.add(to, value);
+	String.add(to, "\r\n");
+}
+
+read_headers :: (reader: *Reader, line: *String.Builder, headers: *Array(Header)) -> bool {
+	while true {
+		if !read_line(reader, line) { return false; }
+		if line.count == 0 { return true; }
+		colon := find_letter(line, ':', 0);
+		if colon <= 0 { return false; }
+		name := piece(line, 0, colon);
+		if !is_name(name) { free(name.data); return false; }
+		start := colon + 1;
+		end := line.count;
+		while start < end && String.is_space(line.data[start]) { start++; }
+		while end > start && String.is_space(line.data[end - 1]) { end--; }
+		it: Header;
+		it.name = name;
+		it.value = piece(line, start, end - start);
+		headers.add(it);
+	}
+	return false;
+}
+
+//Size of the data or -1 when it isn't known, if it's in parts and false when it's wrong
+read_size :: (headers: *Array(Header)) -> s64, bool, bool {
+	size := -1;
+	is_chunked := false;
+	for it: headers.list() {
+		if same_name(it.name, "Transfer-Encoding") {
+			if !same_name(it.value, "chunked") || is_chunked { return -1, false, false; }
+			is_chunked = true;
+		}
+		if same_name(it.name, "Content-Length") {
+			if it.value.count == 0 || it.value.count > 15 { return -1, false, false; }
+			for i: 0..it.value.count - 1 { if !is_digit(it.value[i]) { return -1, false, false; } }
+			found := to_number(it.value);
+			if size >= 0 && size != found { return -1, false, false; }
+			size = found;
+		}
+	}
+	return size, is_chunked, !is_chunked || size < 0;
+}
+
+// ---------------------------------------- reading
+Reader :: struct {
+	connection: *Net.Connection;
+	data: *u8;
+	position: s64;
+	count: s64;
+	rest: s64;			//how many bytes can the lines still have, less than 0 when it was too much
+	is_ended: bool;		//nothing more will come
+}
+
+fill :: (reader: *Reader) -> bool {
+	if reader.position < reader.count { return true; }
+	reader.position = 0;
+	reader.count = max(reader.connection.read(reader.data, BUFFER_SIZE), 0);
+	reader.is_ended = reader.count == 0;
+	return !reader.is_ended;
+}
+
+//Without its end
+read_line :: (reader: *Reader, line: *String.Builder) -> bool {
+	String.clear(line);
+	while fill(reader) {
+		letter := cast(char) reader.data[reader.position];
+		reader.position++;
+		reader.rest--;
+		if reader.rest < 0 { return false; }
+		if letter == '\n' {
+			if line.count > 0 && line.data[line.count - 1] == '\r' { String.remove_last(line, 1); }
+			return true;
+		}
+		String.add(line, letter);
+	}
+	return false;
+}
+
+//Exactly so many bytes, all of them with -1
+read_part :: (reader: *Reader, to: *String.Builder, size: s64, limit: s64) -> string {
+	rest := size;
+	while rest != 0 {
+		if !fill(reader) { return if size < 0 && reader.connection.error == "" then "" else TOO_EARLY; }
+		count := reader.count - reader.position;
+		if rest > 0 { count = min(count, rest); rest -= count; }
+		if to.count + count > limit { return TOO_BIG; }
+		String.grow(to, count);
+		copy_memory(to.data + to.count, reader.data + reader.position, count);
+		to.count += count;
+		reader.position += count;
+	}
+	return "";
+}
+
+//Returns the error or empty text
+read_body :: (reader: *Reader, to: *String.Builder, size: s64, is_chunked: bool, limit: s64) -> string {
+	if !is_chunked { return read_part(reader, to, size, limit); }
+	line: String.Builder;
+	defer String.free(&line);
+	while true {
+		reader.rest = MOST_HEADERS;
+		if !read_line(reader, &line) { return TOO_EARLY; }
+		count := 0;
+		digits := 0;
+		while digits < line.count && hexadecimal(line.data[digits]) >= 0 {
+			if digits == 12 { return TOO_BIG; }
+			count = count * 16 + hexadecimal(line.data[digits]);
+			digits++;
+		}
+		if digits == 0 || (digits < line.count && line.data[digits] != ';' && line.data[digits] != ' ') { return WRONG_ANSWER; }
+		if count == 0 { break; }
+		error := read_part(reader, to, count, limit);
+		if error != "" { return error; }
+		if !read_line(reader, &line) { return TOO_EARLY; }
+		if line.count != 0 { return WRONG_ANSWER; }
+	}
+	while true {	//there can be other headers behind it
+		if !read_line(reader, &line) { return TOO_EARLY; }
+		if line.count == 0 { return ""; }
+	}
+	return "";
+}
+
+// ---------------------------------------- texts
+piece :: (line: *String.Builder, start: s64, count: s64) -> string {
+	size := clamp(count, 0, max(line.count - start, 0));
+	result := new_text(size);
+	copy_memory(result.data, line.data + start, size);
+	return result;
+}
+find_letter :: (line: *String.Builder, letter: char, start: s64) -> s64 {
+	for i: start..line.count - 1 { if line.data[i] == letter { return i; } }
+	return -1;
+}
+finish :: (builder: *String.Builder) -> string {
+	result := String.to_string(builder);
+	String.free(builder);
+	return result;
+}
+//Empty text isn't from malloc
+free_text :: (text: string) { if text.count > 0 { free(text.data); } }
+
+is_letter :: (letter: s64) -> bool { return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') || (letter >= '0' && letter <= '9'); }
+//Method and names of headers
+is_name :: (text: string) -> bool {
+	for i: 0..text.count - 1 {
+		letter := cast(s64) cast(u8) text[i];
+		if letter <= 32 || letter >= 127 || (!is_letter(letter) && !is_mark(text[i])) { return false; }
+	}
+	return text.count > 0;
+}
+is_mark :: (letter: char) -> bool {
+	marks := "!#$%&'*+-.^_`|~";
+	for i: 0..marks.count - 1 { if marks[i] == letter { return true; } }
+	return false;
+}
+small_letter :: (letter: char) -> char { return if letter >= 'A' && letter <= 'Z' then cast(char) (letter + 32) else letter; }
+same_name :: (a: string, b: string) -> bool { return a.count == b.count && starts_with_name(a, b); }
+starts_with_name :: (text: string, start: string) -> bool {
+	if text.count < start.count { return false; }
+	for i: 0..start.count - 1 { if small_letter(text[i]) != small_letter(start[i]) { return false; } }
+	return true;
+}
+hexadecimal :: (letter: char) -> s64 {
+	if is_digit(letter) { return cast(s64) (letter - 48); }
+	small := small_letter(letter);
+	return if small >= 'a' && small <= 'f' then cast(s64) small - 87 else -1;
+}
+
+status_text :: (status: s64) -> string {
+	switch status {
+		case 200 { return "OK"; }
+		case 201 { return "Created"; }
+		case 204 { return "No Content"; }
+		case 301 { return "Moved Permanently"; }
+		case 302 { return "Found"; }
+		case 303 { return "See Other"; }
+		case 304 { return "Not Modified"; }
+		case 307 { return "Temporary Redirect"; }
+		case 308 { return "Permanent Redirect"; }
+		case 400 { return "Bad Request"; }
+		case 401 { return "Unauthorized"; }
+		case 403 { return "Forbidden"; }
+		case 404 { return "Not Found"; }
+		case 405 { return "Method Not Allowed"; }
+		case 409 { return "Conflict"; }
+		case 413 { return "Content Too Large"; }
+		case 429 { return "Too Many Requests"; }
+		case 431 { return "Request Header Fields Too Large"; }
+		case 500 { return "Internal Server Error"; }
+		case 503 { return "Service Unavailable"; }
+	}
+	return if status < 400 then "OK" else "Error";
+}

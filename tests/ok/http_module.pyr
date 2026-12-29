@@ -1,0 +1,308 @@
+//Downloading and server, both sides are in this program so it doesn't need internet
+Http :: #import "http";
+Net :: #import "net";
+Json :: #import "json";
+String :: #import "string";
+Threads :: #import "thread";
+Time :: #import "time";
+#import "memory";
+
+Person :: struct { name: string; age: s64; }
+
+calls := 0;
+port := 0;
+
+answer :: (request: *Http.Request) -> Http.Response {
+	Threads.add(&calls, 1);
+	if request.path == "/hello" { return Http.text("Hello"); }
+	if request.path == "/žluťoučký kůň" {
+		name, ok := request.value("name");
+		defer free(name.data);
+		missing, is_there := request.value("age");
+		defer free(missing.data);
+		text := format("%s|%s|%s|%s|%d", request.path, name, ok, is_there, missing.count);
+		defer free(text.data);
+		return Http.html(text);
+	}
+	if request.path == "/form" {
+		a, ok := request.value("a");
+		b, is_ok := request.value("b");
+		text := a + "," + b;
+		result := Http.text(text);
+		free(a.data); free(b.data); free(text.data);
+		return result;
+	}
+	if request.path == "/person" {
+		person, ok, error := Json.parse(Person, request.text);
+		if !ok { error.free(); return Http.text("wrong", 400); }
+		person.age += 1;
+		text := Json.write(person);
+		free(person.name.data);
+		defer free(text.data);
+		return Http.json(text, 201);
+	}
+	if request.path == "/echo" {
+		text := request.method + " " + request.header("x-test") + " " + request.text;
+		defer free(text.data);
+		return Http.text(text);
+	}
+	if request.path == "/size" { text := to_string(request.text.count); defer free(text.data); return Http.text(text); }
+	if request.path == "/big" {
+		text := String.repeat("0123456789", 300000);
+		defer free(text.data);
+		return Http.text(text);
+	}
+	if request.path == "/own" {		//written by hand
+		result: Http.Response;
+		result.text = "literal";
+		result.set_header("X-Lines", "one\r\nX-Bad: two");
+		result.add_header("Set-Cookie", "a=1");
+		result.add_header("Set-Cookie", "b=2");
+		return result;
+	}
+	if request.path == "/empty" { result: Http.Response; result.status = 204; return result; }
+	if request.path == "/old/page" { return Http.redirect("../hello"); }
+	if request.path == "/a/b/page" { return Http.text(request.query); }
+	if starts_with(request.path, "/a/b/") { return Http.text(request.path + request.query); }
+	if request.path == "/a/relative" { return Http.redirect("b/page?q=1"); }
+	if request.path == "/see" { return Http.redirect("/echo", 303); }
+	if request.path == "/again" { return Http.redirect("/echo", 307); }
+	if request.path == "/circle" { return Http.redirect("/circle"); }
+	if request.path == "/safe" { return Http.redirect("https://localhost/"); }
+	if request.path == "/slow" { Time.sleep(600); return Http.text("slow"); }
+	return Http.not_found();
+}
+
+url :: (path: string) -> string { return format("http://127.0.0.1:%d%s", port, path); }
+
+show :: (path: string) {
+	address := url(path);
+	response, ok := Http.get(address);
+	println("%s: %s %d [%s] %s %s", path, ok, response.status, response.text, response.header("CONTENT-TYPE"), response.error);
+	response.free();
+	free(address.data);
+}
+
+show_sent :: (method: string, path: string, text: string) {
+	address := url(path);
+	request: Http.Request = { method = method, url = address, text = text };
+	request.set_header("X-Test", "old");
+	request.set_header("x-test", "new");
+	response, ok := Http.send(&request);
+	println("%s %s: %s %d [%s] %s", method, path, ok, response.status, response.text, response.error);
+	response.free();
+	request.free();
+	free(address.data);
+}
+
+//Exactly these bytes to the server, prints the first line of the answer
+send_raw :: (text: string) {
+	connection, ok := Net.connect("127.0.0.1", port);
+	connection.write(text);
+	connection.end_writing();
+	all: String.Builder;
+	data: u8[1000];
+	while true {
+		count := connection.read(data.data, 1000);
+		if count <= 0 { break; }
+		for i: 0..count - 1 { all.add(cast(char) data[i]); }
+	}
+	connection.close();
+	whole := all.to_string();
+	lines := String.split(whole, "\r\n");
+	println("%s | %s", lines[0], lines[lines.count - 1]);
+	for it: lines { free(it.data); }
+	free(lines.data);
+	free(whole.data);
+	all.free();
+}
+
+//Server which says exactly this, whatever it's asked
+Raw :: struct { server: Net.Server; text: string; }
+say :: (raw: *Raw) {
+	connection, ok := raw.server.accept(5000);
+	data: u8[1000];
+	connection.read(data.data, 1000);
+	for i: 0..raw.text.count - 1 { connection.write(raw.text.data + i, 1); if i % 40 == 0 { Time.sleep(1); } }		//in many parts
+	connection.close();
+}
+hear_raw :: (text: string, method: string = "GET", limit: s64 = 1000) {
+	raw: Raw;
+	server, ok := Net.listen(0);
+	raw.server = server;
+	raw.text = text;
+	thread := Threads.start(say, &raw);
+	address := format("http://localhost:%d", raw.server.port);
+	request: Http.Request = { method = method, url = address, limit = limit };
+	response, is_ok := Http.send(&request);
+	println("%s %d [%s] %s", is_ok, response.status, response.text, response.error);
+	response.free();
+	thread.wait();
+	raw.server.close();
+	free(address.data);
+}
+
+wrong := 0;
+many :: () {
+	address := url("/hello");
+	for 1..25 {
+		response, ok := Http.get(address);
+		if !ok || response.text != "Hello" { Threads.add(&wrong, 1); }
+		response.free();
+	}
+	free(address.data);
+}
+
+test :: () {
+	server, ok := Http.start(0, answer, threads = 8, limit = 100000);
+	port = server.port;
+	println("%s %s", ok, port > 0);
+	second, is_ok := Http.start(port, answer);
+	println("%s %s", is_ok, second.error);
+
+	show("/hello");
+	show("/hello#part");
+	show("/%C5%BElu%C5%A5ou%C4%8Dk%C3%BD kůň?x=1&name=Eva+%26+Jan%20ě");
+	show("/nothing");
+	show("/own");
+	show("/empty");
+	show("/old/page");
+	show("/a/relative");
+	show("/hello/../nothing/./../hello");
+	show("/a/b/c/..?q=/../2");
+	show("/../../hello/.");
+	show("/circle");
+	show("/safe");
+	show("");
+	show_sent("POST", "/echo", "data");
+	show_sent("PUT", "/echo", "");
+	show_sent("DELETE", "/echo", "");
+	show_sent("HEAD", "/hello", "");
+	show_sent("POST", "/see", "data");
+	show_sent("POST", "/again", "data");
+	show_sent("GET /x", "/echo", "");
+
+	{
+		address := url("/own");
+		response, ok := Http.get(address);
+		println("%s | %d | %s", response.header("X-Lines"), response.header("X-Bad").count, response.header("set-cookie"));
+		count := 0;
+		for it: response.headers { if it.name == "Set-Cookie" { count++; } }
+		println(count);
+		response.free();
+		free(address.data);
+
+		address = url("/form");
+		response, ok = Http.post(address, "a=1%2B1&b=x+y", "application/x-www-form-urlencoded");
+		println(response.text);
+		response.free();
+		free(address.data);
+
+		address = url("/person");
+		response, ok = Http.post(address, "{\"name\": \"Eva\", \"age\": 30}", "application/json");
+		println("%d %s", response.status, response.text);
+		response.free();
+		response, ok = Http.post(address, "{", "application/json");
+		println("%d %s", response.status, response.text);
+		response.free();
+		free(address.data);
+
+		address = url("/size");
+		text := String.repeat("x", 100000);
+		response, ok = Http.post(address, text);
+		println("%d %s", response.status, response.text);
+		response.free();
+		free(text.data);
+		text = String.repeat("x", 100001);
+		response, ok = Http.post(address, text);
+		println("%s %d", ok, response.status);
+		response.free();
+		free(text.data);
+		free(address.data);
+
+		address = url("/big");
+		response, ok = Http.get(address);
+		println("%s %d %c", ok, response.text.count, response.text[2999999]);
+		response.free();
+		request: Http.Request = { url = address, limit = 1000 };
+		response, ok = Http.send(&request);
+		println("%s %d %s", ok, response.status, response.error);
+		response.free();
+		free(address.data);
+
+		address = url("/slow");
+		request = { url = address, timeout = 100 };
+		response, ok = Http.send(&request);
+		println("%s %s", ok, response.error);
+		response.free();
+		free(address.data);
+	}
+
+	//Wrong and unusual requests
+	send_raw("GET /hello HTTP/1.0\n\n");
+	send_raw("GET http://other/hello HTTP/1.1\r\nHost: other\r\n\r\n");
+	send_raw("POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\nA;x=1\r\n0123456789\r\n0\r\nMore: 1\r\n\r\n");
+	send_raw("POST /echo HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\nab");
+	send_raw("HEAD /hello HTTP/1.1\r\n\r\n");
+	send_raw("nonsense\r\n\r\n");
+	send_raw("GET /hello FTP/1.1\r\n\r\n");
+	send_raw("GET /hello HTTP/1.1\r\nwithout colon\r\n\r\n");
+	send_raw("GET /hello HTTP/1.1\r\nBad name: 1\r\n\r\n");
+	send_raw("GET /../secret HTTP/1.1\r\n\r\n");
+	send_raw("GET /a/%2e%2e%5Csecret HTTP/1.1\r\n\r\n");
+	send_raw("GET /a%00b HTTP/1.1\r\n\r\n");
+	send_raw("POST /echo HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab");
+	send_raw("POST /echo HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+	send_raw("POST /echo HTTP/1.1\r\nContent-Length: -1\r\n\r\n");
+	send_raw("POST /echo HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n");
+	send_raw("POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFF\r\nabc");
+	send_raw("POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n");
+	letters := String.repeat("a", 70000);
+	send_raw(format("GET /%s HTTP/1.1\r\n\r\n", letters));
+
+	//Wrong and unusual answers
+	hear_raw("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcdef");
+	hear_raw("HTTP/1.0 200\r\n\r\nuntil the end");
+	hear_raw("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n4\r\nabcd\r\n2\r\nef\r\n0\r\n\r\n");
+	hear_raw("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc");
+	hear_raw("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nab");
+	hear_raw("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", method = "HEAD");
+	hear_raw("HTTP/1.1 200 OK\r\nContent-Length: 2000\r\n\r\n");
+	hear_raw("HTTP/1.1 200 OK\r\nX: 1");
+	hear_raw("SSH-2.0-server\r\n");
+	hear_raw("");
+	hear_raw("HTTP/1.1 301 Moved\r\nContent-Length: 2\r\n\r\nno");
+
+	threads: Threads.Thread[6];
+	for i: 0..5 { threads[i] = Threads.start(many); }
+	for i: 0..5 { threads[i].wait(); }
+	println("wrong %d", wrong);
+	server.stop();
+	server.stop();		//nothing happens
+	println(server.state == 0);
+	address := url("/hello");
+	response, is_there := Http.get(address);
+	println("%s %d %s", is_there, response.status, response.error);
+}
+
+main :: () {
+	test();
+
+	addresses: string[] = { "https://a.cz/", "ftp://a.cz/", "a.cz", "http://", "http://:80/", "http://a.cz:99999/", "http://a.cz:8x/", "http://eva@a.cz/", "http://a b.cz/", "http://[::1/", "http://[::1]x/" };
+	for it: addresses {
+		response, ok := Http.get(it);
+		println("%s: %s %s", it, ok, response.error);
+	}
+	println(Http.encode("a b&c=ž/~"));
+	println(Http.decode("a%20b%26%zz%4"));
+
+	//With the collector are own texts freed alone
+	gc: GarbageCollector;
+	gc.use() {
+		server, ok := Http.start(0, (request: *Http.Request) -> Http.Response { return Http.text("path " + request.path); });
+		response, is_ok := Http.get(format("http://localhost:%d/x", server.port));
+		println("%s %s", is_ok, response.text);
+		server.stop();
+	}
+	gc.free();
+}

@@ -1,0 +1,19 @@
+true true
+false Port is already used or it isn't allowed
+true 
+4096000 0
+-1 Connection isn't opened
+false
+false The other side didn't answer in time
+-1 The other side didn't answer in time
+-1 The other side didn't answer in time
+true
+false Connection isn't opened
+false The other side refused the connection or it isn't reachable
+ 80: false Name wasn't found
+1.2.3.4.5 80: false Name wasn't found
+::: 80: false Name wasn't found
+1::2::3 80: false Name wasn't found
+a..b 80: false Name wasn't found
+127.0.0.1 0: false Wrong number of port
+127.0.0.1 65536: false Wrong number of port

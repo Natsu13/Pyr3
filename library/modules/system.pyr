@@ -1,7 +1,7 @@
 //Procedures of the system, all modules use them from here. Prefer the modules, these are different in every system:
 //  System :: #import "system";
 //  #if OS == Windows { System.Sleep(500); }  else { println(System.sys_getpid()); }
-//On Windows they are from kernel32.dll and ntdll.dll under their own names. On Linux they are calls of the system with sys_ before the name,
+//On Windows they are from kernel32.dll, ntdll.dll and ws2_32.dll under their own names. On Linux they are calls of the system with sys_ before the name,
 //negative result is there number of the error. Differences between processors are only here
 
 #if OS == Linux {
@@ -35,6 +35,17 @@
 		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 135";
 		sys_sigtimedwait :: (mask: *u64, info: ptr, time: ptr, size: s64) -> s64 #foreign "syscall 137";
 		sys_getpid :: () -> s64 #foreign "syscall 172";
+		sys_socket :: (family: s64, type: s64, protocol: s64) -> s64 #foreign "syscall 198";
+		sys_bind :: (socket: s64, address: ptr, size: s64) -> s64 #foreign "syscall 200";
+		sys_listen :: (socket: s64, count: s64) -> s64 #foreign "syscall 201";
+		sys_connect :: (socket: s64, address: ptr, size: s64) -> s64 #foreign "syscall 203";
+		sys_getsockname :: (socket: s64, address: ptr, size: *s32) -> s64 #foreign "syscall 204";
+		sys_sendto :: (socket: s64, data: ptr, size: s64, flags: s64, address: ptr, address_size: s64) -> s64 #foreign "syscall 206";
+		sys_recvfrom :: (socket: s64, data: ptr, size: s64, flags: s64, address: ptr, address_size: ptr) -> s64 #foreign "syscall 207";
+		sys_setsockopt :: (socket: s64, level: s64, name: s64, value: ptr, size: s64) -> s64 #foreign "syscall 208";
+		sys_getsockopt :: (socket: s64, level: s64, name: s64, value: ptr, size: *s32) -> s64 #foreign "syscall 209";
+		sys_shutdown :: (socket: s64, how: s64) -> s64 #foreign "syscall 210";
+		sys_accept :: (socket: s64, address: ptr, size: ptr, flags: s64) -> s64 #foreign "syscall 242";
 		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 215";
 		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 222";
 		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 226";
@@ -76,6 +87,17 @@
 		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 14";
 		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
 		sys_getpid :: () -> s64 #foreign "syscall 39";
+		sys_socket :: (family: s64, type: s64, protocol: s64) -> s64 #foreign "syscall 41";
+		sys_connect :: (socket: s64, address: ptr, size: s64) -> s64 #foreign "syscall 42";
+		sys_sendto :: (socket: s64, data: ptr, size: s64, flags: s64, address: ptr, address_size: s64) -> s64 #foreign "syscall 44";
+		sys_recvfrom :: (socket: s64, data: ptr, size: s64, flags: s64, address: ptr, address_size: ptr) -> s64 #foreign "syscall 45";
+		sys_shutdown :: (socket: s64, how: s64) -> s64 #foreign "syscall 48";
+		sys_bind :: (socket: s64, address: ptr, size: s64) -> s64 #foreign "syscall 49";
+		sys_listen :: (socket: s64, count: s64) -> s64 #foreign "syscall 50";
+		sys_getsockname :: (socket: s64, address: ptr, size: *s32) -> s64 #foreign "syscall 51";
+		sys_setsockopt :: (socket: s64, level: s64, name: s64, value: ptr, size: s64) -> s64 #foreign "syscall 54";
+		sys_getsockopt :: (socket: s64, level: s64, name: s64, value: ptr, size: *s32) -> s64 #foreign "syscall 55";
+		sys_accept :: (socket: s64, address: ptr, size: ptr, flags: s64) -> s64 #foreign "syscall 288";
 		sys_wait :: (process: s64, status: *s64, options: s64, usage: ptr) -> s64 #foreign "syscall 61";
 		sys_fcntl :: (file: s64, command: s64, value: s64) -> s64 #foreign "syscall 72";
 		sys_getcwd :: (name: ptr, size: s64) -> s64 #foreign "syscall 79";
@@ -164,6 +186,24 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 	SystemTimeToTzSpecificLocalTime :: (zone: ptr, from: *u16, to: *u16) -> s32 #foreign "kernel32.dll";
 	NtReadFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
 	NtWriteFile :: (file: ptr, event: ptr, call: ptr, value: ptr, status: ptr, data: ptr, size: u32, offset: ptr, key: ptr) -> s32 #foreign "ntdll.dll";
+	WSAStartup :: (version: u16, data: ptr) -> s32 #foreign "ws2_32.dll";
+	WSAGetLastError :: () -> s32 #foreign "ws2_32.dll";
+	WSASocketW :: (family: s32, type: s32, protocol: s32, info: ptr, group: u32, flags: u32) -> s64 #foreign "ws2_32.dll";
+	closesocket :: (socket: s64) -> s32 #foreign "ws2_32.dll";
+	ioctlsocket :: (socket: s64, command: u32, value: *u32) -> s32 #foreign "ws2_32.dll";
+	bind :: (socket: s64, address: ptr, size: s32) -> s32 #foreign "ws2_32.dll";
+	listen :: (socket: s64, count: s32) -> s32 #foreign "ws2_32.dll";
+	accept :: (socket: s64, address: ptr, size: ptr) -> s64 #foreign "ws2_32.dll";
+	connect :: (socket: s64, address: ptr, size: s32) -> s32 #foreign "ws2_32.dll";
+	getsockname :: (socket: s64, address: ptr, size: *s32) -> s32 #foreign "ws2_32.dll";
+	send :: (socket: s64, data: ptr, size: s32, flags: s32) -> s32 #foreign "ws2_32.dll";
+	recv :: (socket: s64, data: ptr, size: s32, flags: s32) -> s32 #foreign "ws2_32.dll";
+	setsockopt :: (socket: s64, level: s32, name: s32, value: ptr, size: s32) -> s32 #foreign "ws2_32.dll";
+	getsockopt :: (socket: s64, level: s32, name: s32, value: ptr, size: *s32) -> s32 #foreign "ws2_32.dll";
+	shutdown :: (socket: s64, how: s32) -> s32 #foreign "ws2_32.dll";
+	select :: (count: s32, read: ptr, write: ptr, errors: ptr, time: *s32) -> s32 #foreign "ws2_32.dll";
+	getaddrinfo :: (name: string, service: ptr, hints: ptr, result: *ptr) -> s32 #foreign "ws2_32.dll";
+	freeaddrinfo :: (list: ptr) #foreign "ws2_32.dll";
 }
 
 //Given by web.js, other things of the system aren't there

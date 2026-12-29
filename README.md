@@ -500,10 +500,10 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   gives always the same numbers. It isn't for passwords
 - `window` opens window with OpenGL in Windows, in Linux and in the browser, the same program works in all of them. [Example](#window-with-opengl) is below
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
+  and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
 - `font` reads fonts `.ttf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
   Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.otf` and `.woff` aren't supported and the letters aren't moved closer to each other (kerning)
-  and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
 - `gl` is OpenGL in the version which is the same everywhere (WebGL 2, in Linux it's OpenGL ES 3.0 and in Windows OpenGL 3.3), `glDrawArrays(GL_TRIANGLES, 0, 3)` is `GL.draw_arrays(GL.TRIANGLES, 0, 3)`
 - `time`: `now()` and `utc()` give `Date`, `timestamp()` seconds from year 1970, `local` and `to_date` change it to `Date` and `to_timestamp` back,
   `to_text`, `days_in_month`, `is_leap`, `clock()` is for measuring and `sleep(milliseconds)` waits
@@ -530,6 +530,17 @@ Files for import in folder `library/modules`, the build copies them to `modules`
     Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct, `Array` from module `arrays`, `Map` from `maps` (it's object, keys can be `string`, `enum` and whole numbers) and `f64[3]`, where the rest stays the same when the list is shorter. `f64[]` has no memory for values, so it can be only written. `error.name` is the place with wrong value, `people[1].color`, and `error.free()` returns memory of its texts
   - Enum with values is `{"Circle": 2.5}`, or only `"Empty"` for value without data
   - `Json.parse(Person, text, only_known = true)` has error also for name which isn't in the struct, so wrong written name is found
+- `http` downloads pages and data and it can be also server: `response, ok := Http.get("http://example.com/data.json");`. `ok` is false when nobody answered, the reason is in `response.error`.
+  Page which isn't there is `ok` with `response.status` 404. Data are in `response.text`, `response.header("Content-Type")` is header and `response.free()` returns the memory
+  - `Http.post(url, Json.write(person), "application/json")` sends data. Everything else is in `Request`: `request: Http.Request = { method = "PUT", url = address, text = data, timeout = 5000 };`,
+    `request.set_header("Authorization", key); response, ok := Http.send(&request);`
+  - `Http.serve(8080, answer)` is server, `answer :: (request: *Http.Request) -> Http.Response { return Http.text("Hello"); }`. The request has `method`, `path`, `text`, `header(name)` and `value(name)` from `?name=Eva` or from form.
+    Answers are made by `text`, `html`, `json`, `redirect` and `not_found`. `answer` is called by more threads at once, so what they share needs `Threads.Lock`.
+    `server, ok := Http.start(8080, answer);` runs next to the program until `server.stop()`
+  - Only programs in this computer can use the server, `serve(8080, answer, everywhere = true)` is for the whole network. Error in `answer` ends the whole program
+  - Addresses with `https` aren't supported yet and it isn't in WebAssembly. The whole server is in `examples/notes.pyr`
+- `net` is for other connections by TCP: `connection, ok := Net.connect("example.com", 80);` with `write`, `read`, `end_writing` and `close`, `server, ok := Net.listen(5000);` with `accept`.
+  Nothing waits longer than `connection.timeout`. Names are found without libraries also on Linux, including `.local` in the same network
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0
 
 ```
@@ -831,7 +842,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
   `geometry` is library for programs in C
 
 Example of Factorial!

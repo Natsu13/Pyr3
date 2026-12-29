@@ -1,0 +1,85 @@
+//Connections, both sides are in this program
+Net :: #import "net";
+Threads :: #import "thread";
+Time :: #import "time";
+
+echo :: (server: *Net.Server) {
+	client, ok := server.accept();
+	data: u8[1000];
+	while true {
+		count := client.read(data.data, 1000);
+		if count <= 0 { break; }
+		if !client.write(data.data, count) { break; }
+	}
+	client.close();
+}
+
+send_all :: (connection: *Net.Connection) {
+	numbers: u8[4096];
+	for i: 0..4095 { numbers[i] = cast(u8) (i & 255); }
+	for 1..1000 { if !connection.write(numbers.data, 4096) { println("not sent"); return; } }
+	connection.end_writing();
+}
+
+try :: (name: string, port: s64) {
+	connection, ok := Net.connect(name, port, timeout = 3000);
+	println("%s %d: %s %s", name, port, ok, connection.error);
+	connection.close();
+}
+
+main :: () {
+	server, ok := Net.listen(0);
+	println("%s %s", ok, server.port > 0);
+	other, is_ok := Net.listen(server.port);
+	println("%s %s", is_ok, other.error);
+
+	//4 MB there and back at once, so both sides wait for each other
+	{
+		thread := Threads.start(echo, &server);
+		connection, is_there := Net.connect("localhost", server.port);
+		println("%s %s", is_there, connection.error);
+		writer: Net.Connection = connection;
+		sender := Threads.start(send_all, &writer);
+		data: u8[5000];
+		position := 0;
+		wrong := 0;
+		while true {
+			count := connection.read(data.data, 5000);
+			if count <= 0 { break; }
+			for i: 0..count - 1 { if cast(s64) data[i] != (position + i & 255) { wrong++; } }
+			position += count;
+		}
+		println("%d %d", position, wrong);
+		sender.wait();
+		connection.close();
+		println("%d %s", connection.read(data.data, 1), connection.error);
+		println("%s", connection.write("a"));
+	}
+
+	//Nobody comes and nobody writes
+	start := Time.clock();
+	nobody, came := server.accept(timeout = 200);
+	println("%s %s", came, nobody.error);
+	silent, is_silent := Net.connect("127.0.0.1", server.port, timeout = 200);
+	data: u8[10];
+	println("%d %s", silent.read(data.data, 10), silent.error);
+	silent.timeout = -1;
+	silent.end = Time.clock() + 0.2;
+	println("%d %s", silent.read(data.data, 10), silent.error);
+	time := Time.clock() - start;
+	println(time > 0.55 && time < 3.0);
+	silent.close();
+
+	port := server.port;
+	server.close();
+	server.close();
+	closed, is_closed := server.accept();
+	println("%s %s", is_closed, closed.error);
+	refused, is_refused := Net.connect("127.0.0.1", port, timeout = 5000);
+	println("%s %s", is_refused, refused.error);
+
+	names: string[] = { "", "1.2.3.4.5", ":::", "1::2::3", "a..b" };
+	for it: names { try(it, 80); }
+	try("127.0.0.1", 0);
+	try("127.0.0.1", 65536);
+}
