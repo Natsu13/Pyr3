@@ -34,6 +34,13 @@ true
 true
 true
 true
+letter 15,45: 255 255 255
+hole 26,36: 0 0 0
+round 58,34: 255 255 255
+beside 43,19: 0 0 0
+112.0 800.0
+true
+true
 5000
 true
 0

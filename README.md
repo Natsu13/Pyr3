@@ -341,6 +341,8 @@ It's the same in Windows and in the browser, `examples/coins.pyr` is small game 
   Wrong file ends the program, for files from the user there is `Png.read` and `Draw.create(picture)`. `Draw.delete(coin)` returns the memory.
 - Text has the letters of the system, Segoe UI in Windows. The height is `20` when it isn't given, `\n` starts new line. `Draw.text_width("Skóre", 24)` and `Draw.line_height(24)` help with its place.
   In the browser the widths can differ a bit. Arabic letters aren't joined and text always goes from the left.
+- Own font looks everywhere the same: `title = Font.load(#embed "title.ttf");` from module `font` is done once and `Draw.font(title);` is for all next texts, there can be more fonts. `Draw.font();` returns the one from the system.
+  Letters which aren't in the font are from the system.
 - Everything is collected and drawn at once at the end of the picture. Who uses also `GL` calls `Draw.flush()` before it, and sets again own program, `BLEND`, `DEPTH_TEST` and `CULL_FACE`.
 
 ## Assembler
@@ -430,6 +432,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `window` opens window with OpenGL in Windows and in the browser, the same program works in both. [Example](#window-with-opengl) is below
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
+- `font` reads fonts `.ttf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
+  Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.otf` and `.woff` aren't supported and the letters aren't moved closer to each other (kerning)
   and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
 - `gl` is OpenGL in the version which is the same everywhere (WebGL 2, in Windows it's OpenGL 3.3), `glDrawArrays(GL_TRIANGLES, 0, 3)` is `GL.draw_arrays(GL.TRIANGLES, 0, 3)`
 - `time`: `now()` and `utc()` give `Date`, `timestamp()` seconds from year 1970, `local` and `to_date` change it to `Date` and `to_timestamp` back,
@@ -758,7 +762,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `window_system` opens window only by procedures of Windows
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows
 
 Example of Factorial!
 

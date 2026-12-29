@@ -1,0 +1,442 @@
+//Fonts from files .ttf, letters are drawn here without the system:
+//  Font :: #import "font";
+//  face := Font.load(#embed "title.ttf");
+//  letter := face.draw(352, 40.0);		letter with this Unicode number, 40 pixels high
+//  letter.alpha[y * letter.width + x] is from 0 to 255, free(letter.alpha.data);
+//Module draw writes by it, Draw.font(face);  Draw.text("Title", 10, 10, 40);  There can be more fonts. The data must stay in memory, the letters are read from them when they are needed.
+//Files .otf with other kind of curves (CFF) and .woff aren't supported, letters aren't moved closer to each other (kerning)
+
+#import "math";
+#import "arrays";
+#import "system";
+
+Face :: struct {
+	number: s64;			//every font has other one, 0 is for no font
+	data: u8[..];
+	units: s64;				//size of the letters in the file
+	letter_count: s64;
+	is_long: bool;			//places of letters have 4 bytes
+	places: s64;			//tables in the file
+	outlines: s64;
+	widths: s64;
+	width_count: s64;
+	numbers: s64;			//which letter has the Unicode number
+	numbers_kind: s64;
+	is_symbol: bool;
+}
+
+Letter :: struct {
+	width: s64;
+	height: s64;
+	left: s64;				//from the place on the base line, top is negative above it
+	top: s64;
+	advance: f64;			//where is the next letter
+	alpha: u8[];
+}
+
+face_count := 0;
+
+//Wrong file ends the program, for fonts from the user is read, which returns the error
+load :: (data: u8[..]) -> Face #caller {
+	face, error := read(data);
+	if error != "" { runtime.fail_here(error); }
+	return face;
+}
+
+read :: (data: u8[..]) -> Face, string #must {
+	empty: Face;
+	it: Face;
+	it.data = data;
+	start := 0;
+	if is_name(data, 0, "ttcf") { start = u32_at(data, 12); }		//more fonts in one file, the first one is used
+	if is_name(data, start, "OTTO") { return empty, "Font with CFF letters (.otf) isn't supported"; }
+	if is_name(data, start, "wOFF") || is_name(data, start, "wOF2") { return empty, "Font .woff isn't supported, use .ttf"; }
+	if u32_at(data, start) != 0x10000 && !is_name(data, start, "true") { return empty, "It isn't font .ttf"; }
+
+	head := find_table(data, start, "head");
+	sizes := find_table(data, start, "maxp");
+	horizontal := find_table(data, start, "hhea");
+	it.places = find_table(data, start, "loca");
+	it.outlines = find_table(data, start, "glyf");
+	it.widths = find_table(data, start, "hmtx");
+	table := find_table(data, start, "cmap");
+	if head == 0 || sizes == 0 || horizontal == 0 || it.places == 0 || it.outlines == 0 || it.widths == 0 || table == 0 { return empty, "Font is damaged"; }
+	it.units = u16_at(data, head + 18);
+	it.is_long = u16_at(data, head + 50) != 0;
+	it.letter_count = u16_at(data, sizes + 4);
+	it.width_count = u16_at(data, horizontal + 34);
+	if it.units == 0 || it.width_count == 0 { return empty, "Font is damaged"; }
+
+	//The table with the most letters
+	best := 0;
+	for i: 0..u16_at(data, table + 2) - 1 {
+		system := u16_at(data, table + 4 + i * 8);
+		coding := u16_at(data, table + 6 + i * 8);
+		place := table + u32_at(data, table + 8 + i * 8);
+		kind := u16_at(data, place);
+		if kind != 4 && kind != 12 { continue; }
+		is_unicode := system == 0 || (system == 3 && (coding == 1 || coding == 10));
+		value := if is_unicode then (if kind == 12 then 3 else 2) else (if system == 3 && coding == 0 then 1 else 0);
+		if value > best {
+			best = value;
+			it.numbers = place;
+			it.numbers_kind = kind;
+			it.is_symbol = value == 1;
+		}
+	}
+	if best == 0 { return empty, "Font has no Unicode letters"; }
+	face_count++;
+	it.number = face_count;
+	return it, "";
+}
+
+has :: (it: *Face, code: s64) -> bool { return index_of(it, code) != 0; }
+
+//Where is the next letter, without drawing
+advance :: (it: *Face, code: s64, size: f64) -> f64 { return advance_of(it, index_of(it, code), size); }
+
+//Size is height of the font in pixels, not of the letter. For letter which isn't in the font is drawn its replacement, usually empty rectangle
+draw :: (it: *Face, code: s64, size: f64) -> Letter {
+	result: Letter;
+	index := index_of(it, code);
+	result.advance = advance_of(it, index, size);
+	shape: Shape;
+	defer shape.lines.free();
+	shape.scale = size / cast(f64) it.units;
+	whole: Move = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
+	add_outline(it, &shape, index, whole, 0);
+	if shape.lines.count == 0 { return result; }
+
+	left := shape.lines[0].x1;
+	right := left;
+	top := shape.lines[0].y1;
+	bottom := top;
+	for line: shape.lines {
+		left = min(left, line.x1);
+		right = max(right, line.x1);
+		top = min(top, line.y1);
+		bottom = max(bottom, line.y1);
+	}
+	if right - left > size * 16.0 || bottom - top > size * 16.0 { return result; }		//damaged one
+	result.left = cast(s64) floor(left);
+	result.top = cast(s64) floor(top);
+	result.width = cast(s64) ceil(right) - result.left;
+	result.height = cast(s64) ceil(bottom) - result.top;
+	if result.width <= 0 || result.height <= 0 { result.width = 0; result.height = 0; return result; }
+
+	//Every line says how it changes the covered area on its right side, their sum from the left is the letter
+	row := result.width + 2;
+	areas: f64[];
+	areas.count = row * result.height;
+	areas.data = malloc(areas.count * 8);
+	defer free(areas.data);
+	for i: 0..areas.count - 1 { areas[i] = 0.0; }
+	for line: shape.lines { add_line(areas, row, line, cast(f64) result.left, cast(f64) result.top); }
+	result.alpha.count = result.width * result.height;
+	result.alpha.data = malloc(result.alpha.count);
+	for y: 0..result.height - 1 {
+		sum: f64 = 0.0;
+		for x: 0..result.width - 1 {
+			sum += areas[y * row + x];
+			result.alpha[y * result.width + x] = cast(u8) cast(s64) (min(abs(sum), 1.0) * 255.0 + 0.5);
+		}
+	}
+	return result;
+}
+
+//For the whole text:  i := 0;  code: s64;  while i < text.count { code, i = Font.next_letter(text, i); }
+//Unicode number and place of the next one, wrong bytes are taken alone
+next_letter :: (value: string, place: s64) -> s64, s64 {
+	first := cast(s64) cast(u8) value[place];
+	size := if first < 0xC0 then 1 else (if first < 0xE0 then 2 else (if first < 0xF0 then 3 else 4));
+	if first < 0x80 { return first, place + 1; }
+	if size == 1 || place + size > value.count { return 0xFFFD, place + 1; }
+	code := first & (0x7F >> size);
+	for i: 1..size - 1 { code = code << 6 | cast(s64) cast(u8) value[place + i] & 63; }
+	return code, place + size;
+}
+
+// ---------------------------------------- reading
+//Behind the end are zeros, so damaged file can't end the program
+u16_at :: (data: u8[..], place: s64) -> s64 {
+	if place < 0 || place + 2 > data.count { return 0; }
+	return cast(s64) data[place] << 8 | cast(s64) data[place + 1];
+}
+s16_at :: (data: u8[..], place: s64) -> s64 { return cast(s64) cast(s16) u16_at(data, place); }
+u32_at :: (data: u8[..], place: s64) -> s64 { return u16_at(data, place) << 16 | u16_at(data, place + 2); }
+u8_at :: (data: u8[..], place: s64) -> s64 { return if place < 0 || place >= data.count then 0 else cast(s64) data[place]; }
+
+is_name :: (data: u8[..], place: s64, name: string) -> bool {
+	for i: 0..3 { if u8_at(data, place + i) != cast(s64) cast(u8) name[i] { return false; } }
+	return true;
+}
+
+find_table :: (data: u8[..], start: s64, name: string) -> s64 {
+	for i: 0..u16_at(data, start + 4) - 1 {
+		if is_name(data, start + 12 + i * 16, name) { return u32_at(data, start + 20 + i * 16); }
+	}
+	return 0;
+}
+
+//0 is letter for everything what isn't in the font
+index_of :: (it: *Face, code: s64) -> s64 {
+	result := find_index(it, code);
+	if result == 0 && it.is_symbol && code < 256 { result = find_index(it, 0xF000 + code); }
+	return if result < it.letter_count then result else 0;
+}
+
+find_index :: (it: *Face, code: s64) -> s64 {
+	table := it.numbers;
+	if it.numbers_kind == 12 {
+		low := 0;
+		high := min(u32_at(it.data, table + 12), it.data.count / 12) - 1;
+		while low <= high {
+			middle := (low + high) / 2;
+			group := table + 16 + middle * 12;
+			if code < u32_at(it.data, group) { high = middle - 1; }
+			else if code > u32_at(it.data, group + 4) { low = middle + 1; }
+			else { return u32_at(it.data, group + 8) + code - u32_at(it.data, group); }
+		}
+		return 0;
+	}
+	if code > 0xFFFF { return 0; }
+	size := u16_at(it.data, table + 6) / 2 * 2;		//lists of ends, starts, differences and places follow each other
+	ends := table + 14;
+	starts := ends + size + 2;
+	for i: 0..size / 2 - 1 {
+		if u16_at(it.data, ends + i * 2) < code { continue; }
+		start := u16_at(it.data, starts + i * 2);
+		if start > code { return 0; }
+		difference := u16_at(it.data, starts + size + i * 2);
+		place := starts + size * 2 + i * 2;
+		offset := u16_at(it.data, place);
+		if offset == 0 { return (code + difference) & 0xFFFF; }
+		index := u16_at(it.data, place + offset + (code - start) * 2);
+		return if index == 0 then 0 else (index + difference) & 0xFFFF;
+	}
+	return 0;
+}
+
+advance_of :: (it: *Face, index: s64, size: f64) -> f64 {
+	return cast(f64) u16_at(it.data, it.widths + min(index, it.width_count - 1) * 4) * size / cast(f64) it.units;
+}
+
+// ---------------------------------------- outlines
+Line :: struct { x1: f64; y1: f64; x2: f64; y2: f64; }
+Point :: struct { x: f64; y: f64; is_on: bool; }	//otherwise it only bends the line
+
+Shape :: struct {
+	lines: Array(Line);		//in pixels, y goes down
+	scale: f64;
+	parts: s64;
+}
+
+//x * a + y * c + x of the move, x * b + y * d + y of the move
+Move :: struct { a: f64; b: f64; c: f64; d: f64; x: f64; y: f64; }
+
+MOST_PARTS :: 100;
+
+add_outline :: (it: *Face, shape: *Shape, index: s64, move: Move, depth: s64) {
+	shape.parts++;
+	if index >= it.letter_count || depth > 6 || shape.parts > MOST_PARTS { return; }
+	place := if it.is_long then u32_at(it.data, it.places + index * 4) else u16_at(it.data, it.places + index * 2) * 2;
+	next := if it.is_long then u32_at(it.data, it.places + index * 4 + 4) else u16_at(it.data, it.places + index * 2 + 2) * 2;
+	if next <= place { return; }		//space
+	place += it.outlines;
+	contours := s16_at(it.data, place);
+	if contours >= 0 { add_contours(it, shape, place + 10, contours, move); return; }
+
+	//Letter from others, Š is S and the accent
+	at := place + 10;
+	while shape.parts <= MOST_PARTS {
+		flags := u16_at(it.data, at);
+		part := u16_at(it.data, at + 2);
+		at += 4;
+		x := 0;
+		y := 0;
+		if (flags & 1) != 0 { x = s16_at(it.data, at); y = s16_at(it.data, at + 2); at += 4; }
+		else { x = cast(s64) cast(s8) u8_at(it.data, at); y = cast(s64) cast(s8) u8_at(it.data, at + 1); at += 2; }
+		if (flags & 2) == 0 { x = 0; y = 0; }		//the parts are connected by points, it's very rare
+		own: Move = { 1.0, 0.0, 0.0, 1.0, cast(f64) x, cast(f64) y };
+		if (flags & 8) != 0 { own.a = part_at(it, at); own.d = own.a; at += 2; }
+		else if (flags & 0x40) != 0 { own.a = part_at(it, at); own.d = part_at(it, at + 2); at += 4; }
+		else if (flags & 0x80) != 0 {
+			own.a = part_at(it, at);
+			own.b = part_at(it, at + 2);
+			own.c = part_at(it, at + 4);
+			own.d = part_at(it, at + 6);
+			at += 8;
+		}
+		both: Move;
+		both.a = own.a * move.a + own.b * move.c;
+		both.b = own.a * move.b + own.b * move.d;
+		both.c = own.c * move.a + own.d * move.c;
+		both.d = own.c * move.b + own.d * move.d;
+		both.x = own.x * move.a + own.y * move.c + move.x;
+		both.y = own.x * move.b + own.y * move.d + move.y;
+		add_outline(it, shape, part, both, depth + 1);
+		if (flags & 0x20) == 0 { return; }
+	}
+}
+
+part_at :: (it: *Face, place: s64) -> f64 { return cast(f64) s16_at(it.data, place) / 16384.0; }
+
+add_contours :: (it: *Face, shape: *Shape, place: s64, contours: s64, move: Move) {
+	if contours == 0 { return; }
+	count := u16_at(it.data, place + contours * 2 - 2) + 1;
+	at := place + contours * 2;
+	at += u16_at(it.data, at) + 2;		//program for small sizes isn't used
+	if at + count / 128 > it.data.count { return; }
+
+	flags: u8[];
+	flags.count = count;
+	flags.data = malloc(count);
+	defer free(flags.data);
+	i := 0;
+	while i < count {
+		flag := u8_at(it.data, at);
+		at++;
+		times := 1;
+		if (flag & 8) != 0 { times += u8_at(it.data, at); at++; }
+		for 1..min(times, count - i) { flags[i] = cast(u8) flag; i++; }
+	}
+
+	points: Point[];
+	points.count = count;
+	points.data = malloc(count * sizeof(Point));
+	defer free(points.data);
+	x := 0;
+	for q: 0..count - 1 {
+		x += difference_at(it, &at, flags[q], 2, 16);
+		points[q].x = cast(f64) x;
+		points[q].is_on = (flags[q] & 1) != 0;
+	}
+	y := 0;
+	for q: 0..count - 1 {
+		y += difference_at(it, &at, flags[q], 4, 32);
+		own_x := points[q].x;
+		own_y := cast(f64) y;
+		points[q].x = (own_x * move.a + own_y * move.c + move.x) * shape.scale;
+		points[q].y = -(own_x * move.b + own_y * move.d + move.y) * shape.scale;
+	}
+
+	first := 0;
+	for q: 0..contours - 1 {
+		last := u16_at(it.data, place + q * 2);
+		if last >= count || last < first { return; }
+		add_contour(shape, points[first..last]);
+		first = last + 1;
+	}
+}
+
+difference_at :: (it: *Face, at: *s64, flag: u8, is_short: s64, is_same: s64) -> s64 {
+	if (cast(s64) flag & is_short) != 0 {
+		value := u8_at(it.data, *at);
+		*at = *at + 1;
+		return if (cast(s64) flag & is_same) != 0 then value else -value;
+	}
+	if (cast(s64) flag & is_same) != 0 { return 0; }
+	value := s16_at(it.data, *at);
+	*at = *at + 2;
+	return value;
+}
+
+middle_of :: (a: Point, b: Point) -> Point {
+	result: Point;
+	result.x = (a.x + b.x) / 2.0;
+	result.y = (a.y + b.y) / 2.0;
+	result.is_on = true;
+	return result;
+}
+
+//Between two points which bend the line is one more in their middle
+add_contour :: (shape: *Shape, points: Point[]) {
+	if points.count < 2 { return; }
+	start := points[0];
+	if !start.is_on {
+		last := points[points.count - 1];
+		start = if last.is_on then last else middle_of(start, last);
+	}
+	from := start;
+	bend: Point;
+	is_bent := false;
+	for i: 0..points.count {
+		point := if i == points.count then start else points[i];
+		if !point.is_on {
+			if is_bent {
+				middle := middle_of(bend, point);
+				add_curve(shape, from, bend, middle);
+				from = middle;
+			}
+			bend = point;
+			is_bent = true;
+			continue;
+		}
+		if is_bent { add_curve(shape, from, bend, point); } else { add_straight(shape, from.x, from.y, point.x, point.y); }
+		is_bent = false;
+		from = point;
+	}
+}
+
+add_straight :: (shape: *Shape, x1: f64, y1: f64, x2: f64, y2: f64) {
+	if x1 == x2 && y1 == y2 { return; }
+	line: Line = { x1, y1, x2, y2 };
+	shape.lines.add(line);
+}
+
+//Enough straight lines, so the difference isn't visible
+add_curve :: (shape: *Shape, from: Point, bend: Point, to: Point) {
+	x := from.x - bend.x * 2.0 + to.x;
+	y := from.y - bend.y * 2.0 + to.y;
+	steps := min(max(cast(s64) ceil(sqrt(sqrt(x * x + y * y) * 5.0)), 1), 64);
+	old_x := from.x;
+	old_y := from.y;
+	for i: 1..steps {
+		t := cast(f64) i / cast(f64) steps;
+		rest := 1.0 - t;
+		new_x := if i == steps then to.x else from.x * rest * rest + bend.x * 2.0 * rest * t + to.x * t * t;
+		new_y := if i == steps then to.y else from.y * rest * rest + bend.y * 2.0 * rest * t + to.y * t * t;
+		add_straight(shape, old_x, old_y, new_x, new_y);
+		old_x = new_x;
+		old_y = new_y;
+	}
+}
+
+// ---------------------------------------- drawing
+add_line :: (areas: f64[], row: s64, line: Line, left: f64, top: f64) {
+	if line.y1 == line.y2 { return; }
+	is_down := line.y1 < line.y2;
+	x := (if is_down then line.x1 else line.x2) - left;
+	y1 := (if is_down then line.y1 else line.y2) - top;
+	y2 := (if is_down then line.y2 else line.y1) - top;
+	end_x := (if is_down then line.x2 else line.x1) - left;
+	slope := (end_x - x) / (y2 - y1);
+	for y: cast(s64) floor(y1)..cast(s64) ceil(y2) - 1 {
+		part := min(cast(f64) (y + 1), y2) - max(cast(f64) y, y1);
+		next := x + slope * part;
+		area := if is_down then part else -part;
+		low := max(min(x, next), 0.0);
+		high := min(max(x, next), cast(f64) (row - 2));
+		x = next;
+		first := cast(s64) floor(low);
+		at := y * row + first;
+		if high <= cast(f64) (first + 1) {	//in one pixel
+			behind := area * ((low + high) / 2.0 - cast(f64) first);
+			areas[at] += area - behind;
+			areas[at + 1] += behind;
+			continue;
+		}
+		//Covered part of every pixel, areas have only differences between neighbours
+		before: f64 = 0.0;
+		for pixel: first..cast(s64) ceil(high) - 1 {
+			from := max(low, cast(f64) pixel);
+			to := min(high, cast(f64) (pixel + 1));
+			crossed := (to - from) / (high - low);
+			start := (from - low) / (high - low);
+			covered := area * (start + crossed * (cast(f64) (pixel + 1) - (from + to) / 2.0));
+			areas[y * row + pixel] += covered - before;
+			before = covered;
+		}
+		areas[y * row + cast(s64) ceil(high)] += area - before;
+	}
+}

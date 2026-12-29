@@ -1,0 +1,63 @@
+//Both fonts have the same simple letters, but other tables: A is square with hole, O is circle, Á is A with accent
+Font :: #import "font";
+
+SMALL :: #embed "fonts/shapes.ttf";
+LONG :: #embed "fonts/shapes_long.ttf";
+LETTERS: s64[5] = { 65, 79, 193, 32, 67 };
+
+show :: (face: *Font.Face, code: s64, size: f64) {
+	it := face.draw(code, size);
+	print("%d: %d x %d at %d, %d, next %.2f\n", code, it.width, it.height, it.left, it.top, it.advance);
+	for y: 0..it.height - 1 {
+		for x: 0..it.width - 1 { print("%4d", it.alpha[y * it.width + x]); }
+		println();
+	}
+	free(it.alpha.data);
+}
+
+main :: () {
+	face := Font.load(SMALL);
+	for code: LETTERS { show(&face, code, 10.0); }
+	show(&face, 65, 12.5);
+	print("%s %s %s %s %s %s\n", face.has(65), face.has(66), face.has(67), face.has(68), face.has(69), face.has(0x1F600));
+	print("%.1f\n", face.advance(79, 100.0));
+
+	other, other_error := Font.read(LONG);
+	print("%s %s %s %s\n", other_error == "" && other.number != face.number, other.has(0x1F600), other.has(66), other.has(193));
+	//The same letters from both
+	for code: LETTERS {
+		a := face.draw(code, 37.0);
+		b := other.draw(code, 37.0);
+		is_same := a.alpha.count == b.alpha.count && a.advance == b.advance;
+		if is_same { for value, i: a.alpha { if b.alpha[i] != value { is_same = false; } } }
+		print("%s ", is_same);
+	}
+	println();
+
+	text_with_letters := "aěж日😀" + "ě"[0..0];
+	i := 0;
+	letter: s64;
+	while i < text_with_letters.count { letter, i = Font.next_letter(text_with_letters, i); print("%d ", letter); }
+	println();
+
+	none, none_error := Font.read(SMALL[0..3]);
+	println(none_error);
+	text, text_error := Font.read(#embed "font_module.pyr");
+	println(text_error);
+
+	//No damaged byte may end the program
+	data: u8[];
+	data.count = SMALL.count;
+	data.data = malloc(data.count);
+	drawn := 0;
+	for i: 0..data.count - 1 {
+		copy_memory(data.data, cast(ptr) SMALL, data.count);
+		data[i] = cast(u8) (data[i] ^ 0xA5);
+		wrong, wrong_error := Font.read(data);
+		if wrong_error != "" { continue; }
+		for code: LETTERS { it := wrong.draw(code, 20.0); free(it.alpha.data); }
+		drawn++;
+	}
+	println(drawn > 100);
+	free(data.data);
+}

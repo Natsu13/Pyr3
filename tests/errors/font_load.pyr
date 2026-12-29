@@ -1,0 +1,5 @@
+Font :: #import "font";
+main :: () {
+	println("start");
+	face := Font.load(#embed "font_load.pyr");
+}

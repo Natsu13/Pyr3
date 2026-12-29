@@ -14,6 +14,7 @@
 Window :: #import "window";
 GL :: #import "gl";
 Png :: #import "png";
+Font :: #import "font";
 #import "math";
 #import "maps";
 #import "system";
@@ -98,7 +99,7 @@ text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
 	while i < value.count {
 		start := i;
 		code: s64;
-		code, i = next_letter(value, i);
+		code, i = Font.next_letter(value, i);
 		if code == 10 { left = x; base += line_height(size); continue; }
 		if code < 32 { continue; }
 		it := find_letter(value[start..i - 1], code, number);
@@ -111,6 +112,12 @@ text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
 	}
 }
 
+//Next texts have this font from module font, without it again the one from the system:
+//  title = Font.load(#embed "title.ttf");  Draw.font(title);
+//Letters which aren't in the font are from the system
+font :: () { system: Font.Face; used_font = system; }
+font :: (face: Font.Face) { used_font = face; }
+
 line_height :: (size: f64 = 20.0) -> f64 { return round(size * 1.35); }
 
 //Of the longest line
@@ -122,7 +129,7 @@ text_width :: (value: string, size: f64 = 20.0) -> f64 {
 	while i < value.count {
 		start := i;
 		code: s64;
-		code, i = next_letter(value, i);
+		code, i = Font.next_letter(value, i);
 		if code == 10 { width = 0.0; continue; }
 		if code < 32 { continue; }
 		width += find_letter(value[start..i - 1], code, number).advance * size / cast(f64) number;
@@ -295,30 +302,40 @@ Letter :: struct {
 LARGEST_LETTER :: 256;		//bigger text is enlarged from it
 atlas := 0;
 letters: Map(s64, Letter);
+used_font: Font.Face;		//number 0 is the one from the system
 free_x := 0;
 free_y := 0;
 row_height := 0;
 
 size_of :: (size: f64) -> s64 { return min(max(cast(s64) round(size), 1), LARGEST_LETTER); }
 
-//Unicode number and place of the next one, wrong bytes are taken alone
-next_letter :: (value: string, place: s64) -> s64, s64 {
-	first := cast(s64) cast(u8) value[place];
-	size := if first < 0xC0 then 1 else (if first < 0xE0 then 2 else (if first < 0xF0 then 3 else 4));
-	if first < 0x80 { return first, place + 1; }
-	if size == 1 || place + size > value.count { return 0xFFFD, place + 1; }
-	code := first & (0x7F >> size);
-	for i: 1..size - 1 { code = code << 6 | cast(s64) cast(u8) value[place + i] & 63; }
-	return code, place + size;
-}
-
 find_letter :: (value: string, code: s64, size: s64) -> Letter {
-	key := code * 1024 + size;
+	key := (used_font.number << 21 | code) * 1024 + size;
 	known, is_known := letters.get(key);
 	if is_known { return known; }
 	prepare();
+	it := if used_font.number != 0 && used_font.has(code) then own_letter(code, size) else cut_letter(value, size);
+	letters.set(key, it);
+	return it;
+}
 
-	//Letter is drawn to the middle of bigger square and only the used part is taken from it
+own_letter :: (code: s64, size: s64) -> Letter {
+	it: Letter;
+	drawn := used_font.draw(code, size);
+	it.advance = drawn.advance;
+	if drawn.width == 0 { return it; }
+	pixels: *u8 = malloc(drawn.alpha.count * 4);
+	for alpha, i: drawn.alpha { for q: 0..3 { pixels[i * 4 + q] = alpha; } }
+	it.left = cast(f64) drawn.left;
+	it.top = cast(f64) drawn.top;
+	keep_letter(&it, pixels, drawn.width, drawn.width, drawn.height);
+	free(pixels);
+	free(drawn.alpha.data);
+	return it;
+}
+
+//Letter from the system is drawn to the middle of bigger square and only the used part is taken from it
+cut_letter :: (value: string, size: s64) -> Letter {
 	side := size * 4;
 	base_x := size;
 	base_y := size * 5 / 2;
@@ -339,36 +356,39 @@ find_letter :: (value: string, code: s64, size: s64) -> Letter {
 			bottom = max(bottom, y);
 		}
 	}
-	if right >= 0 {
-		//One empty pixel stays around, so enlarged letters don't touch
-		width := min(right - left + 1, ATLAS - 2);
-		height := min(bottom - top + 1, ATLAS - 2);
-		if free_x + width + 2 > ATLAS { free_x = 0; free_y += row_height; row_height = 0; }
-		if free_y + height + 2 > ATLAS {	//everything starts again
-			flush();
-			letters.clear();
-			free_x = 0;
-			free_y = 0;
-			row_height = 0;
-		}
-		cut: *u8 = malloc((width + 2) * (height + 2) * 4);
-		clear_bytes(cut, (width + 2) * (height + 2) * 4);
-		for y: 0..height - 1 { copy_memory(cut + ((y + 1) * (width + 2) + 1) * 4, pixels + ((top + y) * side + left) * 4, width * 4); }
-		GL.active_texture(GL.TEXTURE0);
-		GL.bind_texture(GL.TEXTURE_2D, atlas);
-		GL.tex_sub_image_2d(GL.TEXTURE_2D, 0, free_x, free_y, width + 2, height + 2, GL.RGBA, GL.UNSIGNED_BYTE, cut);
-		free(cut);
-		it.x = cast(f64) (free_x + 1);
-		it.y = cast(f64) (free_y + 1);
-		it.width = cast(f64) width;
-		it.height = cast(f64) height;
-		it.left = cast(f64) (left - base_x);
-		it.top = cast(f64) (top - base_y);
-		free_x += width + 2;
-		row_height = max(row_height, height + 2);
-	}
-	letters.set(key, it);
+	if right < 0 { return it; }
+	it.left = cast(f64) (left - base_x);
+	it.top = cast(f64) (top - base_y);
+	keep_letter(&it, pixels + (top * side + left) * 4, side, right - left + 1, bottom - top + 1);
 	return it;
+}
+
+//Copies it to the texture, row is count of pixels between two rows
+keep_letter :: (it: *Letter, pixels: *u8, row: s64, whole_width: s64, whole_height: s64) {
+	//One empty pixel stays around, so enlarged letters don't touch
+	width := min(whole_width, ATLAS - 2);
+	height := min(whole_height, ATLAS - 2);
+	if free_x + width + 2 > ATLAS { free_x = 0; free_y += row_height; row_height = 0; }
+	if free_y + height + 2 > ATLAS {	//everything starts again
+		flush();
+		letters.clear();
+		free_x = 0;
+		free_y = 0;
+		row_height = 0;
+	}
+	cut: *u8 = malloc((width + 2) * (height + 2) * 4);
+	clear_bytes(cut, (width + 2) * (height + 2) * 4);
+	for y: 0..height - 1 { copy_memory(cut + ((y + 1) * (width + 2) + 1) * 4, pixels + y * row * 4, width * 4); }
+	GL.active_texture(GL.TEXTURE0);
+	GL.bind_texture(GL.TEXTURE_2D, atlas);
+	GL.tex_sub_image_2d(GL.TEXTURE_2D, 0, free_x, free_y, width + 2, height + 2, GL.RGBA, GL.UNSIGNED_BYTE, cut);
+	free(cut);
+	it.x = cast(f64) (free_x + 1);
+	it.y = cast(f64) (free_y + 1);
+	it.width = cast(f64) width;
+	it.height = cast(f64) height;
+	free_x += width + 2;
+	row_height = max(row_height, height + 2);
 }
 
 clear_bytes :: (to: *u8, size: s64) { for i: 0..size - 1 { to[i] = 0; } }
@@ -414,9 +434,9 @@ else #if OS == Windows {
 		font_info.looks[3] = 1;		//all letters
 		font_info.looks[6] = 4;		//smooth without colors
 		MultiByteToWideChar(65001, 0, "Segoe UI", 8, font_info.name.data, 8);
-		font := CreateFontIndirectW(&font_info);
+		letters_font := CreateFontIndirectW(&font_info);
 		old_bitmap := SelectObject(place, bitmap);
-		old_font := SelectObject(place, font);
+		old_font := SelectObject(place, letters_font);
 		SetTextColor(place, 0xFFFFFF);
 		SetBkMode(place, 1);
 		SetTextAlign(place, 24);		//y is the base line
@@ -428,7 +448,7 @@ else #if OS == Windows {
 		for i: 0..side * side - 1 { for q: 0..3 { to[i * 4 + q] = from[i * 4 + 1]; } }
 		SelectObject(place, old_bitmap);
 		SelectObject(place, old_font);
-		DeleteObject(font);
+		DeleteObject(letters_font);
 		DeleteObject(bitmap);
 		DeleteDC(place);
 		return cast(f64) result[0];

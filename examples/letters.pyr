@@ -1,0 +1,50 @@
+//Draws text to the console by letters from file .ttf. The file and the text can be written behind the program:
+//  Pyr3 examples\letters.pyr C:\Windows\Fonts\georgia.ttf "Kůň"
+Font :: #import "font";
+File :: #import "file";
+Arguments :: #import "arguments";
+
+SIZE :: 26.0;
+ROWS :: 34;
+COLUMNS :: 110;
+SHADES :: " .:-=+*#%@";
+
+canvas: u8[ROWS * COLUMNS];
+
+main :: () {
+	path := if Arguments.count > 0 then Arguments.get(0) else "C:\\Windows\\Fonts\\georgia.ttf";
+	text := if Arguments.count > 1 then Arguments.get(1) else "Kůň";
+
+	content, ok := File.read(path);
+	if !ok { print("File '%s' can't be read\n", path); return; }
+	data: u8[];
+	data.data = cast(ptr) content.data;
+	data.count = content.count;
+	face, error := Font.read(data);
+	if error != "" { println(error); return; }
+
+	x: f64 = 1.0;
+	i := 0;
+	code: s64;
+	while i < text.count {
+		code, i = Font.next_letter(text, i);
+		letter := face.draw(code, SIZE);
+		put(letter, cast(s64) x + letter.left, 26 + letter.top);
+		x += letter.advance;
+		free(letter.alpha.data);
+	}
+	for y: 0..ROWS - 1 {
+		for column: 0..COLUMNS - 1 { print("%c", SHADES[cast(s64) canvas[y * COLUMNS + column] * 9 / 255]); }
+		println();
+	}
+}
+
+put :: (letter: Font.Letter, x: s64, y: s64) {
+	for row: 0..letter.height - 1 {
+		for column: 0..letter.width - 1 {
+			if y + row < 0 || y + row >= ROWS || x + column < 0 || x + column >= COLUMNS { continue; }
+			place := (y + row) * COLUMNS + x + column;
+			canvas[place] = max(canvas[place], letter.alpha[row * letter.width + column]);
+		}
+	}
+}
