@@ -580,7 +580,7 @@ swap :: (lock_word: *s64, lock_value: s64) -> s64 {
 			mov old, rax
 		}
 	}
-	else {		//there are no threads
+	else #if ARCH == WASM {		//there are no threads
 		old = *lock_word;
 		*lock_word = lock_value;
 	}
@@ -607,7 +607,7 @@ change_number :: (lock_word: *s64, lock_value: s64) {
 			lock xadd [rcx], rax
 		}
 	}
-	else { *lock_word += lock_value; }
+	else #if ARCH == WASM { *lock_word += lock_value; }
 }
 
 //The value is really read from the memory, other thread can change it
@@ -627,7 +627,7 @@ load :: (lock_word: *s64) -> s64 {
 			mov old, rax
 		}
 	}
-	else { old = *lock_word; }
+	else #if ARCH == WASM { old = *lock_word; }
 	return old;
 }
 
@@ -927,7 +927,7 @@ find_line :: (position: s64) -> s64 {
 		return if *code == 0xA8C17BFF then frame - 8 else 0;
 	}
 }
-else {
+else #if ARCH == X64 {
 	//At the start of procedure are instructions push and then sub rsp. Result is how many bytes from the frame aren't on the stack yet
 	not_pushed :: (start: s64, position: s64, frame: s64) -> s64 {
 		code: *u8 = cast(ptr) start;
@@ -998,7 +998,7 @@ next_call :: (walk: *Walk) -> bool {
 				walk.position = *address;
 				walk.link = 0;
 			}
-			else { walk.position = *address; }
+			else #if ARCH == X64 { walk.position = *address; }
 			walk.stack += frame / 8 * 8 + 8;
 		}
 		if walk.place.count > 0 || walk.name.count > 0 || is_ours { return true; }

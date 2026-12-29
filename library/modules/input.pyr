@@ -60,7 +60,7 @@ next_byte :: () -> s64 {
 #if OS == Linux {
 	read_input :: (data: ptr, size: s64) -> s64 { return sys_read(0, data, size); }
 }
-else {
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
 	read_input :: (data: ptr, size: s64) -> s64 {
 		file := GetStdHandle(-10);
 		mode: u32 = 0;

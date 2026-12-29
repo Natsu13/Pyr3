@@ -4,6 +4,7 @@ GL :: #import "gl";
 Draw :: #import "draw";
 Png :: #import "png";
 Font :: #import "font";
+#import "memory";
 
 WIDTH :: 200;
 HEIGHT :: 100;
@@ -22,7 +23,17 @@ count_in :: (x: s64, y: s64, width: s64, height: s64) -> s64 {
 	return result;
 }
 
+//Known letters need no new memory, the program can draw for hours
+check: MemoryCheck;
+pictures := 0;
+blocks := 0;
 step :: (seconds: f64) {
+	pictures++;
+	Draw.text("Příliš žluťoučký", 10, 10, 20);
+	Draw.text_width("Příliš žluťoučký", 20);
+	if pictures == 3 { blocks = check.count; }
+	if pictures < 13 { return; }
+	println(check.count - blocks);
 	Draw.rectangle(0, 0, 10, 10);		//it's drawn also without flush
 	Window.close();
 }
@@ -127,5 +138,5 @@ main :: () {
 	println(count_in(10, 50, 30, 42) > 50);
 	println(GL.get_error());
 	GL.bind_framebuffer(GL.FRAMEBUFFER, 0);
-	Window.run(step);
+	check.use() { Window.run(step); }
 }

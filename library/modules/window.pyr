@@ -245,7 +245,7 @@ else #if OS == Windows {
 		return DefWindowProcW(target, message, w, l);
 	}
 }
-else {
+else #if OS == Linux {
 	//X11 is also in desktops with Wayland, they have Xwayland for it
 	XOpenDisplay :: (name: ptr) -> ptr #foreign "libX11.so.6";
 	XCloseDisplay :: (display: ptr) -> s32 #foreign "libX11.so.6";

@@ -98,7 +98,7 @@ is_dots :: (name: string) -> bool { return name == "." || name == ".."; }
 		O_DIRECTORY :: 16384;
 		STAT_MODE :: 2;				//where it is in the result of stat, other used numbers are at the same place
 	}
-	else {
+	else #if ARCH == X64 {
 
 		O_DIRECTORY :: 65536;
 		STAT_MODE :: 3;
@@ -170,7 +170,7 @@ is_dots :: (name: string) -> bool { return name == "." || name == ".."; }
 	}
 	change :: (path: string) -> bool { return sys_chdir(path) == 0; }
 }
-else {
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
 	is_separator :: (letter: char) -> bool #inline { return letter == '/' || letter == '\\'; }
 
 	from_wide :: (text: *u16) -> string {

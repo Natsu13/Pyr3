@@ -87,7 +87,7 @@ add :: (number: *s64, value: s64) -> s64 {
 			str x2, result
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rcx, number
 			mov rdx, value
@@ -108,7 +108,7 @@ read :: (number: *s64) -> s64 {
 			str x1, result
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rcx, number
 			mov rax, [rcx]
@@ -132,7 +132,7 @@ write :: (number: *s64, value: s64) -> s64 {
 			str x2, result
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rcx, number
 			mov rax, value
@@ -161,7 +161,7 @@ replace :: (number: *s64, old: s64, value: s64) -> bool {
 			str x3, found
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rcx, number
 			mov rax, old
@@ -253,7 +253,7 @@ run_body :: (task: *Task) {
 				str x0, result
 			}
 		}
-		else {
+		else #if ARCH == X64 {
 			#asm {
 				mov rsi, top
 				mov rdx, task
@@ -314,7 +314,7 @@ run_body :: (task: *Task) {
 	}
 	leave :: (lock: *Lock) { if write(&lock.word, 0) == 2 { sys_futex(&lock.word, 129, 1, 0); } }
 }
-else {
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
 	run_task :: (task: *Task) -> bool {
 		handler: ptr = on_thread;
 		task.handle = CreateThread(0, STACK_SIZE, handler, task, 65540, 0);		//memory is given to the stack when it's needed

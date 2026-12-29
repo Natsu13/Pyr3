@@ -439,6 +439,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `memory` has allocators for `use_memory`: `Arena` returns all memory at once, `MemoryCheck` finds what wasn't freed, what was changed after `free`
   and what was written behind the end. `arena: Arena; arena.use() { } arena.free();`, `check: MemoryCheck; check.use() { } check.report();`.
   The report has the line of your program, also when the memory is from `+`, `format`, `Array.add` or something else from the library
+  - `used_memory()` is how many bytes has the whole program from the system, `examples/coins.pyr` shows it. When it still grows, something isn't freed, for example text from `format` in every picture
   - `GarbageCollector` frees alone everything what can't be used anymore: `gc: GarbageCollector; gc.use() { } gc.free();`. Threads started inside of the block use it too.
     When the memory grows twice, all threads are stopped for a moment and it searches addresses in global variables, in stacks and in its own memory. `gc.collect()` does it now.
     Nothing is cleaned under 4 MB for every thread, `gc.use(first_limit = 64 << 20) { }` changes it to 64 MB.

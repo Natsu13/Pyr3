@@ -7,6 +7,7 @@ Keyboard :: #import "keyboard";
 Mouse :: #import "mouse";
 Random :: #import "random";
 #import "string";
+#import "memory";
 
 Coin :: struct { x: f64; y: f64; speed: f64; }
 
@@ -69,11 +70,13 @@ draw :: (seconds: f64) {
 	for i: 1..2 { Draw.line(basket - BASKET / 2.0, top + i * 11, basket + BASKET / 2.0, top + i * 11, 2); }
 
 	Draw.color(255, 255, 255);
-	Draw.text(format("Skóre: %d", score), 16, 10, 26);
+	write_once(format("Skóre: %d", score), 16, 10, 26);
 	for i: 1..3 {
 		if i > lives { Draw.color(70, 76, 92); } else { Draw.color(235, 84, 84); }
 		Draw.circle(width - i * 32, 28, 10);
 	}
+	Draw.color(120, 126, 142);
+	write_once(format("Paměť: %.1f MB", cast(f64) used_memory() / 1048576.0), 16, 42, 14);
 	if lives <= 0 {
 		Draw.color(0, 0, 0, 150);
 		Draw.rectangle(0, 0, width, height);
@@ -81,6 +84,12 @@ draw :: (seconds: f64) {
 		write_middle("Konec hry", height / 2.0 - 70.0, 60);
 		write_middle("Mezerník začne znovu", height / 2.0 + 20.0, 22);
 	}
+}
+
+//The text is new in every picture, so it must be freed
+write_once :: (text: string, x: f64, y: f64, size: f64) {
+	Draw.text(text, x, y, size);
+	free(text.data);
 }
 
 write_middle :: (text: string, y: f64, size: f64) {

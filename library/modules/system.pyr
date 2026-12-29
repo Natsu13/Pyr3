@@ -60,7 +60,7 @@
 			return sys_ppoll(files, count, &time, 0, 8);
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		sys_read :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 0";
 		sys_write :: (file: s64, data: ptr, size: s64) -> s64 #foreign "syscall 1";
 		sys_open :: (name: string, flags: s64, rights: s64) -> s64 #foreign "syscall 2";
@@ -99,7 +99,7 @@
 		sys_execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 322";
 	}
 }
-else {
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
 	CreateFileW :: (name: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr #foreign "kernel32.dll";
 	GetFileSizeEx :: (file: ptr, size: *s64) -> s32 #foreign "kernel32.dll";
 	ReadFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";

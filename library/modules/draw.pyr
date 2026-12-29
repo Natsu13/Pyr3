@@ -103,7 +103,7 @@ text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
 		code, i = Font.next_letter(value, i);
 		if code == 10 { left = x; base += line_height(size); continue; }
 		if code < 32 { continue; }
-		it := find_letter(value[start..i - 1], code, number);
+		it := find_letter(value, start, i - 1, code, number);
 		if it.width > 0 {
 			side := cast(f64) ATLAS;
 			add_picture(atlas, round(left + it.left * scale), round(base + it.top * scale), it.width * scale, it.height * scale,
@@ -133,7 +133,7 @@ text_width :: (value: string, size: f64 = 20.0) -> f64 {
 		code, i = Font.next_letter(value, i);
 		if code == 10 { width = 0.0; continue; }
 		if code < 32 { continue; }
-		width += find_letter(value[start..i - 1], code, number).advance * size / cast(f64) number;
+		width += find_letter(value, start, i - 1, code, number).advance * size / cast(f64) number;
 		result = max(result, width);
 	}
 	return result;
@@ -310,12 +310,13 @@ row_height := 0;
 
 size_of :: (size: f64) -> s64 { return min(max(cast(s64) round(size), 1), LARGEST_LETTER); }
 
-find_letter :: (value: string, code: s64, size: s64) -> Letter {
+//Part of the text is new string, so it's made only for new letter
+find_letter :: (value: string, first: s64, last: s64, code: s64, size: s64) -> Letter {
 	key := (used_font.number << 21 | code) * 1024 + size;
 	known, is_known := letters.get(key);
 	if is_known { return known; }
 	prepare();
-	it := if used_font.number != 0 && used_font.has(code) then own_letter(&used_font, code, size) else letter_of_system(value, code, size);
+	it := if used_font.number != 0 && used_font.has(code) then own_letter(&used_font, code, size) else letter_of_system(value[first..last], code, size);
 	letters.set(key, it);
 	return it;
 }
@@ -365,7 +366,7 @@ keep_letter :: (it: *Letter, pixels: *u8, row: s64, whole_width: s64, whole_heig
 
 clear_bytes :: (to: *u8, size: s64) { for i: 0..size - 1 { to[i] = 0; } }
 
-#if OS != Linux {
+#if OS == Windows || OS == Web {
 	letter_of_system :: (value: string, code: s64, size: s64) -> Letter { return cut_letter(value, size); }
 
 	//Letter from the system is drawn to the middle of bigger square and only the used part is taken from it
@@ -459,7 +460,7 @@ else #if OS == Windows {
 		return cast(f64) result[0];
 	}
 }
-else {
+else #if OS == Linux {
 	//Linux has no simple way to draw letters, so the common fonts are read. The first one which is there and has the letter is used
 	FONTS: string[12] = {
 		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",

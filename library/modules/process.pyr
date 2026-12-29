@@ -249,7 +249,7 @@ PART_SIZE :: 65536;
 				str x0, process
 			}
 		}
-		else {
+		else #if ARCH == X64 {
 			#asm {
 				mov rax, 58			//vfork
 				syscall
@@ -342,7 +342,7 @@ PART_SIZE :: 65536;
 		finish(texts, result);
 	}
 }
-else {
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
 	Security :: struct #c_struct { size: s64; descriptor: ptr; is_inherited: s64; }
 	Channel :: struct #c_struct {
 		status: s64;		//these two are changed by the system

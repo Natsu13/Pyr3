@@ -54,7 +54,7 @@ add :: (text: string) {
 		return max(found - FIRST_ARGUMENT, 0);
 	}
 }
-else {
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
 	SPACE :: 32;
 	TAB :: 9;
 	QUOTE :: 34;

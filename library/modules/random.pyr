@@ -97,7 +97,7 @@ move :: (it: *Generator) -> u64 {
 	start_seed :: () -> u64 { value: u64 = 0; sys_getrandom(cast(ptr) &value, 8, 0); return value; }
 }
 else #if OS == Web { start_seed :: () -> u64 { return cast(u64) web_random() * STEP; } }
-else {
+else #if OS == Windows {
 	start_seed :: () -> u64 {
 		count := 0;
 		time := 0;

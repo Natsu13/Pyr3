@@ -82,7 +82,7 @@ NOT_OPENED :: -1;
 	write_part :: (file: s64, data: ptr, size: s64) -> s64 { return sys_write(file, data, min(size, MAX_PART)); }
 	close_file :: (file: s64) { sys_close(file); }
 }
-else {
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
 	//System has names in UTF-16
 	wide_name :: (name: string) -> *u16 {
 		count := MultiByteToWideChar(65001, 0, name, -1, 0, 0);

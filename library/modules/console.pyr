@@ -38,7 +38,7 @@ ESCAPE :: cast(char) 27;
 send :: (command: string) { if prepare() { print("%c%s", ESCAPE, command); } }
 
 #if OS == Linux || OS == Web { turn_on :: () -> bool { return true; } }
-else {
+else #if OS == Windows {
 	//Older Windows doesn't know them
 	turn_on :: () -> bool {
 		output := GetStdHandle(-11);

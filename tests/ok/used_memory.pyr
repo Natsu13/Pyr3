@@ -1,0 +1,18 @@
+//Memory from the system, the number is always different
+#import "memory";
+KEPT :: 30000000;
+
+main :: () {
+	before := used_memory();
+	println(before > 0 && before < 500000000);
+	block: *u8 = malloc(KEPT);
+	place := 0;
+	while place < KEPT { block[place] = 1; place += 4096; }		//Linux gives it only when it's used
+	after := used_memory();
+	println(after - before > KEPT * 0.9 && after - before < KEPT * 1.5);
+	for 1..100 { free(malloc(KEPT)); }
+	println(used_memory() - after < KEPT * 1.5);
+	text := format("Paměť: %.1f MB", 1.5);
+	println(text);
+	free(text.data);
+}

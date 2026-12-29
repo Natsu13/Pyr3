@@ -22,7 +22,7 @@
 	CONTEXT_STACK :: 54;
 	CONTEXT_LINK :: 53;
 }
-else {
+else #if ARCH == X64 {
 	SYS_WRITE :: 1;
 	SYS_MMAP :: 9;
 	SYS_MUNMAP :: 11;
@@ -57,7 +57,7 @@ system_call :: (number: s64, a: ptr, b: ptr, c: s64, d: s64, e: s64, f: s64) -> 
 			str x0, result
 		}
 	}
-	else {
+	else #if ARCH == X64 {
 		#asm {
 			mov rax, number
 			mov rdi, a

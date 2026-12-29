@@ -223,7 +223,7 @@ else #if OS == Web {
 	//Date by the clock of this computer, also with summer time in that day
 	local :: (timestamp: s64) -> Date { return to_date(timestamp + web_offset(timestamp)); }
 }
-else {
+else #if OS == Windows {
 	system_time :: () -> s64 {
 		time := 0;
 		GetSystemTimeAsFileTime(&time);		//tenths of microsecond from year 1601

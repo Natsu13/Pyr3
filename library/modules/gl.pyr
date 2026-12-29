@@ -386,7 +386,7 @@ else #if OS == Windows {
 		return result;
 	}
 }
-else {
+else #if OS == Linux {
 	//It's the same OpenGL as in the browser, Raspberry Pi has no other. All procedures are in the library, also the newer ones
 	SHADER_START :: "#version 300 es\nprecision highp float;\nprecision highp int;\n#line 1\n";
 
