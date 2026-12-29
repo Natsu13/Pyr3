@@ -24,7 +24,7 @@ part := 0;
 }
 else #if OS == Linux {
 	main :: () {
-		Window.open("Clipboard", 100, 100);
+		Window.is_visible = false; Window.open("Clipboard", 100, 100);
 		Clipboard.prepare();
 		Clipboard.clipboard = Window.XInternAtom(Window.display, "PYR3_TEST_CLIPBOARD", 0);
 		event: s64[24];

@@ -1,7 +1,9 @@
 # Compares compiler in Pyr (compiler\pyr3.pyr) with the one in C++: .\tests\compiler.ps1 [-Exe path\to\Pyr3.exe]
 # Both build every program from tests, examples and compiler for Windows, Linux (x64 and ARM64) and WebAssembly, also with --debug and for debugger (--debug --no-optimize). Files must have the same bytes
+#   -Quick              only three of the targets
+#   -Part 0 -Parts 4    every fourth build, so more of them can run at the same time
 # and for wrong programs must be all errors the same. The tested compiler is built by itself, not by the one in C++
-param([string]$Exe)
+param([string]$Exe, [switch]$Quick, [int]$Part = 0, [int]$Parts = 1)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -36,7 +38,7 @@ function Get-Result($build) {
 
 # The file isn't needed any more
 function Get-Content64($file) {
-    [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+    try { [Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) } catch { $script:blocked["$($job.File) $($job.Target)"] = $true; return 'blocked' } # by antivirus
     Remove-Item $file
 }
 
@@ -46,6 +48,7 @@ New-Item -ItemType Directory "$folder\a", "$folder\b" | Out-Null # the exe has n
 $first = Join-Path (Split-Path $Exe) "pyr-$PID-1.exe"
 $compiler = Join-Path (Split-Path $Exe) "pyr-$PID-2.exe"
 $failed = 0
+$blocked = @{}
 $jobs = @()
 try {
     $built = Start-Build $Exe "`"--build=$first`" `"$root\compiler\pyr3.pyr`""
@@ -63,6 +66,7 @@ try {
     $index = 0
     foreach ($file in $files) {
         foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize', 'linux-arm64', 'linux-arm64 --debug', 'linux-arm64 --debug --no-optimize', 'wasm', 'wasm --no-optimize', 'windows-x64 dll', 'windows-x64 dll --debug', 'windows-x64 dll --debug --no-optimize', 'linux-x64 so', 'linux-x64 so --debug', 'linux-x64 so --debug --no-optimize', 'linux-arm64 so', 'linux-arm64 so --debug', 'linux-arm64 so --debug --no-optimize', 'wasm js', 'wasm js --debug', 'wasm js --debug --no-optimize') {
+            if ($Quick -and $target -notin 'windows-x64 --debug', 'linux-arm64', 'wasm') { continue }
             $isLibrary = $target -match ' (dll|so)'
             if ($isLibrary -and $file.Directory.Name -ne 'library') { continue }
             $isScript = $target -like '*js*'
@@ -73,6 +77,8 @@ try {
         }
     }
 
+    $n = 0
+    $jobs = @($jobs | Where-Object { ($n++ % $Parts) -eq $Part })
     for ($start = 0; $start -lt $jobs.Count; $start += 8) {
         $group = $jobs[$start..([Math]::Min($start + 7, $jobs.Count - 1))]
         foreach ($job in $group) {
@@ -108,7 +114,8 @@ try {
 }
 finally {
     foreach ($file in $first, $compiler) { if (Test-Path $file) { Remove-Item $file } }
-    Remove-Item -Recurse $folder
+    Remove-Item -Recurse $folder -ErrorAction $(if ($blocked.Count) { 'SilentlyContinue' } else { 'Stop' })
 }
-Write-Host "$($jobs.Count - $failed) of $($jobs.Count) builds are the same"
+foreach ($it in $blocked.Keys) { Write-Host "Not compared, antivirus blocks it: $it" }
+Write-Host "$($jobs.Count - $failed - $blocked.Count) of $($jobs.Count) builds are the same"
 if ($failed) { exit 1 }

@@ -9,8 +9,9 @@ const { Analyzer } = require('../src/analyzer');
 const { Completer } = require('../src/completer');
 const { find_tests, find_compiler, find_error, LogReader } = require('../src/tests');
 
-// Files are divided between more processes, the result is printed by the main one
-const PARTS = Math.min(8, os.cpus().length);
+// Files are divided between more processes, the result is printed by the main one. With --quick are only the small programs, without files
+const is_quick = process.argv.includes('--quick');
+const PARTS = is_quick ? 1 : Math.min(8, os.cpus().length);
 const part = process.argv.includes('--part') ? Number(process.argv[process.argv.indexOf('--part') + 1]) : -1;
 if (part === -1) {
 	const run = (k) => new Promise((resolve) => {
@@ -426,7 +427,7 @@ const search = (folder) => {
 		else if (it.name.endsWith('.pyr')) files.push(path.join(folder, it.name));
 	}
 };
-search(root);
+if (!is_quick) search(root);
 const sources = files.filter((it) => /[\\/](compiler|examples)[\\/]/.test(it));	// these are divided by tokens, some files are much bigger
 files = files.filter((_, k) => k % PARTS === part);
 let slowest = 0;

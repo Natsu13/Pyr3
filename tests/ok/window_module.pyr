@@ -42,7 +42,7 @@ draw :: (seconds: f64) {
 }
 
 main :: () {
-	Window.open("Zkouška ěšč", 200, 100);
+	Window.is_visible = false; Window.open("Zkouška ěšč", 200, 100);
 	Window.set_title("Žluťoučký kůň");
 
 	target := GL.create_texture();

@@ -595,6 +595,13 @@ main :: () {
 ```
 
 ## Tests
+After a change it's enough to run only tests for the changed files, they are found by git:
+```
+powershell -ExecutionPolicy Bypass -File tests\check.ps1
+```
+Change of a module takes a few seconds, change of the compiler about a minute and a half. `-Since HEAD~1` adds the last commit, `-Files "library/modules/json.pyr"` says the files directly
+and `-Full` runs everything in this part for all systems and both compilers, about 10 minutes (`-Remote name@address` also on ARM64).
+
 Every test is a `.pyr` file with expected output next to it. This runs all of them on the last built exe:
 ```
 powershell -ExecutionPolicy Bypass -File tests\run.ps1

@@ -26,4 +26,5 @@ Compiler is searched next to the library, in the folders above the file and in P
 ## Tests of the extension
 ```
 node test/test.js
+node test/test.js --quick
 ```

@@ -13,8 +13,9 @@
 #                  They are in a temporary folder there, two run at the same time and at the end is the folder deleted
 #   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first. With linux-arm64 it runs on the other computer
 #   -Debugger      as -Build, but every exe is built for debugger with --debug --no-optimize
+#   -Only          only these tests, for example -Only "ok\json*,errors\json*"
 #   -Jobs          how many tests run at the same time, default is one for every core. They are printed as they end, failed ones once more at the end
-param([string]$Exe, [switch]$Build, [string]$Target, [string]$Remote, [switch]$Pyr, [switch]$Debugger, [int]$Jobs = [Environment]::ProcessorCount)
+param([string]$Exe, [switch]$Build, [string]$Target, [string]$Remote, [switch]$Pyr, [switch]$Debugger, [string]$Only, [int]$Jobs = [Environment]::ProcessorCount)
 
 $ErrorActionPreference = 'Stop'
 if ($Debugger) { $Build = $true }
@@ -245,8 +246,9 @@ if ($isLinux) {
 }
 #Programs in C which use library made from .pyr with the same name
 if ($hasC) { $folders += "$PSScriptRoot\library\*.c" }
-$tests = foreach ($test in Get-ChildItem $folders) {
+$tests = @(foreach ($test in Get-ChildItem $folders) {
     $name = "$($test.Directory.Name)\$($test.BaseName)"
+    if ($Only -and -not ($Only.Split(',') | Where-Object { $name -like $_ })) { continue }
     if ($isArm -and $name -in $only_x64) { continue }
     $isError = $test.Directory.Name -eq 'errors' -or $name -like 'arm64\*_errors' -or $name -like 'wasm\*_errors'
     $isTesting = $test.Directory.Name -eq 'testing'
@@ -276,7 +278,8 @@ $tests = foreach ($test in Get-ChildItem $folders) {
         $values.isAddresses = $true
         @{ Name = "$name addresses"; Values = $values }
     }
-}
+})
+if (-not $tests) { Write-Host 'There are no such tests for this target'; Remove-Item -Recurse $folder; exit 0 }
 
 $common = @{ Exe = $Exe; compiler = $compiler; Target = $Target; Build = $Build; Pyr = $Pyr; Debugger = $Debugger; isLinux = $isLinux; isWasm = $isWasm; root = $root }
 $worker = {

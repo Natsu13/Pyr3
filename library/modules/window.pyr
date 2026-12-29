@@ -16,6 +16,7 @@ Time :: #import "time";
 LONGEST_TIME :: 0.25;	//longer time isn't given to the procedure, so nothing jumps when the window was hidden
 
 is_opened := false;
+is_visible := true;		//false before open is for programs which only need OpenGL, for example tests
 is_running := false;
 window_width := 0;
 window_height := 0;
@@ -152,7 +153,8 @@ else #if OS == Windows {
 		place[3] = cast(s32) height;
 		AdjustWindowRect(place.data, STYLE, 0);
 		ANYWHERE: s32 : -2147483648;
-		window = CreateWindowExW(0, name, title_text, STYLE | 0x10000000, ANYWHERE, ANYWHERE, place[2] - place[0], place[3] - place[1], 0, 0, 0, 0);
+		style: u32 = if is_visible then STYLE | 0x10000000 else STYLE;
+		window = CreateWindowExW(0, name, title_text, style, ANYWHERE, ANYWHERE, place[2] - place[0], place[3] - place[1], 0, 0, 0, 0);
 		if window == 0 { return false; }
 
 		format: u8[40];			//two buffers with 32 bits for color, 24 for depth and 8 for stencil
@@ -355,7 +357,7 @@ else #if OS == Linux {
 		if method != 0 { writing = XCreateIC(method, "inputStyle", 0x408, "clientWindow", window, "focusWindow", window, 0); }
 		is_supported: s32 = 0;
 		XkbSetDetectableAutoRepeat(display, 1, &is_supported);		//held key isn't released again and again
-		XMapWindow(display, window);
+		if is_visible { XMapWindow(display, window); }
 		XFlush(display);
 		return true;
 	}

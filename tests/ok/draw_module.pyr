@@ -39,7 +39,7 @@ step :: (seconds: f64) {
 }
 
 main :: () {
-	Window.open("Draw", WIDTH, HEIGHT);
+	Window.is_visible = false; Window.open("Draw", WIDTH, HEIGHT);
 	target := GL.create_texture();
 	GL.bind_texture(GL.TEXTURE_2D, target);
 	GL.tex_image_2d(GL.TEXTURE_2D, 0, GL.RGBA8, WIDTH, HEIGHT, GL.RGBA, GL.UNSIGNED_BYTE, 0);
