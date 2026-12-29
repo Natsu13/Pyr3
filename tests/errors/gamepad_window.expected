@@ -1,0 +1,2 @@
+runtime error: Gamepad needs opened window
+  called from main, gamepad_window.pyr:2,

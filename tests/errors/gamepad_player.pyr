@@ -1,0 +1,2 @@
+Gamepad :: #import "gamepad";
+main :: () { println(Gamepad.is_down(.South, player = 4)); }

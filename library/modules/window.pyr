@@ -22,6 +22,7 @@ window_height := 0;
 picture: (seconds: f64);
 last_time: f64;
 after_picture: ();		//module draw finishes its work here
+before_picture: ();		//module gamepad reads everything here
 other_event: (event: *s64);		//only on Linux, module clipboard needs it
 
 //Size of the place for drawing in pixels, without border. In Windows and Linux it can be changed by the user
@@ -52,6 +53,7 @@ draw_picture :: () {
 	now := Time.clock();
 	seconds := now - last_time;
 	last_time = now;
+	if cast(ptr) before_picture != 0 { before_picture(); }
 	picture(if seconds > LONGEST_TIME then cast(f64) LONGEST_TIME else seconds);
 	if cast(ptr) after_picture != 0 { after_picture(); }
 	Keyboard.next_picture();
@@ -124,6 +126,7 @@ else #if OS == Windows {
 	STYLE :: 0xCF0000;		//title, border and all buttons
 	window: ptr;
 	surface: ptr;
+	is_active := false;		//it has the keyboard
 	high_half := 0;			//letters behind 65535 come in two messages
 
 	wide :: (text: string) -> ptr {
@@ -196,6 +199,7 @@ else #if OS == Windows {
 			if !is_opened { break; }
 			if IsIconic(window) != 0 { WaitMessage(); } else { show_picture(); }
 		}
+		if cast(ptr) before_picture != 0 { before_picture(); }		//nothing rumbles behind the end
 		DestroyWindow(window);
 		#if IS_MEMORY_RUN { #compile_error("Window can't be used with --memory"); } else { runtime.finish(); }
 	}
@@ -230,7 +234,13 @@ else #if OS == Windows {
 			case 0x207 { press(.Middle); return 0; }
 			case 0x208 { release(.Middle); return 0; }
 			case 0x20A { Mouse.turn(cast(f64) half(code >> 16) / 120.0); return 0; }
-			case 0x08 { Keyboard.release_all(); Mouse.release_all(); }
+			case 0x07 { is_active = true; }
+			case 0x08 {
+				Keyboard.release_all();
+				Mouse.release_all();
+				is_active = false;
+				if cast(ptr) before_picture != 0 { before_picture(); }		//hidden window has no pictures
+			}
 			case 0x05 {
 				if code != 1 {	//not to the bar
 					window_width = place & 0xFFFF;

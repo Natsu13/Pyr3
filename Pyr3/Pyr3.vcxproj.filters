@@ -263,6 +263,7 @@
     <CopyFileToFolders Include="..\library\modules\draw.pyr" />
     <CopyFileToFolders Include="..\library\modules\png.pyr" />
     <CopyFileToFolders Include="..\library\modules\clipboard.pyr" />
+    <CopyFileToFolders Include="..\library\modules\gamepad.pyr" />
     <CopyFileToFolders Include="..\library\modules\font.pyr" />
     <CopyFileToFolders Include="..\library\modules\window.pyr" />
     <CopyFileToFolders Include="..\library\modules\sound.pyr" />

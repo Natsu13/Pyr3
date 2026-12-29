@@ -300,6 +300,10 @@
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\gamepad.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\modules\font.pyr">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>

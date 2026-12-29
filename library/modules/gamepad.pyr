@@ -1,0 +1,174 @@
+//Gamepads for programs with window, module window must be opened. Now only for Xbox controllers in Windows:
+//  Gamepad :: #import "gamepad";
+//  move := Gamepad.left();  x += move.x * speed * seconds;		both sticks are from -1.0 to 1.0, y goes down as in the window
+//  if Gamepad.is_down(.Right) { x += speed * seconds; }		the button is held
+//  if Gamepad.is_pressed(.South) { jump(); }					only once, in the picture when it was pressed
+//  if Gamepad.is_pressed(.Start, player = 1) { join(); }		players are 0 to 3, without player it's the first connected one
+//  Gamepad.rumble(0.8, 0.2);									power from 0.0 to 1.0 and seconds
+//Gamepad which isn't connected has nothing pressed. When other window is active, nothing is read, as from the keyboard
+
+Window :: #import "window";
+Time :: #import "time";
+Math :: #import "math";
+
+//South is A on Xbox and cross on PlayStation, East is B and circle, West is X and square, North is Y and triangle
+Button :: enum { South; East; West; North; LeftBumper; RightBumper; Back; Start; LeftStick; RightStick; Up; Down; Left; Right; }
+Stick :: struct { x: f64; y: f64; }
+
+PLAYERS :: 4;
+
+is_connected :: (player: s64 = -1) -> bool { return find(player).is_connected; }
+
+is_down :: (button: Button, player: s64 = -1) -> bool { return find(player).now.buttons[cast(s64) button]; }
+is_pressed :: (button: Button, player: s64 = -1) -> bool {
+	pad := find(player);
+	return pad.now.buttons[cast(s64) button] && !pad.last.buttons[cast(s64) button];
+}
+is_released :: (button: Button, player: s64 = -1) -> bool {
+	pad := find(player);
+	return !pad.now.buttons[cast(s64) button] && pad.last.buttons[cast(s64) button];
+}
+
+//Small move around the middle is 0.0, sticks never return exactly there
+left :: (player: s64 = -1) -> Stick { return find(player).now.left; }
+right :: (player: s64 = -1) -> Stick { return find(player).now.right; }
+
+//0.0 is released and 1.0 pressed to the end
+left_trigger :: (player: s64 = -1) -> f64 { return find(player).now.left_trigger; }
+right_trigger :: (player: s64 = -1) -> f64 { return find(player).now.right_trigger; }
+
+//New one replaces the last one, power 0.0 ends it
+rumble :: (power: f64, seconds: f64, player: s64 = -1) {
+	pad := find(player);
+	if !pad.is_connected || !is_active { return; }
+	wanted := if seconds > 0.0 then clamp(power, 0.0, 1.0) else 0.0;
+	if wanted == 0.0 && !pad.is_rumbling { return; }
+	pad.is_rumbling = wanted > 0.0;
+	pad.rumble_end = last_time + seconds;
+	shaker(index_of(pad), wanted);
+}
+
+// ----------------------------------------
+State :: struct {
+	buttons: bool[14];
+	left: Stick;
+	right: Stick;
+	left_trigger: f64;
+	right_trigger: f64;
+}
+
+Pad :: struct {
+	is_connected: bool;
+	now: State;
+	last: State;		//from the picture before
+	is_rumbling: bool;
+	rumble_end: f64;
+}
+
+pads: Pad[4];
+nobody: Pad;
+is_ready := false;
+is_active := false;
+last_time: f64;
+search_time: f64;
+search_player := 0;
+reader: (player: s64, state: *State) -> bool = system_read;		//false when it isn't connected, tests have own ones
+shaker: (player: s64, power: f64) = system_rumble;
+
+find :: (player: s64) -> *Pad {
+	if player < -1 || player >= PLAYERS { runtime.fail_here("Player of gamepad must be 0 to 3"); }
+	if !is_ready {
+		if !Window.is_opened { runtime.fail_here("Gamepad needs opened window"); }
+		is_ready = true;
+		Window.before_picture = step;
+		step();
+	}
+	if player >= 0 { return &pads[player]; }
+	for *it: pads { if it.is_connected { return it; } }
+	return &nobody;
+}
+
+index_of :: (pad: *Pad) -> s64 {
+	for i: 0..PLAYERS - 1 { if &pads[i] == pad { return i; } }
+	return 0;
+}
+
+//Before every picture, also when the window stops to be active and when it's closed
+step :: () { update(Time.clock(), Window.is_opened && system_is_active()); }
+
+SEARCH_TIME :: 0.25;		//asking for gamepad which isn't there is slow, so only for one of them in this time
+update :: (time: f64, is_active_now: bool) {
+	was_active := is_active;
+	is_active = is_active_now;
+	last_time = time;
+	is_searching := !was_active || time - search_time >= SEARCH_TIME;
+	if is_searching {
+		search_time = time;
+		search_player = (search_player + 1) % PLAYERS;
+	}
+	for i: 0..PLAYERS - 1 {
+		pad := &pads[i];
+		if pad.is_rumbling && (!is_active || time >= pad.rumble_end) {
+			pad.is_rumbling = false;
+			shaker(i, 0.0);
+		}
+		pad.last = pad.now;
+		empty: State;
+		pad.now = empty;
+		if !is_active { continue; }
+		if !pad.is_connected && was_active && !(is_searching && i == search_player) { continue; }
+		was_connected := pad.is_connected;
+		pad.is_connected = reader(i, &pad.now);
+		if !pad.is_connected { pad.now = empty; pad.is_rumbling = false; }
+		else if !was_connected || !was_active { pad.last = pad.now; }		//what is already held wasn't pressed now
+	}
+}
+
+//Numbers from the system are from -1.0 to 1.0, everything up to the edge is 0.0 and behind it goes slowly from zero
+stick_of :: (x: f64, y: f64, edge: f64) -> Stick {
+	size := Math.length(x, y);
+	if size <= edge { return { 0.0, 0.0 }; }
+	wanted := min((size - edge) / (1.0 - edge), 1.0);
+	return { x / size * wanted, y / size * wanted };
+}
+trigger_of :: (value: f64, edge: f64) -> f64 { return clamp((value - edge) / (1.0 - edge), 0.0, 1.0); }
+
+#if OS == Windows {
+	XInputState :: struct #c_struct { packet: u32; buttons: u16; left_trigger: u8; right_trigger: u8; left_x: s16; left_y: s16; right_x: s16; right_y: s16; }
+	XInputVibration :: struct #c_struct { left: u16; right: u16; }
+	XInputGetState :: (player: u32, state: *XInputState) -> u32 #foreign "xinput1_4.dll";
+	XInputSetState :: (player: u32, vibration: *XInputVibration) -> u32 #foreign "xinput1_4.dll";
+
+	BITS : s64[] : { 0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0x20, 0x10, 0x40, 0x80, 1, 2, 4, 8 };		//in order of Button
+
+	system_is_active :: () -> bool { return Window.is_active; }
+
+	system_read :: (player: s64, state: *State) -> bool {
+		raw: XInputState;
+		if XInputGetState(cast(u32) player, &raw) != 0 { return false; }
+		convert(&raw, state);
+		return true;
+	}
+
+	//Edges are the ones which Microsoft recommends
+	convert :: (raw: *XInputState, state: *State) {
+		for bit, i: BITS { state.buttons[i] = (cast(s64) raw.buttons & bit) != 0; }
+		state.left = stick_of(raw.left_x / 32767.0, -raw.left_y / 32767.0, 0.24);
+		state.right = stick_of(raw.right_x / 32767.0, -raw.right_y / 32767.0, 0.265);
+		state.left_trigger = trigger_of(raw.left_trigger / 255.0, 0.12);
+		state.right_trigger = trigger_of(raw.right_trigger / 255.0, 0.12);
+	}
+
+	system_rumble :: (player: s64, power: f64) {
+		vibration: XInputVibration;
+		vibration.left = cast(u16) (power * 65535.0);
+		vibration.right = vibration.left;
+		XInputSetState(cast(u32) player, &vibration);
+	}
+}
+else #if OS == Linux || OS == Web {
+	#compile_error("Module gamepad works only in Windows now");
+	system_is_active :: () -> bool { return false; }
+	system_read :: (player: s64, state: *State) -> bool { return false; }
+	system_rumble :: (player: s64, power: f64) { }
+}

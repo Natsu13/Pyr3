@@ -1,0 +1,2 @@
+Gamepad :: #import "gamepad";
+main :: () { Gamepad.rumble(1.0, 0.5); }

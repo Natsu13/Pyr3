@@ -1,0 +1,76 @@
+//Gamepads are only pretended and time is given by hand, so no window is needed
+Gamepad :: #import "gamepad";
+
+connected: bool[4];
+states: Gamepad.State[4];
+asked := 0;
+read :: (player: s64, state: *Gamepad.State) -> bool { asked++; *state = states[player]; return connected[player]; }
+rumble :: (player: s64, power: f64) { println("rumble %d %.2f", player, power); }
+
+time: f64;
+next :: (name: string, seconds: f64 = 0.01, is_active: bool = true) {
+	time += seconds;
+	asked = 0;
+	Gamepad.update(time, is_active);
+	move := Gamepad.left();
+	println("%s: %s, South %s %s %s, left %.2f %.2f, trigger %.2f, asked %d", name, Gamepad.is_connected(), Gamepad.is_down(.South), Gamepad.is_pressed(.South), Gamepad.is_released(.South),
+		move.x, move.y, Gamepad.right_trigger(), asked);
+}
+
+main :: () {
+	Gamepad.is_ready = true;
+	Gamepad.reader = read;
+	Gamepad.shaker = rumble;
+	next("nobody");
+	next("nobody again");
+	Gamepad.rumble(1.0, 1.0);			//there is no gamepad
+
+	connected[2] = true;
+	states[2].buttons[0] = true;		//held already when it's connected
+	for 1..4 { next("search", 0.25); }
+	states[2].buttons[0] = false; next("released");
+	states[2].buttons[0] = true; states[2].left = { 0.5, -1.0 }; states[2].right_trigger = 0.75; next("pressed");
+	next("held");
+	println("player 2 %s %s, player 0 %s %s", Gamepad.is_connected(2), Gamepad.is_down(.South, 2), Gamepad.is_connected(0), Gamepad.is_down(.South, player = 0));
+
+	//More players, the first one is used without number
+	connected[0] = true; states[0].buttons[13] = true;
+	for 1..4 { next("second", 0.25); }
+	println("%s %s %s", Gamepad.is_down(.Right), Gamepad.is_down(.Right, 2), Gamepad.is_down(.South, 2));
+
+	//Other window
+	Gamepad.rumble(0.5, 0.05);
+	next("rumbles");
+	next("other window", is_active = false);
+	Gamepad.rumble(0.5, 0.05);
+	println(Gamepad.is_released(.South, 2));
+	next("back");
+	println("%s %s", Gamepad.is_down(.South, 2), Gamepad.is_pressed(.South, 2));
+
+	//Rumbling ends itself, by zero and with the gamepad
+	Gamepad.rumble(5.0, 0.05, 2); next("rumble"); next("end", 0.05);
+	Gamepad.rumble(0.3, 1.0, 2); Gamepad.rumble(0.0, 1.0, 2); Gamepad.rumble(0.0, 1.0, 2);
+	Gamepad.rumble(0.3, 1.0, 2);
+	connected[2] = false; next("disconnected", 0.01);
+	println("%s %s", Gamepad.is_connected(2), Gamepad.is_released(.South, 2));
+	next("quiet", 2.0);
+
+	for x: 0..4 { it := Gamepad.stick_of(x * 0.25, 0.0, 0.24); print("%.2f ", it.x); }
+	corner := Gamepad.stick_of(1.0, 1.0, 0.24); println("%.3f %.3f", corner.x, corner.y);
+	println("%.2f %.2f %.2f", Gamepad.trigger_of(0.1, 0.12), Gamepad.trigger_of(0.56, 0.12), Gamepad.trigger_of(1.0, 0.12));
+
+	//Numbers as they come from XInput
+	raw: Gamepad.XInputState;
+	println(sizeof(raw));
+	state: Gamepad.State;
+	for button: Gamepad.Button {
+		raw.buttons = cast(u16) Gamepad.BITS[cast(s64) button];
+		Gamepad.convert(&raw, &state);
+		for is_on, i: state.buttons { if is_on { print("%x %s, ", cast(s64) raw.buttons, cast(Gamepad.Button) i); } }
+	}
+	println();
+	raw.left_x = -32768; raw.left_y = 0; raw.right_x = 5000; raw.right_y = 32767; raw.left_trigger = 255; raw.right_trigger = 30;
+	Gamepad.convert(&raw, &state);
+	println("%.2f %.2f, %.2f %.2f, %.2f %.2f", state.left.x, state.left.y, state.right.x, state.right.y, state.left_trigger, state.right_trigger);
+	Gamepad.system_read(3, &state);		//the real one only can't end with error
+}

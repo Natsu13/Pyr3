@@ -1,0 +1,37 @@
+nobody: false, South false false false, left 0.00 0.00, trigger 0.00, asked 4
+nobody again: false, South false false false, left 0.00 0.00, trigger 0.00, asked 0
+search: true, South true false false, left 0.00 0.00, trigger 0.00, asked 1
+search: true, South true false false, left 0.00 0.00, trigger 0.00, asked 2
+search: true, South true false false, left 0.00 0.00, trigger 0.00, asked 2
+search: true, South true false false, left 0.00 0.00, trigger 0.00, asked 2
+released: true, South false false true, left 0.00 0.00, trigger 0.00, asked 1
+pressed: true, South true true false, left 0.50 -1.00, trigger 0.75, asked 1
+held: true, South true false false, left 0.50 -1.00, trigger 0.75, asked 1
+player 2 true true, player 0 false false
+second: true, South true false false, left 0.50 -1.00, trigger 0.75, asked 1
+second: true, South true false false, left 0.50 -1.00, trigger 0.75, asked 2
+second: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
+second: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
+true false true
+rumble 0 0.50
+rumbles: true, South false false false, left 0.00 0.00, trigger 0.00, asked 3
+rumble 0 0.00
+other window: true, South false false false, left 0.00 0.00, trigger 0.00, asked 0
+true
+back: true, South false false false, left 0.00 0.00, trigger 0.00, asked 4
+true false
+rumble 2 1.00
+rumble: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
+rumble 2 0.00
+end: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
+rumble 2 0.30
+rumble 2 0.00
+rumble 2 0.30
+disconnected: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
+false true
+quiet: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
+0.00 0.01 0.34 0.67 1.00 0.707 0.707
+0.00 0.50 1.00
+16
+1000 South, 2000 East, 4000 West, 8000 North, 100 LeftBumper, 200 RightBumper, 20 Back, 10 Start, 40 LeftStick, 80 RightStick, 1 Up, 2 Down, 4 Left, 8 Right, 
+-1.00 0.00, 0.15 -0.99, 1.00 0.00
