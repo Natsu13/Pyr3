@@ -248,16 +248,16 @@ generate_lines :: () {
 	start := image_data.count;
 	add_lines_to_data();
 	for i: 0..native_places.count - 1 {
-		//it's behind move_big_constant
+		//it's behind move_big_constant, address of the table is relocation
 		place := native_places[i];
 		switch #complete cast(NativeValue) native_kinds[i] {
-			case NativeValue.CODE { add_relocation(IN_CODE, place, symbol_in(IN_CODE, 0), true, 0); }
-			case NativeValue.LINES { add_relocation(IN_CODE, place, symbol_in(IN_DATA, start), true, 0); }
-			case NativeValue.PLACE { add_relocation(IN_CODE, place, symbol_in(IN_DATA, current_place), true, 0); }
+			case NativeValue.LINES {
+				table := relocations.data + place;
+				table.target.offset = start;
+			}
 			case NativeValue.CODE_SIZE { set_number(&image_code, place, image_code.count, 8); }
-			case NativeValue.GLOBALS { add_relocation(IN_CODE, place, symbol_in(IN_ZERO, 0), true, 0); }
 			case NativeValue.GLOBALS_SIZE { set_number(&image_code, place, zero_size, 8); }
-			case NativeValue.STACK { }
+			case NativeValue.CODE, NativeValue.PLACE, NativeValue.GLOBALS, NativeValue.STACK { }
 			case NativeValue.LINE_COUNT { set_number(&image_code, place, line_positions.count, 8); }
 		}
 	}
@@ -598,21 +598,32 @@ generate_callback :: (index: s64, label: s64) {
 	if is_arm { open_arm_frame(function, size); } else { open_frame(size); }
 	function.prologue_size = image_code.count - function.start;
 
-	//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
-	if foreign_arguments[0] != RCX {
-		move(R8, foreign_arguments[2]);
-		move(R9, foreign_arguments[3]);
-		move(RCX, foreign_arguments[0]);
-		move(RDX, foreign_arguments[1]);
-	}
+	//Where are they, the same is in generate_foreign_call
+	positions: Array(s64);		//register or place on the stack
+	on_stack: Array(bool);
+	numbers := 0;
+	floats := 0;
+	stacked := 0;
 	for i: 0..called.callback_kinds.count - 1 {
+		is_separated := are_floats_separated && is_float_kind(cast(Kind) called.callback_kinds[i]);
+		position := if is_separated then floats else numbers;
+		is_stacked := position >= (if is_separated then 8 else first_stack_argument);
+		on_stack.add(is_stacked);
+		positions.add(if is_stacked then stacked else position);
+		if is_stacked { stacked++; } else if is_separated { floats++; } else { numbers++; }
+	}
+	//Every one is read from the same or earlier register than where it goes, so from the last one is nothing overwritten
+	i := called.callback_kinds.count - 1;
+	while i >= 0 {
 		kind := cast(Kind) called.callback_kinds[i];
-		if i >= 4 {		//behind the frame, address of return and place for the first four
-			extend(RAX, at(RSP, size + 8 + 8 * i), kind);
-			move_to_place(at(RSP, 8 * i), RAX);
-		}
-		else if is_float_kind(kind) { store_float(argument_registers[i], i, kind == Kind.F64); }
-		else if kind_size(kind) < 8 { extend(argument_registers[i], argument_registers[i], kind); }
+		reg := RAX;
+		if i < 4 { reg = argument_registers[i]; }
+		if on_stack[i] { extend(reg, at(RSP, size + 8 + foreign_stack_offset + 8 * positions[i]), kind); }	//behind the frame and address of return
+		else if is_float_kind(kind) { store_float(reg, positions[i], kind == Kind.F64); }
+		else if kind_size(kind) < 8 { extend(reg, foreign_arguments[positions[i]], kind); }
+		else { move(reg, foreign_arguments[positions[i]]); }
+		if i >= 4 { move_to_place(at(RSP, 8 * i), RAX); }
+		i--;
 	}
 	place := at(symbol_in(IN_DATA, current_place));
 	move(RAX, place);
@@ -748,9 +759,22 @@ generate_instruction :: (it: *NativeInstruction) {
 				save_result(it.r, RAX);
 				return;
 			}
-			move_big_constant(RAX);		//changed at the end
-			native_places.add(image_code.count - 8);
-			native_kinds.add(it.imm);
+			//Addresses can't be numbers, library for Linux doesn't know where it will be
+			switch cast(NativeValue) it.imm {
+				case NativeValue.CODE { move_address(RAX, symbol_in(IN_CODE, 0)); }
+				case NativeValue.PLACE { move_address(RAX, symbol_in(IN_DATA, current_place)); }
+				case NativeValue.GLOBALS { move_address(RAX, symbol_in(IN_ZERO, 0)); }
+				case NativeValue.LINES {	//changed at the end
+					move_address(RAX, symbol_in(IN_DATA, 0));
+					native_places.add(relocations.count - 1);
+					native_kinds.add(it.imm);
+				}
+				else {
+					move_big_constant(RAX);
+					native_places.add(image_code.count - 8);
+					native_kinds.add(it.imm);
+				}
+			}
 			save_result(it.r, RAX);
 		}
 		else { generate_typed(it); }

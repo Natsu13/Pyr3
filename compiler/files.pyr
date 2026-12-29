@@ -214,14 +214,20 @@ create_relocation_table :: () -> Array(u8) {
 	return table;
 }
 
-//Names of procedures for other programs, it's in the library
-create_exports :: (address: s64, name: string) -> Array(u8) {
+//By name, Windows needs it
+sorted_exports :: () -> Array(*Exported) {
 	sorted: Array(*Exported);
 	for it: exports.list() {
 		position := 0;
 		while position < sorted.count && is_before(sorted[position].name, it.name) { position++; }
 		sorted.insert(position, it);
 	}
+	return sorted;
+}
+
+//Names of procedures for other programs, it's in the library
+create_exports :: (address: s64, name: string) -> Array(u8) {
+	sorted := sorted_exports();
 	count := sorted.count;
 	names_address := address + 40 + count * 10;
 	table: Array(u8);
@@ -381,7 +387,8 @@ write_exe :: (file: string, without_console: bool) -> bool {
 }
 
 // ---------------------------------------- Linux
-ELF_BASE :: 0x400000;		//program is always at the same address
+PROGRAM_BASE :: 0x400000;	//program is always at the same address, library can be anywhere and its addresses start by zero
+elf_base :: () -> s64 { return if exports.count > 0 then 0 else PROGRAM_BASE; }
 ARM_PAGE :: 0x10000;		//the biggest one which the system can have
 
 add_name :: (names: *Array(u8), name: string) -> s64 {
@@ -403,8 +410,19 @@ add_dynamic :: (table: *Array(u8), kind: s64, value: s64) {
 
 elf_loader :: () -> string { return if is_arm then "/lib/ld-linux-aarch64.so.1" else "/lib64/ld-linux-x86-64.so.2"; }
 
-//Tables for system loader: which libraries and procedures are needed. Returns offsets of the main table, name of the loader and place for addresses
-add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
+//Offsets of tables in data, in this order
+elf_slots := 0;			//system writes addresses of foreign procedures there
+elf_symbols := 0;
+elf_relocations := 0;
+elf_hash := 0;
+elf_text := 0;
+elf_text_size := 0;
+elf_loader_name := 0;	//only for program
+elf_table := 0;
+
+//Tables for system loader: which libraries and procedures are needed and what is in this library
+add_elf_tables :: (code_address: s64, data_address: s64) {
+	is_library := exports.count > 0;
 	names: Array(u8);
 	names.add(0);
 	dynamic: Array(u8);
@@ -415,53 +433,77 @@ add_elf_tables :: (data_address: s64) -> s64, s64, s64 {
 		add_dynamic(&dynamic, 1, add_name(&names, imports[i].library));		//NEEDED
 	}
 
-	slots := start_table();
-	fill_to(&image_data, slots + imports.count * 8);
+	elf_slots = start_table();
+	fill_to(&image_data, elf_slots + imports.count * 8);
 
-	symbols := start_table();
+	elf_symbols = start_table();
 	add_number(&image_data, 0, 24);
 	for i: 0..imports.count - 1 {
 		add_number(&image_data, add_name(&names, imports[i].name), 4);
 		add_number(&image_data, 0x12, 4);			//global function
 		add_number(&image_data, 0, 16);
 	}
+	exported := sorted_exports();
+	for it: exported.list() {
+		add_number(&image_data, add_name(&names, it.name), 4);
+		add_number(&image_data, 0x10012, 4);		//the first section is code
+		add_number(&image_data, code_address + it.position, 8);
+		add_number(&image_data, 0, 8);
+	}
 
-	relocated := start_table();
+	//Addresses in data are changed by the loader when it knows where the library is, they are filled in finish_library
+	elf_relocations = start_table();
+	absolute_count := 0;
+	if is_library { for i: 0..relocations.count - 1 { if relocations[i].is_absolute { absolute_count++; } } }
+	fill_to(&image_data, elf_relocations + absolute_count * 24);
 	for i: 0..imports.count - 1 {
-		add_number(&image_data, data_address + slots + i * 8, 8);
+		add_number(&image_data, data_address + elf_slots + i * 8, 8);
 		add_number(&image_data, (i + 1) << 32 | (if is_arm then 1025 else 6), 8);	//GLOB_DAT
 		add_number(&image_data, 0, 8);
 	}
 
-	//Everything is in one list, nobody searches symbols in this file
-	hash := start_table();
+	//Everything is in one list, only library has something to search there
+	elf_hash = start_table();
+	count := imports.count + exports.count;
 	add_number(&image_data, 1, 4);
-	add_number(&image_data, imports.count + 1, 4);
+	add_number(&image_data, count + 1, 4);
 	add_number(&image_data, 1, 4);
 	add_number(&image_data, 0, 4);
-	for i: 1..imports.count {
-		if i < imports.count { add_number(&image_data, i + 1, 4); } else { add_number(&image_data, 0, 4); }
+	for i: 1..count { add_number(&image_data, if i < count then i + 1 else 0, 4); }
+
+	elf_text = start_table();
+	add_bytes(&image_data, names);
+	elf_text_size = names.count;
+	if !is_library {
+		elf_loader_name = start_table();
+		add_name(&image_data, elf_loader());
 	}
 
-	text := start_table();
-	add_bytes(&image_data, names);
-	loader := start_table();
-	add_name(&image_data, elf_loader());
-
-	add_dynamic(&dynamic, 4, data_address + hash);
-	add_dynamic(&dynamic, 5, data_address + text);
-	add_dynamic(&dynamic, 6, data_address + symbols);
-	add_dynamic(&dynamic, 7, data_address + relocated);
-	add_dynamic(&dynamic, 8, imports.count * 24);
+	add_dynamic(&dynamic, 4, data_address + elf_hash);
+	add_dynamic(&dynamic, 5, data_address + elf_text);
+	add_dynamic(&dynamic, 6, data_address + elf_symbols);
+	add_dynamic(&dynamic, 7, data_address + elf_relocations);
+	add_dynamic(&dynamic, 8, (absolute_count + imports.count) * 24);
 	add_dynamic(&dynamic, 9, 24);
 	add_dynamic(&dynamic, 10, names.count);
 	add_dynamic(&dynamic, 11, 24);
 	add_dynamic(&dynamic, 24, 0);
-	add_dynamic(&dynamic, 21, 0);		//debugger finds there loaded libraries
+	if !is_library { add_dynamic(&dynamic, 21, 0); }		//debugger finds there loaded libraries
 	add_dynamic(&dynamic, 0, 0);
-	table := start_table();
+	elf_table = start_table();
 	add_bytes(&image_data, dynamic);
-	return table, loader, slots;
+}
+
+finish_library :: () {
+	place := elf_relocations;
+	for i: 0..relocations.count - 1 {
+		it := relocations.data + i;
+		if !it.is_absolute { continue; }
+		set_number(&image_data, place, section_addresses[it.section] + it.offset, 8);
+		set_number(&image_data, place + 8, if is_arm then 1027 else 8, 8);		//RELATIVE
+		set_number(&image_data, place + 16, section_addresses[it.target.section] + it.target.offset, 8);
+		place += 24;
+	}
 }
 
 add_elf_header :: (content: *Array(u8), kind: s64, flags: s64, offset: s64, address: s64, file_size: s64, memory_size: s64, alignment: s64) {
@@ -478,16 +520,17 @@ add_elf_header :: (content: *Array(u8), kind: s64, flags: s64, offset: s64, addr
 elf_sections: Array(u8);
 elf_section_names: Array(u8);
 elf_section_count := 0;
-add_elf_section :: (name: string, type: s64, flags: s64, address: s64, offset: s64, size: s64, alignment: s64) {
+add_elf_section :: (name: string, type: s64, flags: s64, address: s64, offset: s64, size: s64, alignment: s64, link: s64 = 0, info: s64 = 0, entry_size: s64 = 0) {
 	add_number(&elf_sections, elf_section_names.count, 4);
 	add_number(&elf_sections, type, 4);
 	add_number(&elf_sections, flags, 8);
 	add_number(&elf_sections, address, 8);
 	add_number(&elf_sections, offset, 8);
 	add_number(&elf_sections, size, 8);
-	add_number(&elf_sections, 0, 8);
+	add_number(&elf_sections, link, 4);
+	add_number(&elf_sections, info, 4);
 	add_number(&elf_sections, alignment, 8);
-	add_number(&elf_sections, 0, 8);
+	add_number(&elf_sections, entry_size, 8);
 	add_ended_text(&elf_section_names, name);
 	elf_section_count++;
 }
@@ -497,23 +540,37 @@ add_debug_section :: (content: *Array(u8), name: string, added: Array(u8)) {
 	add_bytes(content, added);
 }
 
-//Only debuggers read sections, system doesn't need them
+//Section with table for the loader
+add_table_section :: (name: string, type: s64, flags: s64, data_offset: s64, from: s64, to: s64, link: s64, info: s64, entry_size: s64) {
+	add_elf_section(name, type, flags, section_addresses[IN_DATA] + from, data_offset + from, to - from, 8, link, info, entry_size);
+}
+
+//Only debuggers read sections, system doesn't need them. Library has always some, linker finds there its procedures
 add_elf_sections :: (content: *Array(u8), data_offset: s64) {
 	code := section_addresses[IN_CODE];
 	zero := section_addresses[IN_ZERO];
 	fill_to(&elf_sections, 64);			//the first one is empty
 	add_number(&elf_section_names, 0, 1);
 	elf_section_count = 1;
-	add_elf_section(".text", 1, 6, code, code - ELF_BASE, image_code.count, 16);
-	add_elf_section(".data", 1, 3, section_addresses[IN_DATA], data_offset, image_data.count, 16);
+	add_elf_section(".text", 1, 6, code, code - elf_base(), image_code.count, 16);
+	add_elf_section(".data", 1, 3, section_addresses[IN_DATA], data_offset, if exports.count > 0 then elf_symbols else image_data.count, 16);
 	add_elf_section(".bss", 8, 3, zero, data_offset + image_data.count, zero_size, 16);
-	prepare_dwarf(code, zero);
-	nodes: Array(u8);
-	add_nodes(&nodes);
-	add_debug_section(content, ".debug_abbrev", nodes);
-	add_debug_section(content, ".debug_info", dwarf_info);
-	add_debug_section(content, ".debug_line", dwarf_lines);
-	add_debug_section(content, ".debug_frame", dwarf_frames);
+	if exports.count > 0 {	//.text is 1, that's in symbols too
+		add_table_section(".dynsym", 11, 2, data_offset, elf_symbols, elf_relocations, 5, 1, 24);	//only the first one is local
+		add_table_section(".dynstr", 3, 2, data_offset, elf_text, elf_text + elf_text_size, 0, 0, 0);
+		add_table_section(".rela.dyn", 4, 2, data_offset, elf_relocations, elf_hash, 4, 0, 24);
+		add_table_section(".hash", 5, 2, data_offset, elf_hash, elf_text, 4, 0, 4);
+		add_table_section(".dynamic", 6, 3, data_offset, elf_table, image_data.count, 5, 0, 16);
+	}
+	if with_places {
+		prepare_dwarf(code, zero);
+		nodes: Array(u8);
+		add_nodes(&nodes);
+		add_debug_section(content, ".debug_abbrev", nodes);
+		add_debug_section(content, ".debug_info", dwarf_info);
+		add_debug_section(content, ".debug_line", dwarf_lines);
+		add_debug_section(content, ".debug_frame", dwarf_frames);
+	}
 	names_size := elf_section_names.count + 10;		//with its own name
 	add_elf_section(".shstrtab", 3, 0, 0, content.count, names_size, 1);
 	add_bytes(content, elf_section_names);
@@ -525,38 +582,38 @@ add_elf_sections :: (content: *Array(u8), data_offset: s64) {
 }
 
 create_elf :: () -> string {
-	is_dynamic := imports.count > 0;
+	is_library := exports.count > 0;
+	base := elf_base();
+	is_dynamic := is_library || imports.count > 0;
 	header_count := 3;
-	if is_dynamic { header_count = 5; }
+	if is_library { header_count = 4; } else if is_dynamic { header_count = 5; }
 	code_offset := align(64 + header_count * 56, 16);
 	code_end := code_offset + image_code.count;
 
 	//The same page of file can be in memory twice, so nothing must be aligned in the file
 	data_offset := align(code_end, 16);
 	page := if is_arm then ARM_PAGE else FILE_PAGE;
-	data_address := align(ELF_BASE + code_end, page) + data_offset % page;
+	data_address := align(base + code_end, page) + data_offset % page;
 
-	table := 0;
-	loader := 0;
-	slots := 0;
-	if is_dynamic { table, loader, slots = add_elf_tables(data_address); }
+	if is_dynamic { add_elf_tables(base + code_offset, data_address); }
 	zero_address := align(data_address + image_data.count, 16);
 
-	section_addresses[IN_CODE] = ELF_BASE + code_offset;
+	section_addresses[IN_CODE] = base + code_offset;
 	section_addresses[IN_DATA] = data_address;
 	section_addresses[IN_ZERO] = zero_address;
 	import_places: Array(s64);
-	for i: 0..imports.count - 1 { import_places.add(data_address + slots + i * 8); }
+	for i: 0..imports.count - 1 { import_places.add(data_address + elf_slots + i * 8); }
 	finish_relocations(0, import_places);
+	if is_library { finish_library(); }
 
 	content: Array(u8);
 	add_number(&content, 0x464C457F, 4);	//ELF
 	add_number(&content, 0x10102, 4);		//64 bits, little endian
 	add_number(&content, 0, 8);
-	add_number(&content, 2, 2);				//executable
+	add_number(&content, if is_library then 3 else 2, 2);	//it can be loaded anywhere or only at its address
 	add_number(&content, if is_arm then 183 else 62, 2);	//ARM64 or x64
 	add_number(&content, 1, 4);
-	add_number(&content, section_addresses[IN_CODE] + entry, 8);
+	add_number(&content, if is_library then 0 else section_addresses[IN_CODE] + entry, 8);
 	add_number(&content, 64, 8);			//here are the next headers
 	add_number(&content, 0, 12);
 	add_number(&content, 64, 2);
@@ -566,17 +623,17 @@ create_elf :: () -> string {
 	add_number(&content, 0, 4);
 
 	size := image_data.count;
-	if is_dynamic { add_elf_header(&content, 3, 4, data_offset + loader, data_address + loader, elf_loader().count + 1, elf_loader().count + 1, 1); }
-	add_elf_header(&content, 1, 5, 0, ELF_BASE, code_end, code_end, page);
+	if is_dynamic && !is_library { add_elf_header(&content, 3, 4, data_offset + elf_loader_name, data_address + elf_loader_name, elf_loader().count + 1, elf_loader().count + 1, 1); }
+	add_elf_header(&content, 1, 5, 0, base, code_end, code_end, page);
 	add_elf_header(&content, 1, 6, data_offset, data_address, size, zero_address + zero_size - data_address, page);
-	if is_dynamic { add_elf_header(&content, 2, 6, data_offset + table, data_address + table, size - table, size - table, 8); }
+	if is_dynamic { add_elf_header(&content, 2, 6, data_offset + elf_table, data_address + elf_table, size - elf_table, size - elf_table, 8); }
 	add_elf_header(&content, 0x6474E551, 6, 0, 0, 0, 0, 16);
 
 	fill_to(&content, code_offset);
 	add_bytes(&content, image_code);
 	fill_to(&content, data_offset);
 	add_bytes(&content, image_data);
-	if with_places { add_elf_sections(&content, data_offset); }	//not for program run directly
+	if with_places || is_library { add_elf_sections(&content, data_offset); }	//not for program run directly
 	return to_text(content);
 }
 

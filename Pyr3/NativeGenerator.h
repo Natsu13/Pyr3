@@ -42,7 +42,7 @@ private:
 	};
 	vector<CodeLine> lines;
 	int frame = 0;
-	vector<Relocation> native_values;		//they are known at the end
+	vector<pair<size_t, NativeValue>> native_values;	//places of values known at the end
 
 	//State of procedure which is just now generating
 	const NativeCode* procedure = NULL;

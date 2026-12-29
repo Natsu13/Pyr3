@@ -1,4 +1,5 @@
 # Runs all tests: .\tests\run.ps1 [-Exe path\to\Pyr3.exe] [-Build] [-Target linux-x64] [-Pyr] [-Debugger] [-Jobs 4]
+#   library\*.c    programs for gcc which use library built from .pyr with the same name, only on Linux
 #   -Build         every program is built to exe first and then the exe is tested, programs from errors with --debug
 #                  .addresses are lines which must be printed by --address for addresses from the exe without --debug
 #   ok\*.pyr       output must be same as in .expected and exit code 0
@@ -75,16 +76,18 @@ $functions = {
     #wsl.exe can't pass all letters in arguments
     function Get-LinuxPath($path) { '/mnt/' + $path.Substring(0, 1).ToLower() + $path.Substring(2).Replace('\', '/') }
     function Start-Linux($command, $keyboard) {
-        [IO.File]::WriteAllText("$folder\start.sh", "export DISPLAY=`${DISPLAY:-:0}`nexec $command`n")
+        [IO.File]::WriteAllText("$folder\start.sh", "export DISPLAY=`${DISPLAY:-:0} LD_LIBRARY_PATH=.`n$(if (-not $isC) { 'exec ' })$command`n")
         return Start-Program 'wsl.exe' "-e sh `"$(Get-LinuxPath "$folder\start.sh")`"" $keyboard
     }
 
-    #Library for the test is built next to it, then it's used by #foreign "name.dll"
+    #Library for the test is built next to it, then it's used by #foreign "name.dll" or "name.so"
     function Get-LibraryProblem {
         $file = "$root\tests\library\$library"
         $debug = if ($Debugger) { '--debug --no-optimize' } else { '' }
         $builder = if ($Pyr) { $compiler } else { $Exe }
-        $result = Start-Program $builder "$debug `"--build=$folder\$([IO.Path]::ChangeExtension($library, '.dll'))`" `"$file`""
+        $built = "$folder\$([IO.Path]::ChangeExtension($library, $(if ($isLinux) { '.so' } else { '.dll' })))"
+        if ($Pyr -and $isLinux) { $result = Start-Linux "'$(Get-LinuxPath $compiler)' '--build=$(Get-LinuxPath $built)' '$(Get-LinuxPath $file)'" }
+        else { $result = Start-Program $builder "$debug --target=$Target `"--build=$built`" `"$file`"" }
         if ($result.Code -ne 0) { return "library can't be built:`n$($result.Output)" }
     }
 
@@ -144,7 +147,11 @@ $run_test = {
         $problem = Get-LibraryProblem
         if ($problem) { return $problem }
     }
-    if ($Pyr -and $isLinux) {
+    if ($isC) {
+        Copy-Item $test.FullName $folder
+        $result = Start-Linux $c_command
+    }
+    elseif ($Pyr -and $isLinux) {
         $options = $options.Replace("=$root/", "=$(Get-LinuxPath $root)/")
         $result = Start-Linux "'$(Get-LinuxPath $compiler)' $options '$(Get-LinuxPath $test.FullName)' $arguments" $keyboard
     }
@@ -172,12 +179,23 @@ $run_test = {
 #File start.sh is there only when something must run on the other computer. Without -Pyr are errors of the compiler checked here
 $build_test = {
     $command = "../program $arguments"
-    if ($Pyr) { $command = "../../pyr $($options.Replace("=$root/", '=../../')) '../../tests/$($test.Directory.Name)/$($test.Name)' $arguments" }
+    $library_command = ''
+    if ($library -and $Pyr) { $library_command = "../../pyr --build=$([IO.Path]::ChangeExtension($library, '.so')) ../../tests/library/$library > built || exit`n" }
+    elseif ($library) {
+        $problem = Get-LibraryProblem
+        if ($problem) { return $problem }
+        $library_command = "cp ../*.so ../*.h .`n"
+    }
+    if ($isC) {
+        Copy-Item $test.FullName $folder
+        $command = "cp ../*.c .`n$c_command"
+    }
+    elseif ($Pyr) { $command = "../../pyr $($options.Replace("=$root/", '=../../')) '../../tests/$($test.Directory.Name)/$($test.Name)' $arguments" }
     else {
         $result = Start-Build "$folder\program"
         if ($result.Code -ne 0) { return Get-Problem $result }
     }
-    [IO.File]::WriteAllText("$folder\start.sh", "export DISPLAY=`${DISPLAY:-:0}`nexec $command`n")
+    [IO.File]::WriteAllText("$folder\start.sh", "export DISPLAY=`${DISPLAY:-:0} LD_LIBRARY_PATH=.`n$library_command$(if (-not $isC) { 'exec ' })$command`n")
     if ($keyboard) { Copy-Item $keyboard "$folder\input" } else { [IO.File]::WriteAllText("$folder\input", '') }
 }
 
@@ -216,27 +234,35 @@ if ($isLinux) {
     if ($Remote) { ssh.exe -o BatchMode=yes $Remote 'test -S /tmp/.X11-unix/X0' } else { wsl.exe -e test -S /tmp/.X11-unix/X0 }
     $hasScreen = $LASTEXITCODE -eq 0
     if (-not $hasScreen) { Write-Host 'There is no screen, tests with window are skipped' }
+    if ($Remote) { ssh.exe -o BatchMode=yes $Remote 'command -v gcc > /dev/null' } else { wsl.exe -e sh -c 'command -v gcc > /dev/null' }
+    $hasC = $LASTEXITCODE -eq 0
+    if (-not $hasC) { Write-Host 'There is no gcc, programs in C are skipped' }
 }
+#Programs in C which use library made from .pyr with the same name
+if ($hasC) { $folders += "$PSScriptRoot\library\*.c" }
 $tests = foreach ($test in Get-ChildItem $folders) {
     $name = "$($test.Directory.Name)\$($test.BaseName)"
     if ($isArm -and $name -in $only_x64) { continue }
     $isError = $test.Directory.Name -eq 'errors' -or $name -like 'arm64\*_errors' -or $name -like 'wasm\*_errors'
     $isTesting = $test.Directory.Name -eq 'testing'
+    $isC = $test.Extension -eq '.c'
+    $c_command = "gcc -Wall -Wextra -Werror $($test.Name) ./$($test.BaseName).so -o program && exec ./program"
 
     $options = if ((Get-Content $test.FullName -TotalCount 1) -match '^//run: (.+)$') { $Matches[1].Replace('=tests/', "=$root/tests/") } else { '' }
     $arguments = if ((Get-Content $test.FullName -TotalCount 1 -Encoding UTF8) -match '^//arguments: (.+)$') { $Matches[1] } else { '' }
-    $library = if ((Get-Content $test.FullName -TotalCount 1) -match '^//library: (.+)$') { $Matches[1] } else { '' }
+    $library = if ((Get-Content $test.FullName -TotalCount 1) -match '^//library: (.+)$') { $Matches[1] } elseif ($isC) { "$($test.BaseName).pyr" } else { '' }
     $keyboard = [IO.Path]::ChangeExtension($test.FullName, '.input')
     if (-not (Test-Path $keyboard)) { $keyboard = $null }
     #Debuger with memory is only in the compiler in C++. Without the library Windows doesn't start the exe at all
     if (($Build -and $options -match '--(memory|bytecode)') -or ($Pyr -and $options -match '--memory')) { continue }
     if (($Pyr -or (Split-Path $Exe -Leaf) -eq 'pyr.exe') -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
     if (($Build -or $isLinux) -and $test.BaseName -in 'missing_library', 'missing_procedure') { continue }
+    if ($isWasm -and $library) { continue }
     if (($isLinux -or $isWasm) -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
     if ($isLinux -and -not $hasScreen -and $test.BaseName -in 'window_module', 'draw_module') { continue }
     if ($isWasm -and ($test.BaseName -in $not_in_wasm -or $name -in $not_in_wasm)) { continue }
 
-    $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; library = $library; keyboard = $keyboard; isAddresses = $false }
+    $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; library = $library; isC = $isC; c_command = $c_command; keyboard = $keyboard; isAddresses = $false }
     @{ Name = $name; Values = $values }
     if ($Build -and (Test-Path ([IO.Path]::ChangeExtension($test.FullName, '.addresses')))) {
         $values = $values.Clone()

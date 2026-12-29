@@ -19,7 +19,7 @@
 static void print_help() {
 	printf("Usage: Pyr3 [options] file.pyr [arguments of the program]\n\n"
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
-		"                      --build=name.dll is library with procedures marked by #export, name.h is for C\n"
+		"                      --build=name.dll or name.so is library with procedures marked by #export, name.h is for C\n"
 		"                      --build=name.js is the same for JavaScript\n"
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
@@ -280,15 +280,16 @@ int main(int argc, char* argv[])
 		}
 	}
 
-	if (target == NULL) target = find_target(is_page(fs::u8path(build_name)) || is_script(fs::u8path(build_name)) ? "wasm" : "");
+	if (target == NULL) target = find_target(is_page(fs::u8path(build_name)) || is_script(fs::u8path(build_name)) ? "wasm" : is_shared_object(fs::u8path(build_name)) ? "linux-x64" : "");
 	bool is_module = build && is_script(fs::u8path(build_name));
 	if (is_module && !is_wasm(target)) {
 		printf("Library .js can be only for wasm\n");
 		return 2;
 	}
 	bool is_library = is_module || (build && is_library_file(fs::u8path(build_name)));
-	if (is_library && !is_module && target != find_target("windows-x64")) {
-		printf("Library .dll can be only for windows-x64\n");
+	bool is_for_linux = target->system == string("Linux");
+	if (is_library && !is_module && (is_shared_object(fs::u8path(build_name)) ? !is_for_linux : target != find_target("windows-x64"))) {
+		printf(is_shared_object(fs::u8path(build_name)) ? "Library .so can be only for linux-x64 and linux-arm64\n" : "Library .dll can be only for windows-x64\n");
 		return 2;
 	}
 	if (test && (!addresses.empty() || print_memory || !memory_lines.empty() || print_tokens || (build && run))) {

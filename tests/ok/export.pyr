@@ -1,21 +1,23 @@
 //library: export.pyr
 File :: #import "file";
+#if OS == Windows { LIB :: "export.dll"; }
+else #if OS == Linux { LIB :: "export.so"; }
 
-area :: (width: f64, height: f64) -> f64 #foreign "export.dll";
-greet :: (name: string) -> string #foreign "export.dll";
-sum_all :: (values: ptr, count: s64) -> s64 #foreign "export.dll";
-double_all :: (values: ptr, count: s64, other: s64) #foreign "export.dll";
-numbers :: (count: s64, result_count: *s64) -> *s64 #foreign "export.dll";
-many :: (a: s8, b: float, c: u16, d: f64, e: s32, f: float, g: bool, h: s32, i: string, j: ptr, j_count: s64, k: f64) -> float #foreign "export.dll";
-next_color :: (color: s32) -> s32 #foreign "export.dll";
+area :: (width: f64, height: f64) -> f64 #foreign LIB;
+greet :: (name: string) -> string #foreign LIB;
+sum_all :: (values: ptr, count: s64) -> s64 #foreign LIB;
+double_all :: (values: ptr, count: s64, other: s64) #foreign LIB;
+numbers :: (count: s64, result_count: *s64) -> *s64 #foreign LIB;
+many :: (a: s8, b: float, c: u16, d: f64, e: s32, f: float, g: bool, h: s32, i: string, j: ptr, j_count: s64, k: f64) -> float #foreign LIB;
+next_color :: (color: s32) -> s32 #foreign LIB;
 Point :: struct #c_struct { name: u8; x: f64; y: float; class: s16[3]; next: *Point; }
-move :: (point: *Point, x: f64) -> *Point #foreign "export.dll";
-count_calls :: () -> s64 #foreign "export.dll";
-prepared_text :: () -> ptr #foreign "export.dll";
-collected :: (count: s64) -> string #foreign "export.dll";
-in_threads :: () -> s64 #foreign "export.dll";
-from_part :: () -> bool #foreign "export.dll";
-export_free :: (address: ptr) #foreign "export.dll";
+move :: (point: *Point, x: f64) -> *Point #foreign LIB;
+count_calls :: () -> s64 #foreign LIB;
+prepared_text :: () -> ptr #foreign LIB;
+collected :: (count: s64) -> string #foreign LIB;
+in_threads :: () -> s64 #foreign LIB;
+from_part :: () -> bool #foreign LIB;
+export_free :: (address: ptr) #foreign LIB;
 
 main :: () {
 	println(IS_LIBRARY);

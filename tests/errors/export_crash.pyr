@@ -1,3 +1,5 @@
 //library: export.pyr
-fail_now :: (index: s64) -> s64 #foreign "export.dll";
+#if OS == Windows { LIB :: "export.dll"; }
+else #if OS == Linux { LIB :: "export.so"; }
+fail_now :: (index: s64) -> s64 #foreign LIB;
 main :: () { fail_now(7); println("not here"); }

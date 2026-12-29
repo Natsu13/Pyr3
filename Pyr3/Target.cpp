@@ -29,7 +29,9 @@ bool is_page(const fs::path& file) { return _stricmp(file.extension().u8string()
 
 bool is_script(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".js") == 0; }
 
-bool is_library_file(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".dll") == 0; }
+bool is_shared_object(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".so") == 0; }
+
+bool is_library_file(const fs::path& file) { return is_shared_object(file) || _stricmp(file.extension().u8string().c_str(), ".dll") == 0; }
 
 static string base64(const string& bytes) {
 	const char* letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

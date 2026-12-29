@@ -48,6 +48,8 @@ int64_t count_calls(void);
 char* prepared_text(void);	//it must be freed by export_free
 char* collected(int64_t count);	//it must be freed by export_free
 int64_t in_threads(void);
+int64_t overflow(int64_t depth);
+double many_numbers(int32_t a, int64_t b, uint8_t c, int16_t d, double e, int32_t f, int8_t g, int64_t h, bool i, float j, int32_t k);
 int64_t fail_now(int64_t index);
 void export_free(void* address);
 

@@ -52,5 +52,10 @@ in_threads :: () -> s64 #export {
 	return result;
 }
 
+overflow :: (depth: s64) -> s64 #export { return overflow(depth + 1) + 1; }
+many_numbers :: (a: s32, b: s64, c: u8, d: s16, e: f64, f: s32, g: s8, h: s64, i: bool, j: float, k: s32) -> f64 #export {
+	println("%d %d %d %d %.2f %d %d %d %s %.2f %d", a, b, c, d, e, f, g, h, i, j, k);
+	return e + j;
+}
 fail_now :: (index: s64) -> s64 #export { list: s64[3]; return list[index]; }
 main :: () { println("nobody calls it"); }

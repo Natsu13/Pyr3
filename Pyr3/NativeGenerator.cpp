@@ -56,21 +56,13 @@ void NativeGenerator::generate_lines() {
 
 	size_t code_size = image.code.size();
 	for (auto& it : native_values) {
-		//it's behind Assembler::big_constant
-		auto value = (NativeValue)it.rest;
-		it.rest = 0;
-		long long number = 0;
-		switch (value) {
-		case NATIVE_CODE:		it.target = { SECTION_CODE, 0 }; break;
-		case NATIVE_LINES:		it.target = { SECTION_DATA, start }; break;
-		case NATIVE_PLACE:		it.target = current_place; break;
-		case NATIVE_GLOBALS:	it.target = { SECTION_ZERO, 0 }; break;
-		case NATIVE_CODE_SIZE:	number = (long long)code_size; break;
-		case NATIVE_GLOBALS_SIZE: number = (long long)image.zero_size; break;
-		default:				number = (long long)lines.size(); break;
+		//it's behind Assembler::big_constant, address of the table is relocation
+		if (it.second == NATIVE_LINES) {
+			image.relocations[it.first].target.offset = start;
+			continue;
 		}
-		if (number != 0 || value == NATIVE_LINE_COUNT) memcpy(&image.code[it.offset], &number, 8);
-		else image.relocations.push_back(it);
+		size_t number = it.second == NATIVE_CODE_SIZE ? code_size : it.second == NATIVE_GLOBALS_SIZE ? image.zero_size : lines.size();
+		memcpy(&image.code[it.first], &number, 8);
 	}
 }
 
@@ -308,21 +300,26 @@ void NativeGenerator::generate_callbacks() {
 		else code.open_frame(size);
 		function.prologue_size = (int)(code.position() - function.start);
 
-		//rsi and rdi are not arguments of our procedures, so nothing is overwritten in this order
-		if (platform.arguments[0] != RCX) {
-			code.move(R8, platform.arguments[2]);
-			code.move(R9, platform.arguments[3]);
-			code.move(RCX, platform.arguments[0]);
-			code.move(RDX, platform.arguments[1]);
+		//Where are they, the same is in generate_foreign_call
+		vector<int> positions;	//register or place on the stack
+		vector<bool> on_stack;
+		int numbers = 0, floats = 0, stacked = 0;
+		for (auto kind : called.callback_parameters) {
+			bool is_separated = platform.are_floats_separated && is_float_kind(kind);
+			int& position = is_separated ? floats : numbers;
+			bool is_stacked = position >= (is_separated ? 8 : platform.first_stack_argument);
+			on_stack.push_back(is_stacked);
+			positions.push_back(is_stacked ? stacked++ : position++);
 		}
-		for (int i = 0; i < count; i++) {
+		//Every one is read from the same or earlier register than where it goes, so from the last one is nothing overwritten
+		for (int i = count - 1; i >= 0; i--) {
 			auto kind = called.callback_parameters[i];
-			if (i >= 4) { //behind the frame, address of return and place for the first four
-				code.extend(RAX, Operand(RSP, size + 8 + 8 * i), kind);
-				code.store(Operand(RSP, 8 * i), RAX);
-			}
-			else if (is_float_kind(kind)) code.store_float(ARGUMENT_REGISTERS[i], i, kind == KIND_F64);
-			else if (kind_size(kind) < 8) code.extend(ARGUMENT_REGISTERS[i], ARGUMENT_REGISTERS[i], kind);
+			Reg reg = i < 4 ? ARGUMENT_REGISTERS[i] : RAX;
+			if (on_stack[i]) code.extend(reg, Operand(RSP, size + 8 + platform.stack_offset + 8 * positions[i]), kind); //behind the frame and address of return
+			else if (is_float_kind(kind)) code.store_float(reg, positions[i], kind == KIND_F64);
+			else if (kind_size(kind) < 8) code.extend(reg, platform.arguments[positions[i]], kind);
+			else code.move(reg, platform.arguments[positions[i]]);
+			if (i >= 4) code.store(Operand(RSP, 8 * i), RAX);
 		}
 		code.move(RAX, current_place);
 		code.store(Operand(RSP, size - 16), RAX);
@@ -511,8 +508,18 @@ void NativeGenerator::generate_instruction(const NativeInstruction& it) {
 			save(it.r, RAX);
 			break;
 		}
-		code.big_constant(RAX); //changed at the end
-		native_values.push_back({ SECTION_CODE, code.position() - 8, {}, true, (int)imm });
+		//Addresses can't be numbers, library for Linux doesn't know where it will be
+		if (imm == NATIVE_CODE) code.address(RAX, Symbol{ SECTION_CODE, 0 });
+		else if (imm == NATIVE_PLACE) code.address(RAX, current_place);
+		else if (imm == NATIVE_GLOBALS) code.address(RAX, Symbol{ SECTION_ZERO, 0 });
+		else if (imm == NATIVE_LINES) { //changed at the end
+			code.address(RAX, Symbol{ SECTION_DATA, 0 });
+			native_values.push_back({ image.relocations.size() - 1, NATIVE_LINES });
+		}
+		else {
+			code.big_constant(RAX);
+			native_values.push_back({ code.position() - 8, (NativeValue)imm });
+		}
 		save(it.r, RAX);
 		break;
 	default:

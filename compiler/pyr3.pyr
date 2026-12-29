@@ -62,7 +62,7 @@ print_address :: (address: s64) -> bool {
 print_help :: () {
 	println("Usage: pyr [options] file.pyr [arguments of the program]");
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
-	println("                      --build=name.dll is library with procedures marked by #export, name.h is for C");
+	println("                      --build=name.dll or name.so is library with procedures marked by #export, name.h is for C");
 	println("                      --build=name.js is the same for JavaScript");
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
@@ -158,10 +158,14 @@ main :: () {
 		}
 	}
 	if !is_target_set && (ends_with(to_lower(build_name), ".html") || ends_with(to_lower(build_name), ".js")) { set_target("wasm"); }
+	if !is_target_set && target_system != "Linux" && ends_with(to_lower(build_name), ".so") { set_target("linux-x64"); }
+	if !is_target_set && ends_with(to_lower(build_name), ".dll") { set_target("windows-x64"); }
 	is_module := is_build && ends_with(to_lower(build_name), ".js");
 	if is_module && target_name != "wasm" { println("Library .js can be only for wasm"); exit(2); }
-	is_library := is_module || (is_build && ends_with(to_lower(build_name), ".dll"));
-	if is_library && !is_module && target_name != "windows-x64" { println("Library .dll can be only for windows-x64"); exit(2); }
+	is_shared := is_build && ends_with(to_lower(build_name), ".so");
+	is_library := is_module || is_shared || (is_build && ends_with(to_lower(build_name), ".dll"));
+	if is_shared && target_system != "Linux" { println("Library .so can be only for linux-x64 and linux-arm64"); exit(2); }
+	if is_library && !is_module && !is_shared && target_name != "windows-x64" { println("Library .dll can be only for windows-x64"); exit(2); }
 	if is_testing && (addresses.count > 0 || (is_build && is_run)) {
 		println("--test can be used only with one of --build and --run and without --address, --memory and --tokens");
 		exit(2);
@@ -243,7 +247,10 @@ main :: () {
 	exe := build_name;
 	if exe == "" { exe = without_extension(name_of(path)); }
 	written := false;
-	if target_system == "Linux" { written = write_elf(exe); }
+	if target_system == "Linux" {
+		if is_library { check_old_header(header_name(exe)); }
+		written = write_elf(exe);
+	}
 	else if target_system == "Web" {
 		is_page := ends_with(to_lower(exe), ".html");
 		if is_module {
@@ -270,7 +277,7 @@ main :: () {
 	}
 }
 
-header_name :: (library: string) -> string { return substring(library, 0, library.count - 4) + ".h"; }
+header_name :: (library: string) -> string { return substring(library, 0, library.count - (if ends_with(to_lower(library), ".so") then 3 else 4)) + ".h"; }
 
 //It isn't rewritten when somebody else made it
 check_old_header :: (name: string) {

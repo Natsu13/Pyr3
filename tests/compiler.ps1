@@ -62,14 +62,14 @@ try {
         Where-Object { $_.Name -ne 'too_nested.pyr' }
     $index = 0
     foreach ($file in $files) {
-        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize', 'linux-arm64', 'linux-arm64 --debug', 'linux-arm64 --debug --no-optimize', 'wasm', 'wasm --no-optimize', 'windows-x64 dll', 'windows-x64 dll --debug', 'windows-x64 dll --debug --no-optimize', 'wasm js', 'wasm js --debug', 'wasm js --debug --no-optimize') {
-            $isLibrary = $target -like '*dll*'
+        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize', 'linux-arm64', 'linux-arm64 --debug', 'linux-arm64 --debug --no-optimize', 'wasm', 'wasm --no-optimize', 'windows-x64 dll', 'windows-x64 dll --debug', 'windows-x64 dll --debug --no-optimize', 'linux-x64 so', 'linux-x64 so --debug', 'linux-x64 so --debug --no-optimize', 'linux-arm64 so', 'linux-arm64 so --debug', 'linux-arm64 so --debug --no-optimize', 'wasm js', 'wasm js --debug', 'wasm js --debug --no-optimize') {
+            $isLibrary = $target -match ' (dll|so)'
             if ($isLibrary -and $file.Directory.Name -ne 'library') { continue }
             $isScript = $target -like '*js*'
             if ($isScript -and $file.Directory.Name -notin 'library', 'wasm') { continue }
-            $extension = if ($isLibrary) { '.dll' } elseif ($isScript) { '.js' } elseif ($target -eq 'wasm') { '.wasm' } elseif ($target -like 'wasm*') { '.html' } else { '.exe' }
+            $extension = if ($isLibrary) { if ($target -like '* so*') { '.so' } else { '.dll' } } elseif ($isScript) { '.js' } elseif ($target -eq 'wasm') { '.wasm' } elseif ($target -like 'wasm*') { '.html' } else { '.exe' }
             $index++
-            $jobs += @{ File = $file.FullName; Target = $target.Replace(' dll', '').Replace(' js', ''); Header = $isLibrary; First = "$folder\a\$index$extension"; Second = "$folder\b\$index$extension" }
+            $jobs += @{ File = $file.FullName; Target = $target.Replace(' dll', '').Replace(' js', '').Replace(' so', ''); Header = $isLibrary; First = "$folder\a\$index$extension"; Second = "$folder\b\$index$extension" }
         }
     }
 

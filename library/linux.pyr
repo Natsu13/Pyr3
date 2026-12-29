@@ -110,22 +110,74 @@ start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string, gl
 	is_console = sys_ioctl(1, 0x5401, terminal.data) == 0;
 	stack_start = cast(s64) cast(ptr) terminal.data;
 
-	limit: Limit;
-	if sys_getrlimit(3, &limit) == 0 && limit.now < STACK_SIZE {
-		limit.now = min_size(limit.most, STACK_SIZE);
-		sys_setrlimit(3, &limit);
+	#if !IS_LIBRARY {	//that's a thing of the program which uses it
+		limit: Limit;
+		if sys_getrlimit(3, &limit) == 0 && limit.now < STACK_SIZE {
+			limit.now = min_size(limit.most, STACK_SIZE);
+			sys_setrlimit(3, &limit);
+		}
 	}
 
 	//Report of stack overflow needs other stack
 	stack: Signal_Stack;
-	stack.address = get_memory(SIGNAL_STACK_SIZE);
-	stack.size = SIGNAL_STACK_SIZE;
-	sys_sigaltstack(&stack, 0);
+	needs_stack := true;
+	#if IS_LIBRARY { needs_stack = sys_sigaltstack(0, &stack) == 0 && stack.flags & 2 != 0; stack.flags = 0; }	//SS_DISABLE, the program doesn't have any
+	if needs_stack {
+		stack.address = get_memory(SIGNAL_STACK_SIZE);
+		stack.size = SIGNAL_STACK_SIZE;
+		sys_sigaltstack(&stack, 0);
+	}
 	action: Action;
 	action.handler = on_signal;
 	action.flags = 0x4C000004;	//SA_SIGINFO, SA_RESTORER, SA_ONSTACK, SA_NODEFER. Restorer is not needed, handler never returns
-	sys_sigaction(11, &action, 0, 8);
-	sys_sigaction(7, &action, 0, 8);
+	#if IS_LIBRARY {			//only for errors in the library
+		set_restorer(&action);
+		sys_sigaction(11, &action, cast(s64) cast(ptr) &old_segment, 8);
+		sys_sigaction(7, &action, cast(s64) cast(ptr) &old_bus, 8);
+	}
+	else {
+		sys_sigaction(11, &action, 0, 8);
+		sys_sigaction(7, &action, 0, 8);
+	}
+}
+
+//What the program which uses the library had there
+#if IS_LIBRARY {
+	old_segment: Action;
+	old_bus: Action;
+
+	call_handler :: (handler: ptr, signal: s64, info: ptr, context: ptr) {
+		#if ARCH == ARM64 {
+			#asm {
+				ldr x0, signal
+				ldr x1, info
+				ldr x2, context
+				ldr x9, handler
+				blr x9
+			}
+		}
+		else #if ARCH == X64 {
+			#asm {
+				mov rdi, signal
+				mov rsi, info
+				mov rdx, context
+				mov rax, handler
+				call rax
+			}
+		}
+	}
+}
+
+//Without it the handler can't return. ARM64 has it in the system
+set_restorer :: (action: *Action) {
+	#if ARCH == ARM64 { action.flags &= 0xFFFFFFFFFBFFFFFF; }
+	else #if ARCH == X64 {
+		//System wants address of code which ends the handler: mov eax, 15; syscall
+		code: *u64 = cast(ptr) sys_mmap(0, 4096, 7, 0x22, -1, 0);
+		*code = 0x050F0000000FB8;
+		action.flags |= 0x4000000;		//SA_RESTORER
+		action.restorer = code;
+	}
 }
 
 min_size :: (a: u64, b: u64) -> u64 { if a < b { return a; } return b; }
@@ -201,6 +253,15 @@ thread_id :: () -> s64 { return sys_gettid(); }
 wait_a_bit :: () { sys_yield(); }
 
 on_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
+	#if IS_LIBRARY {
+		//Error of the program which uses the library is for its handler. Without any the instruction runs once more and the system ends it
+		if !is_our_code(context[CONTEXT_POSITION]) {
+			old := if signal == 7 then &old_bus else &old_segment;
+			if cast(s64) old.handler > 1 { call_handler(old.handler, signal, info, context); }
+			else { sys_sigaction(signal, old, 0, 8); }
+			return;
+		}
+	}
 	address := info[2];
 	message := "Access to invalid memory";
 	if address < stack_start && address > stack_start - STACK_SIZE * 2 { message = "Stack overflow"; }
@@ -273,13 +334,7 @@ prepare_stop :: () {
 	action: Action;
 	action.handler = on_stop;
 	action.flags = 0x10000004;	//SA_SIGINFO, SA_RESTART
-	#if ARCH == X64 {
-		//System wants address of code which ends the handler: mov eax, 15; syscall
-		code: *u64 = cast(ptr) sys_mmap(0, 4096, 7, 0x22, -1, 0);
-		*code = 0x050F0000000FB8;
-		action.flags = 0x14000004;	//and SA_RESTORER
-		action.restorer = code;
-	}
+	set_restorer(&action);
 	action.mask = 0xFFFFFFFFFFFFFFFF;
 	sys_sigaction(STOP_SIGNAL, &action, 0, 8);
 }

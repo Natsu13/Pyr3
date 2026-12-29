@@ -24,7 +24,7 @@ const DIRECTIVES = {
 	must: 'Returned values can\'t be omitted',
 	foreign: 'Procedure from system library',
 	c_call: 'Procedure can be called from C',
-	export: 'Other programs can call the procedure from library made by --build=name.dll or --build=name.js, #export("name") gives it other name',
+	export: 'Other programs can call the procedure from library made by --build=name.dll, name.so or name.js, #export("name") gives it other name',
 	c_struct: 'Members are in memory as in C',
 	complete: 'Switch must have case for every value of the enum',
 	block: 'Parameter is a block of code',
