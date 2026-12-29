@@ -32,7 +32,7 @@ Song :: struct {
 
 Color :: struct { red: s64; green: s64; blue: s64; }
 
-NAMES : string[] : { "Zvonek", "Čip", "Struna", "Basa", "Bicí" };
+NAMES :: { "Zvonek", "Čip", "Struna", "Basa", "Bicí" };
 
 song: Song;
 sounds: Sound.Clip[4];		//every one is tone C, other tones are only faster

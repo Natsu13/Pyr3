@@ -818,7 +818,6 @@ check_constant :: (declaration: *Node) {
 	if generic_struct(value) != 0 { return; }		//it's checked for the used types
 	type := static_type(value);
 	if type != 0 { size_of(type); return; }		//check of members
-	if value.kind == NodeKind.BLOCK { fail(declaration.token, "Type of '%' must be specified for list of values", declaration.name.value); }
 	if value.kind == NodeKind.IDENT {
 		target := find_declaration(value.name.value, value.scope);
 		if target != 0 && target.value != 0 && target.value.kind == NodeKind.PROCEDURE { return; }	//other name of procedure

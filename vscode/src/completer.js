@@ -332,6 +332,11 @@ class Completer {
 		return this.guard(() => {
 			const doc = ctx.doc;
 			if (start >= end) return null;
+			if (doc.v(start) === '{' && doc.v(start - 1) === '::') {	// NAMES :: { "a", "b" }; has type of its values
+				const values = doc.split(start + 1, doc.close.get(start)).filter(([from, to]) => from < to);
+				const known = values.length > 0 && this.value_of({ value: this.evaluate(...values[0], ctx) });
+				return known ? { is: 'value', type: { k: 'array', of: known.type, size: String(values.length) }, ctx: known.ctx } : null;
+			}
 			if (doc.v(start) === 'if') {	// if a then b else c
 				const then = doc.find(start, end, ['then']);
 				return this.evaluate(then + 1, doc.find(then, end, ['else']), ctx);
@@ -915,7 +920,7 @@ class Completer {
 	}
 
 	// { 1, 2 } and not block of code
-	is_list(doc, open) { return open !== undefined && (['=', '(', ',', '{', ':'].includes(doc.v(open - 1)) || this.typed_list(doc, open) !== -1); }
+	is_list(doc, open) { return open !== undefined && (['=', '::', '(', ',', '{', ':'].includes(doc.v(open - 1)) || this.typed_list(doc, open) !== -1); }
 
 	// View { 1, 2 }, returns start of the name or -1. In condition is { start of the body
 	typed_list(doc, open) {
@@ -1014,7 +1019,9 @@ class Completer {
 			else if (v === '(') {
 				const start = doc.chain_start(i - 1);
 				if (start === -1 || !doc.is_name(i - 1)) return null;
-				for (const { symbol, ctx: called } of this.procedures(this.evaluate(start, i, ctx))) {
+				const value = this.evaluate(start, i, ctx);
+				if (value && value.receiver) index++;	// it.paint(.RED) is paint(it, .RED)
+				for (const { symbol, ctx: called } of this.procedures(value)) {
 					const param = symbol.procedure.params[index];
 					const type = param && param.type && this.resolve(param.type, { doc: symbol.doc, pos: symbol.procedure.scope.s, subst: called.subst });
 					if (type && kinds.includes(type.type.k)) return type;

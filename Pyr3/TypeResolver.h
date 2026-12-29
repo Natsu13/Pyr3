@@ -86,6 +86,7 @@ public:
 	bool enum_name(AST_Expression* expression, string* result);
 	static const char* error_name(AST_Stored* error) { return error->flags & AST_FLAG_ASSERT ? "assert" : "compile_error"; }
 	bool is_stored_list(AST_Expression* expression);	//origin: Point : { 1, 2 };
+	AST_Type* type_of_values(AST_Declaration* declaration);	//NAMES :: { "a", "b" }; is string[2]
 	const char* stored_name(AST_Stored* stored) { return is_stored_list(stored) ? "constant" : "#run"; }
 	string error_text(AST_Stored* error);	//of #compile_error
 	static AST_Procedure* procedure_around(AST_Block* scope);

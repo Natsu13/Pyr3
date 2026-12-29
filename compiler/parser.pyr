@@ -349,7 +349,7 @@ parse_declaration :: (value_scope: *Node) -> *Node {
 	}
 	else if is(TokenType.LEFT_BLOCK) {
 		declaration.value = parse_list();
-		if has(declaration, IS_CONSTANT) && declaration.type != 0 && declaration.list == 0 {	//value is made as by #run
+		if has(declaration, IS_CONSTANT) && declaration.list == 0 {	//value is made as by #run
 			stored := make(NodeKind.STORED, declaration.value.token);
 			stored.value = declaration.value;
 			declaration.value = stored;

@@ -876,6 +876,24 @@ bool TypeResolver::is_stored_list(AST_Expression* expression) {
 	return expression->type == AST_STORED && ((AST_Stored*)expression)->kind == STORED_RUN && is_list(((AST_Stored*)expression)->value);
 }
 
+//All values must have the same type. Struct, list in the list and .Red don't say what they are
+AST_Type* TypeResolver::type_of_values(AST_Declaration* declaration) {
+	auto name = declaration->ident->name->value.c_str();
+	auto list = (AST_Block*)((AST_Stored*)declaration->value)->value;
+	bool is_known = !list->expressions.empty() && list->names.empty();
+	for (auto it : list->expressions) if (is_list(it) || is_short(it)) is_known = false;
+	if (!is_known) interpret->fail(declaration->token, "Type of '%s' must be specified for list of values", name);
+
+	AST_Type* element = NULL;
+	for (auto it : list->expressions) {
+		AST_Type* type = type_of(it);
+		if (is_basic(type, AST_Type_void)) interpret->fail(it->token, "Value for '%s' is void", name);
+		if (element == NULL) element = type;
+		else if (!same_type(type, element)) interpret->fail(it->token, "Values of '%s' have different types '%s' and '%s', so its type must be specified", name, type_to_string(element).c_str(), type_to_string(type).c_str());
+	}
+	return make_array(element, (long long)list->expressions.size());
+}
+
 bool TypeResolver::arrange_list(AST_Block* list, AST_Struct* type, vector<AST_Expression*>& values, bool with_error) {
 	size_of(type);
 	auto& members = type->members->expressions;
@@ -1454,6 +1472,7 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 	if (declaration->flags & AST_DECLARATION_FLAG_BLOCK) interpret->fail(declaration->token, "Block '%s' can be only called", name);
 	if (declaration->value == NULL) interpret->fail(declaration->token, "'%s' has no type and no value", name);
 	if (declaration->value->type == AST_BLOCK) interpret->fail(declaration->token, "Type of '%s' must be specified for list of values", name);
+	if (is_stored_list(declaration->value)) return ((AST_Stored*)declaration->value)->list_type = type_of_values(declaration);
 
 	int count = 0;
 	if (declaration->value->type == AST_IDENT && !(declaration->flags & AST_DECLARATION_FLAG_CONSTANT)) procedure_value(declaration->value, NULL, &count);

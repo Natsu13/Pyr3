@@ -1,0 +1,26 @@
+//Type of the constant is from its values
+Color :: enum { Red, Green }
+P :: struct { x: s64; y: s64; }
+make :: (x: s64) -> P { return P { x, x * 2 }; }
+NAMES :: { "Zvonek", "Čip", "Basa" };
+TONES :: { 0, 2, 4 };
+PARTS :: { 0.5, 1.5 };
+COLORS :: { Color.Green, Color.Red };
+POINTS :: { make(1), P { 5, 6 } };
+SAME :: { ORIGIN, ORIGIN };
+ORIGIN : P : { 1, 2 };
+LETTERS :: { 'a', 'b' };
+ANSWERS :: { true, 1 > 2 };
+ROWS :: { TONES, TONES };
+SMALL :: { cast(u8) 200, cast(u8) 7 };
+FROM :: { TONES.count, NAMES[1].count };
+ONE :: { "only", };
+#assert(TONES[2] == 4);
+size :: (list: string[..]) -> s64 { return list.count; }
+total :: (value: $T) -> T { HELP :: { cast(T) 1, cast(T) 2 }; sum: T = value; for it: HELP { sum += it; } return sum; }
+main :: () {
+	println(NAMES); println(NAMES.count); println(size(NAMES)); println(TONES); println(PARTS); println(COLORS); println(POINTS); println(SAME); println(LETTERS); println(ANSWERS);
+	println(ROWS[1][2]); println(SMALL); println(sizeof(SMALL)); println(FROM); println(ONE); println(typeof(NAMES).name);
+	inside :: { 3, 4 }; copy := inside; copy[0] = 9; println(copy); println(inside); for it, i: inside { print("%d %d ", i, it); } println();
+	println(total(5)); println(total(1.5));
+}

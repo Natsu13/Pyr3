@@ -1,0 +1,21 @@
+Color :: enum { Red, Green }
+P :: struct { x: s64; y: s64; }
+nothing :: () { }
+A :: { 1, 2.5 };
+B :: { x = 1, y = 2 };
+C :: { { 1, 2 }, { 3, 4 } };
+D :: { Color.Red, .Green };
+E :: { };
+F :: { "a", 1 };
+G :: { nothing() };
+H :: { H[0] };
+I :: { unknown };
+J :: { nothing, nothing };
+K :: { 1, 2 };
+main :: () {
+	names := { "a", "b" };
+	x := 5; L :: { x };
+	K[0] = 5;
+	println(A[0]); println(F);
+	M :: { cast(ptr) 0 };
+}

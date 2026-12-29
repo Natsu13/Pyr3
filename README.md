@@ -748,11 +748,13 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - Member of struct with the same name is first, so `button.click(1)` still calls procedure from the member.
   - Procedures are searched first in the file or module where is the type declared and then as for normal call. So `numbers.add(5)` is enough for `Numbers.add(&numbers, 5)`.
     Strings and numbers have no module, for them must be the procedure visible: `#import "string";`.
-- Struct and array can be constant with values written right there, the type must be there too. It can be also in procedure:
+- Struct and array can be constant with values written right there. It can be also in procedure:
   ```
   ORIGIN : Point : { x = 1, y = 2 };
   COLORS : string[] : { "#F00", "#0F0" };	//size is from the values
+  NAMES :: { "Red", "Green" };			//string[2]
   ```
+  Array doesn't need the type when all values have the same one. Struct, list in the list and short `.Red` need it, the same as variable `names := { ... }`.
   The value is made in compilation as by `#run`, so values can also call procedures and use other constants, but not local variables.
   Global variable has there its value from the start of the program. The constant is only for reading, `p := ORIGIN;` makes copy which can be changed.
   It can have the same types as result of `#run`, so not `ptr` and types with `operator free`, and it isn't known for `#if` and for size of array.

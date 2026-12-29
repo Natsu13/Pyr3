@@ -330,7 +330,7 @@ AST_Declaration* Parser::parse_declaration(AST_Block* value_scope) {
 	}
 	else if (is('{')) {
 		declaration->value = parse_list();
-		if ((declaration->flags & AST_DECLARATION_FLAG_CONSTANT) && declaration->assigmet_type != NULL && declaration->param_list == NULL) { //value is made as by #run
+		if ((declaration->flags & AST_DECLARATION_FLAG_CONSTANT) && declaration->param_list == NULL) { //value is made as by #run
 			auto stored = make<AST_Stored>(declaration->value->token);
 			stored->value = declaration->value;
 			declaration->value = stored;

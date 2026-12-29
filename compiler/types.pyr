@@ -518,6 +518,27 @@ find_enum_member :: (binary: *Node) -> *Node {
 
 //origin: Point : { 1, 2 };
 is_stored_list :: (node: *Node) -> bool { return node.kind == NodeKind.STORED && node.stored_kind == StoredKind.RUN && is_list(node.value); }
+//NAMES :: { "a", "b" }; is string[2], all values must have the same type. Struct, list in the list and .Red don't say what they are
+type_of_values :: (declaration: *Node) -> *Node {
+	name := declaration.name.value;
+	list := declaration.value.value;
+	is_known := list.items.count > 0 && list.names.count == 0;
+	for it: list.items.list() { if is_list(it) || is_short(it) { is_known = false; } }
+	if !is_known { fail(declaration.token, "Type of '%' must be specified for list of values", name); return type_failed; }
+
+	element: *Node = 0;
+	for it: list.items.list() {
+		type := type_of(it);
+		if is_failed { return type_failed; }
+		if is_basic(type, Basic.VOID) { fail(it.token, "Value for '%' is void", name); return type_failed; }
+		if element == 0 { element = type; }
+		else if !same_type(type, element) {
+			fail(it.token, "Values of '%' have different types '%' and '%', so its type must be specified", name, type_to_string(element), type_to_string(type));
+			return type_failed;
+		}
+	}
+	return make_array(element, list.items.count);
+}
 stored_name :: (node: *Node) -> string { return if is_stored_list(node) then "constant" else "#run"; }
 
 is_membersof :: (node: *Node) -> bool { return node.kind == NodeKind.SIZEOF && has(node, IS_MEMBERSOF); }
@@ -1528,6 +1549,11 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 	if has(declaration, IS_BLOCK_PARAMETER) { fail(declaration.token, "Block '%' can be only called", name); }
 	if value == 0 { fail(declaration.token, "'%' has no type and no value", name); return type_failed; }
 	if value.kind == NodeKind.BLOCK { fail(declaration.token, "Type of '%' must be specified for list of values", name); }
+	if is_stored_list(value) {
+		type := type_of_values(declaration);
+		if !is_failed { value.type = type; }
+		return type;
+	}
 
 	if value.kind == NodeKind.IDENT && !has(declaration, IS_CONSTANT) {
 		procedure, count := procedure_value(value, 0);

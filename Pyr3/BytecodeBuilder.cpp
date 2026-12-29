@@ -811,7 +811,6 @@ void BytecodeBuilder::build_declaration(AST_Declaration* declaration) {
 			types->size_of(type); //check of members
 			return;
 		}
-		if (value->type == AST_BLOCK) interpret->fail(declaration->token, "Type of '%s' must be specified for list of values", declaration->ident->name->value.c_str());
 		if (value->type == AST_IDENT) {
 			auto target = types->find_declaration(((AST_Ident*)value)->name->value, value->scope);
 			if (target != NULL && target->value != NULL && target->value->type == AST_PROCEDURE) return; //other name of procedure

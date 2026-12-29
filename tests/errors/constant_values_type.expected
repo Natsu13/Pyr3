@@ -1,0 +1,13 @@
+constant_values_type.pyr:4,11 error: Values of 'A' have different types 's64' and 'float', so its type must be specified
+constant_values_type.pyr:5,1 error: Type of 'B' must be specified for list of values
+constant_values_type.pyr:6,1 error: Type of 'C' must be specified for list of values
+constant_values_type.pyr:7,1 error: Type of 'D' must be specified for list of values
+constant_values_type.pyr:8,1 error: Type of 'E' must be specified for list of values
+constant_values_type.pyr:9,13 error: Values of 'F' have different types 'string' and 's64', so its type must be specified
+constant_values_type.pyr:10,8 error: Value for 'G' is void
+constant_values_type.pyr:11,1 error: Type of 'H' depends on itself
+constant_values_type.pyr:12,8 error: Unknown identifier 'unknown'
+constant_values_type.pyr:13,6 error: Value of type '(())[2]' can't be constant
+constant_values_type.pyr:16,2 error: Type of 'names' must be specified for list of values
+constant_values_type.pyr:18,3 error: This memory is only for reading
+constant_values_type.pyr:20,7 error: Value of type 'ptr[1]' can't be constant

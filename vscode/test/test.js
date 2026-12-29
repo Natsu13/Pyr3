@@ -109,6 +109,9 @@ complete(TYPES + 'main :: () { n: Node; q := &n; q.next?.| }', 'value: Point');
 complete(TYPES + 'main :: () { list: Point[5]; list[1].| }', 'x: s64');
 complete(TYPES + 'main :: () { list: Point[5]; list.| }', 'count: s64', 'data: *Point');
 complete(TYPES + 'main :: () { p := cast(*Node) 5; p.| }', 'value');
+complete(TYPES + 'LIST :: { Point { 1 }, Point { 2 } };\nmain :: () { LIST[0].| }', 'x: s64');
+complete('NAMES :: { "a", "b", };\nmain :: () { | }', 'NAMES: string[2]');
+complete('main :: () { INSIDE :: { 1.5, 2.5 }; first := INSIDE[0]; | }', 'first: float', 'INSIDE: float[2]');
 complete(TYPES + 'main :: () { p := make(1).value; p.| }\nmake :: (a: s64) -> Node { }', 'x');
 complete(TYPES + 'main :: () { Color.| }', 'RED: Color', 'GREEN: Color', 'count: s64');
 complete(TYPES + 'main :: () { c := Color.RED; c.| }', 'name: string', '!RED');
@@ -118,6 +121,7 @@ complete(FRUIT + 'main :: () { apple := Fruit.Apple; apple.| }', 'peel', 'name: 
 complete(FRUIT + 'main :: () { apple := Fruit.Apple; apple.pe| }', 'peel');
 complete(FRUIT + 'main :: () { Fruit.Apple.| }', 'peel', '!eat');
 complete(FRUIT + 'APPLE :: Fruit.Apple;\nmain :: () { APPLE.| }', 'peel');
+complete(FRUIT + 'Box :: struct { x: s64; }\nput :: (box: *Box, count: s64, fruit: Fruit) { }\nmain :: () { box: Box; box.put(1, .| ); }', 'Apple', 'Pear');
 complete(FRUIT + 'main :: () { apple := Fruit.Apple; p := &apple; p.| }', 'peel', 'eat');
 complete(FRUIT + 'main :: () { for it: Fruit { it.| } }', 'peel', '!eat');
 complete(FRUIT + 'main :: () { list: Fruit[2]; list.| }', 'all', '!peel');
