@@ -265,7 +265,7 @@ for every system are in `windows.pyr`, `linux.pyr` and `web.pyr`. These files mu
 
 Without `--build` is the program the same machine code, only it's placed directly to memory and no file is created (`NativeRunner`).
 Constant `IS_DIRECT_RUN` is `false` in the exe and `true` when the program is run without it. `IS_DEBUG` is `false` only in the exe without `--debug`.
-Libraries are different in every system, constant `OS` can choose, it's `Windows` or `Linux` from enum `System`. Constant `ARCH` is the processor, `X64` or `ARM64` from enum `Processor`, numbers of system calls are different there. Library `"syscall 39"` is direct call of Linux:
+Libraries are different in every system, constant `OS` can choose, it's `Windows` or `Linux` from enum `System`. Constant `ARCH` is the processor, `X64` or `ARM64` from enum `Processor`, numbers of system calls are different there. Procedure from `"linked libc.so.6"` is there only when the program uses also some other library, otherwise it returns -1. So the program doesn't need libc only for it. Library `"syscall 39"` is direct call of Linux:
 ```
 #if OS == Linux && ARCH == ARM64 { process_id :: () -> s64 #foreign "syscall 172"; }
 else #if OS == Linux { process_id :: () -> s64 #foreign "syscall 39"; }
@@ -514,7 +514,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - Memory changed by more threads needs `lock: Threads.Lock;` and `lock.use() { }`. For one number is enough `add`, `read`, `write` and `replace`.
   - `print`, `format`, `malloc` and `free` work everywhere and printed texts aren't mixed. `use_memory` is only for its own thread,
     one `Arena` or `MemoryCheck` can't be used by more threads at once. `GarbageCollector` can and new threads have it from the one which started them.
-  - It can't be used in `#run` and with `--memory`. On Linux only the first thread can call libraries as libc.
+  - It can't be used in `#run` and with `--memory`.
+    On Linux makes libc the threads when the program uses some library, so all of them can call it.
 - `process` runs other programs: `result := Process.run("git status");`. Result has `is_started` (false when there is no such program), `code`, `output` and `errors`,
   `result.free()` returns its memory.
   - `code, ok := Process.run_here("git", { "status" });` lets the program use the same console, so its output isn't returned.
@@ -530,7 +531,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
     Members can be `string`, `bool`, numbers, `enum` (its name), `Json.Value`, other struct, `Array` from module `arrays`, `Map` from `maps` (it's object, keys can be `string`, `enum` and whole numbers) and `f64[3]`, where the rest stays the same when the list is shorter. `f64[]` has no memory for values, so it can be only written. `error.name` is the place with wrong value, `people[1].color`, and `error.free()` returns memory of its texts
   - Enum with values is `{"Circle": 2.5}`, or only `"Empty"` for value without data
   - `Json.parse(Person, text, only_known = true)` has error also for name which isn't in the struct, so wrong written name is found
-- `http` downloads pages and data and it can be also server: `response, ok := Http.get("http://example.com/data.json");`. `ok` is false when nobody answered, the reason is in `response.error`.
+- `http` downloads pages and data by `http` and `https` and it can be also server: `response, ok := Http.get("https://example.com/data.json");`. `ok` is false when nobody answered, the reason is in `response.error`.
   Page which isn't there is `ok` with `response.status` 404. Data are in `response.text`, `response.header("Content-Type")` is header and `response.free()` returns the memory
   - `Http.post(url, Json.write(person), "application/json")` sends data. Everything else is in `Request`: `request: Http.Request = { method = "PUT", url = address, text = data, timeout = 5000 };`,
     `request.set_header("Authorization", key); response, ok := Http.send(&request);`
@@ -538,7 +539,14 @@ Files for import in folder `library/modules`, the build copies them to `modules`
     Answers are made by `text`, `html`, `json`, `redirect` and `not_found`. `answer` is called by more threads at once, so what they share needs `Threads.Lock`.
     `server, ok := Http.start(8080, answer);` runs next to the program until `server.stop()`
   - Only programs in this computer can use the server, `serve(8080, answer, everywhere = true)` is for the whole network. Error in `answer` ends the whole program
-  - Addresses with `https` aren't supported yet and it isn't in WebAssembly. The whole server is in `examples/notes.pyr`
+  - Certificate is always checked by these trusted in the system. Server with own certificate needs its text: `request.trusted = #embed_text "server.pem";`, then nothing else is trusted.
+    Own procedure can decide too: `check :: (certificate: *Tls.Certificate) -> bool { return certificate.fingerprint == "5f0c..."; }` and `request.check = check;`. It's called for every connection,
+    `certificate` has `host`, `error` (empty when it's right), `owner`, `issuer` and `fingerprint` (SHA-256). `request.check = Tls.accept_any;` takes also wrong certificates, it's only for testing because anybody on the way can read the data.
+    Redirect from `https` to `http` is error. The server is only without `https`, programs as nginx or Caddy can give it
+  - It isn't in WebAssembly. The whole server is in `examples/notes.pyr`
+- `tls` is safe connection which `https` uses, for other protocols: `connection, ok := Tls.connect("example.com", 443);` with the same `read`, `write` and `close` as in `net`.
+  Windows does it alone (Schannel, TLS 1.2). On Linux it needs `libssl.so.3` or `libssl.so.1.1`, without it is only error in `connection.error`.
+  Program which downloads by `http` or uses `tls` needs glibc 2.34 or newer there, only server or `net` need nothing
 - `net` is for other connections by TCP: `connection, ok := Net.connect("example.com", 80);` with `write`, `read`, `end_writing` and `close`, `server, ok := Net.listen(5000);` with `accept`.
   Nothing waits longer than `connection.timeout`. Names are found without libraries also on Linux, including `.local` in the same network
 - `arguments` has arguments from command line: `count` and `get(index)`, the first one has index 0

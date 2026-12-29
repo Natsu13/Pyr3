@@ -2,6 +2,7 @@
 
 bool is_system_call(const ForeignProcedure& foreign) { return foreign.library.compare(0, 8, "syscall ") == 0; }
 bool is_wasm_instruction(const ForeignProcedure& foreign) { return foreign.library.compare(0, 5, "wasm ") == 0; }
+bool is_linked_only(const ForeignProcedure& foreign) { return foreign.library.compare(0, 7, "linked ") == 0; }
 static bool is_instruction(const ForeignProcedure& foreign) { return is_system_call(foreign) || is_wasm_instruction(foreign); }
 
 ImageGenerator::ImageGenerator(const Program& program, bool is_direct_run)
@@ -57,6 +58,12 @@ void ImageGenerator::find_used() {
 			}
 		}
 	}
+
+	if (all_of(image.imports.begin(), image.imports.end(), is_linked_only)) {
+		image.imports.clear();
+		imports.assign(program.foreigns.size(), -1);
+	}
+	for (auto& it : image.imports) if (is_linked_only(it)) it.library = it.library.substr(7);
 }
 
 // ---------------------------------------------------------------- data

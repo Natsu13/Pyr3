@@ -1,0 +1,23 @@
+//Every thread has its own data in libc, when the program uses some library
+Threads :: #import "thread";
+
+__errno_location :: () -> *s32 #foreign "libc.so.6";
+strtol :: (text: string, end: ptr, base: s32) -> s64 #foreign "libc.so.6";
+
+Job :: struct { place: *s32; value: s64; error: s32; }
+work :: (job: *Job) {
+	job.place = __errno_location();
+	*job.place = 0;
+	job.value = strtol("99999999999999999999", 0, 10);		//it's too big, so it writes the error
+	job.error = *job.place;
+}
+
+main :: () {
+	jobs: Job[8];
+	errors := __errno_location();
+	*errors = 5;
+	{ threads: Threads.Thread[8]; for i: 0..7 { threads[i] = Threads.start(work, &jobs[i]); } }
+	right := 0;
+	for job: jobs { if job.error == 34 && job.place != errors && job.value == 9223372036854775807 { right++; } }
+	println("%d %d", right, *errors);
+}

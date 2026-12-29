@@ -1,0 +1,134 @@
+//Downloading by https from server which is made by openssl, so it doesn't need internet. Without openssl is this test skipped
+Http :: #import "http";
+Tls :: #import "tls";
+Net :: #import "net";
+Process :: #import "process";
+Threads :: #import "thread";
+Time :: #import "time";
+File :: #import "file";
+Folder :: #import "folder";
+Random :: #import "random";
+String :: #import "string";
+
+folder := "";
+port := 0;
+trusted := "";
+
+make_certificate :: (name: string) -> string {
+	file := folder + "/" + name;
+	result := Process.run("openssl", { "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+		"-days", "2", "-keyout", file + ".key", "-out", file + ".pem" });
+	if !result.is_started || result.code != 0 { println("openssl can't make certificate: %s", result.errors); }
+	text, ok := File.read(file + ".pem");
+	return text;
+}
+
+//It ends alone after so many connections
+CONNECTIONS :: 17;
+run_server :: () {
+	result := Process.run("openssl", { "s_server", "-accept", to_string(port), "-naccept", to_string(CONNECTIONS), "-cert", folder + "/a.pem", "-key", folder + "/a.key", "-HTTP", "-quiet" });
+	if !result.is_started { println("openssl can't run"); }
+}
+
+get :: (host: string, file: string, certificate: string, check: (certificate: *Tls.Certificate) -> bool = 0) -> Http.Response, bool {
+	request: Http.Request = { url = format("https://%s:%d/%s/%s", host, port, folder, file), trusted = certificate, timeout = 10000, check = check };
+	response, ok := Http.send(&request);
+	for 1..200 {	//the server is maybe still starting
+		if !starts_with(response.error, "The other side refused the connection") { break; }
+		Time.sleep(50);
+		response, ok = Http.send(&request);
+	}
+	return response, ok;
+}
+
+show :: (name: string, response: Http.Response, ok: bool) { println("%s: %s %d %d [%s] %s", name, ok, response.status, response.text.count, substring(response.text, 0, 20), response.error); }
+
+//SHA-256 as openssl prints it: sha256 Fingerprint=AB:CD...
+fingerprint := "";
+find_fingerprint :: () {
+	result := Process.run("openssl", { "x509", "-in", folder + "/a.pem", "-noout", "-fingerprint", "-sha256" });
+	parts := String.split(String.trim(result.output), "=");
+	fingerprint = String.to_lower(String.replace(parts[1], ":", ""));
+}
+only_ours :: (certificate: *Tls.Certificate) -> bool {
+	println("  %s by %s for %s: %s", certificate.owner, certificate.issuer, certificate.host, certificate.error);
+	return certificate.fingerprint == fingerprint;
+}
+nobody :: (certificate: *Tls.Certificate) -> bool { return false; }
+
+good := 0;
+work :: () {
+	response, ok := get("localhost", "small", trusted);
+	if ok && response.text == "Hello by https" { Threads.add(&good, 1); }
+}
+
+main :: () {
+	folder = "https_" + to_string(Random.between(1000000, 9999999));
+	Folder.create(folder);
+	trusted = make_certificate("a");
+	other := make_certificate("b");
+	File.write(folder + "/small", "HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\nHello by https");
+	File.write(folder + "/big", "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n" + String.repeat("0123456789", 100000));
+	File.write(folder + "/moved", format("HTTP/1.1 302 Found\r\nLocation: small\r\nContent-Length: 0\r\n\r\n"));
+	File.write(folder + "/down", format("HTTP/1.1 302 Found\r\nLocation: http://localhost:%d/\r\nContent-Length: 0\r\n\r\n", 9));
+
+	free_port, is_free := Net.listen(0);
+	port = free_port.port;
+	free_port.close();
+	server := Threads.start(run_server);
+
+	response, ok := get("localhost", "small", trusted);				//1
+	show("right", response, ok);
+	response, ok = get("localhost", "small", "");					//2
+	show("unknown", response, ok);
+	response, ok = get("localhost", "small", other);				//3
+	show("other certificate", response, ok);
+	response, ok = get("127.0.0.1", "small", trusted);				//4
+	show("other name", response, ok);
+	response, ok = get("localhost", "big", other + "\n" + trusted);	//5
+	show("big", response, ok);
+	println(ends_with(response.text, "789"));
+	response, ok = get("localhost", "moved", trusted);				//6 and 7
+	show("moved", response, ok);
+	response, ok = get("localhost", "down", trusted);				//8
+	show("to http", response, ok);
+	response, ok = get("localhost", "small", "nonsense");			//9
+	show("wrong text", response, ok);
+
+	//Own decision
+	find_fingerprint();
+	println(fingerprint.count);
+	response, ok = get("localhost", "small", "", only_ours);		//10
+	show("by fingerprint", response, ok);
+	response, ok = get("127.0.0.1", "small", trusted, only_ours);	//11
+	show("other name by fingerprint", response, ok);
+	fingerprint = "other";
+	response, ok = get("localhost", "small", trusted, only_ours);	//12
+	show("other fingerprint", response, ok);
+	response, ok = get("localhost", "small", "", nobody);			//13
+	show("refused", response, ok);
+	response, ok = get("localhost", "moved", "", Tls.accept_any);	//14 and 15
+	show("any", response, ok);
+
+	threads: Threads.Thread[2];										//16 and 17
+	for i: 0..1 { threads[i] = Threads.start(work); }
+	for i: 0..1 { threads[i].wait(); }
+	println(good);
+	server.wait();
+	Folder.delete_all(folder);
+
+	//Server without encryption
+	plain, is_plain := Net.listen(0);
+	talk :: (server: *Net.Server) {
+		client, ok := server.accept(10000);
+		data: u8[1000];
+		client.read(data.data, 1000);
+		client.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+		client.close();
+	}
+	thread := Threads.start(talk, &plain);
+	connection, is_connected := Tls.connect("localhost", plain.port, timeout = 5000);
+	println("%s %s", is_connected, connection.error);
+	println("%d %s", connection.read(0, 1), connection.error);
+	connection.close();
+}

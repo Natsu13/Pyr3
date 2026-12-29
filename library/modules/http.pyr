@@ -1,8 +1,8 @@
-//Web pages and data by HTTP, downloading and also own server. Addresses with https aren't supported yet
+//Web pages and data by HTTP and HTTPS, downloading and also own server
 //  Http :: #import "http";
-//  response, ok := Http.get("http://example.com/data.json");
+//  response, ok := Http.get("https://example.com/data.json");
 //  if ok && response.status == 200 { println(response.text); }      page which isn't there is ok too, its status is 404
-//  if !ok { println(response.error); }                              nobody answered or the answer isn't right
+//  if !ok { println(response.error); }                              nobody answered, the answer isn't right or certificate for https isn't
 //  response.free();
 //  response, ok = Http.post(url, Json.write(person), "application/json");
 //
@@ -11,7 +11,12 @@
 //  request.set_header("Authorization", key);
 //  response, ok := Http.send(&request);
 //  request.free();
-//  url := "http://example.com/?name=" + Http.encode("Eva Malá");
+//  url := "https://example.com/?name=" + Http.encode("Eva Malá");
+//
+//Procedure check decides about certificate instead of the normal rules. Tls.accept_any takes also every wrong one, so it's only for testing!
+//  Tls :: #import "tls";
+//  check :: (certificate: *Tls.Certificate) -> bool { println("%s: %s", certificate.host, certificate.error); return certificate.fingerprint == "5f0c..."; }
+//  request: Http.Request = { url = "https://server.local/", check = check };
 //
 //Server, procedure answer is called by more threads at once, so what they share needs Lock from module thread:
 //  answer :: (request: *Http.Request) -> Http.Response {
@@ -20,12 +25,13 @@
 //  }
 //  if !Http.serve(8080, answer) { println("Port 8080 is already used"); }      it doesn't end, page is http://localhost:8080/hello
 //  server, ok := Http.start(8080, answer);  server.stop();                     runs next to the program
-//Only this computer can use it, serve(8080, answer, everywhere = true) is for the whole network.
+//The server is without https, programs as nginx or Caddy can give it. Only this computer can use it, serve(8080, answer, everywhere = true) is for the whole network.
 //Request and response are freed by the server, own texts are freed by the program or by GarbageCollector: gc.use() { Http.serve(8080, answer); }
 
 #import "arrays";
 String :: #import "string";
 Net :: #import "net";
+Tls :: #import "tls";
 Threads :: #import "thread";
 Time :: #import "time";
 
@@ -41,6 +47,8 @@ Request :: struct {
 	timeout := 30000;		//how long can it wait for the other side, in thousandths of second
 	redirects := 10;		//how many times can be the page elsewhere
 	limit := 1073741824;	//longer answer is error
+	trusted := "";			//certificate (PEM) of server which isn't trusted by the system, then only this one is
+	check: (certificate: *Tls.Certificate) -> bool;	//own decision about certificates, it's called for every connection by https
 }
 
 Response :: struct {
@@ -109,7 +117,8 @@ send :: (request: *Request) -> Response, bool {
 		address := join_url(&place, target);
 		response.error = read_url(address, &next);
 		free(address.data);
-		if next.host != place.host || next.port != place.port { is_other = true; }
+		if response.error == "" && place.is_safe && !next.is_safe { response.error = "Redirect from https to http isn't safe"; }
+		if next.host != place.host || next.port != place.port || next.is_safe != place.is_safe { is_other = true; }
 		free(&place);
 		place = next;
 		if response.error == "" { response.free(); }
@@ -247,6 +256,8 @@ work :: (state: *State) {
 answer_connection :: (state: *State, connection: *Net.Connection) {
 	reader: Reader;
 	reader.connection = connection;
+	reader.source = connection;
+	reader.read = read_open;
 	reader.data = malloc(BUFFER_SIZE);
 	defer free(reader.data);
 	connection.timeout = 10000;
@@ -353,9 +364,17 @@ send_both :: (connection: *Net.Connection, head: *String.Builder, text: string) 
 // ---------------------------------------- one question
 //Returns the error or empty text
 send_once :: (request: *Request, place: *Place, method: string, text: string, is_other: bool, response: *Response) -> string {
-	connection, ok := Net.connect(place.host, place.port, request.timeout);
-	if !ok { return connection.error; }
-	defer connection.close();
+	link: Tls.Connection;
+	ok: bool;
+	if place.is_safe {
+		link, ok = Tls.connect(place.host, place.port, request.timeout, request.trusted, request.check);
+		if !ok { return link.error; }
+	}
+	else {
+		link.net, ok = Net.connect(place.host, place.port, request.timeout);
+		if !ok { return link.net.error; }
+	}
+	defer link.close();
 
 	head: String.Builder;
 	defer String.free(&head);
@@ -377,21 +396,27 @@ send_once :: (request: *Request, place: *Place, method: string, text: string, is
 		String.add(&head, "\r\n");
 	}
 	String.add(&head, "Connection: close\r\n\r\n");
-	is_sent := send_both(&connection, &head, text);		//server can refuse long data before the end, so the answer is read anyway
+	is_sent := true;		//server can refuse long data before the end, so the answer is read anyway
+	if text.count <= BUFFER_SIZE { String.add(&head, text); }
+	if place.is_safe { is_sent = link.write(head.data, head.count) && (text.count <= BUFFER_SIZE || link.write(text)); }
+	else { is_sent = link.net.write(head.data, head.count) && (text.count <= BUFFER_SIZE || link.net.write(text)); }
 
 	reader: Reader;
-	reader.connection = &connection;
+	reader.connection = &link.net;
+	reader.source = &link.net;
+	reader.read = read_open;
+	if place.is_safe { reader.source = &link; reader.read = read_safe; }
 	reader.data = malloc(BUFFER_SIZE);
 	defer free(reader.data);
 	line: String.Builder;
 	defer String.free(&line);
 	while true {
 		reader.rest = MOST_HEADERS;
-		if !read_line(&reader, &line) { return if !is_sent || connection.error != "" then connection.error else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
+		if !read_line(&reader, &line) { return if !is_sent || error_of(&link) != "" then error_of(&link) else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
 		status := read_status(&line);
 		if status < 0 { return WRONG_ANSWER; }
 		response.status = status;
-		if !read_headers(&reader, &line, &response.headers) { return if connection.error != "" then connection.error else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
+		if !read_headers(&reader, &line, &response.headers) { return if error_of(&link) != "" then error_of(&link) else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
 		if status >= 200 { break; }
 		free_headers(&response.headers);	//only information that the right one will come
 	}
@@ -403,12 +428,14 @@ send_once :: (request: *Request, place: *Place, method: string, text: string, is
 	body: String.Builder;
 	defer String.free(&body);
 	error := read_body(&reader, &body, size, is_chunked, request.limit);
-	if error != "" { return if error == TOO_EARLY && connection.error != "" then connection.error else error; }
+	if error != "" { return if error == TOO_EARLY && error_of(&link) != "" then error_of(&link) else error; }
 	copy := String.to_string(&body);
 	response.text = copy;
 	response.memory = copy.data;
 	return "";
 }
+
+error_of :: (link: *Tls.Connection) -> string { return if link.error != "" then link.error else link.net.error; }
 
 //HTTP/1.1 200 OK
 read_status :: (line: *String.Builder) -> s64 {
@@ -430,6 +457,7 @@ Place :: struct {
 	host := "";
 	path := "";			//with ?, ready for sending
 	port: s64;
+	is_safe: bool;		//https
 }
 free :: (place: *Place) {
 	free_text(place.host);
@@ -440,13 +468,13 @@ free :: (place: *Place) {
 
 //Returns the error or empty text
 read_url :: (url: string, to: *Place) -> string {
-	if starts_with_name(url, "https://") { return "Address with https isn't supported yet"; }
-	if !starts_with_name(url, "http://") { return "Address must start with http://"; }
-	start := 7;
+	is_safe := starts_with_name(url, "https://");
+	if !is_safe && !starts_with_name(url, "http://") { return "Address must start with http:// or https://"; }
+	start := if is_safe then 8 else 7;
 	end := start;
 	while end < url.count && url[end] != '/' && url[end] != '?' && url[end] != '#' { end++; }
 	host_end := end;
-	port := 80;
+	port := if is_safe then 443 else 80;
 	colon := end;
 	if start < end && url[start] == '[' {	//[::1]:80
 		close := start;
@@ -485,6 +513,7 @@ read_url :: (url: string, to: *Place) -> string {
 	remove_dots(&path);
 	to.path = finish(&path);
 	to.port = port;
+	to.is_safe = is_safe;
 	return "";
 }
 
@@ -516,7 +545,7 @@ join_url :: (place: *Place, target: string) -> string {
 	scheme := 0;
 	while scheme < target.count && is_letter(cast(s64) cast(u8) target[scheme]) { scheme++; }
 	if scheme == 0 || scheme + 2 >= target.count || target[scheme] != ':' || target[scheme + 1] != '/' {
-		String.add(&result, "http:");
+		String.add(&result, if place.is_safe then "https:" else "http:");
 		if !starts_with_name(target, "//") {
 			String.add(&result, "//");
 			add_host(&result, place);
@@ -537,7 +566,7 @@ add_host :: (to: *String.Builder, place: *Place) {
 	if is_newer { String.add(to, "["); }
 	String.add(to, place.host);
 	if is_newer { String.add(to, "]"); }
-	if place.port != 80 { String.add(to, ":"); String.add(to, place.port); }
+	if place.port != (if place.is_safe then 443 else 80) { String.add(to, ":"); String.add(to, place.port); }
 }
 
 add_encoded :: (to: *String.Builder, letter: s64) {
@@ -691,17 +720,25 @@ read_size :: (headers: *Array(Header)) -> s64, bool, bool {
 // ---------------------------------------- reading
 Reader :: struct {
 	connection: *Net.Connection;
+	source: ptr;		//the same connection or the safe one over it
+	read: (source: ptr, data: ptr, size: s64) -> s64;
 	data: *u8;
 	position: s64;
 	count: s64;
 	rest: s64;			//how many bytes can the lines still have, less than 0 when it was too much
 	is_ended: bool;		//nothing more will come
+	is_failed: bool;	//and it isn't the right end
 }
+
+read_open :: (source: ptr, data: ptr, size: s64) -> s64 { it: *Net.Connection = source; return Net.read(it, data, size); }
+read_safe :: (source: ptr, data: ptr, size: s64) -> s64 { it: *Tls.Connection = source; return Tls.read(it, data, size); }
 
 fill :: (reader: *Reader) -> bool {
 	if reader.position < reader.count { return true; }
 	reader.position = 0;
-	reader.count = max(reader.connection.read(reader.data, BUFFER_SIZE), 0);
+	count := reader.read(reader.source, reader.data, BUFFER_SIZE);
+	reader.is_failed = count < 0;
+	reader.count = max(count, 0);
 	reader.is_ended = reader.count == 0;
 	return !reader.is_ended;
 }
@@ -727,7 +764,7 @@ read_line :: (reader: *Reader, line: *String.Builder) -> bool {
 read_part :: (reader: *Reader, to: *String.Builder, size: s64, limit: s64) -> string {
 	rest := size;
 	while rest != 0 {
-		if !fill(reader) { return if size < 0 && reader.connection.error == "" then "" else TOO_EARLY; }
+		if !fill(reader) { return if size < 0 && !reader.is_failed then "" else TOO_EARLY; }
 		count := reader.count - reader.position;
 		if rest > 0 { count = min(count, rest); rest -= count; }
 		if to.count + count > limit { return TOO_BIG; }

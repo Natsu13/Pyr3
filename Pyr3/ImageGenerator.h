@@ -3,6 +3,9 @@
 
 //Foreign procedure from library "syscall 1" is directly call of Linux and "wasm f64.sqrt" is instruction of WebAssembly
 bool is_system_call(const ForeignProcedure& foreign);
+//Procedure from "linked libc.so.6" is there only when the program uses also some other library, otherwise its result is -1.
+//So program without libraries doesn't need libc only for it
+bool is_linked_only(const ForeignProcedure& foreign);
 bool is_wasm_instruction(const ForeignProcedure& foreign);
 
 //Table of lines, the same numbers are in runtime.pyr

@@ -363,13 +363,13 @@ continue_all :: () {
 reserve_memory :: (address: s64, size: s64) -> bool { return sys_mmap(cast(ptr) address, size, 0, 0x104022, -1, 0) == address; }
 unmap_memory :: (address: s64, size: s64) { sys_munmap(cast(ptr) address, size); }
 
-//Compiler calls it only when the program uses libc, it can have its own not printed text
+//Compiler calls it when libc is somewhere in the program, it can have its own not printed text. When nothing uses it, exit isn't there and finish ends the program
 finish_libc :: () {
 	if is_threaded { enter(); }
 	flush();
 	exit(0);
 }
-exit :: (code: s32) #foreign "libc.so.6";
+exit :: (code: s32) #foreign "linked libc.so.6";
 
 // ---------------------------------------- time limit, only for module testing
 #if IS_TEST {

@@ -10,7 +10,7 @@
 //  lock.use() { total += part; }           only one thread can be inside
 //  Threads.add(&done, 1);
 //print, format, malloc and free can be used everywhere, every printed text is whole. use_memory is only for its own thread
-//and Arena or MemoryCheck can't be used by more threads at once, only GarbageCollector is also for threads started inside of it. On Linux only the first thread can call libraries as libc.
+//and Arena or MemoryCheck can't be used by more threads at once, only GarbageCollector is also for threads started inside of it.
 
 #import "system";
 
@@ -179,11 +179,13 @@ STACK_SIZE :: 67108864;		//the same as for the first thread
 Task :: struct {
 	id: s64;				//on Linux it's 0 after the end
 	handle: ptr;			//stack on Linux
+	library_id: s64;		//only on Linux in program with libraries
 	is_done: s64;
 	memory: *Memory;		//from the memory of the thread which started it
 	body: (value: ptr);
 	value: ptr;
 	info: runtime.Running_Thread;
+	is_from_library: bool;	//it's the last one, ARM64 needs the others on addresses divisible by 8
 }
 
 start_task :: (body: ptr, value: ptr) -> Thread #caller {
@@ -219,6 +221,12 @@ run_body :: (task: *Task) {
 	CLONE_FLAGS :: 0x350F00;		//everything is common with this thread, id is changed to 0 at the end
 
 	Signal_Stack :: struct { address: ptr; flags: s64; size: s64; }
+	//Without other library they aren't there and return -1
+	pthread_attr_init :: (attributes: ptr) -> s32 #foreign "linked libc.so.6";
+	pthread_attr_setstack :: (attributes: ptr, stack: ptr, size: s64) -> s32 #foreign "linked libc.so.6";
+	pthread_create :: (id: *s64, attributes: ptr, body: ptr, value: ptr) -> s32 #foreign "linked libc.so.6";
+	pthread_join :: (id: s64, result: ptr) -> s32 #foreign "linked libc.so.6";
+
 	run_task :: (task: *Task) -> bool {
 		size := GUARD_SIZE + STACK_SIZE + SIGNAL_STACK_SIZE;
 		//The whole stack must be inside of one part, by it runtime recognizes the thread
@@ -232,6 +240,14 @@ run_body :: (task: *Task) {
 		sys_mprotect(task.handle, GUARD_SIZE, 0);
 		top := memory + GUARD_SIZE + STACK_SIZE;
 		handler: ptr = on_thread;
+		//Libraries can be called only from threads which libc knows, so it makes them when the program has some library
+		attributes: s64[16];
+		if pthread_attr_init(attributes.data) == 0 {
+			pthread_attr_setstack(attributes.data, cast(ptr) (memory + GUARD_SIZE), STACK_SIZE);
+			if pthread_create(&task.library_id, attributes.data, handler, task) != 0 { sys_munmap(task.handle, size); return false; }
+			task.is_from_library = true;
+			return true;
+		}
 		result: s64;
 		#if ARCH == ARM64 {
 			#asm {
@@ -288,7 +304,8 @@ run_body :: (task: *Task) {
 	}
 
 	wait_for_task :: (task: *Task) {
-		while true {
+		if task.is_from_library { pthread_join(task.library_id, 0); }
+		else while true {
 			id := read(&task.id);
 			if id == 0 { break; }
 			sys_futex(&task.id, 0, id, 0);

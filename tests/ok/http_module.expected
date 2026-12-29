@@ -12,7 +12,7 @@ false Port is already used or it isn't allowed
 /a/b/c/..?q=/../2: true 200 [/a/b/q=/../2] text/plain; charset=utf-8 
 /../../hello/.: true 404 [Not found] text/plain; charset=utf-8 
 /circle: false 0 []  Too many redirects
-/safe: false 0 []  Address with https isn't supported yet
+/safe: false 0 []  The other side can't make secure connection
 : true 404 [Not found] text/plain; charset=utf-8 
 POST /echo: true 200 [POST new data] 
 PUT /echo: true 200 [PUT new ] 
@@ -64,9 +64,9 @@ true 301 [no]
 wrong 0
 true
 false 0 The other side refused the connection or it isn't reachable
-https://a.cz/: false Address with https isn't supported yet
-ftp://a.cz/: false Address must start with http://
-a.cz: false Address must start with http://
+https://: false Wrong address
+ftp://a.cz/: false Address must start with http:// or https://
+a.cz: false Address must start with http:// or https://
 http://: false Wrong address
 http://:80/: false Wrong address
 http://a.cz:99999/: false Wrong address

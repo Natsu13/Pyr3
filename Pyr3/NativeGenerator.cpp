@@ -563,6 +563,11 @@ void NativeGenerator::generate_call(const NativeInstruction& it) {
 void NativeGenerator::generate_foreign_call(const NativeInstruction& it) {
 	auto& foreign = program.foreigns[(size_t)it.imm._s64];
 	bool is_system = is_system_call(foreign);
+	if (!is_system && imports[(size_t)it.imm._s64] < 0) { //only linked programs have it
+		code.constant(RAX, -1);
+		save(it.r, RAX);
+		return;
+	}
 	int numbers = 0, floats = 0, on_stack = 0;
 	for (int i = 0; i < it.b; i++) {
 		bool is_float = is_float_kind(foreign.parameters[i]);

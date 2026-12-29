@@ -93,6 +93,9 @@ condition := IF_EQUAL;				//for the next jump
 //Foreign procedure from library "syscall 1" is directly call of Linux and "wasm f64.sqrt" is instruction of WebAssembly
 is_system_call :: (foreign: *Foreign) -> bool { return starts_with(foreign.library, "syscall "); }
 is_wasm_instruction :: (foreign: *Foreign) -> bool { return starts_with(foreign.library, "wasm "); }
+//Procedure from "linked libc.so.6" is there only when the program uses also some other library, otherwise its result is -1.
+//So program without libraries doesn't need libc only for it
+is_linked_only :: (foreign: *Foreign) -> bool { return starts_with(foreign.library, "linked "); }
 
 //What is the same for machine code and WebAssembly: which procedures are used and data of the program
 prepare_image :: () {
@@ -161,6 +164,20 @@ find_used :: () {
 				imports.add(foreigns[it.imm]);
 			}
 		}
+	}
+
+	is_linked := false;
+	for it: imports.list() { if !is_linked_only(it) { is_linked = true; } }
+	if !is_linked {
+		imports.clear();
+		for i: 0..foreigns.count - 1 { import_indexes[i] = -1; }
+	}
+	for it, i: imports.list() {
+		if !is_linked_only(it) { continue; }
+		found: *Foreign = malloc(sizeof(Foreign));
+		*found = *it;
+		found.library = substring(it.library, 7, it.library.count - 7);
+		imports[i] = found;
 	}
 }
 
@@ -863,6 +880,11 @@ generate_call :: (it: *NativeInstruction) {
 generate_foreign_call :: (it: *NativeInstruction) {
 	foreign := foreigns[it.imm];
 	is_system := is_system_call(foreign);
+	if !is_system && import_indexes[it.imm] < 0 {	//only linked programs have it
+		move_constant(RAX, -1);
+		save_result(it.r, RAX);
+		return;
+	}
 	numbers := 0;
 	floats := 0;
 	on_stack := 0;

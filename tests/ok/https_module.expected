@@ -1,0 +1,21 @@
+right: true 200 14 [Hello by https] 
+unknown: false 0 0 [] Certificate isn't from anybody trusted
+other certificate: false 0 0 [] Certificate isn't from anybody trusted
+other name: false 0 0 [] Certificate is for other name
+big: true 200 1000000 [01234567890123456789] 
+true
+moved: true 200 14 [Hello by https] 
+to http: false 0 0 [] Redirect from https to http isn't safe
+wrong text: false 0 0 [] Text of the trusted certificate isn't right
+64
+  localhost by localhost for localhost: Certificate isn't from anybody trusted
+by fingerprint: true 200 14 [Hello by https] 
+  localhost by localhost for 127.0.0.1: Certificate is for other name
+other name by fingerprint: true 200 14 [Hello by https] 
+  localhost by localhost for localhost: 
+other fingerprint: false 0 0 [] Certificate was refused by the program
+refused: false 0 0 [] Certificate isn't from anybody trusted
+any: true 200 14 [Hello by https] 
+2
+false The other side can't make secure connection
+-1 Connection isn't opened

@@ -226,10 +226,15 @@ if ($isArm) { $folders += "$PSScriptRoot\arm64\*.pyr" }
 if ($isWasm) { $folders += "$PSScriptRoot\wasm\*.pyr" }
 $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'errors\run_asm', 'linux\syscall' #others for ARM64 are in arm64
 #Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
-$not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'file_module', 'folder_module', 'garbage_collector', 'http_module', 'input_module', 'memory_places', 'net_module', 'prelude_own', 'process_module',
+$not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'file_module', 'folder_module', 'garbage_collector', 'http_module', 'https_module', 'input_module', 'memory_places', 'net_module', 'prelude_own', 'process_module',
     'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow', 'window_module', 'draw_module'
 #Window needs running desktop, programs find it by DISPLAY
 $hasScreen = $false
+#Test of https needs openssl for its server, on Windows it's with Git
+if (-not $isLinux -and -not (Get-Command openssl -ErrorAction SilentlyContinue)) { $env:PATH += ";$env:ProgramFiles\Git\mingw64\bin" }
+if ($Remote) { ssh.exe -o BatchMode=yes $Remote 'command -v openssl > /dev/null' } elseif ($isLinux) { wsl.exe -e sh -c 'command -v openssl > /dev/null' } else { $null = Get-Command openssl -ErrorAction SilentlyContinue; $global:LASTEXITCODE = if ($?) { 0 } else { 1 } }
+$hasOpenssl = $LASTEXITCODE -eq 0
+if (-not $hasOpenssl) { Write-Host 'There is no openssl, test of https is skipped' }
 if ($isLinux) {
     if ($Remote) { ssh.exe -o BatchMode=yes $Remote 'test -S /tmp/.X11-unix/X0' } else { wsl.exe -e test -S /tmp/.X11-unix/X0 }
     $hasScreen = $LASTEXITCODE -eq 0
@@ -260,6 +265,7 @@ $tests = foreach ($test in Get-ChildItem $folders) {
     if ($isWasm -and $library) { continue }
     if (($isLinux -or $isWasm) -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
     if ($isLinux -and -not $hasScreen -and $test.BaseName -in 'window_module', 'draw_module') { continue }
+    if (-not $hasOpenssl -and $test.BaseName -eq 'https_module') { continue }
     if ($isWasm -and ($test.BaseName -in $not_in_wasm -or $name -in $not_in_wasm)) { continue }
 
     $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; library = $library; isC = $isC; c_command = $c_command; keyboard = $keyboard; isAddresses = $false }

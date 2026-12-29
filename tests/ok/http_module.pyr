@@ -68,7 +68,7 @@ answer :: (request: *Http.Request) -> Http.Response {
 	if request.path == "/see" { return Http.redirect("/echo", 303); }
 	if request.path == "/again" { return Http.redirect("/echo", 307); }
 	if request.path == "/circle" { return Http.redirect("/circle"); }
-	if request.path == "/safe" { return Http.redirect("https://localhost/"); }
+	if request.path == "/safe" { address := format("https://127.0.0.1:%d/", port); defer free(address.data); return Http.redirect(address); }		//the server knows only http
 	if request.path == "/slow" { Time.sleep(600); return Http.text("slow"); }
 	return Http.not_found();
 }
@@ -288,7 +288,7 @@ test :: () {
 main :: () {
 	test();
 
-	addresses: string[] = { "https://a.cz/", "ftp://a.cz/", "a.cz", "http://", "http://:80/", "http://a.cz:99999/", "http://a.cz:8x/", "http://eva@a.cz/", "http://a b.cz/", "http://[::1/", "http://[::1]x/" };
+	addresses: string[] = { "https://", "ftp://a.cz/", "a.cz", "http://", "http://:80/", "http://a.cz:99999/", "http://a.cz:8x/", "http://eva@a.cz/", "http://a b.cz/", "http://[::1/", "http://[::1]x/" };
 	for it: addresses {
 		response, ok := Http.get(it);
 		println("%s: %s %s", it, ok, response.error);

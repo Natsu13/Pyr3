@@ -1,0 +1,665 @@
+//Connections which nobody else can read, it's what https uses. For web pages is module http
+//  Tls :: #import "tls";
+//  connection, ok := Tls.connect("example.com", 443);
+//  if !ok { println(connection.error); }                also when the certificate isn't right, it's always checked
+//  connection.write("hello\n");
+//  count := connection.read(data.data, 1024);           the same as in module net, 0 is the right end and -1 error
+//  connection.close();
+//Trusted are the same certificates as in the whole system. For server with own certificate give its text (PEM), then nothing else is trusted:
+//  connection, ok := Tls.connect("server.local", 443, trusted = #embed_text "server.pem");
+//Own procedure can decide about the certificate, also when it isn't right. It's called for every connection before anything is sent:
+//  check :: (certificate: *Tls.Certificate) -> bool { return certificate.error == "" || certificate.fingerprint == "5f0c..."; }
+//  connection, ok := Tls.connect("server.local", 443, check = check);
+//Tls.accept_any takes everything, then anybody on the way can read and change the data. It's only for testing!
+//Windows does it by Schannel (TLS 1.2). Linux by OpenSSL, libssl.so.3 or libssl.so.1.1 is loaded with the first connection and the program needs glibc 2.34
+
+Net :: #import "net";
+Threads :: #import "thread";
+String :: #import "string";
+
+Connection :: struct {
+	net: Net.Connection;	//net.timeout and net.end are for this one too
+	error := "";
+	state: *State;
+}
+
+//Texts are valid only inside of the procedure
+Certificate :: struct {
+	host: string;			//name to which it connects
+	error: string;			//why it isn't right, empty when it is
+	owner: string;			//its name (CN), it can be empty
+	issuer: string;			//who made it
+	fingerprint: string;	//SHA-256, 64 small hexadecimal digits. The same can't be made by anybody else
+}
+accept_any :: (certificate: *Certificate) -> bool { return true; }
+
+connect :: (name: string, port: s64, timeout: s64 = 30000, trusted: string = "", check: (certificate: *Certificate) -> bool = 0) -> Connection, bool {
+	result: Connection;
+	net, ok := Net.connect(name, port, timeout);
+	result.net = net;
+	result.error = net.error;
+	if !ok { return result, false; }
+	if !start(&result, name, trusted, check) { close(&result); return result, false; }
+	return result, true;
+}
+
+//How many bytes was read, at most size
+read :: (it: *Connection, data: ptr, size: s64) -> s64 {
+	if it.state == 0 { it.error = Net.NOT_OPENED; return -1; }
+	if size <= 0 { return 0; }
+	return read_data(it, data, min(size, MAX_PART));
+}
+
+//Everything is sent or it's false
+write :: (it: *Connection, text: string) -> bool { return write(it, text.data, text.count); }
+write :: (it: *Connection, data: ptr, size: s64) -> bool {
+	if it.state == 0 { it.error = Net.NOT_OPENED; return false; }
+	position := 0;
+	while position < size {
+		count := min(size - position, MAX_PART);
+		if !write_data(it, data + position, count) { return false; }
+		position += count;
+	}
+	return true;
+}
+
+close :: (it: *Connection) {
+	if it.state != 0 { end_state(it); free(it.state.data); free(it.state); }
+	it.state = 0;
+	it.net.close();
+}
+
+// ----------------------------------------
+MAX_PART :: 16384;			//the biggest message
+BUFFER_SIZE :: 32768;
+NO_LIBRARY :: "Library OpenSSL (libssl.so.3) isn't in this system";
+REFUSED :: "The other side can't make secure connection";
+INTERRUPTED :: "Connection was interrupted";
+WRONG_DATA :: "Data were changed on the way";
+WRONG_CERTIFICATE :: "Certificate isn't right";
+WRONG_NAME :: "Certificate is for other name";
+OLD_CERTIFICATE :: "Certificate isn't valid today";
+UNKNOWN_CERTIFICATE :: "Certificate isn't from anybody trusted";
+REFUSED_CERTIFICATE :: "Certificate was refused by the program";
+WRONG_TRUSTED :: "Text of the trusted certificate isn't right";
+
+//The connection is on net already
+start :: (it: *Connection, name: string, trusted: string, check: (certificate: *Certificate) -> bool) -> bool {
+	it.state = malloc(sizeof(State));
+	it.state.data = malloc(BUFFER_SIZE);
+	place := substring(name, 0, name.count);		//with zero at the end
+	it.error = start_state(it, place, trusted, check);
+	free(place.data);
+	return it.error == "";
+}
+
+//The first three parts of the certificate are there, returns the error or empty text
+decide :: (certificate: *Certificate, check: (certificate: *Certificate) -> bool, hash: *u8) -> string {
+	digits := "0123456789abcdef";
+	text := new_text(64);
+	for i: 0..31 {
+		text.data[i * 2] = digits[hash[i] >> 4];
+		text.data[i * 2 + 1] = digits[hash[i] & 15];
+	}
+	certificate.fingerprint = text;
+	is_right := check(certificate);
+	free(text.data);
+	if is_right { return ""; }
+	return if certificate.error != "" then certificate.error else REFUSED_CERTIFICATE;
+}
+
+#if OS == Linux {
+	State :: struct {
+		data: *u8;
+		context: ptr;		//only when it isn't the common one
+		session: ptr;
+		input: ptr;			//what came and what should be sent
+		output: ptr;
+	}
+
+	dlopen :: (name: string, flags: s32) -> ptr #foreign "libc.so.6";
+	dlsym :: (library: ptr, name: string) -> ptr #foreign "libc.so.6";
+
+	Loaded :: enum {
+		TLS_client_method; SSL_CTX_new; SSL_CTX_free; SSL_CTX_set_default_verify_paths; SSL_CTX_set_verify; SSL_CTX_ctrl; SSL_CTX_get_cert_store;
+		SSL_new; SSL_free; SSL_ctrl; SSL_get0_param; SSL_set_bio; SSL_set_verify; SSL_connect; SSL_get_peer_cert_chain; SSL_get_error; SSL_get_verify_result; SSL_read; SSL_write; SSL_shutdown;
+		BIO_new; BIO_new_mem_buf; BIO_s_mem; BIO_read; BIO_write; BIO_free; ERR_clear_error;
+		PEM_read_bio_X509; X509_STORE_add_cert; X509_free; X509_VERIFY_PARAM_set1_host; X509_VERIFY_PARAM_set1_ip_asc;
+		OPENSSL_sk_value; X509_get_subject_name; X509_get_issuer_name; X509_NAME_get_text_by_NID; X509_digest; EVP_sha256;
+	}
+	addresses: ptr[Loaded.count];
+	common_context: ptr;
+	is_loaded := false;
+	lock: Threads.Lock;
+
+	//These are results of SSL_get_error
+	WANT_READ :: 2;
+	ENDED :: 6;
+
+	call :: (it: Loaded, a: ptr = 0, b: ptr = 0, c: ptr = 0, d: ptr = 0) -> s64 {
+		address := addresses[cast(s64) it];
+		result: s64;
+		#if ARCH == ARM64 {
+			#asm {
+				ldr x0, a
+				ldr x1, b
+				ldr x2, c
+				ldr x3, d
+				ldr x9, address
+				blr x9
+				str x0, result
+			}
+		}
+		else #if ARCH == X64 {
+			#asm {
+				mov rdi, a
+				mov rsi, b
+				mov rdx, c
+				mov rcx, d
+				mov r10, address
+				xor eax, eax
+				call r10
+				mov result, rax
+			}
+		}
+		return result;
+	}
+	call_pointer :: (it: Loaded, a: ptr = 0, b: ptr = 0, c: ptr = 0, d: ptr = 0) -> ptr { return cast(ptr) call(it, a, b, c, d); }
+	//Most of them return only 32 bits, others can be anything
+	call_number :: (it: Loaded, a: ptr = 0, b: ptr = 0, c: ptr = 0, d: ptr = 0) -> s64 { return cast(s32) call(it, a, b, c, d); }
+
+	//Returns the error or empty text
+	load :: () -> string {
+		lock.use() {
+			if is_loaded { return ""; }
+			library := dlopen("libssl.so.3", 0x102);		//RTLD_NOW, RTLD_GLOBAL
+			if library == 0 { library = dlopen("libssl.so.1.1", 0x102); }
+			if library == 0 { return NO_LIBRARY; }
+			for i: 0..Loaded.count - 1 {		//also from libcrypto, libssl needs it
+				addresses[i] = dlsym(library, (cast(Loaded) i).name);
+				if addresses[i] == 0 { return NO_LIBRARY; }
+			}
+			common_context = new_context();
+			if common_context == 0 { return NO_LIBRARY; }
+			call(.SSL_CTX_set_default_verify_paths, common_context);
+			is_loaded = true;
+		}
+		return "";
+	}
+	new_context :: () -> ptr {
+		result := call_pointer(.SSL_CTX_new, call_pointer(.TLS_client_method));
+		if result == 0 { return 0; }
+		call(.SSL_CTX_set_verify, result, cast(ptr) 1);			//SSL_VERIFY_PEER, nothing is sent when it isn't right
+		call(.SSL_CTX_ctrl, result, cast(ptr) 123, cast(ptr) 0x303);	//older than TLS 1.2 aren't safe
+		return result;
+	}
+
+	start_state :: (it: *Connection, name: string, trusted: string, check: (certificate: *Certificate) -> bool) -> string {
+		error := load();
+		if error != "" { return error; }
+		state := it.state;
+		context := common_context;
+		if trusted.count > 0 {
+			state.context = new_context();
+			if state.context == 0 { return REFUSED; }
+			context = state.context;
+			if !add_trusted(context, trusted) { return WRONG_TRUSTED; }
+		}
+		state.session = call_pointer(.SSL_new, context);
+		if state.session == 0 { return REFUSED; }
+		state.input = call_pointer(.BIO_new, call_pointer(.BIO_s_mem));
+		state.output = call_pointer(.BIO_new, call_pointer(.BIO_s_mem));
+		call(.SSL_set_bio, state.session, state.input, state.output);		//they belong to it now
+
+		rules := call_pointer(.SSL_get0_param, state.session);
+		if call_number(.X509_VERIFY_PARAM_set1_ip_asc, rules, name.data) != 1 {
+			if call_number(.X509_VERIFY_PARAM_set1_host, rules, name.data, cast(ptr) name.count) != 1 { return WRONG_NAME; }
+			call(.SSL_ctrl, state.session, cast(ptr) 55, 0, name.data);		//server can have more names
+		}
+		if check != 0 { call(.SSL_set_verify, state.session); }		//then it isn't ended by wrong certificate, we decide after it
+		call(.ERR_clear_error);
+
+		is_connected := run(it, .SSL_connect, 0, 0) == 1;
+		result := call(.SSL_get_verify_result, state.session);
+		if is_connected && check != 0 { return check_certificate(state, name, if result == 0 then "" else certificate_error(result, ""), check); }
+		if is_connected && result == 0 { return ""; }
+		return certificate_error(result, if it.net.error != "" then it.net.error else REFUSED);
+	}
+	check_certificate :: (state: *State, name: string, error: string, check: (certificate: *Certificate) -> bool) -> string {
+		chain := call_pointer(.SSL_get_peer_cert_chain, state.session);		//it belongs to the session
+		if chain == 0 { return WRONG_CERTIFICATE; }
+		source := call_pointer(.OPENSSL_sk_value, chain);
+		if source == 0 { return WRONG_CERTIFICATE; }
+		hash: u8[64];
+		size: u32;
+		if call_number(.X509_digest, source, call_pointer(.EVP_sha256), hash.data, &size) != 1 || size != 32 { return WRONG_CERTIFICATE; }
+		certificate: Certificate;
+		certificate.host = name;
+		certificate.error = error;
+		certificate.owner = name_of(call_pointer(.X509_get_subject_name, source));
+		certificate.issuer = name_of(call_pointer(.X509_get_issuer_name, source));
+		owner := certificate.owner.data;
+		issuer := certificate.issuer.data;
+		result := decide(&certificate, check, hash.data);
+		free(owner);
+		free(issuer);
+		return result;
+	}
+	name_of :: (it: ptr) -> string {
+		data: u8[256];
+		count := call_number(.X509_NAME_get_text_by_NID, it, cast(ptr) 13, data.data, cast(ptr) 256);
+		result := new_text(max(count, 0));
+		copy_memory(result.data, data.data, result.count);
+		return result;
+	}
+	certificate_error :: (code: s64, other: string) -> string {
+		switch code {
+			case 0 { return other; }
+			case 9, 10 { return OLD_CERTIFICATE; }
+			case 18, 19, 20, 21 { return UNKNOWN_CERTIFICATE; }
+			case 62, 64 { return WRONG_NAME; }
+		}
+		return WRONG_CERTIFICATE;
+	}
+
+	add_trusted :: (context: ptr, text: string) -> bool {
+		source := call_pointer(.BIO_new_mem_buf, text.data, cast(ptr) text.count);
+		if source == 0 { return false; }
+		store := call_pointer(.SSL_CTX_get_cert_store, context);
+		count := 0;
+		while true {	//there can be more of them
+			certificate := call_pointer(.PEM_read_bio_X509, source);
+			if certificate == 0 { break; }
+			call(.X509_STORE_add_cert, store, certificate);
+			call(.X509_free, certificate);
+			count++;
+		}
+		call(.BIO_free, source);
+		call(.ERR_clear_error);
+		return count > 0;
+	}
+
+	//The library works only with memory, so waiting and sending is the same as in module net.
+	//Result is from the library, 0 is the end and -1 error
+	run :: (it: *Connection, what: Loaded, data: ptr, size: s64) -> s64 {
+		state := it.state;
+		while true {
+			call(.ERR_clear_error);
+			result := call_number(what, state.session, data, cast(ptr) size);
+			reason := if result > 0 then 0 else call_number(.SSL_get_error, state.session, cast(ptr) result);
+			if !send_output(it) { return -1; }
+			if result > 0 { return result; }
+			if reason == ENDED { return 0; }
+			if reason != WANT_READ { it.error = WRONG_DATA; return -1; }
+			count := it.net.read(state.data, BUFFER_SIZE);
+			if count <= 0 {
+				if count == 0 { it.net.error = INTERRUPTED; }		//the right end says it before, somebody could cut the rest
+				it.error = it.net.error;
+				return -1;
+			}
+			call(.BIO_write, state.input, state.data, cast(ptr) count);
+		}
+		return -1;
+	}
+	send_output :: (it: *Connection) -> bool {
+		while true {
+			count := call_number(.BIO_read, it.state.output, it.state.data, cast(ptr) BUFFER_SIZE);
+			if count <= 0 { return true; }
+			if !it.net.write(it.state.data, count) { it.error = it.net.error; return false; }
+		}
+		return true;
+	}
+
+	read_data :: (it: *Connection, data: ptr, size: s64) -> s64 { return run(it, .SSL_read, data, size); }
+	write_data :: (it: *Connection, data: ptr, size: s64) -> bool { return run(it, .SSL_write, data, size) > 0; }
+
+	end_state :: (it: *Connection) {
+		state := it.state;
+		if state.session != 0 {
+			if it.error == "" && it.net.error == "" {
+				call(.SSL_shutdown, state.session);
+				send_output(it);
+			}
+			call(.SSL_free, state.session);
+			call(.ERR_clear_error);
+		}
+		if state.context != 0 { call(.SSL_CTX_free, state.context); }
+	}
+}
+else #if OS == Windows || OS == Web {	//in the browser it's error when the program uses it
+	Handle :: struct { low: s64; high: s64; }
+	State :: struct {
+		data: *u8;			//what came and isn't read yet
+		count: s64;
+		capacity: s64;
+		plain: *u8;			//in data, already readable
+		plain_count: s64;
+		next: s64;			//where in data continues the rest behind it
+		output: *u8;		//for one sent message
+		credentials: Handle;
+		context: Handle;
+		header: s64;		//sizes around the message
+		trailer: s64;
+		biggest: s64;
+		has_credentials: bool;
+		has_context: bool;
+		is_ended: bool;
+	}
+
+	Part :: struct #c_struct { count: u32; type: u32; data: ptr; }
+	Parts :: struct #c_struct { version: u32; count: u32; parts: *Part; }
+	Rules :: struct #c_struct {		//SCHANNEL_CRED
+		version: u32; certificate_count: u32; certificates: ptr; root: ptr; mapper_count: u32; mappers: ptr; algorithm_count: u32; algorithms: ptr;
+		protocols: u32; least: u32; most: u32; life: u32; flags: u32; format: u32;
+	}
+	Usage :: struct #c_struct { size: s64; kind: s64; count: s64; names: ptr; }		//CERT_CHAIN_PARA, the numbers are smaller but on the same places
+	Engine :: struct #c_struct {	//CERT_CHAIN_ENGINE_CONFIG
+		size: u32; restricted_root: ptr; restricted_trust: ptr; restricted_other: ptr; other_count: u32; others: ptr; flags: u32; timeout: u32; cached: u32; modulus: u32;
+		exclusive_root: ptr; exclusive_people: ptr; exclusive_flags: u32;
+	}
+	Policy :: struct #c_struct { size: u32; flags: u32; extra: ptr; }
+	Policy_Extra :: struct #c_struct { size: u32; kind: u32; checks: u32; name: *u16; }
+	Policy_Result :: struct #c_struct { size: u32; error: u32; chain: s32; element: s32; extra: ptr; }
+
+	AcquireCredentialsHandleW :: (principal: ptr, package: *u16, use: u32, id: ptr, data: ptr, get_key: ptr, key: ptr, result: *Handle, expiry: *s64) -> s32 #foreign "secur32.dll";
+	FreeCredentialsHandle :: (it: *Handle) -> s32 #foreign "secur32.dll";
+	InitializeSecurityContextW :: (credentials: *Handle, old: ptr, name: *u16, wanted: u32, a: u32, b: u32, input: ptr, c: u32, changed: ptr, output: *Parts, given: *u32, expiry: *s64) -> s32 #foreign "secur32.dll";
+	DeleteSecurityContext :: (it: *Handle) -> s32 #foreign "secur32.dll";
+	FreeContextBuffer :: (data: ptr) -> s32 #foreign "secur32.dll";
+	QueryContextAttributesW :: (it: *Handle, what: u32, result: ptr) -> s32 #foreign "secur32.dll";
+	ApplyControlToken :: (it: *Handle, parts: *Parts) -> s32 #foreign "secur32.dll";
+	EncryptMessage :: (it: *Handle, a: u32, parts: *Parts, b: u32) -> s32 #foreign "secur32.dll";
+	DecryptMessage :: (it: *Handle, parts: *Parts, a: u32, b: ptr) -> s32 #foreign "secur32.dll";
+	CertGetCertificateChain :: (engine: ptr, certificate: ptr, time: ptr, store: ptr, usage: *Usage, flags: u32, reserved: ptr, result: *ptr) -> s32 #foreign "crypt32.dll";
+	CertFreeCertificateChain :: (chain: ptr) #foreign "crypt32.dll";
+	CertVerifyCertificateChainPolicy :: (policy: ptr, chain: ptr, rules: *Policy, result: *Policy_Result) -> s32 #foreign "crypt32.dll";
+	CertFreeCertificateContext :: (certificate: ptr) -> s32 #foreign "crypt32.dll";
+	CertOpenStore :: (provider: ptr, encoding: u32, a: ptr, flags: u32, b: ptr) -> ptr #foreign "crypt32.dll";
+	CertCloseStore :: (store: ptr, flags: u32) -> s32 #foreign "crypt32.dll";
+	CertAddEncodedCertificateToStore :: (store: ptr, encoding: u32, data: ptr, size: u32, how: u32, result: ptr) -> s32 #foreign "crypt32.dll";
+	CryptStringToBinaryA :: (text: ptr, count: u32, flags: u32, data: ptr, size: *u32, skipped: ptr, used: ptr) -> s32 #foreign "crypt32.dll";
+	CertCreateCertificateChainEngine :: (rules: *Engine, result: *ptr) -> s32 #foreign "crypt32.dll";
+	CertFreeCertificateChainEngine :: (engine: ptr) #foreign "crypt32.dll";
+	CertGetNameStringW :: (certificate: ptr, kind: u32, flags: u32, what: ptr, result: *u16, size: u32) -> u32 #foreign "crypt32.dll";
+	CryptHashCertificate2 :: (algorithm: *u16, flags: u32, a: ptr, data: ptr, count: u32, result: *u8, size: *u32) -> s32 #foreign "crypt32.dll";
+	WideCharToMultiByte :: (page: u32, flags: u32, text: ptr, count: s32, result: ptr, size: s32, a: ptr, b: ptr) -> s32 #foreign "kernel32.dll";
+	MultiByteToWideChar :: (page: u32, flags: u32, text: ptr, count: s32, result: ptr, size: s32) -> s32 #foreign "kernel32.dll";
+
+	//Kinds of Part
+	DATA :: 1; TOKEN :: 2; EXTRA :: 5; TRAILER :: 6; HEADER :: 7; ALERT :: 17;
+	//Results
+	CONTINUE :: 0x90312;
+	CONTEXT_ENDED :: 0x90317;
+	NOT_WHOLE :: 0x80090318;
+	WANTED :: 0x811C;		//encrypted stream, output is allocated by the system and the lost message is found
+	ENCODING :: 0x10001;
+
+	number :: (result: s32) -> s64 { return cast(s64) result & 0xFFFFFFFF; }
+	list_of :: (parts: *Part, count: s64) -> Parts {
+		result: Parts;
+		result.count = cast(u32) count;
+		result.parts = parts;
+		return result;
+	}
+
+	start_state :: (it: *Connection, name: string, trusted: string, check: (certificate: *Certificate) -> bool) -> string {
+		state := it.state;
+		state.capacity = BUFFER_SIZE;
+		rules: Rules;
+		rules.version = 4;
+		rules.protocols = 0x800;	//TLS 1.2, 1.3 isn't in Windows 10
+		rules.flags = 0x400018;		//strong ciphers, no certificate of the user and check_certificate instead of the system
+		package: u16[64];
+		MultiByteToWideChar(65001, 0, "Microsoft Unified Security Protocol Provider".data, -1, package.data, 64);
+		expiry: s64;
+		if AcquireCredentialsHandleW(0, package.data, 2, 0, &rules, 0, 0, &state.credentials, &expiry) != 0 { return REFUSED; }
+		state.has_credentials = true;
+		wide: u16[256];
+		if MultiByteToWideChar(65001, 0, name.data, -1, wide.data, 256) == 0 { return WRONG_NAME; }
+
+		while true {
+			output: Part;
+			output.type = TOKEN;
+			outputs := list_of(&output, 1);
+			input: Part[2];
+			input[0].type = TOKEN;
+			input[0].count = cast(u32) state.count;
+			input[0].data = state.data;
+			inputs := list_of(input.data, 2);
+			given: u32;
+			old: ptr = 0;
+			from: ptr = 0;
+			if state.has_context { old = &state.context; from = &inputs; }
+			result := number(InitializeSecurityContextW(&state.credentials, old, wide.data, WANTED, 0, 0, from, 0, &state.context, &outputs, &given, &expiry));
+			if result < 0x80000000 { state.has_context = true; }
+			if output.data != 0 {
+				is_sent := output.count == 0 || it.net.write(output.data, output.count);
+				FreeContextBuffer(output.data);
+				if !is_sent { return it.net.error; }
+			}
+			if result == NOT_WHOLE {
+				if state.count == state.capacity && !make_bigger(state) { return REFUSED; }
+			}
+			else {
+				if result != 0 && result != CONTINUE { return REFUSED; }
+				//The rest belongs to the next step
+				rest := if from != 0 && input[1].type == EXTRA then cast(s64) input[1].count else 0;
+				copy_memory(state.data, state.data + (state.count - rest), rest);
+				state.count = rest;
+				if result == 0 { break; }
+				if rest > 0 { continue; }
+			}
+			count := it.net.read(state.data + state.count, state.capacity - state.count);
+			if count <= 0 { return if count < 0 then it.net.error else REFUSED; }
+			state.count += count;
+		}
+
+		sizes: u32[5];
+		if QueryContextAttributesW(&state.context, 4, sizes.data) != 0 { return REFUSED; }
+		state.header = sizes[0];
+		state.trailer = sizes[1];
+		state.biggest = min(cast(s64) sizes[2], MAX_PART);
+		state.output = malloc(state.header + state.biggest + state.trailer);
+		certificate: ptr;
+		if QueryContextAttributesW(&state.context, 0x53, &certificate) != 0 || certificate == 0 { return WRONG_CERTIFICATE; }
+		error := check_certificate(certificate, wide.data, trusted);
+		if check != 0 && error != WRONG_TRUSTED { error = ask_program(certificate, name, error, check); }
+		CertFreeCertificateContext(certificate);
+		return error;
+	}
+
+	ask_program :: (source: ptr, name: string, error: string, check: (certificate: *Certificate) -> bool) -> string {
+		//It's *CERT_CONTEXT: encoding, data, size, info and store with others from the server
+		parts: *ptr = source;
+		length: *u32 = cast(ptr) (parts + 2);
+		algorithm: u16[8];
+		MultiByteToWideChar(65001, 0, "SHA256".data, -1, algorithm.data, 8);
+		hash: u8[32];
+		size: u32 = 32;
+		if CryptHashCertificate2(algorithm.data, 0, 0, parts[1], *length, hash.data, &size) == 0 || size != 32 { return WRONG_CERTIFICATE; }
+		certificate: Certificate;
+		certificate.host = name;
+		certificate.error = error;
+		certificate.owner = name_of(source, 0);
+		certificate.issuer = name_of(source, 1);
+		owner := certificate.owner.data;
+		issuer := certificate.issuer.data;
+		result := decide(&certificate, check, hash.data);
+		free(owner);
+		free(issuer);
+		return result;
+	}
+	name_of :: (source: ptr, flags: u32) -> string {
+		wide: u16[256];
+		CertGetNameStringW(source, 3, flags, "2.5.4.3".data, wide.data, 256);		//CN
+		size := WideCharToMultiByte(65001, 0, wide.data, -1, 0, 0, 0, 0);			//with zero at the end
+		result := new_text(max(cast(s64) size - 1, 0));
+		WideCharToMultiByte(65001, 0, wide.data, -1, result.data, size, 0, 0);
+		return result;
+	}
+
+	//Handshake with many certificates can be longer than one message
+	MORE_SIZE :: 262144;
+	make_bigger :: (state: *State) -> bool {
+		if state.capacity == MORE_SIZE { return false; }
+		data: *u8 = malloc(MORE_SIZE);
+		copy_memory(data, state.data, state.count);
+		free(state.data);
+		state.data = data;
+		state.capacity = MORE_SIZE;
+		return true;
+	}
+
+	//Nothing was sent before it, only the handshake
+	check_certificate :: (certificate: ptr, name: *u16, trusted: string) -> string {
+		engine: ptr;
+		roots: ptr;
+		if trusted.count > 0 {
+			roots = CertOpenStore(cast(ptr) 2, 0, 0, 0, 0);		//only in memory
+			if roots == 0 { return WRONG_CERTIFICATE; }
+			rules: Engine;
+			rules.size = cast(u32) sizeof(Engine);
+			rules.exclusive_root = roots;
+			if !add_trusted(roots, trusted) || CertCreateCertificateChainEngine(&rules, &engine) == 0 { CertCloseStore(roots, 0); return WRONG_TRUSTED; }
+		}
+		defer if roots != 0 { CertFreeCertificateChainEngine(engine); CertCloseStore(roots, 0); }
+
+		others: *ptr = certificate;		//CERT_CONTEXT, the last is store with others from the server
+		purpose := "1.3.6.1.5.5.7.3.1".data;	//for servers
+		usage: Usage;
+		usage.size = sizeof(Usage);
+		usage.count = 1;
+		usage.names = &purpose;
+		chain: ptr;
+		if CertGetCertificateChain(engine, certificate, 0, others[4], &usage, 0, 0, &chain) == 0 { return WRONG_CERTIFICATE; }
+		defer CertFreeCertificateChain(chain);
+
+		extra: Policy_Extra;
+		extra.size = cast(u32) sizeof(Policy_Extra);
+		extra.kind = 2;		//we check the server
+		extra.name = name;
+		policy: Policy;
+		policy.size = cast(u32) sizeof(Policy);
+		policy.extra = &extra;
+		result: Policy_Result;
+		result.size = cast(u32) sizeof(Policy_Result);
+		if CertVerifyCertificateChainPolicy(cast(ptr) 4, chain, &policy, &result) == 0 { return WRONG_CERTIFICATE; }		//CERT_CHAIN_POLICY_SSL
+		switch cast(s64) result.error {
+			case 0 { return ""; }
+			case 0x800B0101 { return OLD_CERTIFICATE; }
+			case 0x800B0109, 0x800B010A, 0x800B0112 { return UNKNOWN_CERTIFICATE; }
+			case 0x800B010F { return WRONG_NAME; }
+		}
+		return WRONG_CERTIFICATE;
+	}
+
+	add_trusted :: (store: ptr, text: string) -> bool {
+		start := "-----BEGIN CERTIFICATE-----";
+		end := "-----END CERTIFICATE-----";
+		position := 0;
+		count := 0;
+		while true {	//there can be more of them
+			first := String.find_from(text, start, position);
+			last := if first < 0 then -1 else String.find_from(text, end, first);
+			if last < 0 { break; }
+			position = last + end.count;
+			size: u32;
+			if CryptStringToBinaryA(text.data + first, cast(u32) (position - first), 0, 0, &size, 0, 0) == 0 { return false; }
+			data: *u8 = malloc(size);
+			defer free(data);
+			if CryptStringToBinaryA(text.data + first, cast(u32) (position - first), 0, data, &size, 0, 0) == 0 { return false; }
+			if CertAddEncodedCertificateToStore(store, ENCODING, data, size, 3, 0) == 0 { return false; }
+			count++;
+		}
+		return count > 0;
+	}
+
+	read_data :: (it: *Connection, data: ptr, size: s64) -> s64 {
+		state := it.state;
+		while state.plain_count == 0 {
+			if state.is_ended { return 0; }
+			//What was read isn't needed anymore
+			if state.next > 0 {
+				copy_memory(state.data, state.data + state.next, state.count - state.next);
+				state.count -= state.next;
+				state.next = 0;
+			}
+			parts: Part[4];
+			parts[0].type = DATA;
+			parts[0].count = cast(u32) state.count;
+			parts[0].data = state.data;
+			list := list_of(parts.data, 4);
+			result := if state.count == 0 then NOT_WHOLE else number(DecryptMessage(&state.context, &list, 0, 0));
+			if result == NOT_WHOLE {
+				count := if state.count == state.capacity then -1 else it.net.read(state.data + state.count, state.capacity - state.count);
+				if count <= 0 {
+					if count == 0 { it.net.error = INTERRUPTED; }		//the right end says it before, somebody could cut the rest
+					it.error = if it.net.error != "" then it.net.error else WRONG_DATA;
+					return -1;
+				}
+				state.count += count;
+				continue;
+			}
+			if result == CONTEXT_ENDED { state.is_ended = true; return 0; }
+			if result != 0 { it.error = WRONG_DATA; return -1; }
+			state.next = state.count;
+			for i: 0..3 {
+				if parts[i].type == DATA { state.plain = parts[i].data; state.plain_count = parts[i].count; }
+				if parts[i].type == EXTRA { state.next = state.count - cast(s64) parts[i].count; }
+			}
+		}
+		count := min(size, state.plain_count);
+		copy_memory(data, state.plain, count);
+		state.plain += count;
+		state.plain_count -= count;
+		return count;
+	}
+
+	write_data :: (it: *Connection, data: ptr, size: s64) -> bool {
+		state := it.state;
+		position := 0;
+		while position < size {
+			count := min(size - position, state.biggest);
+			copy_memory(state.output + state.header, data + position, count);
+			parts: Part[4];
+			parts[0].type = HEADER;
+			parts[0].count = cast(u32) state.header;
+			parts[0].data = state.output;
+			parts[1].type = DATA;
+			parts[1].count = cast(u32) count;
+			parts[1].data = state.output + state.header;
+			parts[2].type = TRAILER;
+			parts[2].count = cast(u32) state.trailer;
+			parts[2].data = state.output + state.header + count;
+			list := list_of(parts.data, 4);
+			if EncryptMessage(&state.context, 0, &list, 0) != 0 { it.error = WRONG_DATA; return false; }
+			whole := cast(s64) parts[0].count + cast(s64) parts[1].count + cast(s64) parts[2].count;
+			if !it.net.write(state.output, whole) { it.error = it.net.error; return false; }
+			position += count;
+		}
+		return true;
+	}
+
+	end_state :: (it: *Connection) {
+		state := it.state;
+		if state.has_context && it.error == "" && it.net.error == "" {		//says to the other side that it's the right end
+			kind: u32 = 1;
+			part: Part;
+			part.type = TOKEN;
+			part.count = 4;
+			part.data = &kind;
+			list := list_of(&part, 1);
+			ApplyControlToken(&state.context, &list);
+			output: Part;
+			output.type = TOKEN;
+			outputs := list_of(&output, 1);
+			given: u32;
+			expiry: s64;
+			InitializeSecurityContextW(&state.credentials, &state.context, 0, WANTED, 0, 0, 0, 0, &state.context, &outputs, &given, &expiry);
+			if output.data != 0 { it.net.write(output.data, output.count); FreeContextBuffer(output.data); }
+		}
+		if state.has_context { DeleteSecurityContext(&state.context); }
+		if state.has_credentials { FreeCredentialsHandle(&state.credentials); }
+		free(state.output);
+	}
+}
