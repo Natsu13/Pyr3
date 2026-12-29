@@ -18,7 +18,8 @@
 //Inside of the block and in everything called from it is current_collector() and collect() for it, so gc doesn't have to be a parameter.
 //It searches addresses in global variables, in stacks of all threads and in its own memory. So address of its memory can't be only
 //in memory from elsewhere: from malloc outside of the block, from Arena or from library. Address inside of the block is enough,
-//address behind its end isn't. Free works too and operator free isn't called for what it finds. It never frees anything in #run.
+//address behind its end isn't. Free works too and operator free isn't called for what it finds. It never frees anything in #run
+//and in WebAssembly, local variables can't be read there. Only free(gc) returns the memory then.
 
 // ---------------------------------------- arena
 ARENA_BLOCK :: 65536;
@@ -581,7 +582,7 @@ clean :: (gc: *GarbageCollector) {
 		gc.limit = gc.counted * 2;
 		return;
 	}
-	is_known := is_thread_known();
+	is_known := runtime.HAS_STACK && is_thread_known();
 	if is_known {
 		return_supplies(gc);
 		mark_threads(gc, cast(s64) cast(ptr) registers.data);

@@ -185,7 +185,7 @@ node library\web.js game.wasm
 Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
 and the program can wait by `Time.sleep`. It's made from `web.html` and `web.js`, they must be next to the compiler and you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
 - `#asm`, threads, files, input from keyboard and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
-- Modules `math` and `random` don't work yet, `time` and `console` do.
+- Modules `math` and `random` don't work yet, `time` and `console` do. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
 - Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.
 - Memory of WebAssembly starts at address 1024 of the program, so JavaScript must subtract 1024 from every pointer.
 - `#foreign "web"` is procedure given by JavaScript and `#foreign "wasm f64.sqrt"` is directly the instruction:

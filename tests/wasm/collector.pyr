@@ -1,0 +1,12 @@
+//Local variables can't be read in WebAssembly, so the collector must not free what they need
+#import "memory";
+Node :: struct { next: *Node; value: s64; }
+make :: (n: s64) -> *Node { first: *Node = 0; for i: 1..n { it: *Node = malloc(sizeof(Node)); it.next = first; it.value = i; first = it; } return first; }
+main :: () {
+	garbage: GarbageCollector;
+	garbage.use() #below;
+	live := make(1000);
+	for 1..200 { make(10000); }
+	sum := 0; it := live; while it != 0 { sum += it.value; it = it.next; }
+	println(sum);
+}
