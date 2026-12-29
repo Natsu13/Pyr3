@@ -94,6 +94,45 @@ main :: () {
 	Draw.delete(sharp);
 	Draw.delete(file);
 
+	//Parts of one picture, the left one is red, green and under them blue, white. The right one is yellow, cyan and under them magenta, gray
+	picture.width = 4;
+	picture.height = 2;
+	sheet_colors: u8[32] = { 255, 0, 0, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255,
+		0, 0, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 128, 128, 128, 255 };
+	picture.pixels = sheet_colors;
+	sheet := Draw.create(picture, false);
+	smooth := Draw.create(picture);
+	second: Draw.Part = { 2, 0, 2, 2 };
+	Draw.clear(0, 0, 0);
+	Draw.color(255, 255, 255);
+	Draw.image(sheet, 0, 0, part = second);
+	Draw.image(sheet, 10, 0, 20, 20, part = second);
+	Draw.image(sheet, 40, 0, 20, 20, second, flip = true);
+	Draw.image(sheet, 70, 0, 20, 20, second, flip_y = true);
+	Draw.image(sheet, 100, 0, 20, 20, second, angle = 90.0);
+	Draw.image(sheet, 130, 0, 20, 20, second, 90.0, true);
+	Draw.image(sheet, 160, 0, 40, 20, angle = 180.0);
+	Draw.image(sheet, 0, 40, 40, 20, angle = 90.0);			//around its middle, so it's from 10, 30
+	Draw.image(sheet, 60, 40, 20, 20, second, 45.0);
+	Draw.image(smooth, 100, 40, 40, 40, second);
+	Draw.image(smooth, 150, 40, 40, 40, { 0, 0, 1, 1 });
+	Draw.image(sheet, 0, 90, flip = true);
+	read();
+	show_four :: (name: string, x: s64, y: s64) { println(name); show(" ", x + 5, y + 5); show(" ", x + 15, y + 5); show(" ", x + 5, y + 15); show(" ", x + 15, y + 15); }
+	show("part", 0, 0); show("part", 1, 1); show("beside", 2, 0);
+	show_four("bigger", 10, 0);
+	show_four("flip", 40, 0);
+	show_four("flip_y", 70, 0);
+	show_four("turned", 100, 0);
+	show_four("mirrored and turned", 130, 0);
+	show("half turn", 165, 5); show("half turn", 195, 15);
+	show_four("turned whole", 10, 30); show("beside", 5, 50); show("lower", 15, 65);
+	show("skew", 70, 38); show("skew", 82, 50); show("skew", 58, 50); show("skew", 70, 62); show("beside", 61, 41);
+	show("smooth edge", 100, 41); show("smooth edge", 100, 78); show("one pixel", 189, 79);
+	show("whole flip", 0, 90); show("whole flip", 3, 90);
+	Draw.delete(sheet);
+	Draw.delete(smooth);
+
 	//Text
 	Draw.clear(0, 0, 0);
 	Draw.color(255, 255, 255);

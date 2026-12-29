@@ -407,7 +407,10 @@ It's the same in Windows, in Linux and in the browser, `examples/coins.pyr` is s
 - Coordinates are pixels from the left upper corner as in `Mouse.position()`, they can have also part behind the dot. What is drawn later is above.
 - `Draw.color(red, green, blue, alpha = 255)` is for everything what is drawn next. Images are multiplied by it, so for white they stay as they are.
 - `Draw.image(coin, x, y, width, height)` changes the size. `Draw.load(data, false)` keeps visible pixels in the enlarged picture.
-  Wrong file ends the program, for files from the user there is `Png.read` and `Draw.create(picture)`. `Draw.delete(coin)` returns the memory.
+- `Draw.image(hero, x, y, part = { step * 32, 0, 32, 32 }, angle = 15.0, flip = true)` draws only a part of the picture (`x`, `y`, `width` and `height` in its pixels), so all steps of a figure can be in one file.
+  It's turned to the right around its middle and `flip` changes the left and right side, `flip_y` the upper and lower one. Everything works also with other size: `Draw.image(hero, x, y, 64, 64, part)`.
+  Edges of a turned picture aren't smooth, so leave there one clear pixel in the file.
+- Wrong file ends the program, for files from the user there is `Png.read` and `Draw.create(picture)`. `Draw.delete(coin)` returns the memory.
 - Text has the letters of the system, Segoe UI in Windows, in Linux DejaVu Sans or the first known font which is there. The height is `20` when it isn't given, `\n` starts new line. `Draw.text_width("Skóre", 24)` and `Draw.line_height(24)` help with its place.
   In the browser the widths can differ a bit. Arabic letters aren't joined and text always goes from the left.
 - Own font looks everywhere the same: `title = Font.load(#embed "title.ttf");` from module `font` is done once and `Draw.font(title);` is for all next texts, there can be more fonts. `Draw.font();` returns the one from the system.

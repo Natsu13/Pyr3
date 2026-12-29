@@ -7,6 +7,8 @@
 //    Draw.text("Skóre: 5", 10, 60, 24);
 //    Draw.image(tree, 200, 100);		tree = Draw.load(#embed "tree.png"); is done once, behind Window.open
 //  }
+//More pictures can be in one file, for example steps of a figure. It's turned around its middle and mirrored:
+//  Draw.image(hero, x, y, part = { step * 32, 0, 32, 32 }, angle = 15.0, flip = true);
 //Coordinates are pixels from the left upper corner, the same as Mouse.position(), and can have also part behind the dot. What is later is above.
 //Everything is collected and drawn at once at the end of the picture. Who uses also GL calls Draw.flush() before it, it changes the used program,
 //texture and buffer and turns off BLEND, DEPTH_TEST and CULL_FACE
@@ -25,6 +27,9 @@ Image :: struct {
 	height: s64;
 	texture: s64;
 }
+
+//Of the picture in its pixels, zeros are the whole picture
+Part :: struct { x: f64; y: f64; width: f64; height: f64; }
 
 //Color of everything what is drawn next, picture is multiplied by it, so for white it stays as it is
 color :: (red: s64, green: s64, blue: s64, alpha: s64 = 255) {
@@ -84,9 +89,23 @@ create :: (picture: Png.Picture, is_smooth: bool = true) -> Image {
 
 delete :: (it: Image) { flush(); GL.delete_texture(it.texture); }
 
-image :: (it: Image, x: f64, y: f64) { image(it, x, y, cast(f64) it.width, cast(f64) it.height); }
-image :: (it: Image, x: f64, y: f64, width: f64, height: f64) {
-	add_picture(it.texture, x, y, width, height, 0.0, 0.0, 1.0, 1.0);
+//Angle is in degrees to the right, x and y are the left upper corner before turning. flip changes left and right side, flip_y the upper and lower one
+image :: (it: Image, x: f64, y: f64, part: Part = { }, angle: f64 = 0.0, flip: bool = false, flip_y: bool = false) {
+	is_whole := part.width == 0.0 && part.height == 0.0;
+	image(it, x, y, if is_whole then cast(f64) it.width else part.width, if is_whole then cast(f64) it.height else part.height, part, angle, flip, flip_y);
+}
+image :: (it: Image, x: f64, y: f64, width: f64, height: f64, part: Part = { }, angle: f64 = 0.0, flip: bool = false, flip_y: bool = false) {
+	from := part;
+	if part.width == 0.0 && part.height == 0.0 { from = { 0.0, 0.0, cast(f64) it.width, cast(f64) it.height }; }
+	left := from.x / it.width;
+	top := from.y / it.height;
+	right := (from.x + from.width) / it.width;
+	bottom := (from.y + from.height) / it.height;
+	//Smooth picture would take also colors which are beside the part
+	edge_x := min(from.width, 1.0) / 2.0 / it.width;
+	edge_y := min(from.height, 1.0) / 2.0 / it.height;
+	limits: Limits = { cast(float) (left + edge_x), cast(float) (top + edge_y), cast(float) (right - edge_x), cast(float) (bottom - edge_y) };
+	add_picture(it.texture, x, y, width, height, if flip then right else left, if flip_y then bottom else top, if flip then left else right, if flip_y then top else bottom, limits, angle);
 }
 
 // ---------------------------------------- text
@@ -107,7 +126,7 @@ text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
 		if it.width > 0 {
 			side := cast(f64) ATLAS;
 			add_picture(atlas, round(left + it.left * scale), round(base + it.top * scale), it.width * scale, it.height * scale,
-				it.x / side, it.y / side, (it.x + it.width) / side, (it.y + it.height) / side);
+				it.x / side, it.y / side, (it.x + it.width) / side, (it.y + it.height) / side, { 0.0, 0.0, 1.0, 1.0 }, 0.0);		//there is empty place around
 		}
 		left += it.advance * scale;
 	}
@@ -166,14 +185,17 @@ VERTEX :: #text glsl {
 	layout(location = 1) in vec2 inside;
 	layout(location = 2) in vec2 half_size;
 	layout(location = 3) in vec4 color;
+	layout(location = 4) in vec4 limits;
 	uniform vec2 window;
 	out vec2 position;
 	flat out vec2 border;
 	flat out vec4 tint;
+	flat out vec4 edges;
 
 	void main() {
 		position = inside;
 		border = half_size;
+		edges = limits;
 		tint = vec4(color.rgb * color.a, color.a);
 		gl_Position = vec4(place.x / window.x * 2.0 - 1.0, 1.0 - place.y / window.y * 2.0, 0.0, 1.0);
 	}
@@ -184,11 +206,12 @@ FRAGMENT :: #text glsl {
 	in vec2 position;
 	flat in vec2 border;
 	flat in vec4 tint;
+	flat in vec4 edges;
 	uniform sampler2D image;
 	out vec4 result;
 
 	void main() {
-		vec4 texel = texture(image, position);
+		vec4 texel = texture(image, clamp(position, edges.xy, edges.zw));
 		if (border.x == 0.0) { result = texel * tint; return; }
 		if (border.y < 0.0) { result = tint * clamp(border.x - length(position) + 0.5, 0.0, 1.0); return; }
 		vec2 part = clamp(border - abs(position) + 0.5, 0.0, 1.0);
@@ -196,13 +219,17 @@ FRAGMENT :: #text glsl {
 	}
 }
 
+//Of the picture in the texture, nothing behind them is used
+Limits :: struct { left: float; top: float; right: float; bottom: float; }
+
 Vertex :: struct {
 	x: float; y: float;
 	u: float; v: float;
 	half_width: float; half_height: float;
 	color: u32;
+	limits: Limits;
 }
-VERTEX_SIZE :: 28;
+VERTEX_SIZE :: 44;
 MOST_VERTICES :: 12000;
 ATLAS :: 1024;		//side of the texture with letters
 
@@ -229,7 +256,8 @@ prepare :: () {
 	GL.vertex_attrib_pointer(1, 2, GL.FLOAT, false, VERTEX_SIZE, 8);
 	GL.vertex_attrib_pointer(2, 2, GL.FLOAT, false, VERTEX_SIZE, 16);
 	GL.vertex_attrib_pointer(3, 4, GL.UNSIGNED_BYTE, true, VERTEX_SIZE, 24);
-	for i: 0..3 { GL.enable_vertex_attrib_array(i); }
+	GL.vertex_attrib_pointer(4, 4, GL.FLOAT, false, VERTEX_SIZE, 28);
+	for i: 0..4 { GL.enable_vertex_attrib_array(i); }
 	GL.bind_vertex_array(0);
 	vertices.count = MOST_VERTICES;
 	vertices.data = malloc(MOST_VERTICES * VERTEX_SIZE);
@@ -253,7 +281,7 @@ make_texture :: (width: s64, height: s64, pixels: ptr, is_smooth: bool) -> s64 {
 	return result;
 }
 
-add :: (x: f64, y: f64, u: f64, v: f64, half_width: f64, half_height: f64) {
+add :: (x: f64, y: f64, u: f64, v: f64, half_width: f64, half_height: f64, limits: Limits) {
 	it := &vertices[count];
 	it.x = cast(float) x;
 	it.y = cast(float) y;
@@ -262,6 +290,7 @@ add :: (x: f64, y: f64, u: f64, v: f64, half_width: f64, half_height: f64) {
 	it.half_width = cast(float) half_width;
 	it.half_height = cast(float) half_height;
 	it.color = cast(u32) current;
+	it.limits = limits;
 	count++;
 }
 
@@ -272,23 +301,42 @@ add_shape :: (x: f64, y: f64, direction_x: f64, direction_y: f64, half_width: f6
 	if count + 6 > MOST_VERTICES { flush(); }
 	sides_x: f64[6] = { -1.0, 1.0, 1.0, -1.0, 1.0, -1.0 };
 	sides_y: f64[6] = { -1.0, -1.0, 1.0, -1.0, 1.0, 1.0 };
+	limits: Limits;
 	for i: 0..5 {
 		u := sides_x[i] * (half_width + 1.0);
 		v := sides_y[i] * (half_height + 1.0);
-		add(x + u * direction_x - v * direction_y, y + u * direction_y + v * direction_x, u, v, half_width, if is_circle then -1.0 else half_height);
+		add(x + u * direction_x - v * direction_y, y + u * direction_y + v * direction_x, u, v, half_width, if is_circle then -1.0 else half_height, limits);
 	}
 }
 
-add_picture :: (texture: s64, x: f64, y: f64, width: f64, height: f64, u1: f64, v1: f64, u2: f64, v2: f64) {
+add_picture :: (texture: s64, x: f64, y: f64, width: f64, height: f64, u1: f64, v1: f64, u2: f64, v2: f64, limits: Limits, angle: f64) {
 	prepare();
 	if count + 6 > MOST_VERTICES || texture != used_texture { flush(); }
 	used_texture = texture;
-	add(x, y, u1, v1, 0.0, 0.0);
-	add(x + width, y, u2, v1, 0.0, 0.0);
-	add(x + width, y + height, u2, v2, 0.0, 0.0);
-	add(x, y, u1, v1, 0.0, 0.0);
-	add(x + width, y + height, u2, v2, 0.0, 0.0);
-	add(x, y + height, u1, v2, 0.0, 0.0);
+	if angle == 0.0 {
+		add(x, y, u1, v1, 0.0, 0.0, limits);
+		add(x + width, y, u2, v1, 0.0, 0.0, limits);
+		add(x + width, y + height, u2, v2, 0.0, 0.0, limits);
+		add(x, y, u1, v1, 0.0, 0.0, limits);
+		add(x + width, y + height, u2, v2, 0.0, 0.0, limits);
+		add(x, y + height, u1, v2, 0.0, 0.0, limits);
+		return;
+	}
+	//From the middle to the right upper and to the right lower corner, the others are opposite
+	middle_x := x + width / 2.0;
+	middle_y := y + height / 2.0;
+	direction_x := cos(radians(angle));
+	direction_y := sin(radians(angle));
+	upper_x := (width * direction_x + height * direction_y) / 2.0;
+	upper_y := (width * direction_y - height * direction_x) / 2.0;
+	lower_x := (width * direction_x - height * direction_y) / 2.0;
+	lower_y := (width * direction_y + height * direction_x) / 2.0;
+	add(middle_x - lower_x, middle_y - lower_y, u1, v1, 0.0, 0.0, limits);
+	add(middle_x + upper_x, middle_y + upper_y, u2, v1, 0.0, 0.0, limits);
+	add(middle_x + lower_x, middle_y + lower_y, u2, v2, 0.0, 0.0, limits);
+	add(middle_x - lower_x, middle_y - lower_y, u1, v1, 0.0, 0.0, limits);
+	add(middle_x + lower_x, middle_y + lower_y, u2, v2, 0.0, 0.0, limits);
+	add(middle_x - upper_x, middle_y - upper_y, u1, v2, 0.0, 0.0, limits);
 }
 
 // ---------------------------------------- letters

@@ -83,7 +83,7 @@ draw :: (seconds: f64) {
 
 	Draw.clear(24, 28, 40);
 	Draw.color(255, 255, 255);
-	for coin: coins { Draw.image(picture, coin.x, coin.y); }
+	for coin: coins { Draw.image(picture, coin.x, coin.y, angle = coin.y * 0.8); }
 
 	Draw.color(176, 112, 62);
 	Draw.rectangle(basket - BASKET / 2.0, top, BASKET, 34);
