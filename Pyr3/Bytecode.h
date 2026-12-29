@@ -199,7 +199,7 @@ struct AsmCode {
 struct ExportedProcedure {
 	string name;
 	int called;			//procedure of the program
-	AST_Procedure* procedure;	//the same, NULL for the one which frees returned memory
+	AST_Procedure* procedure;	//the same, NULL for the ones which only work with memory
 	int index = -1;		//procedure made by compiler, it changes values from C and calls the other one
 };
 

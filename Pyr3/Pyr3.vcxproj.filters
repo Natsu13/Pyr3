@@ -66,6 +66,9 @@
     <ClCompile Include="DebugWriter.cpp">
       <Filter>Zdrojové soubory</Filter>
     </ClCompile>
+    <ClCompile Include="Exports.cpp">
+      <Filter>Zdrojové soubory</Filter>
+    </ClCompile>
     <ClCompile Include="DwarfWriter.cpp">
       <Filter>Zdrojové soubory</Filter>
     </ClCompile>
@@ -228,6 +231,7 @@
     <CopyFileToFolders Include="..\library\linux.pyr" />
     <CopyFileToFolders Include="..\library\web.pyr" />
     <CopyFileToFolders Include="..\library\web.js" />
+    <CopyFileToFolders Include="..\library\library.js" />
     <CopyFileToFolders Include="..\library\web.html" />
     <CopyFileToFolders Include="..\library\runtime.pyr" />
     <CopyFileToFolders Include="..\library\modules\array.pyr" />

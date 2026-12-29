@@ -20,6 +20,7 @@ static void print_help() {
 	printf("Usage: Pyr3 [options] file.pyr [arguments of the program]\n\n"
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
 		"                      --build=name.dll is library with procedures marked by #export, name.h is for C\n"
+		"                      --build=name.js is the same for JavaScript\n"
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
 		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm. --build=name.html is page with it\n"
@@ -75,7 +76,11 @@ static int build_exe(const Program& program, const Target* target, const fs::pat
 	fs::path header = exe;
 	header.replace_extension(".h");
 	string old;
-	if (is_library && Utils::load_file(header, old) && old.compare(0, 17, "//Created by Pyr3") != 0) {
+	if (is_library && is_script(exe) && Utils::load_file(exe, old) && old.compare(0, 17, "//Created by Pyr3") != 0) {
+		printf("File '%s' isn't created by Pyr3, so it can't be replaced\n", exe.u8string().c_str());
+		return 2;
+	}
+	if (is_library && !is_script(exe) && Utils::load_file(header, old) && old.compare(0, 17, "//Created by Pyr3") != 0) {
 		printf("File '%s' isn't created by Pyr3, so the library can't be next to it\n", header.u8string().c_str());
 		return 2;
 	}
@@ -86,7 +91,7 @@ static int build_exe(const Program& program, const Target* target, const fs::pat
 		return 2;
 	}
 	printf("%s created\n", exe.u8string().c_str());
-	if (is_library) {
+	if (is_library && !is_script(exe)) {
 		ofstream output(header, ios::binary | ios::trunc);
 		output.write(program.header.data(), (streamsize)program.header.size());
 		output.close();
@@ -275,9 +280,14 @@ int main(int argc, char* argv[])
 		}
 	}
 
-	if (target == NULL) target = find_target(is_page(fs::u8path(build_name)) ? "wasm" : "");
-	bool is_library = build && is_library_file(fs::u8path(build_name));
-	if (is_library && target != find_target("windows-x64")) {
+	if (target == NULL) target = find_target(is_page(fs::u8path(build_name)) || is_script(fs::u8path(build_name)) ? "wasm" : "");
+	bool is_module = build && is_script(fs::u8path(build_name));
+	if (is_module && !is_wasm(target)) {
+		printf("Library .js can be only for wasm\n");
+		return 2;
+	}
+	bool is_library = is_module || (build && is_library_file(fs::u8path(build_name)));
+	if (is_library && !is_module && target != find_target("windows-x64")) {
 		printf("Library .dll can be only for windows-x64\n");
 		return 2;
 	}
@@ -378,6 +388,7 @@ int main(int argc, char* argv[])
 			local = make_unique<Compilation>(find_target(""), true, path.u8string(), code);
 			if (!use_checks) local->builder.disable_checks();
 			local->interpret.is_debug = interpret.is_debug;
+			local->interpret.library_name = interpret.library_name;
 			if (with_variables) local->builder.show_variables();
 			local->compile(path, prelude, false);
 		}

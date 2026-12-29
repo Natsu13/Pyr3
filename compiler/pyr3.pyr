@@ -63,6 +63,7 @@ print_help :: () {
 	println("Usage: pyr [options] file.pyr [arguments of the program]");
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
 	println("                      --build=name.dll is library with procedures marked by #export, name.h is for C");
+	println("                      --build=name.js is the same for JavaScript");
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
 	println("  --target=name       platform for --build, windows-x64, linux-x64, linux-arm64 or wasm. --build=name.html is page with it");
@@ -156,9 +157,11 @@ main :: () {
 			break;
 		}
 	}
-	if !is_target_set && ends_with(to_lower(build_name), ".html") { set_target("wasm"); }
-	is_library := is_build && ends_with(to_lower(build_name), ".dll");
-	if is_library && target_name != "windows-x64" { println("Library .dll can be only for windows-x64"); exit(2); }
+	if !is_target_set && (ends_with(to_lower(build_name), ".html") || ends_with(to_lower(build_name), ".js")) { set_target("wasm"); }
+	is_module := is_build && ends_with(to_lower(build_name), ".js");
+	if is_module && target_name != "wasm" { println("Library .js can be only for wasm"); exit(2); }
+	is_library := is_module || (is_build && ends_with(to_lower(build_name), ".dll"));
+	if is_library && !is_module && target_name != "windows-x64" { println("Library .dll can be only for windows-x64"); exit(2); }
 	if is_testing && (addresses.count > 0 || (is_build && is_run)) {
 		println("--test can be used only with one of --build and --run and without --address, --memory and --tokens");
 		exit(2);
@@ -204,8 +207,6 @@ main :: () {
 			//#run is always for this system, so the source code is compiled for it only because of the values and then again for the target
 			target := target_name;
 			set_target(HOST_TARGET);
-			stem := library_stem;
-			library_stem = "";
 			is_direct_run = true;
 			forget_program();
 			compile(path, text, prelude_file);
@@ -214,7 +215,6 @@ main :: () {
 			described := descriptions;
 
 			set_target(target);
-			library_stem = stem;
 			is_direct_run = false;
 			forget_program();
 			compile(path, text, prelude_file);
@@ -246,9 +246,14 @@ main :: () {
 	if target_system == "Linux" { written = write_elf(exe); }
 	else if target_system == "Web" {
 		is_page := ends_with(to_lower(exe), ".html");
-		if !is_page && !ends_with(to_lower(exe), ".wasm") { exe = concat(exe, ".wasm"); }
+		if is_module {
+			old, is_there := File.read(exe);
+			if is_there && !starts_with(old, "//Created by Pyr3") { println("File '%s' isn't created by Pyr3, so it can't be replaced", exe); exit(2); }
+		}
+		if !is_page && !is_module && !ends_with(to_lower(exe), ".wasm") { exe = concat(exe, ".wasm"); }
 		content := create_wasm();
 		if is_page { content = make_page(without_extension(name_of(exe)), content); }
+		if is_module { content = make_script(content); }
 		written = File.write(exe, content);
 	}
 	else {
@@ -258,7 +263,7 @@ main :: () {
 	}
 	if !written { print("File '"); print(exe); println("' can't be written"); exit(2); }
 	print(exe); println(" created");
-	if is_library {
+	if is_library && !is_module {
 		header := header_name(exe);
 		if !File.write(header, c_header) { println("File '%s' can't be written", header); exit(2); }
 		println("%s created", header);
@@ -306,6 +311,12 @@ forget_program :: () {
 	globals.clear();
 	startup.clear();
 	exports.clear();
+	no_structs: Map(string, *Node);
+	c_structs = no_structs;
+	c_struct_names = "";
+	c_struct_bodies = "";
+	script_structs.clear();
+	script_constants = "";
 	run_counts.clear();
 	nothing: Array(*Run);
 	runs = nothing;

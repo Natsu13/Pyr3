@@ -268,7 +268,7 @@ create_wasm :: () -> string {
 	content.add(WASM_END);
 	add_wasm_section(&file, 6, &content);
 
-	content.add(4);
+	add_unsigned_number(&content, 4 + exports.count);
 	content.add(6);
 	add_text(&content, "memory");
 	content.add(2);
@@ -285,6 +285,13 @@ create_wasm :: () -> string {
 	add_text(&content, "trap");
 	content.add(0);
 	add_unsigned_number(&content, imports.count + function_count - 1);
+	for it: exports.list() {
+		name := if it.procedure != 0 then "$" + it.name else it.name;
+		add_unsigned_number(&content, name.count);
+		add_text(&content, name);
+		content.add(0);
+		add_unsigned_number(&content, wasm_functions[it.index]);
+	}
 	add_wasm_section(&file, 7, &content);
 
 	if wasm_table.count > 0 {
@@ -427,7 +434,7 @@ add_outside_line :: (position: s64, kind: s64) {
 generate_wasm_procedure :: (index: s64, codes: *Array(u8)) {
 	info := procedures[index];
 	name := "";
-	is_ours := info.procedure == 0 || !is_in_library(info.procedure.token);
+	is_ours := if info.procedure == 0 then index == 0 else !is_in_library(info.procedure.token);
 	if is_ours && info.procedure != 0 && is_debug { name = info.name; }
 	procedure_index_now = index;
 	line_frame = 0;
@@ -1032,22 +1039,37 @@ read_page_file :: (name: string) -> string {
 	return text;
 }
 
-//web.html with name of the page, web.js and the program on places {{title}}, {{host}} and {{program}}
 make_page :: (title: string, program: string) -> string {
-	page := read_page_file("web.html");
-	host := read_page_file("web.js");
+	names: Array(string);
+	values: Array(string);
+	names.add("title"); values.add(html_text(title));
+	names.add("host"); values.add(read_page_file("web.js"));
+	names.add("program"); values.add(base64(program));
+	return fill_template(read_page_file("web.html"), names, values);
+}
+
+make_script :: (program: string) -> string {
+	names: Array(string);
+	values: Array(string);
+	names.add("program"); values.add(base64(program));
+	names.add("procedures"); values.add(script_procedures);
+	return fill_template(read_page_file("library.js"), names, values);
+}
+
+//Places are {{name}}
+fill_template :: (text: string, names: Array(string), values: Array(string)) -> string {
 	result: Array(u8);
 	from := 0;
 	while true {
-		start := find_text(page, "{{", from);
-		end := if start < 0 then -1 else find_text(page, "}}", start);
+		start := find_text(text, "{{", from);
+		end := if start < 0 then -1 else find_text(text, "}}", start);
 		if end < 0 { break; }
-		name := substring(page, start + 2, end - start - 2);
-		add_text(&result, substring(page, from, start - from));
-		add_text(&result, if name == "title" then html_text(title) else if name == "host" then host else base64(program));
+		name := substring(text, start + 2, end - start - 2);
+		add_text(&result, substring(text, from, start - from));
+		for i: 0..names.count - 1 { if names[i] == name { add_text(&result, values[i]); } }
 		from = end + 2;
 	}
-	add_text(&result, substring(page, from, page.count - from));
+	add_text(&result, substring(text, from, text.count - from));
 	return to_string(cast(ptr) result.data, result.count);
 }
 find_text :: (text: string, part: string, from: s64) -> s64 {

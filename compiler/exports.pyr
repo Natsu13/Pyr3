@@ -6,13 +6,14 @@
 Exported :: struct {
 	name: string;
 	called: s64;			//procedure of the program
-	procedure: *Node;		//the same, 0 for the one which frees returned memory
+	procedure: *Node;		//the same, 0 for the ones which only work with memory
 	index: s64;				//procedure made by compiler, 0 when it isn't ready yet
 	position: s64;			//in the finished code
 }
 exports: Array(*Exported);	//then it's library and nothing is called at the start
 library_stem := "";			//name of the built library without extension, empty for normal program
 c_header := "";
+script_procedures := "";	//the last part of library.js
 
 C_WORDS :: " auto bool break case catch char class const continue default delete do double else enum extern false float for friend goto if inline int long namespace new operator private protected public register restrict return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while ";
 
@@ -92,6 +93,132 @@ c_type :: (declared: *Node) -> string {
 	return "void*";
 }
 
+// ---------------------------------------- types in JavaScript
+//They are described for library.js, for the editor are they in comments
+script_structs: Array(*Node);
+script_constants := "";
+
+//Number in the memory
+number_type :: (type: *Node) -> string {
+	if type.type_kind != TypeKind.BASIC { return "ptr"; }
+	switch type.basic {
+		case Basic.S8 { return "s8"; }
+		case Basic.S16 { return "s16"; }
+		case Basic.S32 { return "s32"; }
+		case Basic.S64 { return "s64"; }
+		case Basic.U8 { return "u8"; }
+		case Basic.U16 { return "u16"; }
+		case Basic.U32 { return "u32"; }
+		case Basic.U64 { return "u64"; }
+		case Basic.CHAR { return "char"; }
+		case Basic.BOOL { return "bool"; }
+		case Basic.FLOAT { return "f32"; }
+		case Basic.F64 { return "f64"; }
+	}
+	return "ptr";
+}
+
+script_type :: (declared: *Node) -> string {
+	type := base_type(declared);
+	if is_fixed_array(type) { return "{ of: " + script_type(type.element) + ", count: " + to_string(type.count) + " }"; }
+	if type.type_kind != TypeKind.STRUCT { return "'" + number_type(type) + "'"; }
+	for i: 0..script_structs.count - 1 { if script_structs[i] == type { return "$" + to_string(i); } }
+
+	size := size_of(type);
+	members := "";
+	for it: type.members.items.list() {
+		part := "['" + it.name.value + "', " + script_type(type_of_declaration(it)) + ", " + to_string(it.offset) + "]";
+		members = members + (if members.count > 0 then ", " else "") + part;
+	}
+	name := "$" + to_string(script_structs.count);
+	script_constants = script_constants + "const " + name + " = { size: " + to_string(size) + ", members: [" + members + "] };\n";
+	script_structs.add(type);
+	return name;
+}
+
+script_hint :: (declared: *Node, is_parameter: bool) -> string {
+	type := base_type(declared);
+	if is_fixed_array(type) { return "Array<" + script_hint(type.element, is_parameter) + ">"; }
+	if type.type_kind == TypeKind.STRUCT {
+		members := "";
+		for it: type.members.items.list() {
+			members = members + (if members.count > 0 then ", " else "") + it.name.value + ": " + script_hint(type_of_declaration(it), is_parameter);
+		}
+		return "{ " + members + " }";
+	}
+	switch number_type(type) {
+		case "bool" { return "boolean"; }
+		case "char" { return if is_parameter then "string | number" else "string"; }
+		case "ptr" { return if is_parameter then "number | bigint | null" else "number | bigint"; }
+		case "s64" { return "number | bigint"; }
+		case "u64" { return "number | bigint"; }
+	}
+	return "number";
+}
+
+is_pointer_to_struct :: (type: *Node) -> bool {
+	return type.type_kind == TypeKind.POINTER && type.element.type_kind == TypeKind.STRUCT && can_be_in_c(type.element);
+}
+
+script_parameter :: (type: *Node) -> string {
+	if is_basic(type, Basic.STRING) { return "'string'"; }
+	if is_view(type) { return "{ list: " + script_type(type.element) + (if is_read_only_view(type) then " }" else ", is_changed: true }"); }
+	if is_pointer_to_struct(type) { return "{ pointer: " + script_type(type.element) + " }"; }
+	return script_type(type);
+}
+script_parameter_hint :: (type: *Node) -> string {
+	if is_basic(type, Basic.STRING) { return "string"; }
+	if is_view(type) { return "ArrayLike<" + script_hint(type.element, true) + ">"; }
+	if is_pointer_to_struct(type) { return script_hint(type.element, true) + " | " + script_hint(type, true); }
+	return script_hint(type, true);
+}
+
+//Returned pointer is only number, nobody knows who owns the memory
+script_result :: (type: *Node) -> string {
+	if is_basic(type, Basic.STRING) { return "'string'"; }
+	return if is_view(type) then "{ list: " + script_type(type.element) + " }" else script_type(type);
+}
+script_result_hint :: (type: *Node) -> string {
+	if is_basic(type, Basic.STRING) { return "string"; }
+	if !is_view(type) { return script_hint(type, false); }
+	element := base_type(type.element);
+	if element.type_kind == TypeKind.BASIC {
+		switch number_type(element) {
+			case "s8" { return "Int8Array"; }
+			case "s16" { return "Int16Array"; }
+			case "s32" { return "Int32Array"; }
+			case "u8" { return "Uint8Array"; }
+			case "u16" { return "Uint16Array"; }
+			case "u32" { return "Uint32Array"; }
+			case "f32" { return "Float32Array"; }
+			case "f64" { return "Float64Array"; }
+		}
+	}
+	return "Array<" + script_hint(element, false) + ">";
+}
+
+//Names inside have $, so they can't be the same as something from JavaScript
+make_script_procedures :: () -> string {
+	list := "";
+	names := "";
+	for it: exports.list() {
+		text := "";
+		hints := "";
+		used: Array(string);
+		for param: parameters(it.procedure).list() {
+			type := type_of_declaration(param);
+			name := free_name_in(&used, param.name.value);
+			text = text + (if text.count > 0 then ", " else "") + "['" + name + "', " + script_parameter(type) + "]";
+			hints = hints + (if hints.count > 0 then ", " else "") + name + ": " + script_parameter_hint(type);
+		}
+		returned := return_types(it.procedure);
+		list = list + "/** @type {(" + hints + ") => " + (if returned.count > 0 then script_result_hint(returned[0]) else "void") + "} */\n";
+		list = list + "const $" + it.name + " = procedure('" + it.name + "', [" + text + "]" + (if returned.count > 0 then ", " + script_result(returned[0]) else "") + ");\n";
+		names = names + (if names.count > 0 then ", " else "") + "$" + it.name + " as " + it.name;
+	}
+	return script_constants + (if script_constants.count > 0 then "\n" else "") + list + "\nexport { " + names + " };";
+}
+
 make_c_header :: (declarations: string) -> string {
 	result := "//Created by Pyr3\n#pragma once\n#include <stdbool.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n";
 	if c_struct_names.count > 0 { result = result + c_struct_names + "\n" + c_struct_bodies + "\n"; }
@@ -145,7 +272,7 @@ add_export :: (name: string, called: s64, procedure: *Node) {
 }
 
 // ---------------------------------------- procedures called from C
-add_c_parameter :: (used: *Array(string), text: string, type: string, wanted: string) -> string {
+free_name_in :: (used: *Array(string), wanted: string) -> string {
 	name := wanted;
 	while true {
 		is_right := is_c_name(name);
@@ -154,12 +281,29 @@ add_c_parameter :: (used: *Array(string), text: string, type: string, wanted: st
 		name = name + "_";
 	}
 	used.add(name);
+	return name;
+}
+add_c_parameter :: (used: *Array(string), text: string, type: string, wanted: string) -> string {
+	name := free_name_in(used, wanted);
 	return text + (if text.count > 0 then ", " else "") + type + " " + name;
 }
 
 //Everything what the library uses is known when they are built
 add_exports :: () {
 	if error_count > 0 { return; }
+	if target_system == "Web" {
+		script_procedures = make_script_procedures();
+		for it: exports.list() { it.index = add_procedure(0, "export " + it.name); }
+		//JavaScript copies everything to the memory of the program and back
+		add_export("allocate", runtime_procedure("allocate_for_c"), 0);
+		exports[exports.count - 1].index = exports[exports.count - 1].called;
+		add_export("release", runtime_procedure("release"), 0);
+		exports[exports.count - 1].index = exports[exports.count - 1].called;
+		startup.add(0);
+		startup.add(runtime_procedure("flush"));
+		build_procedures();
+		return;
+	}
 	free_name := "";
 	for i: 0..library_stem.count - 1 {
 		letter := cast(s64) library_stem[i];
@@ -210,7 +354,7 @@ add_exports :: () {
 }
 
 find_export :: (index: s64) -> *Exported {
-	for it: exports.list() { if it.index == index && index > 0 { return it; } }
+	for it: exports.list() { if it.index == index && index > 0 && it.called != index { return it; } }
 	return 0;
 }
 
@@ -225,13 +369,15 @@ build_export :: (exported: *Exported) {
 	else { params.add(type_pointer); }
 	returns_view := returned.count > 0 && is_view(returned[0]);
 	returns_text := returned.count > 0 && is_basic(returned[0], Basic.STRING);
+	with_counts := target_system == "Web";	//text from JavaScript has count as arrays
 
 	kinds: Array(s64);
 	for it: params.list() {
-		kinds.add(cast(s64) (if is_view(it) then Kind.U64 else kind_of(it)));
-		if is_view(it) { kinds.add(cast(s64) Kind.S64); }
+		has_count := is_view(it) || (with_counts && is_basic(it, Basic.STRING));
+		kinds.add(cast(s64) (if has_count then Kind.U64 else kind_of(it)));
+		if has_count { kinds.add(cast(s64) Kind.S64); }
 	}
-	if returns_view { kinds.add(cast(s64) Kind.U64); }
+	if returns_view || (returns_text && with_counts) { kinds.add(cast(s64) Kind.U64); }
 	info.callback_kinds = kinds;
 	info.callback_returns = returned.count > 0;
 	if returned.count > 0 && !returns_view && !returns_text { info.callback_result = kind_of(returned[0]); }
@@ -250,7 +396,7 @@ build_export :: (exported: *Exported) {
 		if !is_view(it) && !is_basic(it, Basic.STRING) { values.add(next); next++; continue; }
 		place := new_register();
 		emit(Op.LOCAL_ADDRESS, place, -1, -1, new_memory(16));
-		if is_view(it) {
+		if is_view(it) || with_counts {
 			emit(Op.STORE, Kind.U64, place, next, -1);
 			emit(Op.STORE, Kind.S64, place, next + 1, -1, VIEW_COUNT);
 			next += 2;
@@ -264,7 +410,7 @@ build_export :: (exported: *Exported) {
 	emit(Op.CALL, first, first, values.count, exported.called);
 	copy_results(first, returned);
 	result := first;
-	if returns_text { result = call_runtime("text_to_c", first); }
+	if returns_text { result = call_runtime("text_to_c", first, if with_counts then next else constant(0)); }
 	if returns_view {
 		arguments: Array(s64);
 		arguments.add(first);

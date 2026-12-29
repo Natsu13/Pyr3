@@ -8,6 +8,8 @@ web_exit :: (code: s32) #foreign "web";		//never returns
 web_is_console :: () -> s32 #foreign "web";	//page is always console
 web_call :: (index: s32) -> s32 #foreign "web";	//position in the file for every opened call from the last one, 0 behind the last of them
 
+#if IS_LIBRARY { web_error :: () #foreign "web"; }	//what is written since now belongs to the error
+
 PAGE_SIZE :: 65536;
 FIRST_ADDRESS :: 1024;	//smaller addresses are out of the memory, compiler subtracts it from every address
 BLOCK_SIZE :: 1048576;

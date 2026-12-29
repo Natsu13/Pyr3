@@ -1500,7 +1500,7 @@ build_call_procedure :: (procedure: *Node, arguments: Array(*Node), call: *Node 
 	defer { params.free(); returned.free(); }
 
 	//arguments must be in registers next to each other
-	first := new_registers(max(arguments.count, returned.count));
+	first := new_registers(max(max(arguments.count, returned.count), if is_foreign then 1 else 0));	//the system always returns something
 	for i: 0..arguments.count - 1 {
 		type := type_of_declaration(params[i]);
 		value := build_argument(params[i], type, arguments[i], is_foreign);

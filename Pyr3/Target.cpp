@@ -27,6 +27,8 @@ static bool build_linux_arm64(const Program& program, const fs::path& file, bool
 
 bool is_page(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".html") == 0; }
 
+bool is_script(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".js") == 0; }
+
 bool is_library_file(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".dll") == 0; }
 
 static string base64(const string& bytes) {
@@ -47,29 +49,32 @@ static string html_text(const string& text) {
 	return result;
 }
 
-//web.html with name of the page, web.js and the program on places {{title}}, {{host}} and {{program}}
-static string make_page(const string& title, const string& program) {
-	string page, host;
-	for (auto& it : { make_pair("web.html", &page), make_pair("web.js", &host) }) {
-		if (Utils::load_file(Utils::exe_path() / it.first, *it.second)) continue;
-		printf("File '%s' is not next to the compiler\n", it.first);
-		exit(2);
-	}
+static string load_template(const char* name) {
+	string text;
+	if (Utils::load_file(Utils::exe_path() / name, text)) return text;
+	printf("File '%s' is not next to the compiler\n", name);
+	exit(2);
+}
+
+//Places are {{name}}
+static string fill_template(const string& text, const map<string, string>& values) {
 	string result;
 	size_t from = 0;
 	while (true) {
-		size_t start = page.find("{{", from);
-		size_t end = start == string::npos ? start : page.find("}}", start);
-		if (end == string::npos) return result + page.substr(from);
-		string name = page.substr(start + 2, end - start - 2);
-		result += page.substr(from, start - from) + (name == "title" ? html_text(title) : name == "host" ? host : base64(program));
+		size_t start = text.find("{{", from);
+		size_t end = start == string::npos ? start : text.find("}}", start);
+		if (end == string::npos) return result + text.substr(from);
+		result += text.substr(from, start - from);
+		auto found = values.find(text.substr(start + 2, end - start - 2));
+		if (found != values.end()) result += found->second;
 		from = end + 2;
 	}
 }
 
 static bool build_wasm(const Program& program, const fs::path& file, bool) {
 	string content = WasmGenerator(program).generate();
-	if (is_page(file)) content = make_page(file.stem().u8string(), content);
+	if (is_page(file)) content = fill_template(load_template("web.html"), { { "title", html_text(file.stem().u8string()) }, { "host", load_template("web.js") }, { "program", base64(content) } });
+	if (is_script(file) && !program.exports.empty()) content = fill_template(load_template("library.js"), { { "program", base64(content) }, { "procedures", program.header } });
 	ofstream output(file, ios::binary | ios::trunc);
 	output.write(content.data(), (streamsize)content.size());
 	output.close();

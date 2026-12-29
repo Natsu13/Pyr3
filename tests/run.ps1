@@ -7,7 +7,7 @@
 #   testing\*.pyr  programs with #test, output without times must be same as in .expected and exit code 1 when there is FAIL
 #   errors\*.pyr   output must contain every line of .expected and exit code 1
 #   -Target        the same for other platform, programs for Linux run in WSL and there are also tests in linux\
-#   -Target wasm   programs run in Node by library\web.js
+#   -Target wasm   programs run in Node by library\web.js. When there is also .mjs, the program is built as library .js and Node runs the .mjs
 #   -Target linux-arm64 -Remote name@address    programs for ARM64 run on other computer by ssh, there are also tests in arm64\.
 #                  They are in a temporary folder there, two run at the same time and at the end is the folder deleted
 #   -Pyr           programs are run by the compiler in Pyr, it's built by the exe first. With linux-arm64 it runs on the other computer
@@ -150,10 +150,17 @@ $run_test = {
     }
     elseif ($Pyr) { $result = Start-Program $compiler "$options `"$($test.FullName)`" $arguments" $keyboard }
     elseif ($Build) {
-        $built = Join-Path $folder "$($test.BaseName)$(if ($isWasm) { '.wasm' } else { '.exe' })"
+        $script = [IO.Path]::ChangeExtension($test.FullName, '.mjs')
+        $isScript = $isWasm -and (Test-Path $script)
+        $built = Join-Path $folder "$($test.BaseName)$(if ($isScript) { '.js' } elseif ($isWasm) { '.wasm' } else { '.exe' })"
         $result = Start-Build $built
         if ($result.Code -eq 0) {
             if ($isLinux) { $result = Start-Linux "'$(Get-LinuxPath $built)' $arguments" $keyboard }
+            elseif ($isScript) {
+                Copy-Item $script $folder
+                [IO.File]::WriteAllText("$folder\package.json", '{ "type": "module" }')
+                $result = Start-Program 'node' "`"$folder\$($test.BaseName).mjs`""
+            }
             elseif ($isWasm) { $result = Start-Program 'node' "`"$root\library\web.js`" `"$built`" $arguments" $keyboard }
             else { $result = Start-Program $built $arguments $keyboard }
         }

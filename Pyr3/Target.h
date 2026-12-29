@@ -19,6 +19,7 @@ struct Target {
 bool is_arm(const Target* target);
 bool is_wasm(const Target* target);
 bool is_page(const fs::path& file);		//game.html is page with the program in WebAssembly inside
-bool is_library_file(const fs::path& file);	//geometry.dll is library with procedures with #export
+bool is_script(const fs::path& file);	//geometry.js is module for JavaScript with procedures with #export
+bool is_library_file(const fs::path& file);	//geometry.dll is the same for C
 const Target* find_target(const string& name);	//the first one for empty name, NULL when not exists
 string target_names();

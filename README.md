@@ -26,7 +26,7 @@ It's built by the first one and it needs nothing else, no Visual Studio and no C
 Release\Pyr3.exe --build=library\pyr.exe compiler\pyr3.pyr
 library\pyr.exe examples\01_variables.pyr
 ```
-It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr`, `web.pyr`, `web.html`, `web.js` and `modules`, that's why it is in `library`.
+It must be in the same folder as `prelude.pyr`, `runtime.pyr`, `windows.pyr`, `linux.pyr`, `web.pyr`, `web.html`, `web.js`, `library.js` and `modules`, that's why it is in `library`.
 
 ### Linux
 Thanks to the compiler in Pyr the language works on Linux too. The first `pyr` for Linux can be downloaded from [releases](https://github.com/Natsu13/Pyr3/releases/latest)
@@ -57,8 +57,8 @@ Pyr3 [options] file.pyr [arguments of the program]
 ```
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
-- `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name and `--build=name.dll` makes [library](#library) for other programs
-- `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets). `--build=name.html` uses `wasm` also without it
+- `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name and `--build=name.dll` or `--build=name.js` makes [library](#library) for other programs
+- `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets). `--build=name.html` and `--build=name.js` use `wasm` also without it
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
 - `--test --build` creates the exe only when all tests passed and prints only the failed ones. `--test --run` runs the program then
@@ -186,7 +186,7 @@ sum :: (values: s64[..]) -> s64 #export("sum_all") { result := 0; for it: values
 ```
 Pyr3 --build=geometry.dll geometry.pyr
 ```
-It creates `geometry.dll` and `geometry.h` with declarations for C. `#export("name")` gives the procedure other name outside. For now it's only for Windows.
+It creates `geometry.dll` and `geometry.h` with declarations for C. `#export("name")` gives the procedure other name outside. `.dll` is only for Windows, for the browser and Node is [`.js`](#library-for-javascript).
 - Parameters and result can be numbers, `bool`, enum without values, pointers, `string` and arrays `T[]` and `T[..]` of numbers, pointers or `#c_struct`. Only one value can be returned.
   Struct is given by pointer, `#c_struct` is also in the header. Pointers to other things are `void*` there.
 - `string` is `const char*` and ends with zero, `values: s64[..]` is `const int64_t* values, int64_t values_count`. Nothing is copied, so they can be used only until the end of the call, what should stay needs own copy.
@@ -198,6 +198,24 @@ It creates `geometry.dll` and `geometry.h` with declarations for C. `#export("na
 
 Pyr3 can use the library as any other: `greet :: (name: string) -> string #foreign "geometry.dll";`, but the returned text can't be freed then, for that is the result `ptr`.
 Visual Studio needs also `geometry.lib`, its `lib.exe /def:geometry.def /machine:x64` makes it from file with line `EXPORTS` and names of the procedures under it. `LoadLibrary` works without it.
+
+#### Library for JavaScript
+```
+Pyr3 --build=geometry.js geometry.pyr
+```
+The same procedures are in one module with WebAssembly inside, for the browser, Node and bundlers. Texts and arrays don't have to be freed there and comments in it say types to the editor:
+```js
+import { area, greet, sum_all } from './geometry.js';
+console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
+```
+- Page needs `<script type="module">` and it must be from a web server, browsers don't import from files on the disk. Node needs `"type": "module"` in `package.json`.
+- `string`, `bool` and numbers are the same in JavaScript, enum is number and `char` is text with one letter. Whole number of 64 bits is `number`, only when it doesn't fit there exactly, it's `BigInt`. Both can be given.
+- Array can be `[1, 2]` or `Float64Array` and others. What the program writes to `T[]` is changed in the array too. Returned one is new `Float64Array`, `Int32Array` and so on, for 64 bit whole numbers, `bool`, `char` and structs it's normal array.
+- `#c_struct` is object `{ x: 1, y: 2 }`, also in arrays. Pointer to it takes object and writes changes back. Returned pointers are only numbers, which can be given back to the library.
+- Wrong type is `TypeError`. Runtime error is `Error` with its text, then the library can't be used anymore, but the page goes on.
+- Code outside of procedures runs when the module is imported. `print` writes to the console.
+- What can't be in [WebAssembly](#webassembly) can't be there either, also modules `window` and `draw` don't work in the library for now.
+- It's made from `library.js` next to the compiler. Older `geometry.js` is replaced only when Pyr3 created it.
 
 ### WebAssembly
 ```

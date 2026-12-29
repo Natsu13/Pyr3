@@ -478,7 +478,7 @@ void BytecodeBuilder::build_procedure(int index) {
 	caller = NULL;
 	is_stopped = false;
 	code.address = (int)program.code.size();
-	for (auto& it : program.exports) if (it.index == index) return build_export(it);
+	for (auto& it : program.exports) if (it.index == index && it.called != index) return build_export(it);
 
 	try {
 		if (procedure->body == NULL) interpret->fail(procedure->token, "Procedure '%s' has no body", code.name.c_str());
@@ -3275,7 +3275,7 @@ int BytecodeBuilder::build_call_procedure(AST_Procedure* procedure, const vector
 	int count = (int)arguments.size();
 
 	//arguments must be in registers next to each other
-	int first = new_register(max(count, (int)returned.size()));
+	int first = new_register(max(max(count, (int)returned.size()), (int)is_foreign));	//the system always returns something
 	for (int i = 0; i < count; i++) {
 		int value = build_argument(params[i], types->type_of_declaration(params[i]), arguments[i], is_foreign);
 		if (is_foreign && types->is_basic(types->type_of_declaration(params[i]), AST_Type_string)) { //system library knows only char*

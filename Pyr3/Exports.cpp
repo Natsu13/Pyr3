@@ -1,6 +1,7 @@
 #include "BytecodeBuilder.h"
 #include "CodeManager.h"
 #include "Utils.h"
+#include "Target.h"
 
 //Procedures with #export: other programs call procedure made here, it changes values from C to ours and calls the real one.
 //Also file with their declarations for C is made here
@@ -108,6 +109,127 @@ public:
 	}
 };
 
+//The same for JavaScript. Types are described for library.js, for the editor are they in comments
+class ScriptWriter {
+private:
+	TypeResolver* types;
+	HeaderWriter header;
+	map<AST_Type*, string> structs;
+	string constants;
+
+	bool is_known_struct(AST_Type* type) { return type->kind == AST_TYPE_STRUCT && header.can_be_in_c(type); }
+
+	//Number in the memory
+	string number_type(AST_Type* type) {
+		if (type->kind != AST_TYPE_DEFINITION) return "ptr";
+		switch (((AST_Type_Definition*)type)->internal_type) {
+		case AST_Type_s8:		return "s8";
+		case AST_Type_s16:		return "s16";
+		case AST_Type_s32:		return "s32";
+		case AST_Type_s64:		return "s64";
+		case AST_Type_u8:		return "u8";
+		case AST_Type_u16:		return "u16";
+		case AST_Type_u32:		return "u32";
+		case AST_Type_u64:		return "u64";
+		case AST_Type_char:		return "char";
+		case AST_Type_bool:		return "bool";
+		case AST_Type_float:	return "f32";
+		case AST_Type_f64:		return "f64";
+		}
+		return "ptr";
+	}
+
+	string value_type(AST_Type* type) {
+		type = types->base_type(type);
+		if (types->is_fixed_array(type)) return "{ of: " + value_type(((AST_Array*)type)->element) + ", count: " + to_string(((AST_Array*)type)->count) + " }";
+		if (type->kind != AST_TYPE_STRUCT) return "'" + number_type(type) + "'";
+		auto found = structs.find(type);
+		if (found != structs.end()) return found->second;
+
+		int size = types->size_of(type);
+		string members;
+		for (auto it : ((AST_Struct*)type)->members->expressions) {
+			auto member = (AST_Declaration*)it;
+			members += (members.empty() ? "" : ", ") + ("['" + member->ident->name->value) + "', " + value_type(types->type_of_declaration(member)) + ", " + to_string(member->offset) + "]";
+		}
+		string name = "$" + to_string(structs.size());
+		constants += "const " + name + " = { size: " + to_string(size) + ", members: [" + members + "] };\n";
+		return structs[type] = name;
+	}
+
+	string value_hint(AST_Type* type, bool is_parameter) {
+		type = types->base_type(type);
+		if (types->is_fixed_array(type)) return "Array<" + value_hint(((AST_Array*)type)->element, is_parameter) + ">";
+		if (type->kind == AST_TYPE_STRUCT) {
+			string members;
+			for (auto it : ((AST_Struct*)type)->members->expressions) {
+				auto member = (AST_Declaration*)it;
+				members += (members.empty() ? "" : ", ") + member->ident->name->value + ": " + value_hint(types->type_of_declaration(member), is_parameter);
+			}
+			return "{ " + members + " }";
+		}
+		string name = number_type(type);
+		if (name == "bool") return "boolean";
+		if (name == "char") return is_parameter ? "string | number" : "string";
+		if (name == "ptr") return is_parameter ? "number | bigint | null" : "number | bigint";
+		return name == "s64" || name == "u64" ? "number | bigint" : "number";
+	}
+public:
+	ScriptWriter(TypeResolver* types) : types(types), header(types) {}
+
+	string parameter_type(AST_Type* type) {
+		if (types->is_basic(type, AST_Type_string)) return "'string'";
+		if (types->is_view(type)) return "{ list: " + value_type(((AST_Array*)type)->element) + (types->is_read_only_view(type) ? " }" : ", is_changed: true }");
+		if (type->kind == AST_TYPE_POINTER && is_known_struct(((AST_Pointer*)type)->point_type)) return "{ pointer: " + value_type(((AST_Pointer*)type)->point_type) + " }";
+		return value_type(type);
+	}
+	string parameter_hint(AST_Type* type) {
+		if (types->is_basic(type, AST_Type_string)) return "string";
+		if (types->is_view(type)) return "ArrayLike<" + value_hint(((AST_Array*)type)->element, true) + ">";
+		if (type->kind == AST_TYPE_POINTER && is_known_struct(((AST_Pointer*)type)->point_type)) return value_hint(((AST_Pointer*)type)->point_type, true) + " | " + value_hint(type, true);
+		return value_hint(type, true);
+	}
+
+	//Returned pointer is only number, nobody knows who owns the memory
+	string result_type(AST_Type* type) {
+		if (types->is_basic(type, AST_Type_string)) return "'string'";
+		return types->is_view(type) ? "{ list: " + value_type(((AST_Array*)type)->element) + " }" : value_type(type);
+	}
+	string result_hint(AST_Type* type) {
+		static const map<string, string> lists = {
+			{ "s8", "Int8Array" }, { "s16", "Int16Array" }, { "s32", "Int32Array" }, { "u8", "Uint8Array" }, { "u16", "Uint16Array" }, { "u32", "Uint32Array" },
+			{ "f32", "Float32Array" }, { "f64", "Float64Array" }
+		};
+		if (types->is_basic(type, AST_Type_string)) return "string";
+		if (!types->is_view(type)) return value_hint(type, false);
+		AST_Type* element = types->base_type(((AST_Array*)type)->element);
+		auto found = element->kind == AST_TYPE_DEFINITION ? lists.find(number_type(element)) : lists.end();
+		return found != lists.end() ? found->second : "Array<" + value_hint(element, false) + ">";
+	}
+
+	//Names inside have $, so they can't be the same as something from JavaScript
+	string text(const vector<ExportedProcedure>& exports) {
+		string procedures, names;
+		for (auto& it : exports) {
+			string parameters, hints;
+			set<string> used;
+			for (auto param : types->parameters(it.procedure)) {
+				AST_Type* type = types->type_of_declaration(param);
+				string name = param->ident->name->value;
+				while (!is_c_name(name) || used.count(name)) name += "_";
+				used.insert(name);
+				parameters += (parameters.empty() ? "" : ", ") + ("['" + name) + "', " + parameter_type(type) + "]";
+				hints += (hints.empty() ? "" : ", ") + name + ": " + parameter_hint(type);
+			}
+			auto returned = types->return_types(it.procedure);
+			procedures += "/** @type {(" + hints + ") => " + (returned.empty() ? "void" : result_hint(returned[0])) + "} */\n";
+			procedures += "const $" + it.name + " = procedure('" + it.name + "', [" + parameters + "]" + (returned.empty() ? "" : ", " + result_type(returned[0])) + ");\n";
+			names += (names.empty() ? "" : ", ") + ("$" + it.name) + " as " + it.name;
+		}
+		return constants + (constants.empty() ? "" : "\n") + procedures + "\nexport { " + names + " };";
+	}
+};
+
 // ---------------------------------------------------------------- checking
 
 void BytecodeBuilder::check_exports(const vector<AST_Block*>& modules) {
@@ -156,6 +278,18 @@ void BytecodeBuilder::check_export(AST_Declaration* declaration) {
 void BytecodeBuilder::add_exports() {
 	if (interpret->isError()) return;
 	program.library_name = interpret->library_name;
+	if (is_wasm(interpret->target)) {
+		program.header = ScriptWriter(types).text(program.exports);
+		for (auto& it : program.exports) add_export_procedure(it);
+		//JavaScript copies everything to the memory of the program and back
+		for (auto name : { "allocate", "release" }) {
+			int index = runtime_procedure(name == string("allocate") ? "allocate_for_c" : name);
+			program.exports.push_back({ name, index, NULL, index });
+		}
+		program.startup = { program.init_procedure, runtime_procedure("flush") };
+		build_procedures();
+		return;
+	}
 
 	HeaderWriter header(types);
 	string free_name;
@@ -203,12 +337,14 @@ void BytecodeBuilder::add_exports() {
 	}
 	program.header = header.text(declarations);
 
-	for (auto& it : program.exports) {
-		it.index = (int)program.procedures.size();
-		program.procedures.emplace_back();
-		program.procedures[it.index].name = "export " + it.name;
-	}
+	for (auto& it : program.exports) add_export_procedure(it);
 	build_procedures();
+}
+
+void BytecodeBuilder::add_export_procedure(ExportedProcedure& exported) {
+	exported.index = (int)program.procedures.size();
+	program.procedures.emplace_back();
+	program.procedures[exported.index].name = "export " + exported.name;
 }
 
 void BytecodeBuilder::build_export(const ExportedProcedure& exported) {
@@ -221,13 +357,15 @@ void BytecodeBuilder::build_export(const ExportedProcedure& exported) {
 	else parameters.push_back(interpret->type_pointer);
 	bool returns_view = !returned.empty() && types->is_view(returned[0]);
 	bool returns_text = !returned.empty() && types->is_basic(returned[0], AST_Type_string);
+	bool with_counts = is_wasm(interpret->target);	//text from JavaScript has count as arrays
+	auto has_count = [&](AST_Type* type) { return types->is_view(type) || (with_counts && types->is_basic(type, AST_Type_string)); };
 
 	auto& kinds = code.callback_parameters;
 	for (auto type : parameters) {
-		kinds.push_back(types->is_view(type) ? KIND_POINTER : kind_of(type));
-		if (types->is_view(type)) kinds.push_back(KIND_S64);
+		kinds.push_back(has_count(type) ? KIND_POINTER : kind_of(type));
+		if (has_count(type)) kinds.push_back(KIND_S64);
 	}
-	if (returns_view) kinds.push_back(KIND_POINTER);
+	if (returns_view || (returns_text && with_counts)) kinds.push_back(KIND_POINTER);
 	code.callback_returns = !returned.empty();
 	if (!returned.empty() && !returns_view && !returns_text) code.callback_result = kind_of(returned[0]);
 	code.parameter_count = (int)kinds.size();
@@ -248,7 +386,7 @@ void BytecodeBuilder::build_export(const ExportedProcedure& exported) {
 		}
 		int place = new_register();
 		emit(OP_LOCAL_ADDRESS, place, -1, -1, new_memory(16));
-		if (types->is_view(type)) {
+		if (has_count(type)) {
 			emit_typed(TYPED_STORE, KIND_POINTER, place, next, -1, 0);
 			emit_typed(TYPED_STORE, KIND_S64, place, next + 1, -1, VIEW_COUNT);
 			next += 2;
@@ -262,7 +400,7 @@ void BytecodeBuilder::build_export(const ExportedProcedure& exported) {
 	emit(OP_CALL, first, first, (int)values.size(), exported.called);
 	copy_results(first, returned);
 	int result = first;
-	if (returns_text) result = call_runtime("text_to_c", { first });
+	if (returns_text) result = call_runtime("text_to_c", { first, with_counts ? next : constant(0) });
 	if (returns_view) result = call_runtime("list_to_c", { first, constant(types->size_of(((AST_Array*)returned[0])->element)), next });
 	call_runtime("end_call", {});
 	emit(OP_RETURN, -1, returned.empty() ? -1 : result, (int)returned.size());

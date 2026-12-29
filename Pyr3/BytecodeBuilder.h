@@ -128,6 +128,7 @@ private:
 	void check_exports(const vector<AST_Block*>& modules);
 	void check_export(AST_Declaration* declaration);
 	void add_exports();
+	void add_export_procedure(ExportedProcedure& exported);
 	void build_export(const ExportedProcedure& exported);
 	void build_procedure(int index);
 

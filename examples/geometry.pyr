@@ -1,6 +1,8 @@
 //Library for programs in C and other languages:
 //  Pyr3 --build=geometry.dll examples\geometry.pyr
-//It creates also geometry.h, returned texts and arrays must be freed by geometry_free
+//It creates also geometry.h, returned texts and arrays must be freed by geometry_free. Module for JavaScript has the same procedures:
+//  Pyr3 --build=geometry.js examples\geometry.pyr
+//  import { greet, move_points } from './geometry.js';
 Point :: struct #c_struct { x: f64; y: f64; }
 
 greet :: (name: string) -> string #export { return "Hello " + name; }

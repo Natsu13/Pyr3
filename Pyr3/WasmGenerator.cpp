@@ -132,7 +132,7 @@ string WasmGenerator::generate() {
 		if (!used[i]) continue;
 		add_unsigned(function_codes, type_index(program.procedures[i].parameter_count, results[i]));
 		auto& info = program.procedures[i];
-		bool is_ours = info.procedure == NULL || !is_library(info.procedure->token);
+		bool is_ours = info.procedure == NULL ? i == program.init_procedure : !is_library(info.procedure->token);
 		procedure_index = i;
 		lines.push_back({ codes.size(), add_string(is_ours && info.procedure != NULL && program.is_debug ? info.name : ""), LINE_START | (is_ours ? 0 : LINE_LIBRARY) });
 		image.places.push_back({ codes.size(), program.code[info.address].token, i, false });
@@ -208,10 +208,18 @@ string WasmGenerator::generate() {
 	content += (char)WASM_END;
 	add_section(file, 6, content);
 
-	content = string("\4\6memory\2\0\5table\1\0\5start\0", 25);	//by table can JavaScript call value of any procedure
+	content.clear();
+	add_unsigned(content, 4 + program.exports.size());
+	content += string("\6memory\2\0\5table\1\0\5start\0", 24);	//by table can JavaScript call value of any procedure
 	add_unsigned(content, import_count + function_count - 2);
 	content += string("\4trap\0", 6);
 	add_unsigned(content, import_count + function_count - 1);
+	for (auto& it : program.exports) {
+		string name = (it.procedure != NULL ? "$" : "") + it.name;
+		add_unsigned(content, name.size());
+		content += name + (char)0;
+		add_unsigned(content, functions[it.index]);
+	}
 	add_section(file, 7, content);
 
 	if (!table_functions.empty()) {

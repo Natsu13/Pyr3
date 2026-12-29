@@ -755,7 +755,7 @@ string_from_c :: (data: *u8) -> string {
 
 //Procedures with #export are called from other programs, compiler puts begin_call before the real procedure and end_call behind it
 #if IS_LIBRARY {
-	is_ready := false;
+	is_ready := ARCH == WASM;	//JavaScript prepares it when it's loaded
 	call_depth := 0;		//the called program can call us again
 
 	begin_call :: (stack: s64, initialize: ()) {
@@ -782,8 +782,9 @@ string_from_c :: (data: *u8) -> string {
 		*place = saved;
 		return result;
 	}
-	text_to_c :: (text: string) -> ptr {
+	text_to_c :: (text: string, result_count: *s64) -> ptr {	//C doesn't want the count
 		count := length(text);
+		if result_count != 0 { *result_count = count; }
 		result := allocate_for_c(count + 1);		//with zero at the end
 		if count > 0 { copy(result, cast(ptr) text.data, count); }
 		return result;
@@ -811,11 +812,17 @@ length :: (text: string) -> s64 {
 }
 
 // ---------------------------------------- errors
+//JavaScript gets the text of the error, so it can't be mixed with other output
+start_error :: () {
+	stop_text();
+	#if IS_LIBRARY { #if ARCH == WASM { flush(); web_error(); } }
+}
+
 fail_here :: (message: string) { fail(*current_place, message); }
 
 fail :: (place: string, message: string) {
 	if is_threaded { enter(); }		//without leave, it's the end
-	stop_text();
+	start_error();
 	print_char(10);
 	print_string(place);
 	print_string("runtime error: ");
@@ -825,7 +832,7 @@ fail :: (place: string, message: string) {
 
 fail_index :: (place: string, index: s64, count: s64, is_string: bool) {
 	if is_threaded { enter(); }
-	stop_text();
+	start_error();
 	print_char(10);
 	print_string(place);
 	print_string("runtime error: Index ");
@@ -838,7 +845,7 @@ fail_index :: (place: string, index: s64, count: s64, is_string: bool) {
 
 fail_with_number :: (before: string, number: s64, after: string) {
 	if is_threaded { enter(); }
-	stop_text();
+	start_error();
 	print_char(10);
 	print_string(*current_place);
 	print_string("runtime error: ");

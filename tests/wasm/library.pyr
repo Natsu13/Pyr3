@@ -1,0 +1,67 @@
+//Library for JavaScript, library.mjs uses it in Node
+#import "map" (K = string, V = s64);
+#import "memory";
+Color :: enum { Red; Green; Blue; }
+Point :: struct #c_struct { name: u8; x: f64; y: float; class: s16[3]; next: *Point; is_on: bool; letter: char; }
+Line :: struct #c_struct { from: Point; to: Point; id: s64; }
+Loose :: struct { a: u8; b: s64; }
+
+calls := 0;
+built :: #run count_letters("built");
+count_letters :: (text: string) -> s64 { return text.count; }
+prepared := make_text();
+make_text :: () -> string { println("loaded"); return "prepared"; }
+
+area :: (width: f64, height: f64) -> f64 #export { return width * height; }
+greet :: (name: string) -> string #export { calls++; return "Ahoj " + name + ", ěšč"; }
+length_of :: (text: string) -> s64 #export { return text.count; }
+nothing :: () -> string #export { empty: string; return empty; }
+sum :: (values: s64[..]) -> s64 #export("sum_all") { result := 0; for it: values { result += it; } return result; }
+double_all :: (values: s32[], values_count: s64) #export { for *it: values { *it *= 2; } }
+numbers :: (count: s64) -> s64[] #export {
+	result: *s64 = malloc(count * 8);
+	for i: 0..count - 1 { result[i] = i * i; }
+	return result[0..count - 1];
+}
+halves :: (count: s64) -> float[] #export {
+	result: *float = malloc(count * 4);
+	for i: 0..count - 1 { result[i] = i * 0.5; }
+	return result[0..count - 1];
+}
+flip :: (values: bool[], letters: char[]) -> char[] #export {
+	for *it: values { *it = !*it; }
+	letters[0] = 'z';
+	return letters;
+}
+many :: (a: s8, b: float, c: u16, d: f64, e: s32, f: float, g: bool, h: Color, i: string, j: u8[..], k: f64, l: char, m: u64) -> float #export {
+	print("%d %.2f %d %.2f %d %.2f %s %s '%s' %d %.3f %s %d\n", a, b, c, d, e, f, g, h, i, j.count, k, l, m);
+	return b + f;
+}
+biggest :: () -> u64 #export { return 18446744073709551615; }
+smallest :: () -> s8 #export { return -128; }
+next_color :: (color: Color) -> Color #export { return if color == .Red then Color.Green else .Blue; }
+next_letter :: (letter: char) -> char #export { return cast(char) (cast(u8) letter + 1); }
+move :: (point: *Point, x: f64) -> *Point #export { if point == 0 { return 0; } point.x += x; point.class[2] = -7; point.is_on = !point.is_on; return point; }
+swap :: (lines: Line[]) #export { for *it: lines { from := it.from; it.from = it.to; it.to = from; it.id++; } }
+points :: () -> Point[] #export {
+	result: *Point = malloc(2 * sizeof(Point));
+	result[1].x = 2.5;
+	result[1].letter = 'b';
+	return result[0..1];
+}
+make :: (value: s64) -> *Loose #export { result: *Loose = malloc(sizeof(Loose)); result.b = value; return result; }
+value_of :: (loose: *Loose) -> s64 #export { return loose.b; }
+count_calls :: () -> s64 #export { return calls + built; }
+prepared_text :: () -> string #export { return prepared; }
+memory_used :: () -> s64 #export { return used_memory(); }
+write :: (text: string) #export { print(text); }
+words :: (text: string) -> s64 #export {
+	found: Map;
+	for i: 0..text.count - 1 { found.set(format("%c", text[i]), i); }
+	return found.count;
+}
+is_library :: () -> bool #export { return IS_LIBRARY; }
+
+fail_now :: (index: s64) -> s64 #export { print("before the error"); list: s64[3]; return list[index]; }
+deep :: (n: s64) -> s64 #export { if n < 0 { return 0; } return deep(n + 1) + 1; }
+zero :: (n: *Loose) -> s64 #export { return n.b; }
