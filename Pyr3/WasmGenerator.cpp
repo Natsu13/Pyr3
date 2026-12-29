@@ -208,7 +208,7 @@ string WasmGenerator::generate() {
 	content += (char)WASM_END;
 	add_section(file, 6, content);
 
-	content = string("\3\6memory\2\0\5start\0", 17);
+	content = string("\4\6memory\2\0\5table\1\0\5start\0", 25);	//by table can JavaScript call value of any procedure
 	add_unsigned(content, import_count + function_count - 2);
 	content += string("\4trap\0", 6);
 	add_unsigned(content, import_count + function_count - 1);

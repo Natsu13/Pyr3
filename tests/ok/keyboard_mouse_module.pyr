@@ -1,0 +1,36 @@
+//Events are given by hand as module window does it, so no window is needed
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+
+show :: () {
+	for event: Keyboard.events() { print("%s %s%s\n", event.key, if event.is_down then "down" else "up", if event.is_repeated then " again" else ""); }
+	for event: Mouse.events() { print("%s %s %d %d %.1f\n", event.kind, event.button, event.x, event.y, event.wheel); }
+	print("left %s %s %s, text '%s'\n", Keyboard.is_down(.Left), Keyboard.is_pressed(.Left), Keyboard.is_released(.Left), Keyboard.text());
+	moved := Mouse.moved();
+	print("button %s %s %s, moved %d %d, wheel %.1f\n\n", Mouse.is_down(.Left), Mouse.is_pressed(.Left), Mouse.is_released(.Left), moved.x, moved.y, Mouse.wheel());
+	Keyboard.next_picture();
+	Mouse.next_picture();
+}
+
+main :: () {
+	show();
+	Keyboard.change(37, true);
+	Keyboard.change(37, true);
+	Keyboard.write(65); Keyboard.write(0x10D); Keyboard.write(0x20AC); Keyboard.write(0x1F600); Keyboard.write(8);
+	Keyboard.change(9, false);		//it wasn't pressed
+	Keyboard.change(300, true);
+	Mouse.move(10, 20);
+	Mouse.move(10, 20);
+	Mouse.change(.Left, true);
+	Mouse.turn(1.0); Mouse.turn(-0.5);
+	show();
+	Keyboard.change(37, true);
+	Mouse.move(15, 18);
+	show();
+	Keyboard.change(cast(s64) Keyboard.Key.A, true);
+	Keyboard.release_all();
+	Mouse.release_all();
+	show();
+	wanted: Mouse.Point = { 15, 18 };
+	println(Mouse.position() == wanted);
+}

@@ -1,0 +1,240 @@
+//Window with OpenGL, in the browser it's place in the page made by --build=name.html:
+//  Window :: #import "window";
+//  GL :: #import "gl";
+//  main :: () { Window.open("Game", 800, 600);  Window.run(draw); }
+//  draw :: (seconds: f64) { GL.clear_color(0.1, 0.2, 0.3, 1.0);  GL.clear(GL.COLOR_BUFFER_BIT); }
+//The procedure is called for every picture of the screen and gets time since the last one, everything moves by it. There is no own loop,
+//in the browser it would stop the whole page. Behind run nothing is done, the program ends when the window is closed.
+//What happened since the last picture is in modules keyboard and mouse
+
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+GL :: #import "gl";
+Time :: #import "time";
+#import "system";
+
+LONGEST_TIME :: 0.25;	//longer time isn't given to the procedure, so nothing jumps when the window was hidden
+
+is_opened := false;
+window_width := 0;
+window_height := 0;
+picture: (seconds: f64);
+last_time: f64;
+
+//Size of the place for drawing in pixels, without border. In Windows it can be changed by the user
+open :: (title: string, width: s64, height: s64) {
+	if is_opened { runtime.fail_here("Window is already opened"); }
+	window_width = width;
+	window_height = height;
+	if !system_open(title, width, height) { runtime.fail_here("Window with OpenGL can't be opened"); }
+	is_opened = true;
+}
+width :: () -> s64 { return window_width; }
+height :: () -> s64 { return window_height; }
+set_title :: (title: string) { system_title(title); }
+
+//Never returns
+run :: (draw: (seconds: f64)) {
+	if !is_opened { runtime.fail_here("Window isn't opened"); }
+	picture = draw;
+	last_time = Time.clock();
+	system_run();
+}
+
+//The program ends after this picture
+close :: () { is_opened = false; }
+
+draw_picture :: () {
+	now := Time.clock();
+	seconds := now - last_time;
+	last_time = now;
+	picture(if seconds > LONGEST_TIME then cast(f64) LONGEST_TIME else seconds);
+	Keyboard.next_picture();
+	Mouse.next_picture();
+	#if !IS_MEMORY_RUN { runtime.flush(); }
+}
+
+#if OS == Web {
+	web_window_open :: (title: ptr, size: s64, width: s32, height: s32) -> s32 #foreign "web";
+	web_window_title :: (title: ptr, size: s64) #foreign "web";
+	web_window_run :: (step: ()) #foreign "web";		//never returns, the browser calls the procedure
+	web_next_event :: (to: *s64) -> s32 #foreign "web";	//kind and two numbers, 0 when there isn't any
+
+	system_open :: (title: string, width: s64, height: s64) -> bool { return web_window_open(title.data, title.count, cast(s32) width, cast(s32) height) != 0; }
+	system_title :: (title: string) { web_window_title(title.data, title.count); }
+	system_run :: () { web_window_run(step); }
+
+	step :: () {
+		event: s64[3];
+		while web_next_event(event.data) != 0 {
+			switch event[0] {
+				case 1 { Keyboard.change(event[1], true); }
+				case 2 { Keyboard.change(event[1], false); }
+				case 3 { Keyboard.write(event[1]); }
+				case 4 { Mouse.move(event[1], event[2]); }
+				case 5 { Mouse.change(cast(Mouse.Button) event[1], true); }
+				case 6 { Mouse.change(cast(Mouse.Button) event[1], false); }
+				case 7 { Mouse.turn(cast(f64) event[1] / 120.0); }
+				case 8 { Keyboard.release_all(); Mouse.release_all(); }
+			}
+		}
+		draw_picture();
+		if !is_opened { runtime.finish(); }
+	}
+}
+else #if OS == Windows {
+
+	Window_Class :: struct #c_struct { style: u32; procedure: ptr; class_extra: s32; window_extra: s32; instance: ptr; icon: ptr; cursor: ptr; background: ptr; menu: ptr; name: ptr; }
+	Message :: struct #c_struct { window: ptr; message: u32; w: ptr; l: ptr; time: u32; x: s32; y: s32; }
+
+	RegisterClassW :: (class: *Window_Class) -> u16 #foreign "user32.dll";
+	CreateWindowExW :: (ex_style: u32, class: ptr, title: ptr, style: u32, x: s32, y: s32, width: s32, height: s32, parent: ptr, menu: ptr, instance: ptr, param: ptr) -> ptr #foreign "user32.dll";
+	DestroyWindow :: (window: ptr) -> s32 #foreign "user32.dll";
+	DefWindowProcW :: (window: ptr, message: u32, w: ptr, l: ptr) -> ptr #foreign "user32.dll";
+	SetWindowTextW :: (window: ptr, text: ptr) -> s32 #foreign "user32.dll";
+	AdjustWindowRect :: (place: *s32, style: u32, has_menu: s32) -> s32 #foreign "user32.dll";
+	LoadCursorW :: (instance: ptr, name: ptr) -> ptr #foreign "user32.dll";
+	PeekMessageW :: (message: *Message, window: ptr, first: u32, last: u32, remove: u32) -> s32 #foreign "user32.dll";
+	TranslateMessage :: (message: *Message) -> s32 #foreign "user32.dll";
+	DispatchMessageW :: (message: *Message) -> ptr #foreign "user32.dll";
+	WaitMessage :: () -> s32 #foreign "user32.dll";
+	IsIconic :: (window: ptr) -> s32 #foreign "user32.dll";
+	SetCapture :: (window: ptr) -> ptr #foreign "user32.dll";
+	ReleaseCapture :: () -> s32 #foreign "user32.dll";
+	SetTimer :: (window: ptr, timer: s64, milliseconds: u32, procedure: ptr) -> s64 #foreign "user32.dll";
+	KillTimer :: (window: ptr, timer: s64) -> s32 #foreign "user32.dll";
+	GetDC :: (window: ptr) -> ptr #foreign "user32.dll";
+	ChoosePixelFormat :: (place: ptr, format: ptr) -> s32 #foreign "gdi32.dll";
+	SetPixelFormat :: (place: ptr, number: s32, format: ptr) -> s32 #foreign "gdi32.dll";
+	SwapBuffers :: (place: ptr) -> s32 #foreign "gdi32.dll";
+	wglCreateContext :: (place: ptr) -> ptr #foreign "opengl32.dll";
+	wglDeleteContext :: (context: ptr) -> s32 #foreign "opengl32.dll";
+	wglMakeCurrent :: (place: ptr, context: ptr) -> s32 #foreign "opengl32.dll";
+
+	STYLE :: 0xCF0000;		//title, border and all buttons
+	window: ptr;
+	surface: ptr;
+	high_half := 0;			//letters behind 65535 come in two messages
+
+	wide :: (text: string) -> ptr {
+		result: *u16 = malloc(text.count * 2 + 2);
+		if text.count > 0 { MultiByteToWideChar(65001, 0, text, cast(s32) text.count, result, cast(s32) text.count); }
+		return result;
+	}
+
+	system_open :: (title: string, width: s64, height: s64) -> bool {
+		name := wide("Pyr3Window");
+		title_text := wide(title);
+		defer { free(name); free(title_text); }
+
+		class: Window_Class;
+		class.style = 0x20;		//own place for drawing
+		class.procedure = on_event;
+		class.name = name;
+		class.cursor = LoadCursorW(0, cast(ptr) 32512);
+		RegisterClassW(&class);
+
+		place: s32[4];
+		place[2] = cast(s32) width;
+		place[3] = cast(s32) height;
+		AdjustWindowRect(place.data, STYLE, 0);
+		ANYWHERE: s32 : -2147483648;
+		window = CreateWindowExW(0, name, title_text, STYLE | 0x10000000, ANYWHERE, ANYWHERE, place[2] - place[0], place[3] - place[1], 0, 0, 0, 0);
+		if window == 0 { return false; }
+
+		format: u8[40];			//two buffers with 32 bits for color, 24 for depth and 8 for stencil
+		format[0] = 40;
+		format[2] = 1;
+		format[4] = 0x25;
+		format[9] = 32;
+		format[23] = 24;
+		format[24] = 8;
+		surface = GetDC(window);
+		if SetPixelFormat(surface, ChoosePixelFormat(surface, format.data), format.data) == 0 { return false; }
+		//The old kind of context is needed only to get the new one, where everything works as in the browser
+		old := wglCreateContext(surface);
+		if old == 0 || wglMakeCurrent(surface, old) == 0 || GL.find(.wglCreateContextAttribsARB) == 0 { return false; }
+		wanted: s32[7] = { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0 };		//version 3.3, core profile
+		context := cast(ptr) GL.call(.wglCreateContextAttribsARB, cast(s64) surface, 0, cast(s64) cast(ptr) wanted.data);
+		if context == 0 || wglMakeCurrent(surface, context) == 0 { return false; }
+		wglDeleteContext(old);
+		GL.prepare();
+		if GL.find(.wglSwapIntervalEXT) != 0 { GL.call(.wglSwapIntervalEXT, 1); }		//pictures wait for the screen
+		return true;
+	}
+
+	system_title :: (title: string) {
+		text := wide(title);
+		SetWindowTextW(window, text);
+		free(text);
+	}
+
+	show_picture :: () {
+		start := Time.clock();
+		draw_picture();
+		SwapBuffers(surface);
+		if Time.clock() - start < 0.001 { Sleep(1); }		//driver doesn't have to wait for the screen
+	}
+
+	system_run :: () {
+		message: Message;
+		while is_opened {
+			while PeekMessageW(&message, 0, 0, 0, 1) != 0 {
+				TranslateMessage(&message);
+				DispatchMessageW(&message);
+			}
+			if !is_opened { break; }
+			if IsIconic(window) != 0 { WaitMessage(); } else { show_picture(); }
+		}
+		DestroyWindow(window);
+		#if IS_MEMORY_RUN { #compile_error("Window can't be used with --memory"); } else { runtime.finish(); }
+	}
+
+	press :: (button: Mouse.Button) { SetCapture(window); Mouse.change(button, true); }		//it's released also outside of the window
+	release :: (button: Mouse.Button) { ReleaseCapture(); Mouse.change(button, false); }
+
+	//Coordinates can be negative
+	half :: (value: s64) -> s64 { return cast(s64) cast(s16) (value & 0xFFFF); }
+
+	write_unit :: (unit: s64) {
+		if unit >= 0xD800 && unit < 0xDC00 { high_half = unit; return; }
+		if unit >= 0xDC00 && unit < 0xE000 { Keyboard.write((high_half - 0xD800) * 1024 + unit - 0xDC00 + 65536); return; }
+		Keyboard.write(unit);
+	}
+
+	on_event :: (target: ptr, message: u32, w: ptr, l: ptr) -> ptr #c_call {
+		code := cast(s64) w;
+		place := cast(s64) l;
+		switch cast(s64) message {
+			case 0x100 { Keyboard.change(code, true); return 0; }
+			case 0x101 { Keyboard.change(code, false); return 0; }
+			case 0x102 { write_unit(code); return 0; }
+			case 0x104 { Keyboard.change(code, true); if code != 115 { return 0; } }	//with Alt, Alt + F4 closes the window
+			case 0x105 { Keyboard.change(code, false); return 0; }
+			case 0x106 { return 0; }
+			case 0x200 { Mouse.move(half(place), half(place >> 16)); return 0; }
+			case 0x201 { press(.Left); return 0; }
+			case 0x202 { release(.Left); return 0; }
+			case 0x204 { press(.Right); return 0; }
+			case 0x205 { release(.Right); return 0; }
+			case 0x207 { press(.Middle); return 0; }
+			case 0x208 { release(.Middle); return 0; }
+			case 0x20A { Mouse.turn(cast(f64) half(code >> 16) / 120.0); return 0; }
+			case 0x08 { Keyboard.release_all(); Mouse.release_all(); }
+			case 0x05 {
+				if code != 1 {	//not to the bar
+					window_width = place & 0xFFFF;
+					window_height = place >> 16 & 0xFFFF;
+					if surface != 0 { GL.viewport(0, 0, window_width, window_height); }
+				}
+			}
+			case 0x10 { is_opened = false; return 0; }
+			//When the user moves the window or changes its size, Windows has its own loop
+			case 0x231 { SetTimer(window, 1, 10, 0); }
+			case 0x232 { KillTimer(window, 1); }
+			case 0x113 { if is_opened { show_picture(); } return 0; }
+		}
+		return DefWindowProcW(target, message, w, l);
+	}
+}
+else { #compile_error("Module window isn't for Linux yet"); }

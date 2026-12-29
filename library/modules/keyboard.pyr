@@ -1,0 +1,81 @@
+//Keyboard for programs with window, module window must be opened:
+//  Keyboard :: #import "keyboard";
+//  if Keyboard.is_down(.Left) { x -= 200.0 * seconds; }		the key is held
+//  if Keyboard.is_pressed(.Space) { jump(); }				only once, in the picture when it was pressed
+//  for event: Keyboard.events() { if event.is_down { println(event.key); } }		everything since the last picture in the right order
+//  name = name + Keyboard.text();							written letters, also with accents
+
+#import "arrays";
+
+//Numbers are the same as in Windows and in the browser
+Key :: enum {
+	None :: 0;
+	Backspace :: 8; Tab :: 9; Enter :: 13; Shift :: 16; Control :: 17; Alt :: 18; Escape :: 27; Space :: 32;
+	PageUp :: 33; PageDown :: 34; End :: 35; Home :: 36; Left :: 37; Up :: 38; Right :: 39; Down :: 40; Insert :: 45; Delete :: 46;
+	N0 :: 48; N1 :: 49; N2 :: 50; N3 :: 51; N4 :: 52; N5 :: 53; N6 :: 54; N7 :: 55; N8 :: 56; N9 :: 57;
+	A :: 65; B :: 66; C :: 67; D :: 68; E :: 69; F :: 70; G :: 71; H :: 72; I :: 73; J :: 74; K :: 75; L :: 76; M :: 77;
+	N :: 78; O :: 79; P :: 80; Q :: 81; R :: 82; S :: 83; T :: 84; U :: 85; V :: 86; W :: 87; X :: 88; Y :: 89; Z :: 90;
+	F1 :: 112; F2 :: 113; F3 :: 114; F4 :: 115; F5 :: 116; F6 :: 117; F7 :: 118; F8 :: 119; F9 :: 120; F10 :: 121; F11 :: 122; F12 :: 123;
+}
+
+Event :: struct {
+	key: Key;
+	is_down: bool;
+	is_repeated: bool;		//the key is held and the system sends it again
+}
+
+//Also when it was already released, but the program had no picture between, so no short press is lost
+is_down :: (key: Key) -> bool { return keys[cast(s64) key] || is_pressed(key); }
+
+is_pressed :: (key: Key) -> bool {
+	for event: all.list() { if event.key == key && event.is_down && !event.is_repeated { return true; } }
+	return false;
+}
+
+is_released :: (key: Key) -> bool {
+	for event: all.list() { if event.key == key && !event.is_down { return true; } }
+	return false;
+}
+
+//They are valid only to the next picture
+events :: () -> Event[] { return all.list(); }
+text :: () -> string {
+	view.data = cast(*char) letters.data;
+	view.count = letters.count;
+	address := &view;
+	result: *string = cast(ptr) &address;
+	return *result;
+}
+
+// ---------------------------------------- for module window
+keys: bool[256];
+all: Array(Event);
+letters: Array(u8);
+view: Text;		//string is pointer to it
+
+change :: (code: s64, is_key_down: bool) {
+	if code <= 0 || code > 255 || (!is_key_down && !keys[code]) { return; }
+	all.add({ cast(Key) code, is_key_down, is_key_down && keys[code] });
+	keys[code] = is_key_down;
+}
+
+//The letter is number in Unicode, text is in UTF-8
+write :: (letter: s64) {
+	if letter < 32 || letter == 127 { return; }
+	if letter < 128 { letters.add(cast(u8) letter); return; }
+	if letter < 2048 { letters.add(cast(u8) (192 + letter / 64)); }
+	else {
+		if letter < 65536 { letters.add(cast(u8) (224 + letter / 4096)); }
+		else {
+			letters.add(cast(u8) (240 + letter / 262144));
+			letters.add(cast(u8) (128 + letter / 4096 % 64));
+		}
+		letters.add(cast(u8) (128 + letter / 64 % 64));
+	}
+	letters.add(cast(u8) (128 + letter % 64));
+}
+
+//Other window has the keyboard now, nobody would say that the keys were released
+release_all :: () { for code: 1..255 { change(code, false); } }
+
+next_picture :: () { all.clear(); letters.clear(); }

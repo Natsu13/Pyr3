@@ -268,10 +268,14 @@ create_wasm :: () -> string {
 	content.add(WASM_END);
 	add_wasm_section(&file, 6, &content);
 
-	content.add(3);
+	content.add(4);
 	content.add(6);
 	add_text(&content, "memory");
 	content.add(2);
+	content.add(0);
+	content.add(5);
+	add_text(&content, "table");		//by it can JavaScript call value of any procedure
+	content.add(1);
 	content.add(0);
 	content.add(5);
 	add_text(&content, "start");

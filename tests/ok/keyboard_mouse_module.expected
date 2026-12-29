@@ -1,0 +1,25 @@
+left false false false, text ''
+button false false false, moved 0 0, wheel 0.0
+
+Left down
+Left down again
+Move Left 10 20 0.0
+Down Left 10 20 0.0
+Wheel Left 10 20 1.0
+Wheel Left 10 20 -0.5
+left true true false, text 'Ač€😀'
+button true true false, moved 10 20, wheel 0.5
+
+Left down again
+Move Left 15 18 0.0
+left true false false, text ''
+button true false false, moved 5 -2, wheel 0.0
+
+A down
+Left up
+A up
+Up Left 15 18 0.0
+left false false true, text ''
+button false false true, moved 0 0, wheel 0.0
+
+true

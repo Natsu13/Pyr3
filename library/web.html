@@ -18,14 +18,22 @@
 	/* 80 letters are always in the width of the page */
 	#console { flex: 1; min-height: 0; margin: 0; padding: 12px 16px; overflow: auto; font: clamp(5px, calc((100vw - 52px) / 49), 15px)/1.2 Consolas, Menlo, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 	#console div { min-height: 1.2em; }
+	/* Opened window has the place and the console only the rest, without output it isn't there */
+	#window { display: none; flex: 1; min-height: 0; align-items: flex-start; justify-content: center; padding: 12px; }
+	#window canvas { max-width: 100%; max-height: 100%; outline: none; touch-action: none; }
+	#window canvas:focus-visible { box-shadow: 0 0 0 1px #434955; }
+	.with-window #window { display: flex; }
+	.with-window #console { flex: none; height: 9em; border-top: 1px solid #2b2f37; }
+	.with-window #console:empty { display: none; }
 </style>
 </head>
 <body>
 <header>
-	<h1>{{title}}</h1>
+	<h1 id="title">{{title}}</h1>
 	<span id="status" role="status"></span>
 	<button id="button" type="button"></button>
 </header>
+<div id="window"></div>
 <div id="console" role="log" aria-live="off" aria-label="Output of the program" tabindex="0"></div>
 
 <script type="text/plain" id="host">
@@ -40,6 +48,7 @@ const COLORS = ['#3b4048', '#f0616d', '#7ec96f', '#e5c07b', '#5fa8f5', '#c678dd'
 const output = document.getElementById('console');
 const status_text = document.getElementById('status');
 const button = document.getElementById('button');
+const place = document.getElementById('window');
 
 // ---------------------------------------- console
 let lines, top_line, row, column, color, background, is_bold, style, rest, decoder;
@@ -198,6 +207,51 @@ const program = Uint8Array.from(atob(document.getElementById('program').textCont
 const host = URL.createObjectURL(new Blob([document.getElementById('host').textContent], { type: 'text/javascript' }));
 let worker = null;
 
+// ---------------------------------------- window
+//Program draws to canvas directly from its worker, that's why every start needs a new one. Events are for web_next_event: kind and two numbers
+function make_window() {
+	const canvas = document.createElement('canvas');
+	canvas.tabIndex = 0;
+	canvas.setAttribute('role', 'application');
+	place.replaceChildren(canvas);
+	place.onmousedown = (event) => { event.preventDefault(); canvas.focus(); };		//click next to it doesn't take the keyboard
+	let drawn;
+	try { drawn = canvas.transferControlToOffscreen(); } catch (error) { return null; }
+
+	const send = (kind, first = 0, second = 0) => { if (worker) worker.postMessage([kind, first, second]); };
+	const move = (event) => {
+		const area = canvas.getBoundingClientRect();
+		send(4, Math.floor((event.clientX - area.left) * window_size.width / area.width), Math.floor((event.clientY - area.top) * window_size.height / area.height));
+	};
+	const BUTTONS = [0, 2, 1];		//left, middle and right are Left, Middle and Right from mouse.pyr
+	canvas.onpointermove = move;
+	canvas.onpointerdown = (event) => { canvas.focus(); canvas.setPointerCapture(event.pointerId); };
+	//Pointer events come only for the first pressed button
+	canvas.onmousedown = (event) => { move(event); if (event.button < 3) send(5, BUTTONS[event.button]); event.preventDefault(); canvas.focus(); };
+	canvas.onmouseup = (event) => { move(event); if (event.button < 3) send(6, BUTTONS[event.button]); };
+	canvas.oncontextmenu = (event) => event.preventDefault();
+	canvas.addEventListener('wheel', (event) => { event.preventDefault(); send(7, -event.deltaY * (event.deltaMode == 1 ? 40 : event.deltaMode == 2 ? 800 : 1.2)); }, { passive: false });
+	canvas.onkeydown = (event) => {
+		const is_text = !event.isComposing && [...event.key].length == 1 && (!(event.ctrlKey || event.metaKey) || event.getModifierState('AltGraph'));
+		send(1, event.keyCode);
+		if (is_text) send(3, event.key.codePointAt(0));
+		//Tab goes out of the canvas and shortcuts of the browser work
+		if (event.key != 'Tab' && !event.ctrlKey && !event.metaKey && !(event.keyCode >= 112 && event.keyCode <= 123)) event.preventDefault();
+	};
+	canvas.onkeyup = (event) => send(2, event.keyCode);
+	canvas.onblur = () => send(8);
+	return drawn;
+}
+
+let window_size = { width: 1, height: 1 };
+function show_window(it) {
+	document.getElementById('title').textContent = document.title = it.title;
+	if (!it.width) return;
+	window_size = it;
+	document.body.className = 'with-window';
+	place.firstChild.focus();
+}
+
 function finish(text, is_wrong) {
 	worker.terminate();
 	worker = null;
@@ -208,17 +262,20 @@ function finish(text, is_wrong) {
 
 function start() {
 	clear_console();
+	document.body.className = '';
 	status_text.textContent = 'Running';
 	status_text.className = '';
 	button.textContent = 'Stop';
 	worker = new Worker(host);
 	worker.onmessage = (event) => {
-		if (typeof event.data != 'number') write(event.data);
+		if (event.data.title !== undefined) show_window(event.data);
+		else if (typeof event.data != 'number') write(event.data);
 		else if (event.data == 0) finish('Finished', false);
 		else finish(`Ended with code ${event.data}`, true);
 	};
 	worker.onerror = (event) => finish(event.message || "The program can't be started", true);
-	worker.postMessage(program);
+	const canvas = make_window();
+	worker.postMessage({ program, canvas }, canvas ? [canvas] : []);
 }
 
 button.onclick = () => { if (worker) finish('Stopped', false); else start(); };

@@ -1,0 +1,86 @@
+//Turning triangle in window, the same program works also in the browser:
+//  Pyr3 examples\triangle.pyr
+//  Pyr3 --build=triangle.html examples\triangle.pyr
+//Arrows or mouse with the left button move it, wheel changes its size, space stops it and Escape ends the program
+
+Window :: #import "window";
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+GL :: #import "gl";
+
+VERTEX :: #text glsl {
+	layout(location = 0) in vec2 place;
+	layout(location = 1) in vec3 color;
+	uniform vec2 middle;
+	uniform float size;
+	uniform float angle;
+	uniform float ratio;
+	out vec3 point_color;
+
+	void main() {
+		vec2 turned = vec2(place.x * cos(angle) - place.y * sin(angle), place.x * sin(angle) + place.y * cos(angle));
+		gl_Position = vec4((turned * size + middle) * vec2(ratio, 1.0), 0.0, 1.0);
+		point_color = color;
+	}
+}
+
+FRAGMENT :: #text glsl {
+	in vec3 point_color;
+	out vec4 result;
+
+	void main() { result = vec4(point_color, 1.0); }
+}
+
+program := 0;
+x: f64;			//the middle of the window is 0, 0 and its upper border is 1
+y: f64;
+size: f64;
+angle: f64;
+is_stopped := false;
+
+main :: () {
+	Window.open("Triangle", 800, 600);
+	program = GL.create_program(VERTEX, FRAGMENT);
+	size = 0.6;
+
+	//Place and color of every point
+	points: float[15] = {
+		 0.0,    1.0, 1.0, 0.4, 0.3,
+		-0.866, -0.5, 0.3, 0.9, 0.5,
+		 0.866, -0.5, 0.3, 0.5, 1.0,
+	};
+	GL.bind_vertex_array(GL.create_vertex_array());
+	GL.bind_buffer(GL.ARRAY_BUFFER, GL.create_buffer());
+	GL.buffer_data(GL.ARRAY_BUFFER, points, GL.STATIC_DRAW);
+	GL.vertex_attrib_pointer(0, 2, GL.FLOAT, false, 20, 0);
+	GL.vertex_attrib_pointer(1, 3, GL.FLOAT, false, 20, 8);
+	GL.enable_vertex_attrib_array(0);
+	GL.enable_vertex_attrib_array(1);
+
+	Window.run(draw);
+}
+
+draw :: (seconds: f64) {
+	if Keyboard.is_pressed(.Escape) { Window.close(); }
+	if Keyboard.is_pressed(.Space) { is_stopped = !is_stopped; }
+	if Keyboard.is_down(.Left) { x -= seconds; }
+	if Keyboard.is_down(.Right) { x += seconds; }
+	if Keyboard.is_down(.Up) { y += seconds; }
+	if Keyboard.is_down(.Down) { y -= seconds; }
+	if Mouse.is_down(.Left) {
+		half := cast(f64) Window.height() / 2.0;
+		x = (cast(f64) Mouse.position().x - cast(f64) Window.width() / 2.0) / half;
+		y = 1.0 - cast(f64) Mouse.position().y / half;
+	}
+	size = min(max(size + Mouse.wheel() * 0.05, 0.1), 2.0);
+	if !is_stopped { angle += seconds; }
+
+	GL.clear_color(0.08, 0.09, 0.11, 1.0);
+	GL.clear(GL.COLOR_BUFFER_BIT);
+	GL.use_program(program);
+	GL.uniform(GL.uniform_location(program, "middle"), x, y);
+	GL.uniform(GL.uniform_location(program, "size"), size);
+	GL.uniform(GL.uniform_location(program, "angle"), angle);
+	GL.uniform(GL.uniform_location(program, "ratio"), cast(f64) Window.height() / cast(f64) Window.width());
+	GL.draw_arrays(GL.TRIANGLES, 0, 3);
+}

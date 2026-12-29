@@ -1,0 +1,13 @@
+true
+clear 51 102 153 255
+-1 0 1
+left 255 0 0 255
+right 0 255 0 255
+empty 51 102 153 255
+added 153 102 153 255
+part 255 255 255 0
+rest 153 102 153 255
+strip 102 0 0 102
+0
+0
+time true, down false false, size 200 100

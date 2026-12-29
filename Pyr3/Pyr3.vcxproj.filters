@@ -248,6 +248,10 @@
     <CopyFileToFolders Include="..\library\modules\sort.pyr" />
     <CopyFileToFolders Include="..\library\modules\math.pyr" />
     <CopyFileToFolders Include="..\library\modules\random.pyr" />
+    <CopyFileToFolders Include="..\library\modules\gl.pyr" />
+    <CopyFileToFolders Include="..\library\modules\keyboard.pyr" />
+    <CopyFileToFolders Include="..\library\modules\mouse.pyr" />
+    <CopyFileToFolders Include="..\library\modules\window.pyr" />
     <CopyFileToFolders Include="..\library\modules\time.pyr" />
     <CopyFileToFolders Include="..\library\modules\folder.pyr" />
     <CopyFileToFolders Include="..\library\modules\thread.pyr" />

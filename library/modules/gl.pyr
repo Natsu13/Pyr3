@@ -1,0 +1,389 @@
+//OpenGL in the version which is the same in Windows and in the browser (WebGL 2, OpenGL ES 3.0), module window makes place where it draws:
+//  Window :: #import "window";
+//  GL :: #import "gl";
+//Names are the same as in OpenGL without gl at the start: glDrawArrays(GL_TRIANGLES, 0, 3) is GL.draw_arrays(GL.TRIANGLES, 0, 3).
+//Shorter than there are:
+//  program := GL.create_program(vertex_text, fragment_text);		compiles both shaders, #version is added
+//  buffer := GL.create_buffer();  GL.buffer_data(GL.ARRAY_BUFFER, points, GL.STATIC_DRAW);		any array, size is known
+//  GL.uniform(GL.uniform_location(program, "color"), 1.0, 0.5, 0.0);								one to four numbers
+//It works only behind Window.open, all of it from the same thread. examples/triangle.pyr uses it
+
+#if OS == Linux { #compile_error("Module gl isn't for Linux yet"); }
+
+COLOR_BUFFER_BIT :: 0x4000; DEPTH_BUFFER_BIT :: 0x100; STENCIL_BUFFER_BIT :: 0x400;
+POINTS :: 0; LINES :: 1; LINE_LOOP :: 2; LINE_STRIP :: 3; TRIANGLES :: 4; TRIANGLE_STRIP :: 5; TRIANGLE_FAN :: 6;
+BYTE :: 0x1400; UNSIGNED_BYTE :: 0x1401; SHORT :: 0x1402; UNSIGNED_SHORT :: 0x1403; INT :: 0x1404; UNSIGNED_INT :: 0x1405; FLOAT :: 0x1406; HALF_FLOAT :: 0x140B;
+BLEND :: 0xBE2; CULL_FACE :: 0xB44; DEPTH_TEST :: 0xB71; SCISSOR_TEST :: 0xC11; STENCIL_TEST :: 0xB90;
+ZERO :: 0; ONE :: 1; SRC_COLOR :: 0x300; ONE_MINUS_SRC_COLOR :: 0x301; SRC_ALPHA :: 0x302; ONE_MINUS_SRC_ALPHA :: 0x303;
+DST_ALPHA :: 0x304; ONE_MINUS_DST_ALPHA :: 0x305; DST_COLOR :: 0x306; ONE_MINUS_DST_COLOR :: 0x307;
+FUNC_ADD :: 0x8006; FUNC_SUBTRACT :: 0x800A; FUNC_REVERSE_SUBTRACT :: 0x800B; MIN :: 0x8007; MAX :: 0x8008;
+NEVER :: 0x200; LESS :: 0x201; EQUAL :: 0x202; LEQUAL :: 0x203; GREATER :: 0x204; NOTEQUAL :: 0x205; GEQUAL :: 0x206; ALWAYS :: 0x207;
+FRONT :: 0x404; BACK :: 0x405; FRONT_AND_BACK :: 0x408; CW :: 0x900; CCW :: 0x901;
+ARRAY_BUFFER :: 0x8892; ELEMENT_ARRAY_BUFFER :: 0x8893; STREAM_DRAW :: 0x88E0; STATIC_DRAW :: 0x88E4; DYNAMIC_DRAW :: 0x88E8;
+VERTEX_SHADER :: 0x8B31; FRAGMENT_SHADER :: 0x8B30; COMPILE_STATUS :: 0x8B81; LINK_STATUS :: 0x8B82;
+TEXTURE_2D :: 0xDE1; TEXTURE0 :: 0x84C0; TEXTURE_MAG_FILTER :: 0x2800; TEXTURE_MIN_FILTER :: 0x2801; TEXTURE_WRAP_S :: 0x2802; TEXTURE_WRAP_T :: 0x2803;
+NEAREST :: 0x2600; LINEAR :: 0x2601; LINEAR_MIPMAP_LINEAR :: 0x2703; REPEAT :: 0x2901; MIRRORED_REPEAT :: 0x8370; CLAMP_TO_EDGE :: 0x812F;
+UNPACK_ALIGNMENT :: 0xCF5; PACK_ALIGNMENT :: 0xD05;
+RED :: 0x1903; RG :: 0x8227; RGB :: 0x1907; RGBA :: 0x1908; R8 :: 0x8229; RG8 :: 0x822B; RGB8 :: 0x8051; RGBA8 :: 0x8058; R32F :: 0x822E; RGBA16F :: 0x881A; RGBA32F :: 0x8814;
+DEPTH_COMPONENT :: 0x1902; DEPTH_COMPONENT16 :: 0x81A5; DEPTH_COMPONENT24 :: 0x81A6; DEPTH24_STENCIL8 :: 0x88F0;
+FRAMEBUFFER :: 0x8D40; RENDERBUFFER :: 0x8D41; COLOR_ATTACHMENT0 :: 0x8CE0; DEPTH_ATTACHMENT :: 0x8D00; DEPTH_STENCIL_ATTACHMENT :: 0x821A; FRAMEBUFFER_COMPLETE :: 0x8CD5;
+NO_ERROR :: 0;
+
+// ---------------------------------------- shaders and programs
+//Both shaders together, error in them ends the program with report of the driver. The text is without #version
+create_program :: (vertex: string, fragment: string) -> s64 {
+	program := cast(s64) glCreateProgram();
+	first := compile(VERTEX_SHADER, vertex, "Vertex");
+	second := compile(FRAGMENT_SHADER, fragment, "Fragment");
+	attach_shader(program, first);
+	attach_shader(program, second);
+	link_program(program);
+	delete_shader(first);		//they stay until the program is deleted
+	delete_shader(second);
+	if !is_linked(program) { stop("Shaders can't be linked", program_info_log(program)); }
+	return program;
+}
+
+compile :: (kind: s64, text: string, name: string) -> s64 {
+	shader := create_shader(kind);
+	shader_source(shader, text);
+	compile_shader(shader);
+	if !is_compiled(shader) { stop(name + " shader has an error", shader_info_log(shader)); }
+	return shader;
+}
+
+stop :: (message: string, log: string) { runtime.fail_here(message + "\n" + log); }
+
+create_shader :: (kind: s64) -> s64 { return glCreateShader(cast(s32) kind); }
+shader_source :: (shader: s64, text: string) {
+	whole := SHADER_START + text;
+	set_source(cast(s32) shader, whole.data, whole.count);
+	free(whole.data);
+}
+compile_shader :: (shader: s64) { glCompileShader(cast(s32) shader); }
+is_compiled :: (shader: s64) -> bool { return shader_status(cast(s32) shader) != 0; }
+delete_shader :: (shader: s64) { glDeleteShader(cast(s32) shader); }
+attach_shader :: (program: s64, shader: s64) { glAttachShader(cast(s32) program, cast(s32) shader); }
+link_program :: (program: s64) { glLinkProgram(cast(s32) program); }
+is_linked :: (program: s64) -> bool { return program_status(cast(s32) program) != 0; }
+use_program :: (program: s64) { glUseProgram(cast(s32) program); }
+delete_program :: (program: s64) { glDeleteProgram(cast(s32) program); }
+
+//Report of the driver, free(log.data) frees it
+shader_info_log :: (shader: s64) -> string { return read_log(shader, false); }
+program_info_log :: (program: s64) -> string { return read_log(program, true); }
+read_log :: (object: s64, is_program: bool) -> string {
+	data: u8[4096];
+	count := get_log(cast(s32) object, is_program, data.data, 4096);
+	result := new_text(count);
+	copy_memory(result.data, data.data, count);
+	return result;
+}
+
+//Place of variable in the shader, -1 when the shader doesn't use it
+uniform_location :: (program: s64, name: string) -> s64 { return find_uniform(cast(s32) program, name.data, name.count); }
+attrib_location :: (program: s64, name: string) -> s64 { return find_attrib(cast(s32) program, name.data, name.count); }
+uniform_int :: (place: s64, value: s64) { glUniform1i(cast(s32) place, cast(s32) value); }	//also number of the texture
+uniform :: (place: s64, x: f64) { glUniform1f(cast(s32) place, cast(float) x); }
+uniform :: (place: s64, x: f64, y: f64) { glUniform2f(cast(s32) place, cast(float) x, cast(float) y); }
+uniform :: (place: s64, x: f64, y: f64, z: f64) { glUniform3f(cast(s32) place, cast(float) x, cast(float) y, cast(float) z); }
+uniform :: (place: s64, x: f64, y: f64, z: f64, w: f64) { glUniform4f(cast(s32) place, cast(float) x, cast(float) y, cast(float) z, cast(float) w); }
+//Column after column as in the shader
+uniform_matrix3 :: (place: s64, matrix: float[9]) { copy := matrix; glUniformMatrix3fv(cast(s32) place, 1, 0, copy.data); }
+uniform_matrix4 :: (place: s64, matrix: float[16]) { copy := matrix; glUniformMatrix4fv(cast(s32) place, 1, 0, copy.data); }
+
+// ---------------------------------------- buffers
+create_buffer :: () -> s64 { return make(.glGenBuffers); }
+delete_buffer :: (buffer: s64) { remove(.glDeleteBuffers, buffer); }
+bind_buffer :: (target: s64, buffer: s64) { glBindBuffer(cast(s32) target, cast(s32) buffer); }
+buffer_data :: (target: s64, list: $T[], usage: s64) { glBufferData(cast(s32) target, list.count * sizeof(T), list.data, cast(s32) usage); }
+buffer_size :: (target: s64, size: s64, usage: s64) { glBufferData(cast(s32) target, size, 0, cast(s32) usage); }		//without data
+buffer_sub_data :: (target: s64, offset: s64, list: $T[]) { glBufferSubData(cast(s32) target, offset, list.count * sizeof(T), list.data); }
+
+create_vertex_array :: () -> s64 { return make(.glGenVertexArrays); }
+delete_vertex_array :: (list: s64) { remove(.glDeleteVertexArrays, list); }
+bind_vertex_array :: (list: s64) { glBindVertexArray(cast(s32) (if list == 0 then first_list else list)); }
+enable_vertex_attrib_array :: (index: s64) { glEnableVertexAttribArray(cast(s32) index); }
+disable_vertex_attrib_array :: (index: s64) { glDisableVertexAttribArray(cast(s32) index); }
+//stride and offset are in bytes
+vertex_attrib_pointer :: (index: s64, count: s64, type: s64, is_normalized: bool, stride: s64, offset: s64) {
+	glVertexAttribPointer(cast(s32) index, cast(s32) count, cast(s32) type, number(is_normalized), cast(s32) stride, offset);
+}
+vertex_attrib_divisor :: (index: s64, divisor: s64) { glVertexAttribDivisor(cast(s32) index, cast(s32) divisor); }
+
+// ---------------------------------------- drawing
+clear_color :: (red: f64, green: f64, blue: f64, alpha: f64) { glClearColor(cast(float) red, cast(float) green, cast(float) blue, cast(float) alpha); }
+clear :: (mask: s64) { glClear(cast(s32) mask); }
+draw_arrays :: (mode: s64, first: s64, count: s64) { glDrawArrays(cast(s32) mode, cast(s32) first, cast(s32) count); }
+draw_elements :: (mode: s64, count: s64, type: s64, offset: s64) { glDrawElements(cast(s32) mode, cast(s32) count, cast(s32) type, offset); }
+draw_arrays_instanced :: (mode: s64, first: s64, count: s64, instances: s64) { glDrawArraysInstanced(cast(s32) mode, cast(s32) first, cast(s32) count, cast(s32) instances); }
+draw_elements_instanced :: (mode: s64, count: s64, type: s64, offset: s64, instances: s64) { glDrawElementsInstanced(cast(s32) mode, cast(s32) count, cast(s32) type, offset, cast(s32) instances); }
+viewport :: (x: s64, y: s64, width: s64, height: s64) { glViewport(cast(s32) x, cast(s32) y, cast(s32) width, cast(s32) height); }
+scissor :: (x: s64, y: s64, width: s64, height: s64) { glScissor(cast(s32) x, cast(s32) y, cast(s32) width, cast(s32) height); }
+enable :: (what: s64) { glEnable(cast(s32) what); }
+disable :: (what: s64) { glDisable(cast(s32) what); }
+blend_func :: (source: s64, target: s64) { glBlendFunc(cast(s32) source, cast(s32) target); }
+blend_func_separate :: (source: s64, target: s64, source_alpha: s64, target_alpha: s64) { glBlendFuncSeparate(cast(s32) source, cast(s32) target, cast(s32) source_alpha, cast(s32) target_alpha); }
+blend_equation :: (equation: s64) { glBlendEquation(cast(s32) equation); }
+depth_func :: (function: s64) { glDepthFunc(cast(s32) function); }
+depth_mask :: (is_on: bool) { glDepthMask(number(is_on)); }
+color_mask :: (red: bool, green: bool, blue: bool, alpha: bool) { glColorMask(number(red), number(green), number(blue), number(alpha)); }
+cull_face :: (face: s64) { glCullFace(cast(s32) face); }
+front_face :: (direction: s64) { glFrontFace(cast(s32) direction); }
+get_error :: () -> s64 { return glGetError(); }
+//The first row is the lowest one
+read_pixels :: (x: s64, y: s64, width: s64, height: s64, format: s64, type: s64, data: ptr) {
+	glReadPixels(cast(s32) x, cast(s32) y, cast(s32) width, cast(s32) height, cast(s32) format, cast(s32) type, data);
+}
+
+// ---------------------------------------- textures
+create_texture :: () -> s64 { return make(.glGenTextures); }
+delete_texture :: (texture: s64) { remove(.glDeleteTextures, texture); }
+bind_texture :: (target: s64, texture: s64) { glBindTexture(cast(s32) target, cast(s32) texture); }
+active_texture :: (unit: s64) { glActiveTexture(cast(s32) unit); }
+tex_parameter :: (target: s64, name: s64, value: s64) { glTexParameteri(cast(s32) target, cast(s32) name, cast(s32) value); }
+tex_image_2d :: (target: s64, level: s64, kind: s64, width: s64, height: s64, format: s64, type: s64, data: ptr) {
+	glTexImage2D(cast(s32) target, cast(s32) level, cast(s32) kind, cast(s32) width, cast(s32) height, 0, cast(s32) format, cast(s32) type, data);
+}
+tex_sub_image_2d :: (target: s64, level: s64, x: s64, y: s64, width: s64, height: s64, format: s64, type: s64, data: ptr) {
+	glTexSubImage2D(cast(s32) target, cast(s32) level, cast(s32) x, cast(s32) y, cast(s32) width, cast(s32) height, cast(s32) format, cast(s32) type, data);
+}
+generate_mipmap :: (target: s64) { glGenerateMipmap(cast(s32) target); }
+pixel_store :: (name: s64, value: s64) { glPixelStorei(cast(s32) name, cast(s32) value); }
+
+create_framebuffer :: () -> s64 { return make(.glGenFramebuffers); }
+delete_framebuffer :: (framebuffer: s64) { remove(.glDeleteFramebuffers, framebuffer); }
+bind_framebuffer :: (target: s64, framebuffer: s64) { glBindFramebuffer(cast(s32) target, cast(s32) framebuffer); }
+framebuffer_texture_2d :: (target: s64, place: s64, kind: s64, texture: s64, level: s64) { glFramebufferTexture2D(cast(s32) target, cast(s32) place, cast(s32) kind, cast(s32) texture, cast(s32) level); }
+check_framebuffer_status :: (target: s64) -> s64 { return glCheckFramebufferStatus(cast(s32) target); }
+create_renderbuffer :: () -> s64 { return make(.glGenRenderbuffers); }
+delete_renderbuffer :: (renderbuffer: s64) { remove(.glDeleteRenderbuffers, renderbuffer); }
+bind_renderbuffer :: (target: s64, renderbuffer: s64) { glBindRenderbuffer(cast(s32) target, cast(s32) renderbuffer); }
+renderbuffer_storage :: (target: s64, format: s64, width: s64, height: s64) { glRenderbufferStorage(cast(s32) target, cast(s32) format, cast(s32) width, cast(s32) height); }
+framebuffer_renderbuffer :: (target: s64, place: s64, kind: s64, renderbuffer: s64) { glFramebufferRenderbuffer(cast(s32) target, cast(s32) place, cast(s32) kind, cast(s32) renderbuffer); }
+
+// ---------------------------------------- system
+//In the browser there is always some vertex array, in Windows it must be created. Module window calls it
+first_list := 0;
+prepare :: () {
+	first_list = create_vertex_array();
+	bind_vertex_array(0);
+}
+
+number :: (value: bool) -> s32 { return if value then 1 else 0; }
+
+#if OS == Web {
+	SHADER_START :: "#version 300 es\nprecision highp float;\nprecision highp int;\n#line 1\n";
+
+	Maker :: enum { glGenBuffers; glDeleteBuffers; glGenVertexArrays; glDeleteVertexArrays; glGenTextures; glDeleteTextures; glGenFramebuffers; glDeleteFramebuffers; glGenRenderbuffers; glDeleteRenderbuffers; }
+	web_gl_change :: (kind: s32, object: s32) -> s32 #foreign "web";	//kind is from Maker
+	make :: (it: Maker) -> s64 { return web_gl_change(cast(s32) it, 0); }
+	remove :: (it: Maker, object: s64) { web_gl_change(cast(s32) it, cast(s32) object); }
+
+	set_source :: (shader: s32, text: ptr, count: s64) #foreign "web";
+	shader_status :: (shader: s32) -> s32 #foreign "web";
+	program_status :: (program: s32) -> s32 #foreign "web";
+	web_gl_log :: (object: s32, is_program: s32, to: ptr, size: s64) -> s32 #foreign "web";
+	get_log :: (object: s32, is_program: bool, to: ptr, size: s64) -> s64 { return web_gl_log(object, number(is_program), to, size); }
+	find_uniform :: (program: s32, name: ptr, count: s64) -> s32 #foreign "web";
+	find_attrib :: (program: s32, name: ptr, count: s64) -> s32 #foreign "web";
+
+	glClear :: (mask: s32) #foreign "web";
+	glClearColor :: (red: float, green: float, blue: float, alpha: float) #foreign "web";
+	glEnable :: (what: s32) #foreign "web";
+	glDisable :: (what: s32) #foreign "web";
+	glViewport :: (x: s32, y: s32, width: s32, height: s32) #foreign "web";
+	glScissor :: (x: s32, y: s32, width: s32, height: s32) #foreign "web";
+	glBlendFunc :: (source: s32, target: s32) #foreign "web";
+	glDepthFunc :: (function: s32) #foreign "web";
+	glDepthMask :: (is_on: s32) #foreign "web";
+	glCullFace :: (face: s32) #foreign "web";
+	glFrontFace :: (direction: s32) #foreign "web";
+	glColorMask :: (red: s32, green: s32, blue: s32, alpha: s32) #foreign "web";
+	glDrawArrays :: (mode: s32, first: s32, count: s32) #foreign "web";
+	glDrawElements :: (mode: s32, count: s32, type: s32, offset: s64) #foreign "web";
+	glPixelStorei :: (name: s32, value: s32) #foreign "web";
+	glReadPixels :: (x: s32, y: s32, width: s32, height: s32, format: s32, type: s32, data: ptr) #foreign "web";
+	glBindTexture :: (target: s32, texture: s32) #foreign "web";
+	glTexImage2D :: (target: s32, level: s32, kind: s32, width: s32, height: s32, border: s32, format: s32, type: s32, data: ptr) #foreign "web";
+	glTexSubImage2D :: (target: s32, level: s32, x: s32, y: s32, width: s32, height: s32, format: s32, type: s32, data: ptr) #foreign "web";
+	glTexParameteri :: (target: s32, name: s32, value: s32) #foreign "web";
+	glGetError :: () -> s32 #foreign "web";
+	glActiveTexture :: (unit: s32) #foreign "web";
+	glGenerateMipmap :: (target: s32) #foreign "web";
+	glBlendFuncSeparate :: (source: s32, target: s32, source_alpha: s32, target_alpha: s32) #foreign "web";
+	glBlendEquation :: (equation: s32) #foreign "web";
+	glBindBuffer :: (target: s32, buffer: s32) #foreign "web";
+	glBufferData :: (target: s32, size: s64, data: ptr, usage: s32) #foreign "web";
+	glBufferSubData :: (target: s32, offset: s64, size: s64, data: ptr) #foreign "web";
+	glBindVertexArray :: (list: s32) #foreign "web";
+	glEnableVertexAttribArray :: (index: s32) #foreign "web";
+	glDisableVertexAttribArray :: (index: s32) #foreign "web";
+	glVertexAttribPointer :: (index: s32, count: s32, type: s32, is_normalized: s32, stride: s32, offset: s64) #foreign "web";
+	glVertexAttribDivisor :: (index: s32, divisor: s32) #foreign "web";
+	glDrawArraysInstanced :: (mode: s32, first: s32, count: s32, instances: s32) #foreign "web";
+	glDrawElementsInstanced :: (mode: s32, count: s32, type: s32, offset: s64, instances: s32) #foreign "web";
+	glCreateShader :: (kind: s32) -> s32 #foreign "web";
+	glCompileShader :: (shader: s32) #foreign "web";
+	glDeleteShader :: (shader: s32) #foreign "web";
+	glCreateProgram :: () -> s32 #foreign "web";
+	glAttachShader :: (program: s32, shader: s32) #foreign "web";
+	glLinkProgram :: (program: s32) #foreign "web";
+	glUseProgram :: (program: s32) #foreign "web";
+	glDeleteProgram :: (program: s32) #foreign "web";
+	glUniform1i :: (place: s32, value: s32) #foreign "web";
+	glUniform1f :: (place: s32, x: float) #foreign "web";
+	glUniform2f :: (place: s32, x: float, y: float) #foreign "web";
+	glUniform3f :: (place: s32, x: float, y: float, z: float) #foreign "web";
+	glUniform4f :: (place: s32, x: float, y: float, z: float, w: float) #foreign "web";
+	glUniformMatrix3fv :: (place: s32, count: s32, is_transposed: s32, data: ptr) #foreign "web";
+	glUniformMatrix4fv :: (place: s32, count: s32, is_transposed: s32, data: ptr) #foreign "web";
+	glBindFramebuffer :: (target: s32, framebuffer: s32) #foreign "web";
+	glFramebufferTexture2D :: (target: s32, place: s32, kind: s32, texture: s32, level: s32) #foreign "web";
+	glCheckFramebufferStatus :: (target: s32) -> s32 #foreign "web";
+	glBindRenderbuffer :: (target: s32, renderbuffer: s32) #foreign "web";
+	glRenderbufferStorage :: (target: s32, format: s32, width: s32, height: s32) #foreign "web";
+	glFramebufferRenderbuffer :: (target: s32, place: s32, kind: s32, renderbuffer: s32) #foreign "web";
+}
+else #if OS == Windows {
+	SHADER_START :: "#version 330 core\n#line 1\n";
+
+	glClear :: (mask: s32) #foreign "opengl32.dll";
+	glClearColor :: (red: float, green: float, blue: float, alpha: float) #foreign "opengl32.dll";
+	glEnable :: (what: s32) #foreign "opengl32.dll";
+	glDisable :: (what: s32) #foreign "opengl32.dll";
+	glViewport :: (x: s32, y: s32, width: s32, height: s32) #foreign "opengl32.dll";
+	glScissor :: (x: s32, y: s32, width: s32, height: s32) #foreign "opengl32.dll";
+	glBlendFunc :: (source: s32, target: s32) #foreign "opengl32.dll";
+	glDepthFunc :: (function: s32) #foreign "opengl32.dll";
+	glDepthMask :: (is_on: s32) #foreign "opengl32.dll";
+	glCullFace :: (face: s32) #foreign "opengl32.dll";
+	glFrontFace :: (direction: s32) #foreign "opengl32.dll";
+	glColorMask :: (red: s32, green: s32, blue: s32, alpha: s32) #foreign "opengl32.dll";
+	glDrawArrays :: (mode: s32, first: s32, count: s32) #foreign "opengl32.dll";
+	glDrawElements :: (mode: s32, count: s32, type: s32, offset: s64) #foreign "opengl32.dll";
+	glPixelStorei :: (name: s32, value: s32) #foreign "opengl32.dll";
+	glReadPixels :: (x: s32, y: s32, width: s32, height: s32, format: s32, type: s32, data: ptr) #foreign "opengl32.dll";
+	glBindTexture :: (target: s32, texture: s32) #foreign "opengl32.dll";
+	glTexImage2D :: (target: s32, level: s32, kind: s32, width: s32, height: s32, border: s32, format: s32, type: s32, data: ptr) #foreign "opengl32.dll";
+	glTexSubImage2D :: (target: s32, level: s32, x: s32, y: s32, width: s32, height: s32, format: s32, type: s32, data: ptr) #foreign "opengl32.dll";
+	glTexParameteri :: (target: s32, name: s32, value: s32) #foreign "opengl32.dll";
+	glGetError :: () -> s32 #foreign "opengl32.dll";
+	glActiveTexture :: (unit: s32) { call(.glActiveTexture, unit); }
+	glGenerateMipmap :: (target: s32) { call(.glGenerateMipmap, target); }
+	glBlendFuncSeparate :: (source: s32, target: s32, source_alpha: s32, target_alpha: s32) { call(.glBlendFuncSeparate, source, target, source_alpha, target_alpha); }
+	glBlendEquation :: (equation: s32) { call(.glBlendEquation, equation); }
+	glBindBuffer :: (target: s32, buffer: s32) { call(.glBindBuffer, target, buffer); }
+	glBufferData :: (target: s32, size: s64, data: ptr, usage: s32) { call(.glBufferData, target, size, cast(s64) data, usage); }
+	glBufferSubData :: (target: s32, offset: s64, size: s64, data: ptr) { call(.glBufferSubData, target, offset, size, cast(s64) data); }
+	glBindVertexArray :: (list: s32) { call(.glBindVertexArray, list); }
+	glEnableVertexAttribArray :: (index: s32) { call(.glEnableVertexAttribArray, index); }
+	glDisableVertexAttribArray :: (index: s32) { call(.glDisableVertexAttribArray, index); }
+	glVertexAttribPointer :: (index: s32, count: s32, type: s32, is_normalized: s32, stride: s32, offset: s64) { call(.glVertexAttribPointer, index, count, type, is_normalized, stride, offset); }
+	glVertexAttribDivisor :: (index: s32, divisor: s32) { call(.glVertexAttribDivisor, index, divisor); }
+	glDrawArraysInstanced :: (mode: s32, first: s32, count: s32, instances: s32) { call(.glDrawArraysInstanced, mode, first, count, instances); }
+	glDrawElementsInstanced :: (mode: s32, count: s32, type: s32, offset: s64, instances: s32) { call(.glDrawElementsInstanced, mode, count, type, offset, instances); }
+	glCreateShader :: (kind: s32) -> s32 { return cast(s32) call(.glCreateShader, kind); }
+	glCompileShader :: (shader: s32) { call(.glCompileShader, shader); }
+	glDeleteShader :: (shader: s32) { call(.glDeleteShader, shader); }
+	glCreateProgram :: () -> s32 { return cast(s32) call(.glCreateProgram); }
+	glAttachShader :: (program: s32, shader: s32) { call(.glAttachShader, program, shader); }
+	glLinkProgram :: (program: s32) { call(.glLinkProgram, program); }
+	glUseProgram :: (program: s32) { call(.glUseProgram, program); }
+	glDeleteProgram :: (program: s32) { call(.glDeleteProgram, program); }
+	glUniform1i :: (place: s32, value: s32) { call(.glUniform1i, place, value); }
+	glUniform1f :: (place: s32, x: float) { call(.glUniform1f, place, bits(x)); }
+	glUniform2f :: (place: s32, x: float, y: float) { call(.glUniform2f, place, bits(x), bits(y)); }
+	glUniform3f :: (place: s32, x: float, y: float, z: float) { call(.glUniform3f, place, bits(x), bits(y), bits(z)); }
+	glUniform4f :: (place: s32, x: float, y: float, z: float, w: float) { call(.glUniform4f, place, bits(x), bits(y), bits(z), bits(w)); }
+	glUniformMatrix3fv :: (place: s32, count: s32, is_transposed: s32, data: ptr) { call(.glUniformMatrix3fv, place, count, is_transposed, cast(s64) data); }
+	glUniformMatrix4fv :: (place: s32, count: s32, is_transposed: s32, data: ptr) { call(.glUniformMatrix4fv, place, count, is_transposed, cast(s64) data); }
+	glBindFramebuffer :: (target: s32, framebuffer: s32) { call(.glBindFramebuffer, target, framebuffer); }
+	glFramebufferTexture2D :: (target: s32, place: s32, kind: s32, texture: s32, level: s32) { call(.glFramebufferTexture2D, target, place, kind, texture, level); }
+	glCheckFramebufferStatus :: (target: s32) -> s32 { return cast(s32) call(.glCheckFramebufferStatus, target); }
+	glBindRenderbuffer :: (target: s32, renderbuffer: s32) { call(.glBindRenderbuffer, target, renderbuffer); }
+	glRenderbufferStorage :: (target: s32, format: s32, width: s32, height: s32) { call(.glRenderbufferStorage, target, format, width, height); }
+	glFramebufferRenderbuffer :: (target: s32, place: s32, kind: s32, renderbuffer: s32) { call(.glFramebufferRenderbuffer, target, place, kind, renderbuffer); }
+	glGenTextures :: (count: s32, to: *u32) #foreign "opengl32.dll";
+	glDeleteTextures :: (count: s32, from: *u32) #foreign "opengl32.dll";
+	wglGetProcAddress :: (name: string) -> ptr #foreign "opengl32.dll";
+
+	make :: (it: Loaded) -> s64 {
+		result: u32 = 0;
+		if it == .glGenTextures { glGenTextures(1, &result); }
+		else { call(it, 1, cast(s64) cast(ptr) &result); }
+		return result;
+	}
+	remove :: (it: Loaded, object: s64) {
+		number := cast(u32) object;
+		if it == .glDeleteTextures { glDeleteTextures(1, &number); }
+		else { call(it, 1, cast(s64) cast(ptr) &number); }
+	}
+
+	set_source :: (shader: s32, text: ptr, count: s64) {
+		data := text;
+		size := cast(s32) count;
+		call(.glShaderSource, shader, 1, cast(s64) cast(ptr) &data, cast(s64) cast(ptr) &size);
+	}
+	shader_status :: (shader: s32) -> s32 { result: s32 = 0; call(.glGetShaderiv, shader, COMPILE_STATUS, cast(s64) cast(ptr) &result); return result; }
+	program_status :: (program: s32) -> s32 { result: s32 = 0; call(.glGetProgramiv, program, LINK_STATUS, cast(s64) cast(ptr) &result); return result; }
+	get_log :: (object: s32, is_program: bool, to: ptr, size: s64) -> s64 {
+		count: s32 = 0;
+		call(if is_program then Loaded.glGetProgramInfoLog else Loaded.glGetShaderInfoLog, object, size, cast(s64) cast(ptr) &count, cast(s64) to);
+		return count;
+	}
+	find_uniform :: (program: s32, name: ptr, count: s64) -> s32 { return cast(s32) call(.glGetUniformLocation, program, cast(s64) name); }
+	find_attrib :: (program: s32, name: ptr, count: s64) -> s32 { return cast(s32) call(.glGetAttribLocation, program, cast(s64) name); }
+
+	//Newer procedures aren't in the library, the driver gives their addresses. The first call finds it by the name from enum
+	Loaded :: enum {
+		glActiveTexture; glGenerateMipmap; glBlendFuncSeparate; glBlendEquation; glBindBuffer; glBufferData; glBufferSubData; glBindVertexArray;
+		glEnableVertexAttribArray; glDisableVertexAttribArray; glVertexAttribPointer; glVertexAttribDivisor; glDrawArraysInstanced; glDrawElementsInstanced;
+		glCreateShader; glCompileShader; glDeleteShader; glCreateProgram; glAttachShader; glLinkProgram; glUseProgram; glDeleteProgram; glUniform1i;
+		glUniform1f; glUniform2f; glUniform3f; glUniform4f; glUniformMatrix3fv; glUniformMatrix4fv; glBindFramebuffer; glFramebufferTexture2D;
+		glCheckFramebufferStatus; glBindRenderbuffer; glRenderbufferStorage; glFramebufferRenderbuffer; glShaderSource; glGetShaderiv; glGetShaderInfoLog;
+		glGetProgramiv; glGetProgramInfoLog; glGetUniformLocation; glGetAttribLocation; glGenBuffers; glDeleteBuffers; glGenVertexArrays;
+		glDeleteVertexArrays; glGenFramebuffers; glDeleteFramebuffers; glGenRenderbuffers; glDeleteRenderbuffers; wglSwapIntervalEXT; wglCreateContextAttribsARB;
+		glGenTextures; glDeleteTextures;		//these two are in the library
+	}
+	addresses: ptr[Loaded.count];
+
+	bits :: (value: float) -> s64 {
+		copy := value;
+		place: *u32 = cast(ptr) &copy;
+		return *place;
+	}
+
+	find :: (it: Loaded) -> ptr {
+		index := cast(s64) it;
+		if addresses[index] == 0 { addresses[index] = wglGetProcAddress(it.name); }
+		return addresses[index];
+	}
+
+	//Every value is given also as float, the called procedure takes the right one
+	call :: (it: Loaded, a: s64 = 0, b: s64 = 0, c: s64 = 0, d: s64 = 0, e: s64 = 0, f: s64 = 0) -> s64 {
+		address := find(it);
+		if address == 0 { runtime.fail_here(it.name + " isn't there, Window.open must be called first"); }
+		result := 0;
+		#asm {
+			mov rax, address
+			mov rcx, a
+			mov rdx, b
+			mov r8, c
+			mov r9, d
+			mov r10, e
+			mov r11, f
+			movq xmm0, rcx
+			movq xmm1, rdx
+			movq xmm2, r8
+			movq xmm3, r9
+			sub rsp, 48
+			mov [rsp + 32], r10
+			mov [rsp + 40], r11
+			call rax
+			add rsp, 48
+			mov result, rax
+		}
+		return result;
+	}
+}

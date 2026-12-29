@@ -184,10 +184,11 @@ node library\web.js game.wasm
 ```
 Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
 and the program can wait by `Time.sleep`. It's made from `web.html` and `web.js`, they must be next to the compiler and you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
-- `#asm`, threads, files, input from keyboard and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
+- `#asm`, threads, files, input from keyboard in the console and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
 - Modules which don't need the system work, also `math`, `random`, `time` and `console`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
 - Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.
 - Memory of WebAssembly starts at address 1024 of the program, so JavaScript must subtract 1024 from every pointer.
+- JavaScript can call any procedure of the program. Value of procedure given to `#foreign "web"` is index to the exported `table`, all its parameters are `BigInt`.
 - `#foreign "web"` is procedure given by JavaScript and `#foreign "wasm f64.sqrt"` is directly the instruction:
 ```
 square_root :: (x: f64) -> f64 #foreign "wasm f64.sqrt";
@@ -282,6 +283,34 @@ Text known only when the program runs is checked too, there it ends the program 
 `label := format("%d apples", count);` is the same but the result is new string, `free(label.data)` frees it.
 Text alone is printed as it is, `print("100%")`. It's normal Pyr3 code in `library/modules/format.pyr`.
 
+## Window with OpenGL
+```
+Window :: #import "window";
+Keyboard :: #import "keyboard";
+GL :: #import "gl";
+
+blue: f64;
+
+main :: () {
+    Window.open("Game", 800, 600);
+    Window.run(draw);
+}
+draw :: (seconds: f64) {
+    if Keyboard.is_down(.Up) { blue += seconds; }
+    if Keyboard.is_pressed(.Escape) { Window.close(); }
+    GL.clear_color(0.1, 0.1, blue, 1.0);
+    GL.clear(GL.COLOR_BUFFER_BIT);
+}
+```
+`Pyr3 game.pyr` opens window, `Pyr3 --build=game.html game.pyr` makes page with it. `examples/triangle.pyr` has also shaders and mouse.
+- `Window.run` calls the procedure for every picture of the screen and gives it seconds since the last one, at most `0.25`. Nothing behind `run` is done, the program ends when the window is closed.
+  Own endless loop with drawing would stop the page.
+- What was pressed is known until the end of the picture. Also press shorter than one picture is there, so `is_down` is `true` at least once.
+- Numbers of keys are by letters on the keyboard as in Windows. When the window loses the keyboard, all keys are released.
+- Shaders are the best in `#text glsl { }`, they are written without `#version`, `GL.create_program(vertex, fragment)` adds the right one. Error in them ends the program with the report of the driver and its line.
+- `Window.width()` and `height()` change with the window in Windows. In the browser the place has always the size from `open` and it's only shown smaller when it's bigger than the page.
+- It isn't for Linux yet and it can't be used with `--memory`. File with the name `window.pyr` next to your program is found before the module.
+
 ## Assembler
 Instructions of the processor can be written directly in procedure. Every one is on its own line or ends with `;`:
 ```
@@ -366,6 +395,10 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   `floor`, `ceil`, `round`, `trunc`, `sign`, `lerp`, `length`, `mod`, `gcd`, `lcm`, `is_nan`, `is_infinite`. It works also in `#run`
 - `random`: `between(1, 6)`, `fraction()`, `chance(0.25)`, `pick(list)`, `shuffle(list)`, `next()`. `seed(5)` or own generator `dice := Random.create(5);`
   gives always the same numbers. It isn't for passwords
+- `window` opens window with OpenGL in Windows and in the browser, the same program works in both. [Example](#window-with-opengl) is below
+- `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
+  and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
+- `gl` is OpenGL in the version which is the same everywhere (WebGL 2, in Windows it's OpenGL 3.3), `glDrawArrays(GL_TRIANGLES, 0, 3)` is `GL.draw_arrays(GL.TRIANGLES, 0, 3)`
 - `time`: `now()` and `utc()` give `Date`, `timestamp()` seconds from year 1970, `local` and `to_date` change it to `Date` and `to_timestamp` back,
   `to_text`, `days_in_month`, `is_leap`, `clock()` is for measuring and `sleep(milliseconds)` waits
 - `folder`: `list(path)` gives names, sizes and times, `create`, `rename`, `delete` (only empty), `delete_all`, `exists`, `current`, `change`
@@ -692,7 +725,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `window` opens window (only Windows)
+  `triangle` is OpenGL in window or in the browser, `window_system` opens window only by procedures of Windows
 
 Example of Factorial!
 

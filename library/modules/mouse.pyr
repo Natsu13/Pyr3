@@ -1,0 +1,68 @@
+//Mouse for programs with window, module window must be opened:
+//  Mouse :: #import "mouse";
+//  place := Mouse.position();  draw_cursor(place.x, place.y);		pixels from the left upper corner of the window
+//  if Mouse.is_down(.Left) { paint(); }					the button is held
+//  if Mouse.is_pressed(.Right) { open_menu(); }			only once, in the picture when it was pressed
+//  size += Mouse.wheel();									1.0 is one step up, 0.0 when it didn't move
+//  for event: Mouse.events() { if event.kind == .Down { println(event.button); } }		everything since the last picture in the right order
+
+#import "arrays";
+
+Button :: enum { Left; Right; Middle; }
+Kind :: enum { Move; Down; Up; Wheel; }
+Point :: struct #compare { x: s64; y: s64; }
+
+Event :: struct {
+	kind: Kind;
+	button: Button;			//only for Down and Up
+	x: s64;
+	y: s64;
+	wheel: f64;				//only for Wheel
+}
+
+position :: () -> Point { return place; }
+//How much it moved since the last picture
+moved :: () -> Point { return { place.x - last_place.x, place.y - last_place.y }; }
+
+//Also when it was already released, but the program had no picture between, so no short click is lost
+is_down :: (button: Button) -> bool { return buttons[cast(s64) button] || is_pressed(button); }
+is_pressed :: (button: Button) -> bool { return contains(.Down, button); }
+is_released :: (button: Button) -> bool { return contains(.Up, button); }
+
+wheel :: () -> f64 {
+	result: f64;
+	for event: all.list() { result += event.wheel; }
+	return result;
+}
+
+//They are valid only to the next picture
+events :: () -> Event[] { return all.list(); }
+
+// ---------------------------------------- for module window
+place: Point;
+last_place: Point;
+buttons: bool[3];
+all: Array(Event);
+
+contains :: (kind: Kind, button: Button) -> bool {
+	for event: all.list() { if event.kind == kind && event.button == button { return true; } }
+	return false;
+}
+
+move :: (x: s64, y: s64) {
+	if x == place.x && y == place.y { return; }
+	place = { x, y };
+	all.add({ .Move, .Left, x, y, 0.0 });
+}
+
+change :: (button: Button, is_button_down: bool) {
+	if buttons[cast(s64) button] == is_button_down { return; }
+	buttons[cast(s64) button] = is_button_down;
+	all.add({ if is_button_down then Kind.Down else Kind.Up, button, place.x, place.y, 0.0 });
+}
+
+turn :: (steps: f64) { all.add({ .Wheel, .Left, place.x, place.y, steps }); }
+
+release_all :: () { change(.Left, false); change(.Right, false); change(.Middle, false); }
+
+next_picture :: () { all.clear(); last_place = place; }

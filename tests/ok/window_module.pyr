@@ -1,0 +1,146 @@
+//Window with OpenGL draws to texture and reads the pixels back. The same program works also in the browser
+Window :: #import "window";
+GL :: #import "gl";
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+
+VERTEX :: #text glsl {
+	layout(location = 0) in vec2 place;
+	layout(location = 1) in float shift;
+	uniform mat4 matrix;
+	uniform vec2 moved;
+	out vec2 position;
+	void main() {
+		position = place;
+		gl_Position = matrix * vec4(place + moved + vec2(shift, 0.0), 0.0, 1.0);
+	}
+}
+FRAGMENT :: #text glsl {
+	in vec2 position;
+	uniform sampler2D image;
+	uniform vec4 color;
+	uniform float power;
+	out vec4 result;
+	void main() { result = texture(image, position) * color * power; }
+}
+
+count := 0;
+pixels: u8[256];
+
+show :: (name: string, x: s64, y: s64) {
+	GL.read_pixels(0, 0, 8, 8, GL.RGBA, GL.UNSIGNED_BYTE, pixels.data);
+	at := (y * 8 + x) * 4;
+	print("%s %d %d %d %d\n", name, pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]);
+}
+
+draw :: (seconds: f64) {
+	count++;
+	if count == 2 {
+		print("time %s, down %s %s, size %d %d\n", seconds > 0.0 && seconds <= 0.25, Keyboard.is_down(.Left), Mouse.is_down(.Left), Window.width(), Window.height());
+		Window.close();
+	}
+}
+
+main :: () {
+	Window.open("Zkouška ěšč", 200, 100);
+	Window.set_title("Žluťoučký kůň");
+
+	target := GL.create_texture();
+	GL.bind_texture(GL.TEXTURE_2D, target);
+	GL.tex_image_2d(GL.TEXTURE_2D, 0, GL.RGBA8, 8, 8, GL.RGBA, GL.UNSIGNED_BYTE, 0);
+	GL.tex_parameter(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST);
+	frame := GL.create_framebuffer();
+	GL.bind_framebuffer(GL.FRAMEBUFFER, frame);
+	GL.framebuffer_texture_2d(GL.FRAMEBUFFER, GL.COLOR_ATTACHMENT0, GL.TEXTURE_2D, target, 0);
+	depth := GL.create_renderbuffer();
+	GL.bind_renderbuffer(GL.RENDERBUFFER, depth);
+	GL.renderbuffer_storage(GL.RENDERBUFFER, GL.DEPTH_COMPONENT16, 8, 8);
+	GL.framebuffer_renderbuffer(GL.FRAMEBUFFER, GL.DEPTH_ATTACHMENT, GL.RENDERBUFFER, depth);
+	println(GL.check_framebuffer_status(GL.FRAMEBUFFER) == GL.FRAMEBUFFER_COMPLETE);
+	GL.viewport(0, 0, 8, 8);
+	GL.clear_color(0.2, 0.4, 0.6, 1.0);
+	GL.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT);
+	show("clear", 0, 0);
+
+	//Picture with two colors
+	image := GL.create_texture();
+	colors: u8[8] = { 255, 0, 0, 255, 0, 255, 0, 255 };
+	GL.active_texture(GL.TEXTURE0 + 1);
+	GL.bind_texture(GL.TEXTURE_2D, image);
+	GL.tex_image_2d(GL.TEXTURE_2D, 0, GL.RGBA8, 2, 1, GL.RGBA, GL.UNSIGNED_BYTE, colors.data);
+	GL.tex_parameter(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST);
+	GL.tex_parameter(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST);
+	GL.tex_parameter(GL.TEXTURE_2D, GL.TEXTURE_WRAP_S, GL.CLAMP_TO_EDGE);
+
+	program := GL.create_program(VERTEX, FRAGMENT);
+	GL.use_program(program);
+	GL.uniform_int(GL.uniform_location(program, "image"), 1);
+	GL.uniform(GL.uniform_location(program, "color"), 1.0, 1.0, 1.0, 1.0);
+	GL.uniform(GL.uniform_location(program, "power"), 1.0);
+	GL.uniform(GL.uniform_location(program, "moved"), -0.5, -0.5);
+	matrix: float[16];
+	matrix[0] = 2.0; matrix[5] = 2.0; matrix[10] = 1.0; matrix[15] = 1.0;
+	GL.uniform_matrix4(GL.uniform_location(program, "matrix"), matrix);
+	print("%d %d %d\n", GL.uniform_location(program, "nothing"), GL.attrib_location(program, "place"), GL.attrib_location(program, "shift"));
+
+	list := GL.create_vertex_array();
+	GL.bind_vertex_array(list);
+	corners: float[8] = { 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0 };
+	points := GL.create_buffer();
+	GL.bind_buffer(GL.ARRAY_BUFFER, points);
+	GL.buffer_data(GL.ARRAY_BUFFER, corners, GL.STATIC_DRAW);
+	GL.vertex_attrib_pointer(0, 2, GL.FLOAT, false, 0, 0);
+	GL.enable_vertex_attrib_array(0);
+	order: u16[6] = { 0, 1, 2, 2, 1, 3 };
+	indexes := GL.create_buffer();
+	GL.bind_buffer(GL.ELEMENT_ARRAY_BUFFER, indexes);
+	GL.buffer_data(GL.ELEMENT_ARRAY_BUFFER, order, GL.STATIC_DRAW);
+	GL.draw_elements(GL.TRIANGLES, 6, GL.UNSIGNED_SHORT, 0);
+	show("left", 1, 4);
+	show("right", 6, 4);
+
+	//Only the second one is in the picture, half to the right
+	shifts: float[2] = { 5.0, 0.0 };
+	moves := GL.create_buffer();
+	GL.bind_buffer(GL.ARRAY_BUFFER, moves);
+	GL.buffer_size(GL.ARRAY_BUFFER, 8, GL.DYNAMIC_DRAW);
+	GL.buffer_sub_data(GL.ARRAY_BUFFER, 0, shifts);
+	half: float[1] = { 0.5 };
+	GL.buffer_sub_data(GL.ARRAY_BUFFER, 4, half);
+	GL.vertex_attrib_pointer(1, 1, GL.FLOAT, false, 4, 0);
+	GL.vertex_attrib_divisor(1, 1);
+	GL.enable_vertex_attrib_array(1);
+	GL.clear(GL.COLOR_BUFFER_BIT);
+	GL.enable(GL.BLEND);
+	GL.blend_func(GL.ONE, GL.ONE);
+	GL.uniform(GL.uniform_location(program, "color"), 1.0, 0.0, 0.0, 1.0);
+	GL.uniform(GL.uniform_location(program, "power"), 0.4);
+	GL.draw_elements_instanced(GL.TRIANGLES, 6, GL.UNSIGNED_SHORT, 0, 2);
+	show("empty", 1, 4);
+	show("added", 5, 4);
+	GL.disable(GL.BLEND);
+	GL.enable(GL.SCISSOR_TEST);
+	GL.scissor(0, 0, 2, 2);
+	GL.clear(GL.COLOR_BUFFER_BIT);
+	GL.clear_color(1.0, 1.0, 1.0, 0.0);
+	GL.clear(GL.COLOR_BUFFER_BIT);
+	show("part", 1, 1);
+	show("rest", 5, 4);
+	GL.disable(GL.SCISSOR_TEST);
+	GL.draw_arrays_instanced(GL.TRIANGLE_STRIP, 0, 4, 2);
+	show("strip", 5, 4);
+
+	println(GL.get_error());
+	GL.bind_framebuffer(GL.FRAMEBUFFER, 0);
+	GL.delete_framebuffer(frame);
+	GL.delete_renderbuffer(depth);
+	GL.delete_texture(target);
+	GL.delete_buffer(points);
+	GL.delete_vertex_array(list);
+	GL.delete_program(program);
+	println(GL.get_error());
+
+	Keyboard.change(37, true); Keyboard.change(37, false);		//before the first picture, so in the second one isn't it there
+	Window.run(draw);
+	println("never here");
+}
