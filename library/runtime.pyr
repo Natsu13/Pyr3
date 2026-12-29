@@ -753,6 +753,49 @@ string_from_c :: (data: *u8) -> string {
 	return *place;
 }
 
+//Procedures with #export are called from other programs, compiler puts begin_call before the real procedure and end_call behind it
+#if IS_LIBRARY {
+	is_ready := false;
+	call_depth := 0;		//the called program can call us again
+
+	begin_call :: (stack: s64, initialize: ()) {
+		if !is_ready { initialize(); is_ready = true; }		//also everything outside of procedures
+		if call_depth == 0 { first_stack = stack; main_thread.top = stack; }
+		call_depth++;
+	}
+	end_call :: () { call_depth--; flush(); }
+
+	//The text isn't copied, so it's there only until the end of the call
+	text_from_c :: (text: *Text, data: *u8) {
+		text.data = if data == 0 then "".data else data;
+		text.count = 0;
+		if data != 0 { while data[text.count] != 0 { text.count++; } }
+	}
+
+	//Allocator of the program could free it before the other program does it
+	allocate_for_c :: (size: s64) -> ptr {
+		place := memory_place();
+		if place == 0 { return allocate(size); }
+		saved := *place;
+		*place = 0;
+		result := allocate(size);
+		*place = saved;
+		return result;
+	}
+	text_to_c :: (text: string) -> ptr {
+		count := length(text);
+		result := allocate_for_c(count + 1);		//with zero at the end
+		if count > 0 { copy(result, cast(ptr) text.data, count); }
+		return result;
+	}
+	list_to_c :: (list: *Text, size: s64, count: *s64) -> ptr {
+		result := allocate_for_c(list.count * size + 1);
+		copy(result, cast(ptr) list.data, list.count * size);
+		if count != 0 { *count = list.count; }
+		return result;
+	}
+}
+
 string_equal :: (a: string, b: string) -> bool {
 	count := length(a);
 	if count != length(b) { return false; }

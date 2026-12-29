@@ -1,0 +1,3 @@
+//library: export.pyr
+fail_now :: (index: s64) -> s64 #foreign "export.dll";
+main :: () { fail_now(7); println("not here"); }

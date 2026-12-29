@@ -1,0 +1,2 @@
+show :: (value: $T) #export { }
+main :: () { }

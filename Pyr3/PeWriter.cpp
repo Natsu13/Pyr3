@@ -2,7 +2,8 @@
 
 static const size_t PAGE = 0x1000;
 static const size_t FILE_BLOCK = 0x200;
-static const uint64_t BASE = 0x140000000;
+static const uint64_t EXE_BASE = 0x140000000;
+static const uint64_t LIBRARY_BASE = 0x180000000;
 
 static size_t align(size_t value, size_t size) { return (value + size - 1) / size * size; }
 static void add_number(string& text, uint64_t value, size_t size) { text.append((const char*)&value, size); }
@@ -107,10 +108,34 @@ string PeWriter::function_table(const NativeImage& image, size_t code_address, s
 	return table + info;
 }
 
+//Names of procedures for other programs, it's in the library
+string PeWriter::exports(const NativeImage& image, size_t code_address, size_t address, const string& name) {
+	size_t count = image.exports.size();
+	size_t names_address = address + sizeof(IMAGE_EXPORT_DIRECTORY) + count * 10;
+	IMAGE_EXPORT_DIRECTORY directory = {};
+	directory.Name = (DWORD)names_address;
+	directory.Base = 1;
+	directory.NumberOfFunctions = directory.NumberOfNames = (DWORD)count;
+	directory.AddressOfFunctions = (DWORD)(address + sizeof(directory));
+	directory.AddressOfNames = (DWORD)(directory.AddressOfFunctions + count * 4);
+	directory.AddressOfNameOrdinals = (DWORD)(directory.AddressOfNames + count * 4);
+
+	string functions, places, numbers, names = name + '\0';
+	for (size_t i = 0; i < count; i++) {
+		add_number(functions, code_address + image.exports[i].second, 4);
+		add_number(places, names_address + names.size(), 4);
+		add_number(numbers, i, 2);
+		names += image.exports[i].first + '\0';
+	}
+	string content;
+	add_struct(content, directory);
+	return content + functions + places + numbers + names;
+}
+
 bool PeWriter::write(const NativeImage& image, const fs::path& file, bool without_console, PdbWriter* pdb) {
 	const unsigned long READ = IMAGE_SCN_MEM_READ | IMAGE_SCN_CNT_INITIALIZED_DATA;
 	size_t sections[4] = {};
-	parts.reserve(8);
+	parts.reserve(9);
 	sections[SECTION_CODE] = add_part(".text", IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE, image.code, image.code.size()).address;
 	sections[SECTION_DATA] = add_part(".data", READ | IMAGE_SCN_MEM_WRITE, image.data, image.data.size()).address;
 	sections[SECTION_ZERO] = add_part(".bss", IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_CNT_UNINITIALIZED_DATA, "", image.zero_size).address;
@@ -118,6 +143,15 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 	vector<size_t> functions;
 	string imported = imports(image, next_address(), functions);
 	size_t import_address = add_part(".idata", READ | IMAGE_SCN_MEM_WRITE, imported, imported.size()).address;
+
+	const bool is_library = !image.exports.empty();
+	const uint64_t BASE = is_library ? LIBRARY_BASE : EXE_BASE;
+	string exported;
+	size_t export_address = next_address();
+	if (is_library) {
+		exported = exports(image, sections[SECTION_CODE], export_address, file.filename().u8string());
+		add_part(".edata", READ, exported, exported.size());
+	}
 
 	size_t table_address = next_address();
 	string table = function_table(image, sections[SECTION_CODE], table_address);
@@ -183,12 +217,12 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 	header.FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
 	header.FileHeader.NumberOfSections = (WORD)parts.size();
 	header.FileHeader.SizeOfOptionalHeader = sizeof(header.OptionalHeader);
-	header.FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_LARGE_ADDRESS_AWARE;
+	header.FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_LARGE_ADDRESS_AWARE | (is_library ? IMAGE_FILE_DLL : 0);
 
 	size_t headers_size = align(sizeof(dos) + sizeof(header) + parts.size() * sizeof(IMAGE_SECTION_HEADER), FILE_BLOCK);
 	auto& optional = header.OptionalHeader;
 	optional.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
-	optional.AddressOfEntryPoint = (DWORD)(sections[SECTION_CODE] + image.entry);
+	optional.AddressOfEntryPoint = is_library ? 0 : (DWORD)(sections[SECTION_CODE] + image.entry);
 	optional.BaseOfCode = (DWORD)sections[SECTION_CODE];
 	optional.ImageBase = BASE;
 	optional.SectionAlignment = (DWORD)PAGE;
@@ -199,12 +233,13 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 	optional.SizeOfHeaders = (DWORD)headers_size;
 	optional.Subsystem = without_console ? IMAGE_SUBSYSTEM_WINDOWS_GUI : IMAGE_SUBSYSTEM_WINDOWS_CUI;
 	optional.DllCharacteristics = IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
-		| IMAGE_DLLCHARACTERISTICS_NX_COMPAT | IMAGE_DLLCHARACTERISTICS_TERMINAL_SERVER_AWARE;
+		| IMAGE_DLLCHARACTERISTICS_NX_COMPAT | (is_library ? 0 : IMAGE_DLLCHARACTERISTICS_TERMINAL_SERVER_AWARE);
 	optional.SizeOfStackReserve = 64 << 20; //for deep recursion
 	optional.SizeOfStackCommit = PAGE;
 	optional.SizeOfHeapReserve = 1 << 20;
 	optional.SizeOfHeapCommit = PAGE;
 	optional.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+	if (is_library) optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT] = { (DWORD)export_address, (DWORD)exported.size() };
 	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT] = { (DWORD)import_address, (DWORD)imported.size() };
 	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION] = { (DWORD)table_address, (DWORD)(image.functions.size() * 12) };
 	optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC] = { (DWORD)relocation_address, (DWORD)relocations.size() };

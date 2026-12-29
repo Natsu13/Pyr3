@@ -129,8 +129,9 @@ prepare_image :: () {
 generate :: () {
 	prepare_image();
 	for i: 0..procedures.count - 1 { if used_procedures[i] { generate_procedure(i); } }
+	for it: exports.list() { callback_procedures.add(it.index); callback_labels.add(new_label()); }
 	generate_callbacks();
-	generate_entry();
+	if exports.count == 0 { generate_entry(); }
 	finish_labels();
 	generate_lines();
 }
@@ -143,6 +144,7 @@ find_used :: () {
 
 	waiting: Array(s64);
 	for i: 0..startup.count - 1 { waiting.add(startup[i]); }
+	for it: exports.list() { waiting.add(it.index); }
 	waiting.add(fail_procedure);
 	if trap_procedure >= 0 { waiting.add(trap_procedure); }
 	while waiting.count > 0 {
@@ -331,7 +333,7 @@ generate_procedure :: (index: s64) {
 	last := native[0].token;
 	line_frame = stack_size + 8 * saved.count;
 	name := "";
-	is_ours := info.procedure == 0 || !is_in_library(info.procedure.token);
+	is_ours := if info.procedure == 0 then index == 0 else !is_in_library(info.procedure.token);	//procedures made for #export are nobody's
 	if is_ours && info.procedure != 0 && is_debug { name = info.name; }
 	procedure_index_now = index;
 	add_line(function.start, add_string(name), line_frame | LINE_START | (if is_ours then 0 else LINE_LIBRARY));
@@ -591,7 +593,7 @@ generate_callback :: (index: s64, label: s64) {
 	set_label(label);
 	add_code_place(function.start, 0, -1, false);
 	add_line(function.start, add_string(""), LINE_OUTSIDE);
-	size := 56 + (max(result_counts[index] - 4, 0) + 1) / 2 * 16;	//other results are there too
+	size := 56 + (max(called.callback_kinds.count - 4, 0) + max(result_counts[index] - 4, 0) + 1) / 2 * 16;	//other results are there too
 	function.stack_size = size;
 	if is_arm { open_arm_frame(function, size); } else { open_frame(size); }
 	function.prologue_size = image_code.count - function.start;
@@ -605,7 +607,12 @@ generate_callback :: (index: s64, label: s64) {
 	}
 	for i: 0..called.callback_kinds.count - 1 {
 		kind := cast(Kind) called.callback_kinds[i];
-		if kind_size(kind) < 8 { extend(argument_registers[i], argument_registers[i], kind); }
+		if i >= 4 {		//behind the frame, address of return and place for the first four
+			extend(RAX, at(RSP, size + 8 + 8 * i), kind);
+			move_to_place(at(RSP, 8 * i), RAX);
+		}
+		else if is_float_kind(kind) { store_float(argument_registers[i], i, kind == Kind.F64); }
+		else if kind_size(kind) < 8 { extend(argument_registers[i], argument_registers[i], kind); }
 	}
 	place := at(symbol_in(IN_DATA, current_place));
 	move(RAX, place);
@@ -614,12 +621,15 @@ generate_callback :: (index: s64, label: s64) {
 	move(RCX, at(RSP, size - 16));
 	move_to_place(place, RCX);
 	if !called.callback_returns { clear_register(RAX); }
+	else if is_float_kind(called.callback_result) { load_float(0, at_register(RAX), called.callback_result == Kind.F64); }
 	if is_arm { move(RCX, RAX); }
 
 	if is_arm { close_arm_frame(function, size); }
 	else { close_frame(size); add_stack_change(function, 8); }
 	return_back();
 	finish_function(function);
+	exported := find_export(index);
+	if exported != 0 { exported.position = function.start; }
 }
 
 generate_entry :: () {

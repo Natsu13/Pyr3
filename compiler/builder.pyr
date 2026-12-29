@@ -5,6 +5,7 @@
 #import "expressions";
 #import "asm";
 #import "owners";
+#import "exports";
 #import "arrays";
 
 //Place where can be value stored
@@ -298,14 +299,19 @@ build :: () {
 		}
 	}
 
-	start_catching();
-	main_procedure = find_entry_point(program, "main");
-	start_procedure := find_entry_point(prelude, "start");
-	if stop_catching() { stop(); }
+	check_exports();
+	start_procedure := 0;
+	if library_stem == "" {
+		start_catching();
+		main_procedure = find_entry_point(program, "main");
+		start_procedure = find_entry_point(prelude, "start");
+		if stop_catching() { stop(); }
+	}
 
 	//Building of procedure can add next procedures
 	build_procedures();
-	if error_count < MAX_ERRORS {
+	if library_stem != "" { add_exports(); }
+	else if error_count < MAX_ERRORS {
 		//everything what the program uses is known
 		startup.add(0);
 		startup.add(start_procedure);
@@ -445,6 +451,8 @@ build_procedure :: (index: s64) {
 	caller = 0;
 	is_stopped = false;
 	info.address = code.count;
+	exported := find_export(index);
+	if exported != 0 { build_export(exported); return; }
 	where = procedure.token;
 
 	start_catching();

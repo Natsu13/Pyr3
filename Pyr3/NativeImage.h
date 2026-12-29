@@ -56,6 +56,7 @@ struct NativeImage {
 	size_t globals = 0;			//in SECTION_ZERO
 	size_t place_offset = 0;	//in data, pointer to the place where was runtime or foreign procedure called
 	vector<ForeignProcedure> imports;
+	vector<pair<string, size_t>> exports;	//name and position in code, sorted by name
 	vector<Relocation> relocations;
 	vector<NativeFunction> functions;
 	vector<CodePlace> places;	//sorted by position

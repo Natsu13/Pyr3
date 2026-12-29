@@ -57,7 +57,7 @@ Pyr3 [options] file.pyr [arguments of the program]
 ```
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
-- `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name
+- `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name and `--build=name.dll` makes [library](#library) for other programs
 - `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets). `--build=name.html` uses `wasm` also without it
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
@@ -175,6 +175,29 @@ ssh -t name@address "chmod +x /tmp/game && /tmp/game"
 ```
 - `--target` is only for `--build`. Run without it, `#run` and [tests](#tests-in-the-program) always work on this computer, also when the exe is for other one.
 - Modules work everywhere the same way. When the program needs something special for the system or processor, `OS` and `ARCH` choose it, see below. Also instructions in [`#asm`](#assembler) are different for x64 and ARM64.
+
+### Library
+Procedures with `#export` can be called from programs in C, C++ and all languages which can use `.dll`:
+```
+area :: (width: f64, height: f64) -> f64 #export { return width * height; }
+greet :: (name: string) -> string #export { return "Hello " + name; }
+sum :: (values: s64[..]) -> s64 #export("sum_all") { result := 0; for it: values { result += it; } return result; }
+```
+```
+Pyr3 --build=geometry.dll geometry.pyr
+```
+It creates `geometry.dll` and `geometry.h` with declarations for C. `#export("name")` gives the procedure other name outside. For now it's only for Windows.
+- Parameters and result can be numbers, `bool`, enum without values, pointers, `string` and arrays `T[]` and `T[..]` of numbers, pointers or `#c_struct`. Only one value can be returned.
+  Struct is given by pointer, `#c_struct` is also in the header. Pointers to other things are `void*` there.
+- `string` is `const char*` and ends with zero, `values: s64[..]` is `const int64_t* values, int64_t values_count`. Nothing is copied, so they can be used only until the end of the call, what should stay needs own copy.
+- Returned `string` and array are copies for the caller, which must free them by `geometry_free`. Count of the returned array is written to the last parameter `result_count`, it can be `NULL`.
+- Code outside of procedures runs before the first call. `main` doesn't have to be there and nobody calls it. In normal program `#export` changes nothing.
+- Runtime error prints the same as in the exe and ends the whole program. `--debug` and `--address` work too.
+- Only one thread can be inside of the library at once. When the library uses module `thread`, it must be always called from the same one.
+- Constant `IS_LIBRARY` is `true` there.
+
+Pyr3 can use the library as any other: `greet :: (name: string) -> string #foreign "geometry.dll";`, but the returned text can't be freed then, for that is the result `ptr`.
+Visual Studio needs also `geometry.lib`, its `lib.exe /def:geometry.def /machine:x64` makes it from file with line `EXPORTS` and names of the procedures under it. `LoadLibrary` works without it.
 
 ### WebAssembly
 ```
@@ -764,7 +787,8 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
+  `geometry` is library for programs in C
 
 Example of Factorial!
 

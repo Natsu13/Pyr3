@@ -132,6 +132,7 @@ ProcedureCode :: struct {
 	memory_size: s64;
 	callback_kinds: Array(s64);		//parameters, only for procedures called by system
 	callback_returns: bool;
+	callback_result: Kind;			//only for #export
 	is_runtime: bool;	//from file with runtime
 	makes_text: bool;	//it only makes new text, nothing else changes
 	variables: Array(*VariableInfo);

@@ -1040,6 +1040,15 @@ AST_Procedure* Parser::parse_procedure(bool is_conversion) {
 			procedure->flags |= AST_PROCEDURE_FLAG_FOREIGN;
 			procedure->foreign_library_expression = parse_operand();
 		}
+		else if (directive->value == "export") {
+			if (current_scope != main_scope) interpret->fail(directive, "#export can be used only outside of blocks");
+			procedure->flags |= AST_PROCEDURE_FLAG_EXPORT;
+			if (eat_if('(')) { //#export("other_name")
+				if (!is(TOKEN_STRING)) interpret->fail(token(), "Expected name in quotes after #export");
+				procedure->export_name = eat();
+				expect(')', "after name of #export");
+			}
+		}
 		else interpret->fail(directive, "Unknown directive '%s' in procedure", directive->value.c_str());
 	}
 
@@ -1057,9 +1066,11 @@ AST_Procedure* Parser::parse_procedure(bool is_conversion) {
 		if (procedure->body == NULL || (procedure->flags & ~(AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_MANY | AST_PROCEDURE_FLAG_METHOD)))
 			interpret->fail(procedure->token, "Procedure with #block must be normal procedure with body");
 	}
-	const int other_flags = AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_C_CALL;
+	const int other_flags = AST_PROCEDURE_FLAG_COMPILER | AST_PROCEDURE_FLAG_INTERNAL | AST_PROCEDURE_FLAG_INTRINSIC | AST_PROCEDURE_FLAG_FOREIGN | AST_PROCEDURE_FLAG_C_CALL | AST_PROCEDURE_FLAG_EXPORT;
 	if ((procedure->flags & AST_PROCEDURE_FLAG_MANY) && (procedure->body == NULL || (procedure->flags & other_flags)))
 		interpret->fail(procedure->token, "Procedure with '...' must be normal procedure with body");
+	if ((procedure->flags & AST_PROCEDURE_FLAG_EXPORT) && (procedure->body == NULL || (procedure->flags & (~AST_PROCEDURE_FLAG_EXPORT & (other_flags | AST_PROCEDURE_FLAG_GENERIC | AST_PROCEDURE_FLAG_METHOD)))))
+		interpret->fail(procedure->token, "Procedure with #export must be normal procedure with body");
 	procedure_name = saved_name;
 
 	return procedure;
@@ -1357,6 +1368,7 @@ AST_Expression* Parser::parse_operator() {
 	declared_name = "operator";
 	op->procedure = parse_procedure(is_conversion);
 	if (op->procedure->flags & AST_PROCEDURE_FLAG_EXPAND) interpret->fail(op->token, "Operator can't have #expand");
+	if (op->procedure->flags & AST_PROCEDURE_FLAG_EXPORT) interpret->fail(op->token, "Operator can't have #export");
 	for (auto it : op->procedure->header->expressions)
 		if (((AST_Declaration*)it)->default_value != NULL) interpret->fail(it->token, "Parameter of operator can't have default value");
 

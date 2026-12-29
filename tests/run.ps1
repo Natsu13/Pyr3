@@ -79,6 +79,15 @@ $functions = {
         return Start-Program 'wsl.exe' "-e sh `"$(Get-LinuxPath "$folder\start.sh")`"" $keyboard
     }
 
+    #Library for the test is built next to it, then it's used by #foreign "name.dll"
+    function Get-LibraryProblem {
+        $file = "$root\tests\library\$library"
+        $debug = if ($Debugger) { '--debug --no-optimize' } else { '' }
+        $builder = if ($Pyr) { $compiler } else { $Exe }
+        $result = Start-Program $builder "$debug `"--build=$folder\$([IO.Path]::ChangeExtension($library, '.dll'))`" `"$file`""
+        if ($result.Code -ne 0) { return "library can't be built:`n$($result.Output)" }
+    }
+
     function Start-Build($built) {
         if ($isAddresses) { return Start-Program $Exe "--target=$Target `"--build=$built`" `"$($test.FullName)`"" }
         $debug = if ($Debugger) { '--debug --no-optimize' } elseif ($isError) { '--debug' } else { '' }
@@ -131,6 +140,10 @@ if ($Pyr) {
 }
 
 $run_test = {
+    if ($library) {
+        $problem = Get-LibraryProblem
+        if ($problem) { return $problem }
+    }
     if ($Pyr -and $isLinux) {
         $options = $options.Replace("=$root/", "=$(Get-LinuxPath $root)/")
         $result = Start-Linux "'$(Get-LinuxPath $compiler)' $options '$(Get-LinuxPath $test.FullName)' $arguments" $keyboard
@@ -205,6 +218,7 @@ $tests = foreach ($test in Get-ChildItem $folders) {
 
     $options = if ((Get-Content $test.FullName -TotalCount 1) -match '^//run: (.+)$') { $Matches[1].Replace('=tests/', "=$root/tests/") } else { '' }
     $arguments = if ((Get-Content $test.FullName -TotalCount 1 -Encoding UTF8) -match '^//arguments: (.+)$') { $Matches[1] } else { '' }
+    $library = if ((Get-Content $test.FullName -TotalCount 1) -match '^//library: (.+)$') { $Matches[1] } else { '' }
     $keyboard = [IO.Path]::ChangeExtension($test.FullName, '.input')
     if (-not (Test-Path $keyboard)) { $keyboard = $null }
     #Debuger with memory is only in the compiler in C++. Without the library Windows doesn't start the exe at all
@@ -215,7 +229,7 @@ $tests = foreach ($test in Get-ChildItem $folders) {
     if ($isLinux -and -not $hasScreen -and $test.BaseName -in 'window_module', 'draw_module') { continue }
     if ($isWasm -and ($test.BaseName -in $not_in_wasm -or $name -in $not_in_wasm)) { continue }
 
-    $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; keyboard = $keyboard; isAddresses = $false }
+    $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; library = $library; keyboard = $keyboard; isAddresses = $false }
     @{ Name = $name; Values = $values }
     if ($Build -and (Test-Path ([IO.Path]::ChangeExtension($test.FullName, '.addresses')))) {
         $values = $values.Clone()

@@ -163,6 +163,7 @@ struct ProcedureCode {
 	int memory_size = 0;
 	vector<ValueKind> callback_parameters;	//only for procedures called by system
 	bool callback_returns = false;
+	ValueKind callback_result = KIND_S64;	//other only for #export
 	bool is_runtime = false;	//from file with runtime
 	vector<VariableInfo> variables;
 };
@@ -194,6 +195,14 @@ struct AsmCode {
 	int used_registers = 0;		//bit for every register
 };
 
+//Procedure with #export, only in library
+struct ExportedProcedure {
+	string name;
+	int called;			//procedure of the program
+	AST_Procedure* procedure;	//the same, NULL for the one which frees returned memory
+	int index = -1;		//procedure made by compiler, it changes values from C and calls the other one
+};
+
 struct Program {
 	vector<ByteCode> code;
 	deque<ProcedureCode> procedures;
@@ -209,6 +218,9 @@ struct Program {
 
 	//Only for exe
 	vector<int> startup;		//procedures called one after another
+	vector<ExportedProcedure> exports;	//sorted by name, then it's library and nothing is called at the start
+	string library_name;
+	string header;				//for C
 	int fail_procedure = -1;	//gets place in source code and message
 	int fail_index_procedure = -1;	//gets place, index, count and if it was string
 	int trap_procedure = -1;		//only in WebAssembly, called when it reports an error, gets if it was stack overflow

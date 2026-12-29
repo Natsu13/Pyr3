@@ -1,0 +1,277 @@
+//Procedures with #export: other programs call procedure made here, it changes values from C to ours and calls the real one.
+//Also file with their declarations for C is made here
+
+#import "builder";
+
+Exported :: struct {
+	name: string;
+	called: s64;			//procedure of the program
+	procedure: *Node;		//the same, 0 for the one which frees returned memory
+	index: s64;				//procedure made by compiler, 0 when it isn't ready yet
+	position: s64;			//in the finished code
+}
+exports: Array(*Exported);	//then it's library and nothing is called at the start
+library_stem := "";			//name of the built library without extension, empty for normal program
+c_header := "";
+
+C_WORDS :: " auto bool break case catch char class const continue default delete do double else enum extern false float for friend goto if inline int long namespace new operator private protected public register restrict return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while ";
+
+is_c_letter :: (letter: s64) -> bool { return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') || (letter >= '0' && letter <= '9') || letter == '_'; }
+is_c_name :: (name: string) -> bool {
+	if name.count == 0 || (name[0] >= '0' && name[0] <= '9') { return false; }
+	for i: 0..name.count - 1 { if !is_c_letter(cast(s64) name[i]) { return false; } }
+	return !contains(C_WORDS, " " + name + " ");
+}
+
+// ---------------------------------------- types in C
+c_structs: Map(string, *Node);	//structs used by the procedures are written before them
+c_struct_names := "";
+c_struct_bodies := "";
+
+//Is it the same in memory in C
+can_be_in_c :: (type: *Node) -> bool {
+	if is_procedure(type) || is_basic(type, Basic.STRING) || is_view(type) { return false; }
+	if is_fixed_array(type) { return type.count > 0 && can_be_in_c(type.element); }
+	if type.type_kind == TypeKind.STRUCT {
+		if has(type, IS_DESCRIPTION) || !has(type, IS_C_STRUCT) || type.name == 0 || type.left != 0 || type.members.items.count == 0 { return false; }
+		for it: type.members.items.list() {
+			if it.kind != NodeKind.DECLARATION || it.name == 0 || has(it, IS_CONSTANT) { return false; }
+			if !can_be_in_c(type_of_declaration(it)) { return false; }
+		}
+		return true;
+	}
+	return is_integer(type) || is_float(type) || is_pointer(type);
+}
+
+add_c_struct :: (type: *Node) -> bool {
+	if type.name == 0 || type.left != 0 || !has(type, IS_C_STRUCT) { return false; }
+	name := type.name.value;
+	if c_structs.contains(name) { return c_structs.get(name) == type; }
+	if !is_c_name(name) || !can_be_in_c(type) { return false; }
+
+	c_structs.set(name, type);	//it can point to itself
+	c_struct_names = c_struct_names + "typedef struct " + name + " " + name + ";\n";
+	size_of(type);
+	body := "struct " + name + " {\n";
+	for it: type.members.items.list() {
+		member := type_of_declaration(it);
+		count := "";
+		while is_fixed_array(member) {
+			count = count + "[" + to_string(member.count) + "]";
+			member = member.element;
+		}
+		body = body + "\t" + c_type(member) + " " + it.name.value + (if is_c_name(it.name.value) then "" else "_") + count + ";\n";
+	}
+	c_struct_bodies = c_struct_bodies + body + "};\n";
+	return true;
+}
+
+//Pointers to other things are void*
+c_type :: (declared: *Node) -> string {
+	type := base_type(declared);
+	if type.type_kind == TypeKind.STRUCT { return if add_c_struct(type) then type.name.value else "void"; }
+	if type.type_kind == TypeKind.POINTER {
+		is_known := type.element.type_kind == TypeKind.STRUCT || (!is_aggregate(type.element) && can_be_in_c(type.element));
+		return (if is_known then c_type(type.element) else "void") + "*";
+	}
+	if type.type_kind != TypeKind.BASIC { return "void*"; }
+	switch type.basic {
+		case Basic.S8 { return "int8_t"; }
+		case Basic.S16 { return "int16_t"; }
+		case Basic.S32 { return "int32_t"; }
+		case Basic.S64 { return "int64_t"; }
+		case Basic.U8 { return "uint8_t"; }
+		case Basic.U16 { return "uint16_t"; }
+		case Basic.U32 { return "uint32_t"; }
+		case Basic.U64 { return "uint64_t"; }
+		case Basic.CHAR { return "char"; }
+		case Basic.BOOL { return "bool"; }
+		case Basic.FLOAT { return "float"; }
+		case Basic.F64 { return "double"; }
+	}
+	return "void*";
+}
+
+make_c_header :: (declarations: string) -> string {
+	result := "//Created by Pyr3\n#pragma once\n#include <stdbool.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n";
+	if c_struct_names.count > 0 { result = result + c_struct_names + "\n" + c_struct_bodies + "\n"; }
+	return result + declarations + "\n#ifdef __cplusplus\n}\n#endif\n";
+}
+
+// ---------------------------------------- checking
+check_exports :: () {
+	for module: modules.list() {
+		for it: module.items.list() {
+			if it.kind != NodeKind.DECLARATION || it.value == 0 || it.value.kind != NodeKind.PROCEDURE || !has(it.value, IS_EXPORTED) { continue; }
+			start_catching();
+			check_export(it);
+			stop_catching();
+		}
+	}
+	if library_stem == "" { exports.clear(); }	//it was only checked
+	else if exports.count == 0 && error_count == 0 { report_error(0, "Library needs some procedure with #export"); }
+}
+
+can_be_exported :: (type: *Node) -> bool {
+	if is_view(type) { return can_be_in_c(type.element); }
+	return is_basic(type, Basic.STRING) || (!is_aggregate(type) && can_be_in_c(type));
+}
+
+check_export :: (declaration: *Node) {
+	procedure := declaration.value;
+	if procedure.name == 0 || !has(declaration, IS_CONSTANT) { fail(procedure.token, "Procedure with #export must have constant name"); return; }
+	name := if procedure.export_name != 0 then procedure.export_name else declaration.name;
+	if !is_c_name(name.value) { fail(name, "'%' can't be name of procedure in C, use #export(\"other_name\")", name.value); return; }
+
+	for it: parameters(procedure).list() {
+		type := type_of_declaration(it);
+		if is_failed { return; }
+		if !can_be_exported(type) { fail(it.token, "Procedure with #export can't have parameter '%'", type_to_string(type)); return; }
+	}
+	returned := return_types(procedure);
+	if is_failed { return; }
+	if returned.count > 1 { fail(procedure.token, "Procedure with #export can return only one value"); return; }
+	for it: returned.list() { if !can_be_exported(it) { fail(procedure.token, "Procedure with #export can't return '%'", type_to_string(it)); return; } }
+	for it: exports.list() { if it.name == name.value { fail(name, "Procedure '%' is already exported", name.value); return; } }
+	add_export(name.value, procedure_index(procedure), procedure);
+}
+
+add_export :: (name: string, called: s64, procedure: *Node) {
+	added: *Exported = malloc(sizeof(Exported));
+	added.name = name;
+	added.called = called;
+	added.procedure = procedure;
+	exports.add(added);
+}
+
+// ---------------------------------------- procedures called from C
+add_c_parameter :: (used: *Array(string), text: string, type: string, wanted: string) -> string {
+	name := wanted;
+	while true {
+		is_right := is_c_name(name);
+		for it: used.list() { if it == name { is_right = false; } }
+		if is_right { break; }
+		name = name + "_";
+	}
+	used.add(name);
+	return text + (if text.count > 0 then ", " else "") + type + " " + name;
+}
+
+//Everything what the library uses is known when they are built
+add_exports :: () {
+	if error_count > 0 { return; }
+	free_name := "";
+	for i: 0..library_stem.count - 1 {
+		letter := cast(s64) library_stem[i];
+		free_name = free_name + (if is_c_letter(letter) then substring(library_stem, i, 1) else "_");
+	}
+	if free_name[0] >= '0' && free_name[0] <= '9' { free_name = "_" + free_name; }
+	free_name = free_name + "_free";
+
+	declarations := "";
+	returns_memory := false;
+	for it: exports.list() {
+		used: Array(string);
+		text := "";
+		for param: parameters(it.procedure).list() {
+			type := type_of_declaration(param);
+			name := param.name.value;
+			if is_basic(type, Basic.STRING) { text = add_c_parameter(&used, text, "const char*", name); }
+			else if is_view(type) {
+				text = add_c_parameter(&used, text, (if is_read_only_view(type) then "const " else "") + c_type(type.element) + "*", name);
+				text = add_c_parameter(&used, text, "int64_t", name + "_count");
+			}
+			else { text = add_c_parameter(&used, text, c_type(type), name); }
+		}
+		result := "void";
+		note := "";
+		for type: return_types(it.procedure).list() {
+			is_text := is_basic(type, Basic.STRING);
+			result = if is_view(type) then c_type(type.element) + "*" else if is_text then "char*" else c_type(type);
+			if is_view(type) { text = add_c_parameter(&used, text, "int64_t*", "result_count"); }
+			if is_view(type) || is_text {
+				note = "\t//it must be freed by " + free_name;
+				returns_memory = true;
+			}
+		}
+		declarations = declarations + result + " " + it.name + "(" + (if text.count > 0 then text else "void") + ");" + note + "\n";
+	}
+	if returns_memory {
+		for it: exports.list() {
+			if it.name == free_name { report_error(it.procedure.token, "Name '" + free_name + "' is used for freeing of returned memory"); return; }
+		}
+		declarations = declarations + "void " + free_name + "(void* address);\n";
+		add_export(free_name, runtime_procedure("release"), 0);
+	}
+	c_header = make_c_header(declarations);
+
+	for it: exports.list() { it.index = add_procedure(0, "export " + it.name); }
+	build_procedures();
+}
+
+find_export :: (index: s64) -> *Exported {
+	for it: exports.list() { if it.index == index && index > 0 { return it; } }
+	return 0;
+}
+
+build_export :: (exported: *Exported) {
+	info := procedures[exported.index];
+	params: Array(*Node);
+	returned: Array(*Node);
+	if exported.procedure != 0 {
+		for it: parameters(exported.procedure).list() { params.add(type_of_declaration(it)); }
+		returned = return_types(exported.procedure);
+	}
+	else { params.add(type_pointer); }
+	returns_view := returned.count > 0 && is_view(returned[0]);
+	returns_text := returned.count > 0 && is_basic(returned[0], Basic.STRING);
+
+	kinds: Array(s64);
+	for it: params.list() {
+		kinds.add(cast(s64) (if is_view(it) then Kind.U64 else kind_of(it)));
+		if is_view(it) { kinds.add(cast(s64) Kind.S64); }
+	}
+	if returns_view { kinds.add(cast(s64) Kind.U64); }
+	info.callback_kinds = kinds;
+	info.callback_returns = returned.count > 0;
+	if returned.count > 0 && !returns_view && !returns_text { info.callback_result = kind_of(returned[0]); }
+	info.parameter_count = kinds.count;
+	new_registers(kinds.count);
+
+	stack := new_register();
+	emit(Op.NATIVE, stack, -1, -1, cast(s64) NativeValue.STACK);
+	initialization := new_register();
+	emit(Op.CALLBACK, initialization, -1, CALLBACK_VALUE, 0);
+	call_runtime("begin_call", stack, initialization);
+
+	values: Array(s64);
+	next := 0;
+	for it: params.list() {
+		if !is_view(it) && !is_basic(it, Basic.STRING) { values.add(next); next++; continue; }
+		place := new_register();
+		emit(Op.LOCAL_ADDRESS, place, -1, -1, new_memory(16));
+		if is_view(it) {
+			emit(Op.STORE, Kind.U64, place, next, -1);
+			emit(Op.STORE, Kind.S64, place, next + 1, -1, VIEW_COUNT);
+			next += 2;
+		}
+		else { call_runtime("text_from_c", place, next); next++; }
+		values.add(place);
+	}
+
+	first := new_registers(max(values.count, 1));
+	for i: 0..values.count - 1 { emit(Op.MOVE, first + i, values[i]); }
+	emit(Op.CALL, first, first, values.count, exported.called);
+	copy_results(first, returned);
+	result := first;
+	if returns_text { result = call_runtime("text_to_c", first); }
+	if returns_view {
+		arguments: Array(s64);
+		arguments.add(first);
+		arguments.add(constant(size_of(returned[0].element)));
+		arguments.add(next);
+		result = call_runtime("list_to_c", arguments);
+	}
+	call_runtime("end_call");
+	emit(Op.RETURN, -1, if returned.count > 0 then result else -1, returned.count, 0);
+}

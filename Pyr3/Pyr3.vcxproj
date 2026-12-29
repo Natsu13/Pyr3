@@ -90,6 +90,7 @@
     <ClCompile Include="BytecodeRunner.cpp" />
     <ClCompile Include="CodeManager.cpp" />
     <ClCompile Include="Copier.cpp" />
+    <ClCompile Include="Exports.cpp" />
     <ClCompile Include="DirectiveResolver.cpp" />
     <ClCompile Include="Interpret.cpp" />
     <ClCompile Include="Lexer.cpp" />

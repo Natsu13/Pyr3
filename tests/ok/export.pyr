@@ -1,0 +1,52 @@
+//library: export.pyr
+File :: #import "file";
+
+area :: (width: f64, height: f64) -> f64 #foreign "export.dll";
+greet :: (name: string) -> string #foreign "export.dll";
+sum_all :: (values: ptr, count: s64) -> s64 #foreign "export.dll";
+double_all :: (values: ptr, count: s64, other: s64) #foreign "export.dll";
+numbers :: (count: s64, result_count: *s64) -> *s64 #foreign "export.dll";
+many :: (a: s8, b: float, c: u16, d: f64, e: s32, f: float, g: bool, h: s32, i: string, j: ptr, j_count: s64, k: f64) -> float #foreign "export.dll";
+next_color :: (color: s32) -> s32 #foreign "export.dll";
+Point :: struct #c_struct { name: u8; x: f64; y: float; class: s16[3]; next: *Point; }
+move :: (point: *Point, x: f64) -> *Point #foreign "export.dll";
+count_calls :: () -> s64 #foreign "export.dll";
+prepared_text :: () -> ptr #foreign "export.dll";
+collected :: (count: s64) -> string #foreign "export.dll";
+in_threads :: () -> s64 #foreign "export.dll";
+from_part :: () -> bool #foreign "export.dll";
+export_free :: (address: ptr) #foreign "export.dll";
+
+main :: () {
+	println(IS_LIBRARY);
+	println(from_part());
+	println(area(3.0, 4.5));
+	println(greet("Natsu"));
+	println("'%s'", greet(""));
+	list: s64[3] = { 1, 2, 39 };
+	println(sum_all(list.data, 3));
+	println(sum_all(0, 0));
+	small: s32[2] = { 5, -6 };
+	double_all(small.data, 2, 7);
+	println("%d %d", small[0], small[1]);
+	count := 0;
+	made := numbers(5, &count);
+	println("%d: %d %d", count, made[2], made[4]);
+	export_free(made);
+	export_free(numbers(0, &count));
+	export_free(0);
+	println(count);
+	println(many(-3, 1.5, 65535, 2.25, -100000, 0.5, true, 2, "text", "abc".data, 3, 9.125));
+	println(next_color(0));
+	point: Point;
+	point.x = 2.0;
+	moved := move(&point, 0.5);
+	println("%.2f %d %s", point.x, point.class[2], moved == &point);
+	for 1..100000 { export_free(prepared_text()); }
+	println(count_calls());
+	println(collected(5000));
+	println(in_threads());
+
+	header, is_read := File.read("export.h");
+	print(header);
+}

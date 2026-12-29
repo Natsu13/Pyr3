@@ -37,6 +37,7 @@ void ImageGenerator::find_used() {
 	used.assign(ends.size(), false);
 	imports.assign(program.foreigns.size(), -1);
 	vector<int> waiting = program.startup;
+	for (auto& it : program.exports) waiting.push_back(it.index);
 	waiting.push_back(program.fail_procedure);
 	if (program.trap_procedure >= 0) waiting.push_back(program.trap_procedure);
 	while (!waiting.empty()) {

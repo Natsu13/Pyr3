@@ -39,7 +39,7 @@ start :: (code: s64, size: s64, all_lines: *Line, count: s64, place: *string, gl
 	reserve: u32 = 65536;	//report of stack overflow needs also some stack
 	SetThreadStackGuarantee(&reserve);
 	AddVectoredExceptionHandler(1, on_exception);
-	#if !IS_DIRECT_RUN { SetUnhandledExceptionFilter(on_unhandled); }	//Windows calls it only when it is in exe, compiler has its own
+	#if !IS_DIRECT_RUN && !IS_LIBRARY { SetUnhandledExceptionFilter(on_unhandled); }	//Windows calls it only when it is in exe, compiler has its own
 }
 
 write_output :: (data: ptr, size: s64) {

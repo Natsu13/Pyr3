@@ -496,6 +496,7 @@ const int AST_PROCEDURE_FLAG_CALLER    = 0x200;	//errors in the body are on the 
 const int AST_PROCEDURE_FLAG_MANY      = 0x400;	//last parameter is args: $T..., every count of arguments has its own copy. It's also generic
 const int AST_PROCEDURE_FLAG_EXPAND    = 0x800;	//@name in the body is name from the place of the call, it's also inline
 const int AST_PROCEDURE_FLAG_METHOD    = 0x1000;	//it can be called only with dot: member.get(object)
+const int AST_PROCEDURE_FLAG_EXPORT    = 0x2000;	//other programs can call it from the library
 const int AST_PROCEDURE_FLAG_BLOCK     = 0x40;	//last parameter is #block, it's placed directly where it's called
 struct AST_Procedure : public AST_Expression {
 	AST_Procedure() { type = AST_PROCEDURE; }
@@ -506,6 +507,7 @@ struct AST_Procedure : public AST_Expression {
 	AST_Block* body = NULL;
 	Token* name = NULL;
 
+	Token* export_name = NULL;		//#export("name"), NULL when it has the same name
 	AST_Expression* foreign_library_expression = NULL;
 	AST_Type* value_type = NULL;	//type of the procedure used as value
 	Token* used_at = NULL;			//copy of generic procedure, the first call of it
@@ -580,6 +582,7 @@ public:
 	const Target* const target;	//platform of the machine code or NULL when the bytecode is run by BytecodeRunner
 	const bool is_direct_run;	//without exe
 	bool is_testing = false;	//--test, main runs tests of the main file
+	string library_name;		//of the built library without extension, empty for normal program
 	bool is_debug = true;		//errors show calls with lines and names, otherwise only addresses
 	const int pointer_size;
 

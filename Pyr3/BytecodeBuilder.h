@@ -125,6 +125,10 @@ private:
 	int build_enum_name(AST_Enum* type, int reg);
 	bool is_in_runtime(Token* token);
 	bool find_entry_points(AST_Block* main_block);
+	void check_exports(const vector<AST_Block*>& modules);
+	void check_export(AST_Declaration* declaration);
+	void add_exports();
+	void build_export(const ExportedProcedure& exported);
 	void build_procedure(int index);
 
 	void check_redefinition(AST_Block* block);

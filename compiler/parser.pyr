@@ -1067,6 +1067,15 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 				flag = ONLY_METHOD;
 			}
 			case "foreign" { flag = IS_FOREIGN; procedure.library = parse_operand(); }
+			case "export" {
+				if current_scope != main_scope { fail(directive, "#export can be used only outside of blocks"); }
+				flag = IS_EXPORTED;
+				if eat_if(TokenType.LEFT_PARENTHESE) {	//#export("other_name")
+					if !is(TokenType.STRING) { fail(token(), "Expected name in quotes after #export"); }
+					procedure.export_name = eat();
+					expect(TokenType.RIGHT_PARENTHESE, "after name of #export");
+				}
+			}
 			else {
 				if directive.value != "implicit" || !is_conversion { fail(directive, "Unknown directive '%' in procedure", directive.value); }
 				flag = IS_IMPLICIT;
@@ -1082,7 +1091,7 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 		is_in_expand = saved_expand;
 		procedure.body.of_procedure = procedure;
 	}
-	other_flags := procedure.flags & (IS_COMPILER | IS_INTERNAL | IS_INTRINSIC | IS_FOREIGN | IS_C_CALL);
+	other_flags := procedure.flags & (IS_COMPILER | IS_INTERNAL | IS_INTRINSIC | IS_FOREIGN | IS_C_CALL | IS_EXPORTED);
 	if has(procedure, IS_INLINE) && (procedure.body == 0 || other_flags != 0 || has(procedure, HAS_BLOCK)) {
 		if has(procedure, IS_EXPAND) { fail(procedure.token, "Procedure with #expand must be normal procedure with body"); }
 		if has(procedure, IS_CALLER) { fail(procedure.token, "Procedure with #caller must be normal procedure with body"); }
@@ -1093,6 +1102,7 @@ parse_procedure :: (is_conversion: bool) -> *Node {
 		if procedure.body == 0 || other_flags != 0 { fail(procedure.token, "Procedure with #block must be normal procedure with body"); }
 	}
 	if has(procedure, HAS_MANY) && (procedure.body == 0 || other_flags != 0) { fail(procedure.token, "Procedure with '...' must be normal procedure with body"); }
+	if has(procedure, IS_EXPORTED) && (procedure.body == 0 || other_flags != IS_EXPORTED || has(procedure, IS_GENERIC_PROCEDURE | ONLY_METHOD)) { fail(procedure.token, "Procedure with #export must be normal procedure with body"); }
 	procedure_name = saved_name;
 	return procedure;
 }
@@ -1175,6 +1185,7 @@ parse_operator :: () -> *Node {
 	procedure := parse_procedure(is_conversion);
 	node.procedure = procedure;
 	if has(procedure, IS_EXPAND) { fail(node.token, "Operator can't have #expand"); }
+	if has(procedure, IS_EXPORTED) { fail(node.token, "Operator can't have #export"); }
 	for it: procedure.header.items.list() { if it.default_value != 0 { fail(it.token, "Parameter of operator can't have default value"); } }
 	is_wrong := is_generic_operator(node);
 	if is_conversion {

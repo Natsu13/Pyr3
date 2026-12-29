@@ -1,0 +1,1 @@
+from_part :: () -> bool #export { return IS_LIBRARY; }

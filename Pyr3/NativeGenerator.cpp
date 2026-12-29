@@ -29,8 +29,9 @@ NativeImage NativeGenerator::generate() {
 	for (int i = 0; i < count; i++) labels.push_back(code.new_label());
 
 	for (int i = 0; i < count; i++) if (used[i]) generate_procedure(i, ends[i]);
+	for (auto& it : program.exports) callbacks.insert({ it.index, code.new_label() });
 	generate_callbacks();
-	generate_entry();
+	if (program.exports.empty()) generate_entry();
 	code.finish_labels();
 	generate_lines();
 	return move(image);
@@ -117,7 +118,7 @@ void NativeGenerator::generate_procedure(int index, int end) {
 	function.start = code.position();
 	frame = stack_size + 8 * (int)saved.size();
 	auto& info = program.procedures[index];
-	bool is_ours = info.procedure == NULL || !is_library(info.procedure->token);
+	bool is_ours = info.procedure == NULL ? index == program.init_procedure : !is_library(info.procedure->token);	//procedures made for #export are nobody's
 	procedure_index = index;
 	lines.push_back({ function.start, add_string(is_ours && info.procedure != NULL && program.is_debug ? info.name : ""), frame | LINE_START | (is_ours ? 0 : LINE_LIBRARY) });
 	image.places.push_back({ function.start, native.code[0].token, index, false });
@@ -300,7 +301,8 @@ void NativeGenerator::generate_callbacks() {
 		function.start = code.position();
 		image.places.push_back({ function.start, NULL, -1, false });
 		lines.push_back({ function.start, add_string(""), LINE_OUTSIDE });
-		int size = 56 + (max(results[it.first] - 4, 0) + 1) / 2 * 16;	//other results are there too
+		int count = (int)called.callback_parameters.size();
+		int size = 56 + (max(count - 4, 0) + max(results[it.first] - 4, 0) + 1) / 2 * 16;	//other results are there too
 		function.stack_size = size;
 		if (platform.is_arm) open_arm_frame(function, size);
 		else code.open_frame(size);
@@ -313,14 +315,22 @@ void NativeGenerator::generate_callbacks() {
 			code.move(RCX, platform.arguments[0]);
 			code.move(RDX, platform.arguments[1]);
 		}
-		for (size_t i = 0; i < called.callback_parameters.size(); i++)
-			if (kind_size(called.callback_parameters[i]) < 8) code.extend(ARGUMENT_REGISTERS[i], ARGUMENT_REGISTERS[i], called.callback_parameters[i]);
+		for (int i = 0; i < count; i++) {
+			auto kind = called.callback_parameters[i];
+			if (i >= 4) { //behind the frame, address of return and place for the first four
+				code.extend(RAX, Operand(RSP, size + 8 + 8 * i), kind);
+				code.store(Operand(RSP, 8 * i), RAX);
+			}
+			else if (is_float_kind(kind)) code.store_float(ARGUMENT_REGISTERS[i], i, kind == KIND_F64);
+			else if (kind_size(kind) < 8) code.extend(ARGUMENT_REGISTERS[i], ARGUMENT_REGISTERS[i], kind);
+		}
 		code.move(RAX, current_place);
 		code.store(Operand(RSP, size - 16), RAX);
 		code.call(labels[it.first]);
 		code.move(RCX, Operand(RSP, size - 16));
 		code.store(current_place, RCX);
 		if (!called.callback_returns) code.zero(RAX);
+		else if (is_float_kind(called.callback_result)) code.load_float(0, RAX, called.callback_result == KIND_F64);
 		if (platform.is_arm) code.move(RCX, RAX);
 
 		if (platform.is_arm) close_arm_frame(function, size);
@@ -331,7 +341,9 @@ void NativeGenerator::generate_callbacks() {
 		code.ret();
 		function.end = code.position();
 		image.functions.push_back(function);
+		for (auto& exported : program.exports) if (exported.index == it.first) image.exports.push_back({ exported.name, function.start });
 	}
+	sort(image.exports.begin(), image.exports.end());
 }
 
 void NativeGenerator::generate_entry() {

@@ -1,0 +1,13 @@
+Loose :: struct { a: s64; }
+a :: (x: Loose) #export { }
+b :: (x: s64[3]) #export { }
+c :: (x: string[..]) #export { }
+d :: (x: (s64) -> s64) #export { }
+e :: () -> s64, s64 #export { return 1, 2; }
+f :: () -> Loose #export { x: Loose; return x; }
+double :: () #export { }
+g :: () #export("a b") { }
+h :: () #export("same") { }
+same :: () #export { }
+i := () #export { };
+main :: () { }

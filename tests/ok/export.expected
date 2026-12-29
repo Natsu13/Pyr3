@@ -1,0 +1,56 @@
+false
+true
+13.5
+Ahoj Natsu, ěšč
+'Ahoj , ěšč'
+42
+0
+10 -12
+5: 4 16
+0
+-3 1.50 65535 2.25 -100000 0.50 true Blue 'text' 3 9.125
+2
+1
+2.50 -7 true
+2
+text 5000!
+7998000
+//Created by Pyr3
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct Point Point;
+
+struct Point {
+	uint8_t name;
+	double x;
+	float y;
+	int16_t class_[3];
+	Point* next;
+};
+
+bool from_part(void);
+double area(double width, double height);
+char* greet(const char* name);	//it must be freed by export_free
+int64_t sum_all(const int64_t* values, int64_t values_count);
+void double_all(int32_t* values, int64_t values_count, int64_t values_count_);
+int64_t* numbers(int64_t count, int64_t* result_count);	//it must be freed by export_free
+float many(int8_t a, float b, uint16_t c, double d, int32_t e, float f, bool g, int32_t h, const char* i, const uint8_t* j, int64_t j_count, double k);
+int32_t next_color(int32_t color);
+Point* move(Point* point, double x);
+void unknown(void* register_, void* any, void* texts, int32_t** numbers);
+int64_t count_calls(void);
+char* prepared_text(void);	//it must be freed by export_free
+char* collected(int64_t count);	//it must be freed by export_free
+int64_t in_threads(void);
+int64_t fail_now(int64_t index);
+void export_free(void* address);
+
+#ifdef __cplusplus
+}
+#endif

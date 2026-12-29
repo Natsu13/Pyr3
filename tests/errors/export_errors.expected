@@ -1,0 +1,10 @@
+export_errors.pyr:2,7 error: Procedure with #export can't have parameter 'struct<Loose>'
+export_errors.pyr:3,7 error: Procedure with #export can't have parameter 's64[3]'
+export_errors.pyr:4,7 error: Procedure with #export can't have parameter 'string[..]'
+export_errors.pyr:5,7 error: Procedure with #export can't have parameter '(s64) -> s64'
+export_errors.pyr:6,6 error: Procedure with #export can return only one value
+export_errors.pyr:7,6 error: Procedure with #export can't return 'struct<Loose>'
+export_errors.pyr:8,1 error: 'double' can't be name of procedure in C, use #export("other_name")
+export_errors.pyr:9,17 error: 'a b' can't be name of procedure in C, use #export("other_name")
+export_errors.pyr:11,1 error: Procedure 'same' is already exported
+export_errors.pyr:12,6 error: Procedure with #export must have constant name

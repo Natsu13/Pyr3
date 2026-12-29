@@ -326,11 +326,14 @@ Program& BytecodeBuilder::build(const vector<AST_Block*>& modules) {
 			if (it->type == AST_OPERATOR && !(((AST_Operator*)it)->procedure->flags & (AST_PROCEDURE_FLAG_BLOCK | AST_PROCEDURE_FLAG_GENERIC))) procedure_index(((AST_Operator*)it)->procedure);
 	}
 
-	if (!find_entry_points(modules[0])) return program;
+	check_exports(modules);
+	bool is_library = !interpret->library_name.empty();
+	if (!is_library && !find_entry_points(modules[0])) return program;
 
 	//Building of procedure can add next procedures
 	build_procedures();
-	if (runtime != NULL && interpret->get_error_count() < 20) { //everything what the program uses is known
+	if (is_library) add_exports();
+	else if (runtime != NULL && interpret->get_error_count() < 20) { //everything what the program uses is known
 		program.startup = { program.init_procedure, program.start_procedure };
 		for (auto& it : program.foreigns) {
 			if (_stricmp(it.library.substr(0, it.library.find('.')).c_str(), interpret->target->library) != 0) continue;
@@ -475,6 +478,7 @@ void BytecodeBuilder::build_procedure(int index) {
 	caller = NULL;
 	is_stopped = false;
 	code.address = (int)program.code.size();
+	for (auto& it : program.exports) if (it.index == index) return build_export(it);
 
 	try {
 		if (procedure->body == NULL) interpret->fail(procedure->token, "Procedure '%s' has no body", code.name.c_str());

@@ -27,6 +27,8 @@ static bool build_linux_arm64(const Program& program, const fs::path& file, bool
 
 bool is_page(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".html") == 0; }
 
+bool is_library_file(const fs::path& file) { return _stricmp(file.extension().u8string().c_str(), ".dll") == 0; }
+
 static string base64(const string& bytes) {
 	const char* letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 	string result;

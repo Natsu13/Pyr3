@@ -116,6 +116,7 @@ load_prelude :: (path: string) -> *Node {
 	code = add_builtin(code, "FIRST_ARGUMENT", format("FIRST_ARGUMENT :: %;", to_string(first_argument), "", ""));
 	code = add_builtin(code, "IS_DIRECT_RUN", format("IS_DIRECT_RUN :: %;", to_string(is_direct_run), "", ""));
 	code = add_builtin(code, "IS_TEST", format("IS_TEST :: %;", to_string(is_testing), "", ""));
+	code = add_builtin(code, "IS_LIBRARY", format("IS_LIBRARY :: %;", to_string(library_stem != ""), "", ""));
 	code = add_builtin(code, "IS_DEBUG", format("IS_DEBUG :: %;", to_string(is_debug), "", ""));
 	code = add_builtin(code, "IS_MEMORY_RUN", "IS_MEMORY_RUN :: false;");	//--memory is only in the compiler in C++
 	parse_code("builtins", code, prelude);
@@ -206,7 +207,7 @@ add_empty_main :: () {
 		}
 		if node.kind != NodeKind.OPERATOR && node.kind != NodeKind.STORED { has_code = true; }
 	}
-	if !has_code { fail(0, "Procedure main not found"); }
+	if !has_code && library_stem == "" { fail(0, "Procedure main not found"); }
 
 	block := parse_code(program.token.code.name, "main :: () { }", 0);
 	block.token.code.text = program.token.code.text;	//the first line of the file is printed with bytecode

@@ -19,6 +19,7 @@
 static void print_help() {
 	printf("Usage: Pyr3 [options] file.pyr [arguments of the program]\n\n"
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
+		"                      --build=name.dll is library with procedures marked by #export, name.h is for C\n"
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
 		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm. --build=name.html is page with it\n"
@@ -68,7 +69,16 @@ static int run_tests(const Program& program, const vector<wstring>& names, bool 
 static int build_exe(const Program& program, const Target* target, const fs::path& source, const string& name, bool without_console) {
 	fs::path exe = name.empty() ? source.stem() : fs::path(name);
 	string extension = target->extension;
-	if (!extension.empty() && !(is_wasm(target) && is_page(exe)) && _stricmp(exe.extension().u8string().c_str(), extension.c_str()) != 0) exe += extension;
+	bool is_library = !program.exports.empty() && !program.library_name.empty();
+	if (!extension.empty() && !is_library && !(is_wasm(target) && is_page(exe)) && _stricmp(exe.extension().u8string().c_str(), extension.c_str()) != 0) exe += extension;
+
+	fs::path header = exe;
+	header.replace_extension(".h");
+	string old;
+	if (is_library && Utils::load_file(header, old) && old.compare(0, 17, "//Created by Pyr3") != 0) {
+		printf("File '%s' isn't created by Pyr3, so the library can't be next to it\n", header.u8string().c_str());
+		return 2;
+	}
 
 	error_code error;
 	if (fs::equivalent(exe, Utils::exe_file(), error) || !target->build(program, exe, without_console)) {
@@ -76,6 +86,16 @@ static int build_exe(const Program& program, const Target* target, const fs::pat
 		return 2;
 	}
 	printf("%s created\n", exe.u8string().c_str());
+	if (is_library) {
+		ofstream output(header, ios::binary | ios::trunc);
+		output.write(program.header.data(), (streamsize)program.header.size());
+		output.close();
+		if (output.fail()) {
+			printf("File '%s' can't be written\n", header.u8string().c_str());
+			return 2;
+		}
+		printf("%s created\n", header.u8string().c_str());
+	}
 	return 0;
 }
 
@@ -256,6 +276,11 @@ int main(int argc, char* argv[])
 	}
 
 	if (target == NULL) target = find_target(is_page(fs::u8path(build_name)) ? "wasm" : "");
+	bool is_library = build && is_library_file(fs::u8path(build_name));
+	if (is_library && target != find_target("windows-x64")) {
+		printf("Library .dll can be only for windows-x64\n");
+		return 2;
+	}
 	if (test && (!addresses.empty() || print_memory || !memory_lines.empty() || print_tokens || (build && run))) {
 		printf("--test can be used only with one of --build and --run and without --address, --memory and --tokens\n");
 		return 2;
@@ -327,6 +352,7 @@ int main(int argc, char* argv[])
 	if (!build) interpret.first_argument = first_argument;
 	interpret.is_debug = !build || is_debug || test;
 	interpret.is_testing = test;
+	if (is_library && !test) interpret.library_name = fs::u8path(build_name).stem().u8string();
 	bool with_variables = build && is_debug && !optimize && !test;
 	if (with_variables) builder.show_variables();
 	if (!use_checks) builder.disable_checks();

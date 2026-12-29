@@ -6,7 +6,7 @@
 //  Procedures    #inline  #caller  #expand  #block  #method  #must  #implicit
 //  Switch        #complete
 //  Struct        #compare
-//  System        #foreign  #c_call  #c_struct  #asm
+//  System        #foreign  #c_call  #export  #c_struct  #asm
 
 
 //---------------------------------------- Files
@@ -201,6 +201,9 @@ structs :: () {
 Packed :: struct { small: u8; big: s64; }
 Aligned :: struct #c_struct { small: u8; big: s64; }
 
+//#export is procedure for other programs, --build=name.dll makes library with it. Here it changes nothing
+to_fahrenheit :: (celsius: f64) -> f64 #export { return celsius * 1.8 + 32.0; }
+
 //#foreign is procedure from library of the system, on Linux it can be also direct call of the kernel
 #if OS == Windows {
 	GetCurrentProcessId :: () -> u32 #foreign "kernel32.dll";
@@ -237,7 +240,8 @@ count_ones :: (number: u64) -> s64 {
 }
 
 system :: () {
-	title("#c_struct, #foreign, #c_call, #asm");
+	title("#c_struct, #export, #foreign, #c_call, #asm");
+	println(to_fahrenheit(20.0));
 	print("packed %d bytes, aligned %d bytes\n", sizeof(Packed), sizeof(Aligned));
 	print("process has number: %s\n", process_id() > 0);
 	callback();

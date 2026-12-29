@@ -1,0 +1,56 @@
+//Library for tests/ok/export.pyr
+Color :: enum { Red; Green; Blue; }
+Point :: struct #c_struct { name: u8; x: f64; y: float; class: s16[3]; next: *Point; }
+Loose :: struct { a: u8; b: s64; }
+Threads :: #import "thread";
+#import "export_part";
+#import "memory";
+
+calls := 0;
+prepared := make_text();		//it's ready before the first call
+make_text :: () -> string { return "prepared"; }
+
+area :: (width: f64, height: f64) -> f64 #export { return width * height; }
+greet :: (name: string) -> string #export { calls++; return "Ahoj " + name + ", ěšč"; }
+sum :: (values: s64[..]) -> s64 #export("sum_all") {
+	result := 0;
+	for it: values { result += it; }
+	return result;
+}
+double_all :: (values: s32[], values_count: s64) #export { for *it: values { *it *= 2; } }
+numbers :: (count: s64) -> s64[] #export {
+	result: *s64 = malloc(count * 8);
+	for i: 0..count - 1 { result[i] = i * i; }
+	return result[0..count - 1];
+}
+many :: (a: s8, b: float, c: u16, d: f64, e: s32, f: float, g: bool, h: Color, i: string, j: u8[..], k: f64) -> float #export {
+	print("%d %.2f %d %.2f %d %.2f %s %s '%s' %d %.3f\n", a, b, c, d, e, f, g, h, i, j.count, k);
+	return b + f;
+}
+next_color :: (color: Color) -> Color #export { return if color == .Red then Color.Green else .Blue; }
+move :: (point: *Point, x: f64) -> *Point #export { point.x += x; point.class[2] = -7; return point; }
+unknown :: (register: *Loose, any: ptr, texts: *string, numbers: **s32) #export { }
+count_calls :: () -> s64 #export { return calls; }
+prepared_text :: () -> string #export { return prepared; }
+
+//Collector must not free what is returned
+collected :: (count: s64) -> string #export {
+	gc: GarbageCollector;
+	result := "";
+	gc.use() { for i: 1..count { result = "text " + to_string(i); } gc.collect(); result = result + "!"; }
+	return result;
+}
+
+Part :: struct { from: s64; result: s64; }
+work :: (part: *Part) { for i: part.from..part.from + 999 { part.result += i; } }
+in_threads :: () -> s64 #export {
+	parts: Part[4];
+	for *it, i: parts { it.from = i * 1000; }
+	Threads.each(parts, work);
+	result := 0;
+	for it: parts { result += it.result; }
+	return result;
+}
+
+fail_now :: (index: s64) -> s64 #export { list: s64[3]; return list[index]; }
+main :: () { println("nobody calls it"); }

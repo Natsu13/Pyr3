@@ -1,0 +1,23 @@
+//Library for programs in C and other languages:
+//  Pyr3 --build=geometry.dll examples\geometry.pyr
+//It creates also geometry.h, returned texts and arrays must be freed by geometry_free
+Point :: struct #c_struct { x: f64; y: f64; }
+
+greet :: (name: string) -> string #export { return "Hello " + name; }
+
+average :: (values: f64[..]) -> f64 #export {
+	if values.count == 0 { return 0.0; }
+	sum: f64;
+	for it: values { sum += it; }
+	return sum / values.count;
+}
+
+move_all :: (points: Point[], x: f64, y: f64) #export("move_points") {
+	for *it: points { it.x += x; it.y += y; }
+}
+
+//Only for normal run, the library doesn't call it
+main :: () {
+	values: f64[3] = { 1.0, 2.0, 6.0 };
+	println("%s, average is %.1f", greet("Pyr3"), average(values));
+}

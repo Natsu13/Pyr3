@@ -93,7 +93,7 @@ void DirectiveResolver::add_empty_main() {
 		}
 		if (it->type != AST_OPERATOR && it->type != AST_STORED) has_code = true;
 	}
-	if (!has_code) interpret->fail(NULL, "Procedure main not found");
+	if (!has_code && interpret->library_name.empty()) interpret->fail(NULL, "Procedure main not found");
 
 	Lexer lexer(interpret, program->token->file_name, "main :: () { }");
 	lexer.lex();

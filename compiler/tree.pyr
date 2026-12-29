@@ -69,6 +69,7 @@ Node :: struct {
 	header: *Node;
 	body: *Node;			//also WHILE, FOR, DEFER, BLOCK_CALL
 	library: *Node;
+	export_name: *Token;	//#export("name"), 0 when it has the same name
 	musts: s64;				//bit for every returned value with #must
 	names: Array(*Token);	//BLOCK_CALL, for UNARY names of the last arguments: f(1, count = 5), for BLOCK of the last values: { 1, y = 2 }
 
@@ -220,6 +221,7 @@ IS_CALLER :: 512;		//errors in the body are on the line of the call, it's also i
 HAS_MANY :: 1024;		//last parameter is args: $T..., every count of arguments has its own copy. It's also generic
 IS_EXPAND :: 2048;		//@name in the body is name from the place of the call, it's also inline
 ONLY_METHOD :: 4096;	//it can be called only with dot: member.get(object)
+IS_EXPORTED :: 8192;	//other programs can call it from the library
 IS_IMPLICIT :: 256;		//only for operator cast, it's used also without cast
 
 //Operations of UNARY

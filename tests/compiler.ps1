@@ -62,10 +62,12 @@ try {
         Where-Object { $_.Name -ne 'too_nested.pyr' }
     $index = 0
     foreach ($file in $files) {
-        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize', 'linux-arm64', 'linux-arm64 --debug', 'linux-arm64 --debug --no-optimize', 'wasm', 'wasm --no-optimize') {
-            $extension = if ($target -eq 'wasm') { '.wasm' } elseif ($target -like 'wasm*') { '.html' } else { '.exe' }
+        foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize', 'linux-arm64', 'linux-arm64 --debug', 'linux-arm64 --debug --no-optimize', 'wasm', 'wasm --no-optimize', 'windows-x64 dll', 'windows-x64 dll --debug', 'windows-x64 dll --debug --no-optimize') {
+            $isLibrary = $target -like '*dll*'
+            if ($isLibrary -and $file.Directory.Name -ne 'library') { continue }
+            $extension = if ($isLibrary) { '.dll' } elseif ($target -eq 'wasm') { '.wasm' } elseif ($target -like 'wasm*') { '.html' } else { '.exe' }
             $index++
-            $jobs += @{ File = $file.FullName; Target = $target; First = "$folder\a\$index$extension"; Second = "$folder\b\$index$extension" }
+            $jobs += @{ File = $file.FullName; Target = $target.Replace(' dll', ''); Header = $isLibrary; First = "$folder\a\$index$extension"; Second = "$folder\b\$index$extension" }
         }
     }
 
@@ -86,6 +88,10 @@ try {
                 if ($job.Target -like 'windows*--debug*' -and $a -ceq $b) { # file for debugger
                     $a = Get-Content64 ([IO.Path]::ChangeExtension($job.First, '.pdb'))
                     $b = Get-Content64 ([IO.Path]::ChangeExtension($job.Second, '.pdb'))
+                }
+                if ($job.Header -and $a -ceq $b) {
+                    $a = Get-Content64 ([IO.Path]::ChangeExtension($job.First, '.h'))
+                    $b = Get-Content64 ([IO.Path]::ChangeExtension($job.Second, '.h'))
                 }
                 if ($a -ceq $b) { continue }
                 $expected = "$($a.Length * 3 / 4) bytes"
