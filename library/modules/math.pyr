@@ -26,15 +26,18 @@ sqrt :: (x: f64) -> f64 {
 				str d0, result
 			}
 		}
-		else {
+		else #if ARCH == X64 {
 			#asm {
 				sqrtsd xmm0, x
 				movsd result, xmm0
 			}
 		}
+		else #if ARCH == WASM { result = wasm_sqrt(x); }
 		return result;
 	}
 }
+
+#if ARCH == WASM { wasm_sqrt :: (x: f64) -> f64 #foreign "wasm f64.sqrt"; }		//directly the instruction
 
 //Root of a * a + b * b, length of the vector
 length :: (a: f64, b: f64) -> f64 { return sqrt(a * a + b * b); }

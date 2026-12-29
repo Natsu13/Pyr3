@@ -1559,7 +1559,7 @@ build_foreign_call :: (procedure: *Node, params: Array(*Node), returned: Array(*
 	if returned.count > 0 { foreign.result = kind_of(returned[0]); }
 	foreigns.add(foreign);
 
-	if !is_in_runtime(where) { call_runtime("flush"); }	//foreign procedure can print or wait
+	if !is_in_runtime(where) && !starts_with(foreign.library, "wasm ") { call_runtime("flush"); }	//foreign procedure can print or wait
 	emit(Op.CALL_FOREIGN, first, first, params.count, foreigns.count - 1);
 	if returned.count == 0 { return; }
 

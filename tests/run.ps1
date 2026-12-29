@@ -190,8 +190,6 @@ $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'er
 #Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
 $not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'file_module', 'folder_module', 'garbage_collector', 'input_module', 'memory_places', 'prelude_own', 'process_module',
     'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow'
-#These aren't done yet: modules which need the system
-$not_in_wasm += 'math_module', 'ok\membersof_array', 'random_module'
 $tests = foreach ($test in Get-ChildItem $folders) {
     $name = "$($test.Directory.Name)\$($test.BaseName)"
     if ($isArm -and $name -in $only_x64) { continue }

@@ -5,6 +5,7 @@
 #include "Arm64Encoder.h"
 #include "CodeManager.h"
 #include "Copier.h"
+#include "ImageGenerator.h"
 #include "Utils.h"
 #include <functional>
 
@@ -3303,7 +3304,7 @@ int BytecodeBuilder::build_call_procedure(AST_Procedure* procedure, const vector
 			kinds.push_back(types->is_aggregate(type) ? KIND_POINTER : kind_of(type));
 		}
 		program.foreigns.push_back({ ((AST_Literal*)library)->string_value, procedure->name->value, kinds, returned.empty() ? KIND_S64 : kind_of(returned[0]), !returned.empty() });
-		if (runtime != NULL && !is_in_runtime(where)) call_runtime("flush", {}); //foreign procedure can print or wait
+		if (runtime != NULL && !is_in_runtime(where) && !is_wasm_instruction(program.foreigns.back())) call_runtime("flush", {}); //foreign procedure can print or wait
 		emit(OP_CALL_FOREIGN, first, first, count, (long long)program.foreigns.size() - 1);
 		if (returned.empty()) return first;
 

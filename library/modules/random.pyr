@@ -78,7 +78,7 @@ move :: (it: *Generator) -> u64 {
 				str x2, result
 			}
 		}
-		else {
+		else #if ARCH == X64 {
 			#asm {
 				mov rdx, it
 				mov rcx, STEP
@@ -88,6 +88,7 @@ move :: (it: *Generator) -> u64 {
 				mov result, rax
 			}
 		}
+		else #if ARCH == WASM { it.state += STEP; result = it.state; }	//no threads are there
 		return result;
 	}
 }
@@ -95,6 +96,7 @@ move :: (it: *Generator) -> u64 {
 #if OS == Linux {
 	start_seed :: () -> u64 { value: u64 = 0; sys_getrandom(cast(ptr) &value, 8, 0); return value; }
 }
+else #if OS == Web { start_seed :: () -> u64 { return cast(u64) web_random() * STEP; } }
 else {
 	start_seed :: () -> u64 {
 		count := 0;

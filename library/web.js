@@ -34,6 +34,7 @@ function run_program(bytes, is_console, write) {
 		web_is_console() { return is_console ? 1 : 0; },
 		web_time() { return BigInt(Date.now()) * 1000000n; },
 		web_clock() { return performance.now() / 1000; },
+		web_random() { return BigInt(Math.floor(Math.random() * 2 ** 53)); },
 		web_sleep: sleep,
 		web_offset(timestamp) { return -60 * new Date(Number(timestamp) * 1000).getTimezoneOffset() | 0; },
 	};
