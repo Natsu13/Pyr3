@@ -228,7 +228,7 @@ console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
 - Wrong type is `TypeError`. Runtime error is `Error` with its text, then the library can't be used anymore, but the page goes on.
 - Code outside of procedures runs when the module is imported. `print` writes to the console.
 - What can't be in [WebAssembly](#webassembly) can't be there either.
-- It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`. Older `geometry.js` is replaced only when Pyr3 created it.
+- It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`, with downloading from `http.js`. Older `geometry.js` is replaced only when Pyr3 created it.
 
 Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse` and `draw` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
 ```js
@@ -238,6 +238,7 @@ play();             // Window.open and Window.run inside
 page.stop();        // closes it as Window.close
 ```
 - Without `page.canvas` is new canvas added to the end of the page. It has as many pixels as `Window.open` wants, but style of the page can show it in other size and the mouse is still right.
+- `Http.get` and others from module `http` work in the library too, but the page waits for the answer and `timeout` isn't there. In a worker it's as everywhere.
 - Procedure with `Window.run` returns to JavaScript immediately and the browser calls the program for every picture. Code behind `Window.run` never runs, as everywhere.
 - Other procedures can be called when the window is opened, for example from buttons in the page. After closing it can be opened again, but only one can be opened at once.
 - The program has keyboard only when the canvas has focus, click on it is enough. Until then the wheel moves the page.
@@ -249,9 +250,9 @@ Pyr3 --build --target=wasm game.pyr
 node library\web\web.js game.wasm
 ```
 Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
-and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js` and `events.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
+and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js`, `events.js` and `http.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
 - `#asm`, threads, files, input from keyboard in the console and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
-- Modules which don't need the system work, also `math`, `random`, `time` and `console`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
+- Modules which don't need the system work, also `math`, `random`, `time`, `console` and downloading by `http`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
 - Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.
 - Memory of WebAssembly starts at address 1024 of the program, so JavaScript must subtract 1024 from every pointer.
 - JavaScript can call any procedure of the program. Value of procedure given to `#foreign "web"` is index to the exported `table`, all its parameters are `BigInt`.
@@ -543,7 +544,9 @@ Files for import in folder `library/modules`, the build copies them to `modules`
     Own procedure can decide too: `check :: (certificate: *Tls.Certificate) -> bool { return certificate.fingerprint == "5f0c..."; }` and `request.check = check;`. It's called for every connection,
     `certificate` has `host`, `error` (empty when it's right), `owner`, `issuer` and `fingerprint` (SHA-256). `request.check = Tls.accept_any;` takes also wrong certificates, it's only for testing because anybody on the way can read the data.
     Redirect from `https` to `http` is error. The server is only without `https`, programs as nginx or Caddy can give it
-  - It isn't in WebAssembly. The whole server is in `examples/notes.pyr`
+  - In [WebAssembly](#webassembly) downloads the browser, so `get`, `post` and `send` are the same, but other servers must allow it by `Access-Control-Allow-Origin` and page with `https` can't read `http`.
+    The browser also checks certificates and follows redirects, so `trusted`, `check` and `redirects` can't change it. `timeout` is for the whole answer. The server can't be there
+  - The whole server is in `examples/notes.pyr`
 - `tls` is safe connection which `https` uses, for other protocols: `connection, ok := Tls.connect("example.com", 443);` with the same `read`, `write` and `close` as in `net`.
   Windows does it alone (Schannel, TLS 1.2). On Linux it needs `libssl.so.3` or `libssl.so.1.1`, without it is only error in `connection.error`.
   Program which downloads by `http` or uses `tls` needs glibc 2.34 or newer there, only server or `net` need nothing

@@ -1,0 +1,22 @@
+//Errors of downloading in Node by web.js, answers of server are in http_library
+Http :: #import "http";
+Tls :: #import "tls";
+
+show :: (name: string, response: Http.Response, ok: bool) { println("%s: %s %d [%s] %s", name, ok, response.status, response.text, response.error); }
+
+response, ok := Http.get("http://127.0.0.1:9/");		//nobody is there
+show("nobody", response, ok);
+response, ok = Http.post("http://127.0.0.1:9/", "text");
+show("post", response, ok);
+response, ok = Http.get("ftp://localhost/");
+show("other", response, ok);
+response, ok = Http.get("http:///a");
+show("wrong", response, ok);
+
+request: Http.Request = { url = "https://localhost/", check = Tls.accept_any };
+response, ok = Http.send(&request);
+show("check", response, ok);
+request = { url = "http://localhost/", method = "A B" };
+response, ok = Http.send(&request);
+show("method", response, ok);
+println(Http.encode("a b"));

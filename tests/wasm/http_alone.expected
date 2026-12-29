@@ -1,0 +1,7 @@
+nobody: false 0 [] Nobody answered or the browser doesn't allow this address
+post: false 0 [] Nobody answered or the browser doesn't allow this address
+other: false 0 [] Address must start with http:// or https://
+wrong: false 0 [] Wrong address
+check: false 0 [] Only the browser can decide about certificates
+method: false 0 [] Wrong method
+a%20b

@@ -22,8 +22,8 @@ function sleep(milliseconds) {
 }
 
 //write gets bytes of the output and finish exit code. canvas is place for the window, it's only in the page, where tell says what the window wants.
-//Returns procedure for events of the window
-function run_program(bytes, is_console, write, finish, canvas, tell) {
+//load_http gives module for downloading when the program needs it. Returns procedure for events of the window
+function run_program(bytes, is_console, write, finish, load_http, canvas, tell) {
 	let exports;
 	let calls = null;
 	let is_ended = false;
@@ -32,6 +32,7 @@ function run_program(bytes, is_console, write, finish, canvas, tell) {
 	const bytes_of = (data, size) => new Uint8Array(exports.memory.buffer, Number(data) - FIRST_ADDRESS, size === undefined ? undefined : Number(size));
 	const text_of = (data, size) => new TextDecoder().decode(bytes_of(data, size));
 	const gl = typeof make_gl === 'function' ? make_gl(bytes_of) : null;		//it's in graphics.js, which is only in the page
+	let http = null;
 
 	const web = {
 		web_write(data, size) { write(bytes_of(data, size)); },
@@ -73,7 +74,8 @@ function run_program(bytes, is_console, write, finish, canvas, tell) {
 			return 1;
 		},
 	};
-	const all = new Proxy(web, { get: (target, name) => target[name] || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
+	const for_http = (name) => name.startsWith('web_http_') && (http = http || load_http(bytes_of))[name];
+	const all = new Proxy(web, { get: (target, name) => target[name] || for_http(name) || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
 
 	//Error of WebAssembly is reported by the program itself, it ends by web_exit
 	function guard(action) {
@@ -108,15 +110,16 @@ function run_program(bytes, is_console, write, finish, canvas, tell) {
 
 if (typeof require === 'function') {
 	const fs = require('fs');
+	const load_http = (bytes_of) => new Function(fs.readFileSync(require('path').join(__dirname, 'http.js'), 'utf8') + '\nreturn make_http;')()(bytes_of, require('worker_threads'));
 	run_program(fs.readFileSync(process.argv[2]), !!process.stdout.isTTY, (bytes) => {
 		for (let i = 0; i < bytes.length;) i += fs.writeSync(1, bytes, i);
-	}, (code) => process.exitCode = code);
+	}, (code) => process.exitCode = code, load_http);
 }
 else {
 	//The first message is the program with canvas, the others are events of the window
 	let add_event = null;
 	self.onmessage = (event) => {
 		if (add_event) return add_event(event.data);
-		add_event = run_program(event.data.program, true, (bytes) => self.postMessage(bytes.slice()), (code) => self.postMessage(code), event.data.canvas, (window) => self.postMessage(window));
+		add_event = run_program(event.data.program, true, (bytes) => self.postMessage(bytes.slice()), (code) => self.postMessage(code), make_http, event.data.canvas, (window) => self.postMessage(window));
 	};
 }

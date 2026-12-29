@@ -181,6 +181,10 @@
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\web\http.js">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\web\events.js">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)web</DestinationFolders>
@@ -289,6 +293,18 @@
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\modules\window.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\net.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\http.pyr">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)modules</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\modules\tls.pyr">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)modules</DestinationFolders>
     </CopyFileToFolders>

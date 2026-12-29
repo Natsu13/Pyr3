@@ -18,6 +18,9 @@
 //  check :: (certificate: *Tls.Certificate) -> bool { println("%s: %s", certificate.host, certificate.error); return certificate.fingerprint == "5f0c..."; }
 //  request: Http.Request = { url = "https://server.local/", check = check };
 //
+//In WebAssembly it's the browser who downloads, so other servers must allow it (Access-Control-Allow-Origin), there is no server and redirects, trusted and check can't be changed.
+//The program waits for it, timeout is there for the whole answer
+//
 //Server, procedure answer is called by more threads at once, so what they share needs Lock from module thread:
 //  answer :: (request: *Http.Request) -> Http.Response {
 //      if request.path == "/hello" { return Http.text("Hello"); }
@@ -95,40 +98,10 @@ post :: (url: string, text: string, type: string = "text/plain; charset=utf-8") 
 
 send :: (request: *Request) -> Response, bool {
 	response: Response;
-	place: Place;
-	method := request.method;
-	text := request.text;
-	response.error = read_url(request.url, &place);
-	if response.error == "" && !is_name(method) { response.error = "Wrong method"; }
-	is_other := false;			//other computer can't get passwords for the first one
-	for i: 0..max(request.redirects, 0) {
-		if response.error != "" { break; }
-		response.error = send_once(request, &place, method, text, is_other, &response);
-		if response.error != "" || !is_redirect(response.status) { break; }
-		target := response.header("Location");
-		if target == "" || request.redirects <= 0 { break; }
-		if i == request.redirects { response.error = "Too many redirects"; break; }
-
-		if response.status == 303 || (response.status <= 302 && method == "POST") {
-			if method != "HEAD" { method = "GET"; }
-			text = "";
-		}
-		next: Place;
-		address := join_url(&place, target);
-		response.error = read_url(address, &next);
-		free(address.data);
-		if response.error == "" && place.is_safe && !next.is_safe { response.error = "Redirect from https to http isn't safe"; }
-		if next.host != place.host || next.port != place.port || next.is_safe != place.is_safe { is_other = true; }
-		free(&place);
-		place = next;
-		if response.error == "" { response.free(); }
-	}
-	free(&place);
+	download(request, &response);
 	if response.error != "" {
-		error := response.error;
 		response.free();
 		response.status = 0;
-		response.error = error;
 		return response, false;
 	}
 	return response, true;
@@ -234,6 +207,7 @@ AGENT :: "Pyr3";
 TOO_EARLY :: "Connection ended too early";
 WRONG_ANSWER :: "The answer isn't HTTP";
 TOO_BIG :: "It's bigger than the limit";
+NOT_SAFE :: "Redirect from https to http isn't safe";
 
 State :: struct {
 	listener: Net.Server;
@@ -362,80 +336,165 @@ send_both :: (connection: *Net.Connection, head: *String.Builder, text: string) 
 }
 
 // ---------------------------------------- one question
-//Returns the error or empty text
-send_once :: (request: *Request, place: *Place, method: string, text: string, is_other: bool, response: *Response) -> string {
-	link: Tls.Connection;
-	ok: bool;
-	if place.is_safe {
-		link, ok = Tls.connect(place.host, place.port, request.timeout, request.trusted, request.check);
-		if !ok { return link.error; }
+#if OS == Web {
+	//The browser makes the connection, checks certificates and goes to other address alone
+	download :: (request: *Request, response: *Response) {
+		place: Place;
+		response.error = read_url(request.url, &place);
+		if response.error == "" && !is_name(request.method) { response.error = "Wrong method"; }
+		if response.error == "" && (request.trusted != "" || request.check != 0) { response.error = "Only the browser can decide about certificates"; }
+		if response.error == "" { response.error = ask_browser(request, &place, response); }
+		free(&place);
 	}
-	else {
-		link.net, ok = Net.connect(place.host, place.port, request.timeout);
-		if !ok { return link.net.error; }
-	}
-	defer link.close();
 
-	head: String.Builder;
-	defer String.free(&head);
-	String.add(&head, method);
-	String.add(&head, " ");
-	String.add(&head, place.path);
-	String.add(&head, " HTTP/1.1\r\n");
-	if find_header(&request.headers, "Host") == "" || is_other {
-		String.add(&head, "Host: ");
-		add_host(&head, place);
-		String.add(&head, "\r\n");
-	}
-	if find_header(&request.headers, "User-Agent") == "" { add_header_line(&head, "User-Agent", AGENT); }
-	if find_header(&request.headers, "Accept") == "" { add_header_line(&head, "Accept", "*/*"); }
-	add_headers(&head, &request.headers, is_other);
-	if text.count > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
-		String.add(&head, "Content-Length: ");
-		String.add(&head, text.count);
-		String.add(&head, "\r\n");
-	}
-	String.add(&head, "Connection: close\r\n\r\n");
-	is_sent := true;		//server can refuse long data before the end, so the answer is read anyway
-	if text.count <= BUFFER_SIZE { String.add(&head, text); }
-	if place.is_safe { is_sent = link.write(head.data, head.count) && (text.count <= BUFFER_SIZE || link.write(text)); }
-	else { is_sent = link.net.write(head.data, head.count) && (text.count <= BUFFER_SIZE || link.net.write(text)); }
-
-	reader: Reader;
-	reader.connection = &link.net;
-	reader.source = &link.net;
-	reader.read = read_open;
-	if place.is_safe { reader.source = &link; reader.read = read_safe; }
-	reader.data = malloc(BUFFER_SIZE);
-	defer free(reader.data);
-	line: String.Builder;
-	defer String.free(&line);
-	while true {
-		reader.rest = MOST_HEADERS;
-		if !read_line(&reader, &line) { return if !is_sent || error_of(&link) != "" then error_of(&link) else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
-		status := read_status(&line);
-		if status < 0 { return WRONG_ANSWER; }
+	//Returns the error or empty text
+	ask_browser :: (request: *Request, place: *Place, response: *Response) -> string {
+		question: String.Builder;
+		String.add(&question, request.method);
+		String.add(&question, if place.is_safe then "\r\nhttps://" else "\r\nhttp://");
+		add_host(&question, place);
+		String.add(&question, place.path);
+		String.add(&question, "\r\n");
+		add_headers(&question, &request.headers, false);
+		status := web_http_send(question.data, question.count, request.text.data, request.text.count, request.timeout, request.limit);
+		String.free(&question);
+		switch status {				//the same numbers are in http.js
+			case -1 { return "Nobody answered or the browser doesn't allow this address"; }
+			case -2 { return Net.TOO_LONG; }
+			case -3 { return TOO_BIG; }
+			case -4 { return NOT_SAFE; }
+		}
 		response.status = status;
-		if !read_headers(&reader, &line, &response.headers) { return if error_of(&link) != "" then error_of(&link) else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
-		if status >= 200 { break; }
-		free_headers(&response.headers);	//only information that the right one will come
+
+		reader: Reader;				//everything is already there, so it never reads more
+		reader.count = web_http_size(0);
+		reader.rest = reader.count;
+		reader.data = malloc(reader.count);
+		web_http_read(0, reader.data);
+		line: String.Builder;
+		is_right := read_headers(&reader, &line, &response.headers);
+		String.free(&line);
+		free(reader.data);
+
+		copy := new_text(web_http_size(1));
+		web_http_read(1, copy.data);
+		response.text = copy;
+		response.memory = copy.data;
+		return if is_right then "" else WRONG_ANSWER;
 	}
-	if method == "HEAD" || response.status == 204 || response.status == 304 { return ""; }
-
-	size, is_chunked, is_right := read_size(&response.headers);
-	if !is_right { return WRONG_ANSWER; }
-	if size > request.limit { return TOO_BIG; }
-	body: String.Builder;
-	defer String.free(&body);
-	error := read_body(&reader, &body, size, is_chunked, request.limit);
-	if error != "" { return if error == TOO_EARLY && error_of(&link) != "" then error_of(&link) else error; }
-	copy := String.to_string(&body);
-	response.text = copy;
-	response.memory = copy.data;
-	return "";
+	web_http_send :: (question: ptr, size: s64, text: ptr, count: s64, timeout: s64, limit: s64) -> s64 #foreign "web";
+	web_http_size :: (part: s32) -> s64 #foreign "web";		//0 are headers, 1 is text
+	web_http_read :: (part: s32, to: ptr) #foreign "web";
 }
+else #if OS == Windows || OS == Linux {
+	//Sets error when it isn't ok
+	download :: (request: *Request, response: *Response) {
+		place: Place;
+		method := request.method;
+		text := request.text;
+		response.error = read_url(request.url, &place);
+		if response.error == "" && !is_name(method) { response.error = "Wrong method"; }
+		is_other := false;			//other computer can't get passwords for the first one
+		for i: 0..max(request.redirects, 0) {
+			if response.error != "" { break; }
+			response.error = send_once(request, &place, method, text, is_other, response);
+			if response.error != "" || !is_redirect(response.status) { break; }
+			target := response.header("Location");
+			if target == "" || request.redirects <= 0 { break; }
+			if i == request.redirects { response.error = "Too many redirects"; break; }
 
-error_of :: (link: *Tls.Connection) -> string { return if link.error != "" then link.error else link.net.error; }
+			if response.status == 303 || (response.status <= 302 && method == "POST") {
+				if method != "HEAD" { method = "GET"; }
+				text = "";
+			}
+			next: Place;
+			address := join_url(&place, target);
+			response.error = read_url(address, &next);
+			free(address.data);
+			if response.error == "" && place.is_safe && !next.is_safe { response.error = NOT_SAFE; }
+			if next.host != place.host || next.port != place.port || next.is_safe != place.is_safe { is_other = true; }
+			free(&place);
+			place = next;
+			if response.error == "" { response.free(); }
+		}
+		free(&place);
+	}
+
+	//Returns the error or empty text
+	send_once :: (request: *Request, place: *Place, method: string, text: string, is_other: bool, response: *Response) -> string {
+		link: Tls.Connection;
+		ok: bool;
+		if place.is_safe {
+			link, ok = Tls.connect(place.host, place.port, request.timeout, request.trusted, request.check);
+			if !ok { return link.error; }
+		}
+		else {
+			link.net, ok = Net.connect(place.host, place.port, request.timeout);
+			if !ok { return link.net.error; }
+		}
+		defer link.close();
+
+		head: String.Builder;
+		defer String.free(&head);
+		String.add(&head, method);
+		String.add(&head, " ");
+		String.add(&head, place.path);
+		String.add(&head, " HTTP/1.1\r\n");
+		if find_header(&request.headers, "Host") == "" || is_other {
+			String.add(&head, "Host: ");
+			add_host(&head, place);
+			String.add(&head, "\r\n");
+		}
+		if find_header(&request.headers, "User-Agent") == "" { add_header_line(&head, "User-Agent", AGENT); }
+		if find_header(&request.headers, "Accept") == "" { add_header_line(&head, "Accept", "*/*"); }
+		add_headers(&head, &request.headers, is_other);
+		if text.count > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
+			String.add(&head, "Content-Length: ");
+			String.add(&head, text.count);
+			String.add(&head, "\r\n");
+		}
+		String.add(&head, "Connection: close\r\n\r\n");
+		is_sent := true;		//server can refuse long data before the end, so the answer is read anyway
+		if text.count <= BUFFER_SIZE { String.add(&head, text); }
+		if place.is_safe { is_sent = link.write(head.data, head.count) && (text.count <= BUFFER_SIZE || link.write(text)); }
+		else { is_sent = link.net.write(head.data, head.count) && (text.count <= BUFFER_SIZE || link.net.write(text)); }
+
+		reader: Reader;
+		reader.connection = &link.net;
+		reader.source = &link.net;
+		reader.read = read_open;
+		if place.is_safe { reader.source = &link; reader.read = read_safe; }
+		reader.data = malloc(BUFFER_SIZE);
+		defer free(reader.data);
+		line: String.Builder;
+		defer String.free(&line);
+		while true {
+			reader.rest = MOST_HEADERS;
+			if !read_line(&reader, &line) { return if !is_sent || error_of(&link) != "" then error_of(&link) else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
+			status := read_status(&line);
+			if status < 0 { return WRONG_ANSWER; }
+			response.status = status;
+			if !read_headers(&reader, &line, &response.headers) { return if error_of(&link) != "" then error_of(&link) else if reader.is_ended then TOO_EARLY else WRONG_ANSWER; }
+			if status >= 200 { break; }
+			free_headers(&response.headers);	//only information that the right one will come
+		}
+		if method == "HEAD" || response.status == 204 || response.status == 304 { return ""; }
+
+		size, is_chunked, is_right := read_size(&response.headers);
+		if !is_right { return WRONG_ANSWER; }
+		if size > request.limit { return TOO_BIG; }
+		body: String.Builder;
+		defer String.free(&body);
+		error := read_body(&reader, &body, size, is_chunked, request.limit);
+		if error != "" { return if error == TOO_EARLY && error_of(&link) != "" then error_of(&link) else error; }
+		copy := String.to_string(&body);
+		response.text = copy;
+		response.memory = copy.data;
+		return "";
+	}
+
+	error_of :: (link: *Tls.Connection) -> string { return if link.error != "" then link.error else link.net.error; }
+}
 
 //HTTP/1.1 200 OK
 read_status :: (line: *String.Builder) -> s64 {

@@ -44,6 +44,11 @@ function sleep(milliseconds) {
 
 //Only one can be opened and it runs in the page itself. OpenGL and events are in the module only when the program needs them
 const gl = typeof make_gl === 'function' ? make_gl(bytes_of) : null;
+//Downloading is there also only when the program needs it, Node has other way for it than browser
+const threads_name = 'node:worker_threads';
+const threads = typeof make_http === 'function' && typeof XMLHttpRequest === 'undefined' && typeof process === 'object' ? await import(/* webpackIgnore: true */ /* @vite-ignore */ threads_name) : null;
+let http = null;
+const for_http = (name) => typeof make_http === 'function' && (http = http || make_http(bytes_of, threads))[name];
 const events = [];
 let canvas = null;
 let stop_listening = null;		//when the window is opened
@@ -109,7 +114,7 @@ const web = {
 		return 1;
 	},
 };
-const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || (() => { throw new Error(`'${name}' can't be used in library`); }) });
+const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || (() => { throw new Error(`'${name}' can't be used in library`); }) });
 
 //Runtime error is error of JavaScript, the program can't go on after it
 function run(action) {
@@ -287,7 +292,7 @@ function procedure(name, parameters, result) {
 	return Object.defineProperty(call, 'name', { value: name });
 }
 
-{{window}}const program = Uint8Array.from(atob('{{program}}'), (it) => it.charCodeAt(0));
+{{modules}}const program = Uint8Array.from(atob('{{program}}'), (it) => it.charCodeAt(0));
 wasm = (await WebAssembly.instantiate(program, { web: imports })).instance.exports;
 run(() => wasm.start());
 

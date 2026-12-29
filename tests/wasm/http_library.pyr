@@ -1,0 +1,25 @@
+//Downloading in library for JavaScript, http_library.mjs has the server
+Http :: #import "http";
+
+download :: (method: string, url: string, text: string, timeout: s64, limit: s64) -> string #export {
+	request: Http.Request = { method = method, url = url, text = text, timeout = timeout, limit = limit };
+	request.set_header("X-Name", "Eva Malá ě");
+	request.set_header("Content-Length", "5");		//it isn't sent
+	response, ok := Http.send(&request);
+	request.free();
+	sum := 0;
+	for i: 0..response.text.count - 1 { sum += cast(u8) response.text[i]; }
+	print("%s %s: %s %d %d bytes with sum %d, %s [%s] %s\n", method, url, ok, response.status, response.text.count, sum, response.header("content-type"), response.header("X-Answer"), response.error);
+	result := if response.text.count < 100 then substring(response.text, 0, response.text.count) else "";
+	response.free();
+	return result;
+}
+
+both :: (url: string) -> bool #export {
+	a, a_ok := Http.get(url + "/small");
+	b, b_ok := Http.post(url + "/echo", "{\"age\": 5}", "application/json");
+	println("%s %s %s", a.text, b.text, b.header("Content-Type"));
+	a.free();
+	b.free();
+	return a_ok && b_ok;
+}
