@@ -75,7 +75,7 @@ $functions = {
     #wsl.exe can't pass all letters in arguments
     function Get-LinuxPath($path) { '/mnt/' + $path.Substring(0, 1).ToLower() + $path.Substring(2).Replace('\', '/') }
     function Start-Linux($command, $keyboard) {
-        [IO.File]::WriteAllText("$folder\start.sh", "exec $command`n")
+        [IO.File]::WriteAllText("$folder\start.sh", "export DISPLAY=`${DISPLAY:-:0}`nexec $command`n")
         return Start-Program 'wsl.exe' "-e sh `"$(Get-LinuxPath "$folder\start.sh")`"" $keyboard
     }
 
@@ -157,7 +157,7 @@ $build_test = {
         $result = Start-Build "$folder\program"
         if ($result.Code -ne 0) { return Get-Problem $result }
     }
-    [IO.File]::WriteAllText("$folder\start.sh", "exec $command`n")
+    [IO.File]::WriteAllText("$folder\start.sh", "export DISPLAY=`${DISPLAY:-:0}`nexec $command`n")
     if ($keyboard) { Copy-Item $keyboard "$folder\input" } else { [IO.File]::WriteAllText("$folder\input", '') }
 }
 
@@ -190,6 +190,13 @@ $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'er
 #Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
 $not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'file_module', 'folder_module', 'garbage_collector', 'input_module', 'memory_places', 'prelude_own', 'process_module',
     'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow', 'window_module', 'draw_module'
+#Window needs running desktop, programs find it by DISPLAY
+$hasScreen = $false
+if ($isLinux) {
+    if ($Remote) { ssh.exe -o BatchMode=yes $Remote 'test -S /tmp/.X11-unix/X0' } else { wsl.exe -e test -S /tmp/.X11-unix/X0 }
+    $hasScreen = $LASTEXITCODE -eq 0
+    if (-not $hasScreen) { Write-Host 'There is no screen, tests with window are skipped' }
+}
 $tests = foreach ($test in Get-ChildItem $folders) {
     $name = "$($test.Directory.Name)\$($test.BaseName)"
     if ($isArm -and $name -in $only_x64) { continue }
@@ -205,7 +212,7 @@ $tests = foreach ($test in Get-ChildItem $folders) {
     if (($Pyr -or (Split-Path $Exe -Leaf) -eq 'pyr.exe') -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
     if (($Build -or $isLinux) -and $test.BaseName -in 'missing_library', 'missing_procedure') { continue }
     if (($isLinux -or $isWasm) -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName)) { continue }
-    if ($isLinux -and $test.BaseName -in 'window_module', 'draw_module') { continue }
+    if ($isLinux -and -not $hasScreen -and $test.BaseName -in 'window_module', 'draw_module') { continue }
     if ($isWasm -and ($test.BaseName -in $not_in_wasm -or $name -in $not_in_wasm)) { continue }
 
     $values = @{ test = $test; isError = $isError; isTesting = $isTesting; options = $options; arguments = $arguments; keyboard = $keyboard; isAddresses = $false }

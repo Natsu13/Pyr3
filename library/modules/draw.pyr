@@ -15,6 +15,7 @@ Window :: #import "window";
 GL :: #import "gl";
 Png :: #import "png";
 Font :: #import "font";
+File :: #import "file";
 #import "math";
 #import "maps";
 #import "system";
@@ -314,14 +315,14 @@ find_letter :: (value: string, code: s64, size: s64) -> Letter {
 	known, is_known := letters.get(key);
 	if is_known { return known; }
 	prepare();
-	it := if used_font.number != 0 && used_font.has(code) then own_letter(code, size) else cut_letter(value, size);
+	it := if used_font.number != 0 && used_font.has(code) then own_letter(&used_font, code, size) else letter_of_system(value, code, size);
 	letters.set(key, it);
 	return it;
 }
 
-own_letter :: (code: s64, size: s64) -> Letter {
+own_letter :: (face: *Font.Face, code: s64, size: s64) -> Letter {
 	it: Letter;
-	drawn := used_font.draw(code, size);
+	drawn := face.draw(code, size);
 	it.advance = drawn.advance;
 	if drawn.width == 0 { return it; }
 	pixels: *u8 = malloc(drawn.alpha.count * 4);
@@ -331,35 +332,6 @@ own_letter :: (code: s64, size: s64) -> Letter {
 	keep_letter(&it, pixels, drawn.width, drawn.width, drawn.height);
 	free(pixels);
 	free(drawn.alpha.data);
-	return it;
-}
-
-//Letter from the system is drawn to the middle of bigger square and only the used part is taken from it
-cut_letter :: (value: string, size: s64) -> Letter {
-	side := size * 4;
-	base_x := size;
-	base_y := size * 5 / 2;
-	pixels: *u8 = malloc(side * side * 4);
-	defer free(pixels);
-	it: Letter;
-	it.advance = system_letter(value, size, base_x, base_y, side, pixels);
-	left := side;
-	right := -1;
-	top := side;
-	bottom := -1;
-	for y: 0..side - 1 {
-		for x: 0..side - 1 {
-			if pixels[(y * side + x) * 4 + 3] == 0 { continue; }
-			left = min(left, x);
-			right = max(right, x);
-			top = min(top, y);
-			bottom = max(bottom, y);
-		}
-	}
-	if right < 0 { return it; }
-	it.left = cast(f64) (left - base_x);
-	it.top = cast(f64) (top - base_y);
-	keep_letter(&it, pixels + (top * side + left) * 4, side, right - left + 1, bottom - top + 1);
 	return it;
 }
 
@@ -392,6 +364,39 @@ keep_letter :: (it: *Letter, pixels: *u8, row: s64, whole_width: s64, whole_heig
 }
 
 clear_bytes :: (to: *u8, size: s64) { for i: 0..size - 1 { to[i] = 0; } }
+
+#if OS != Linux {
+	letter_of_system :: (value: string, code: s64, size: s64) -> Letter { return cut_letter(value, size); }
+
+	//Letter from the system is drawn to the middle of bigger square and only the used part is taken from it
+	cut_letter :: (value: string, size: s64) -> Letter {
+		side := size * 4;
+		base_x := size;
+		base_y := size * 5 / 2;
+		pixels: *u8 = malloc(side * side * 4);
+		defer free(pixels);
+		it: Letter;
+		it.advance = system_letter(value, size, base_x, base_y, side, pixels);
+		left := side;
+		right := -1;
+		top := side;
+		bottom := -1;
+		for y: 0..side - 1 {
+			for x: 0..side - 1 {
+				if pixels[(y * side + x) * 4 + 3] == 0 { continue; }
+				left = min(left, x);
+				right = max(right, x);
+				top = min(top, y);
+				bottom = max(bottom, y);
+			}
+		}
+		if right < 0 { return it; }
+		it.left = cast(f64) (left - base_x);
+		it.top = cast(f64) (top - base_y);
+		keep_letter(&it, pixels + (top * side + left) * 4, side, right - left + 1, bottom - top + 1);
+		return it;
+	}
+}
 
 //system_letter draws white letter to the clear square, every pixel has the same number in all four bytes. Returns its width
 #if OS == Web {
@@ -454,4 +459,37 @@ else #if OS == Windows {
 		return cast(f64) result[0];
 	}
 }
-else { #compile_error("Module draw isn't for Linux yet"); }
+else {
+	//Linux has no simple way to draw letters, so the common fonts are read. The first one which is there and has the letter is used
+	FONTS: string[12] = {
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+		"/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+		"/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+		"/usr/share/fonts/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+		"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
+	};
+	faces: Font.Face[12];
+	is_tried: bool[12];
+
+	letter_of_system :: (value: string, code: s64, size: s64) -> Letter {
+		first := -1;
+		for i: 0..FONTS.count - 1 {
+			if !is_tried[i] { is_tried[i] = true; read_font(i); }
+			if faces[i].number == 0 { continue; }
+			if faces[i].has(code) { return own_letter(&faces[i], code, size); }
+			if first == -1 { first = i; }
+		}
+		if first == -1 { runtime.fail_here("There is no known font in the system, Draw.font needs your own"); }
+		return own_letter(&faces[first], code, size);		//empty rectangle
+	}
+
+	read_font :: (index: s64) {
+		content, is_read := File.read(FONTS[index]);
+		if !is_read { return; }
+		data: u8[];
+		data.data = cast(ptr) content.data;
+		data.count = content.count;
+		face, error := Font.read(data);
+		if error == "" { faces[index] = face; }
+	}
+}

@@ -1,4 +1,4 @@
-//Game drawn by module draw: catch the coins by the arrows or by the mouse. Ends by Escape. In Windows and also in the browser:
+//Game drawn by module draw: catch the coins by the arrows or by the mouse. Ends by Escape. In Windows, in Linux and in the browser:
 //  Pyr3.exe --build=coins.exe examples/coins.pyr
 //  Pyr3.exe --build=coins.html examples/coins.pyr
 Window :: #import "window";

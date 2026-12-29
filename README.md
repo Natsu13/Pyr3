@@ -308,8 +308,10 @@ draw :: (seconds: f64) {
 - What was pressed is known until the end of the picture. Also press shorter than one picture is there, so `is_down` is `true` at least once.
 - Numbers of keys are by letters on the keyboard as in Windows. When the window loses the keyboard, all keys are released.
 - Shaders are the best in `#text glsl { }`, they are written without `#version`, `GL.create_program(vertex, fragment)` adds the right one. Error in them ends the program with the report of the driver and its line.
-- `Window.width()` and `height()` change with the window in Windows. In the browser the place has always the size from `open` and it's only shown smaller when it's bigger than the page.
-- It isn't for Linux yet and it can't be used with `--memory`. File with the name `window.pyr` next to your program is found before the module.
+- `Window.width()` and `height()` change with the window in Windows and Linux. In the browser the place has always the size from `open` and it's only shown smaller when it's bigger than the page.
+- On Linux it needs desktop with X11 or with Xwayland (Wayland), libraries `libX11.so.6`, `libEGL.so.1` and `libGL.so.1` and driver with OpenGL ES 3.0, which has also Raspberry Pi.
+  The program started by ssh doesn't know the screen, `DISPLAY=:0 ./game` says it. Without graphics card (WSL) draws the processor, 60 pictures for second at most.
+- It can't be used with `--memory`. File with the name `window.pyr` next to your program is found before the module.
 
 ### Drawing
 ```
@@ -334,12 +336,12 @@ draw :: (seconds: f64) {
     Draw.text("Skóre: 5", 10, 10, 24);
 }
 ```
-It's the same in Windows and in the browser, `examples/coins.pyr` is small game with it.
+It's the same in Windows, in Linux and in the browser, `examples/coins.pyr` is small game with it.
 - Coordinates are pixels from the left upper corner as in `Mouse.position()`, they can have also part behind the dot. What is drawn later is above.
 - `Draw.color(red, green, blue, alpha = 255)` is for everything what is drawn next. Images are multiplied by it, so for white they stay as they are.
 - `Draw.image(coin, x, y, width, height)` changes the size. `Draw.load(data, false)` keeps visible pixels in the enlarged picture.
   Wrong file ends the program, for files from the user there is `Png.read` and `Draw.create(picture)`. `Draw.delete(coin)` returns the memory.
-- Text has the letters of the system, Segoe UI in Windows. The height is `20` when it isn't given, `\n` starts new line. `Draw.text_width("Skóre", 24)` and `Draw.line_height(24)` help with its place.
+- Text has the letters of the system, Segoe UI in Windows, in Linux DejaVu Sans or the first known font which is there. The height is `20` when it isn't given, `\n` starts new line. `Draw.text_width("Skóre", 24)` and `Draw.line_height(24)` help with its place.
   In the browser the widths can differ a bit. Arabic letters aren't joined and text always goes from the left.
 - Own font looks everywhere the same: `title = Font.load(#embed "title.ttf");` from module `font` is done once and `Draw.font(title);` is for all next texts, there can be more fonts. `Draw.font();` returns the one from the system.
   Letters which aren't in the font are from the system.
@@ -429,13 +431,13 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   `floor`, `ceil`, `round`, `trunc`, `sign`, `lerp`, `length`, `mod`, `gcd`, `lcm`, `is_nan`, `is_infinite`. It works also in `#run`
 - `random`: `between(1, 6)`, `fraction()`, `chance(0.25)`, `pick(list)`, `shuffle(list)`, `next()`. `seed(5)` or own generator `dice := Random.create(5);`
   gives always the same numbers. It isn't for passwords
-- `window` opens window with OpenGL in Windows and in the browser, the same program works in both. [Example](#window-with-opengl) is below
+- `window` opens window with OpenGL in Windows, in Linux and in the browser, the same program works in all of them. [Example](#window-with-opengl) is below
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
 - `font` reads fonts `.ttf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
   Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.otf` and `.woff` aren't supported and the letters aren't moved closer to each other (kerning)
   and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
-- `gl` is OpenGL in the version which is the same everywhere (WebGL 2, in Windows it's OpenGL 3.3), `glDrawArrays(GL_TRIANGLES, 0, 3)` is `GL.draw_arrays(GL.TRIANGLES, 0, 3)`
+- `gl` is OpenGL in the version which is the same everywhere (WebGL 2, in Linux it's OpenGL ES 3.0 and in Windows OpenGL 3.3), `glDrawArrays(GL_TRIANGLES, 0, 3)` is `GL.draw_arrays(GL.TRIANGLES, 0, 3)`
 - `time`: `now()` and `utc()` give `Date`, `timestamp()` seconds from year 1970, `local` and `to_date` change it to `Date` and `to_timestamp` back,
   `to_text`, `days_in_month`, `is_leap`, `clock()` is for measuring and `sleep(milliseconds)` waits
 - `folder`: `list(path)` gives names, sizes and times, `create`, `rename`, `delete` (only empty), `delete_all`, `exists`, `current`, `change`

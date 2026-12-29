@@ -1,4 +1,4 @@
-//OpenGL in the version which is the same in Windows and in the browser (WebGL 2, OpenGL ES 3.0), module window makes place where it draws:
+//OpenGL in the version which is the same in Windows, in Linux and in the browser (WebGL 2, OpenGL ES 3.0), module window makes place where it draws:
 //  Window :: #import "window";
 //  GL :: #import "gl";
 //Names are the same as in OpenGL without gl at the start: glDrawArrays(GL_TRIANGLES, 0, 3) is GL.draw_arrays(GL.TRIANGLES, 0, 3).
@@ -8,7 +8,6 @@
 //  GL.uniform(GL.uniform_location(program, "color"), 1.0, 0.5, 0.0);								one to four numbers
 //It works only behind Window.open, all of it from the same thread. examples/triangle.pyr uses it
 
-#if OS == Linux { #compile_error("Module gl isn't for Linux yet"); }
 
 COLOR_BUFFER_BIT :: 0x4000; DEPTH_BUFFER_BIT :: 0x100; STENCIL_BUFFER_BIT :: 0x400;
 POINTS :: 0; LINES :: 1; LINE_LOOP :: 2; LINE_STRIP :: 3; TRIANGLES :: 4; TRIANGLE_STRIP :: 5; TRIANGLE_FAN :: 6;
@@ -163,7 +162,7 @@ renderbuffer_storage :: (target: s64, format: s64, width: s64, height: s64) { gl
 framebuffer_renderbuffer :: (target: s64, place: s64, kind: s64, renderbuffer: s64) { glFramebufferRenderbuffer(cast(s32) target, cast(s32) place, cast(s32) kind, cast(s32) renderbuffer); }
 
 // ---------------------------------------- system
-//In the browser there is always some vertex array, in Windows it must be created. Module window calls it
+//In the browser there is always some vertex array, elsewhere it must be created. Module window calls it
 first_list := 0;
 prepare :: () {
 	first_list = create_vertex_array();
@@ -386,4 +385,121 @@ else #if OS == Windows {
 		}
 		return result;
 	}
+}
+else {
+	//It's the same OpenGL as in the browser, Raspberry Pi has no other. All procedures are in the library, also the newer ones
+	SHADER_START :: "#version 300 es\nprecision highp float;\nprecision highp int;\n#line 1\n";
+
+	Maker :: enum { glGenBuffers; glDeleteBuffers; glGenVertexArrays; glDeleteVertexArrays; glGenTextures; glDeleteTextures; glGenFramebuffers; glDeleteFramebuffers; glGenRenderbuffers; glDeleteRenderbuffers; }
+	glGenBuffers :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glDeleteBuffers :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glGenVertexArrays :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glDeleteVertexArrays :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glGenTextures :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glDeleteTextures :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glGenFramebuffers :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glDeleteFramebuffers :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glGenRenderbuffers :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	glDeleteRenderbuffers :: (count: s32, list: *u32) #foreign "libGL.so.1";
+	make :: (it: Maker) -> s64 {
+		result: u32 = 0;
+		switch it {
+			case .glGenBuffers { glGenBuffers(1, &result); }
+			case .glGenVertexArrays { glGenVertexArrays(1, &result); }
+			case .glGenTextures { glGenTextures(1, &result); }
+			case .glGenFramebuffers { glGenFramebuffers(1, &result); }
+			case .glGenRenderbuffers { glGenRenderbuffers(1, &result); }
+		}
+		return result;
+	}
+	remove :: (it: Maker, object: s64) {
+		number := cast(u32) object;
+		switch it {
+			case .glDeleteBuffers { glDeleteBuffers(1, &number); }
+			case .glDeleteVertexArrays { glDeleteVertexArrays(1, &number); }
+			case .glDeleteTextures { glDeleteTextures(1, &number); }
+			case .glDeleteFramebuffers { glDeleteFramebuffers(1, &number); }
+			case .glDeleteRenderbuffers { glDeleteRenderbuffers(1, &number); }
+		}
+	}
+
+	glShaderSource :: (shader: s32, count: s32, texts: *ptr, sizes: *s32) #foreign "libGL.so.1";
+	glGetShaderiv :: (shader: s32, name: s32, to: *s32) #foreign "libGL.so.1";
+	glGetProgramiv :: (program: s32, name: s32, to: *s32) #foreign "libGL.so.1";
+	glGetShaderInfoLog :: (shader: s32, size: s32, count: *s32, to: ptr) #foreign "libGL.so.1";
+	glGetProgramInfoLog :: (program: s32, size: s32, count: *s32, to: ptr) #foreign "libGL.so.1";
+	glGetUniformLocation :: (program: s32, name: ptr) -> s32 #foreign "libGL.so.1";
+	glGetAttribLocation :: (program: s32, name: ptr) -> s32 #foreign "libGL.so.1";
+	glGetString :: (name: s32) -> ptr #foreign "libGL.so.1";
+	set_source :: (shader: s32, text: ptr, count: s64) {
+		data := text;
+		size := cast(s32) count;
+		glShaderSource(shader, 1, &data, &size);
+	}
+	shader_status :: (shader: s32) -> s32 { result: s32 = 0; glGetShaderiv(shader, COMPILE_STATUS, &result); return result; }
+	program_status :: (program: s32) -> s32 { result: s32 = 0; glGetProgramiv(program, LINK_STATUS, &result); return result; }
+	get_log :: (object: s32, is_program: bool, to: ptr, size: s64) -> s64 {
+		count: s32 = 0;
+		if is_program { glGetProgramInfoLog(object, cast(s32) size, &count, to); } else { glGetShaderInfoLog(object, cast(s32) size, &count, to); }
+		return count;
+	}
+	find_uniform :: (program: s32, name: ptr, count: s64) -> s32 { return glGetUniformLocation(program, name); }
+	find_attrib :: (program: s32, name: ptr, count: s64) -> s32 { return glGetAttribLocation(program, name); }
+
+	glClear :: (mask: s32) #foreign "libGL.so.1";
+	glClearColor :: (red: float, green: float, blue: float, alpha: float) #foreign "libGL.so.1";
+	glEnable :: (what: s32) #foreign "libGL.so.1";
+	glDisable :: (what: s32) #foreign "libGL.so.1";
+	glViewport :: (x: s32, y: s32, width: s32, height: s32) #foreign "libGL.so.1";
+	glScissor :: (x: s32, y: s32, width: s32, height: s32) #foreign "libGL.so.1";
+	glBlendFunc :: (source: s32, target: s32) #foreign "libGL.so.1";
+	glDepthFunc :: (function: s32) #foreign "libGL.so.1";
+	glDepthMask :: (is_on: s32) #foreign "libGL.so.1";
+	glCullFace :: (face: s32) #foreign "libGL.so.1";
+	glFrontFace :: (direction: s32) #foreign "libGL.so.1";
+	glColorMask :: (red: s32, green: s32, blue: s32, alpha: s32) #foreign "libGL.so.1";
+	glDrawArrays :: (mode: s32, first: s32, count: s32) #foreign "libGL.so.1";
+	glDrawElements :: (mode: s32, count: s32, type: s32, offset: s64) #foreign "libGL.so.1";
+	glPixelStorei :: (name: s32, value: s32) #foreign "libGL.so.1";
+	glReadPixels :: (x: s32, y: s32, width: s32, height: s32, format: s32, type: s32, data: ptr) #foreign "libGL.so.1";
+	glBindTexture :: (target: s32, texture: s32) #foreign "libGL.so.1";
+	glTexImage2D :: (target: s32, level: s32, kind: s32, width: s32, height: s32, border: s32, format: s32, type: s32, data: ptr) #foreign "libGL.so.1";
+	glTexSubImage2D :: (target: s32, level: s32, x: s32, y: s32, width: s32, height: s32, format: s32, type: s32, data: ptr) #foreign "libGL.so.1";
+	glTexParameteri :: (target: s32, name: s32, value: s32) #foreign "libGL.so.1";
+	glGetError :: () -> s32 #foreign "libGL.so.1";
+	glActiveTexture :: (unit: s32) #foreign "libGL.so.1";
+	glGenerateMipmap :: (target: s32) #foreign "libGL.so.1";
+	glBlendFuncSeparate :: (source: s32, target: s32, source_alpha: s32, target_alpha: s32) #foreign "libGL.so.1";
+	glBlendEquation :: (equation: s32) #foreign "libGL.so.1";
+	glBindBuffer :: (target: s32, buffer: s32) #foreign "libGL.so.1";
+	glBufferData :: (target: s32, size: s64, data: ptr, usage: s32) #foreign "libGL.so.1";
+	glBufferSubData :: (target: s32, offset: s64, size: s64, data: ptr) #foreign "libGL.so.1";
+	glBindVertexArray :: (list: s32) #foreign "libGL.so.1";
+	glEnableVertexAttribArray :: (index: s32) #foreign "libGL.so.1";
+	glDisableVertexAttribArray :: (index: s32) #foreign "libGL.so.1";
+	glVertexAttribPointer :: (index: s32, count: s32, type: s32, is_normalized: s32, stride: s32, offset: s64) #foreign "libGL.so.1";
+	glVertexAttribDivisor :: (index: s32, divisor: s32) #foreign "libGL.so.1";
+	glDrawArraysInstanced :: (mode: s32, first: s32, count: s32, instances: s32) #foreign "libGL.so.1";
+	glDrawElementsInstanced :: (mode: s32, count: s32, type: s32, offset: s64, instances: s32) #foreign "libGL.so.1";
+	glCreateShader :: (kind: s32) -> s32 #foreign "libGL.so.1";
+	glCompileShader :: (shader: s32) #foreign "libGL.so.1";
+	glDeleteShader :: (shader: s32) #foreign "libGL.so.1";
+	glCreateProgram :: () -> s32 #foreign "libGL.so.1";
+	glAttachShader :: (program: s32, shader: s32) #foreign "libGL.so.1";
+	glLinkProgram :: (program: s32) #foreign "libGL.so.1";
+	glUseProgram :: (program: s32) #foreign "libGL.so.1";
+	glDeleteProgram :: (program: s32) #foreign "libGL.so.1";
+	glUniform1i :: (place: s32, value: s32) #foreign "libGL.so.1";
+	glUniform1f :: (place: s32, x: float) #foreign "libGL.so.1";
+	glUniform2f :: (place: s32, x: float, y: float) #foreign "libGL.so.1";
+	glUniform3f :: (place: s32, x: float, y: float, z: float) #foreign "libGL.so.1";
+	glUniform4f :: (place: s32, x: float, y: float, z: float, w: float) #foreign "libGL.so.1";
+	glUniformMatrix3fv :: (place: s32, count: s32, is_transposed: s32, data: ptr) #foreign "libGL.so.1";
+	glUniformMatrix4fv :: (place: s32, count: s32, is_transposed: s32, data: ptr) #foreign "libGL.so.1";
+	glBindFramebuffer :: (target: s32, framebuffer: s32) #foreign "libGL.so.1";
+	glFramebufferTexture2D :: (target: s32, place: s32, kind: s32, texture: s32, level: s32) #foreign "libGL.so.1";
+	glCheckFramebufferStatus :: (target: s32) -> s32 #foreign "libGL.so.1";
+	glBindRenderbuffer :: (target: s32, renderbuffer: s32) #foreign "libGL.so.1";
+	glRenderbufferStorage :: (target: s32, format: s32, width: s32, height: s32) #foreign "libGL.so.1";
+	glFramebufferRenderbuffer :: (target: s32, place: s32, kind: s32, renderbuffer: s32) #foreign "libGL.so.1";
 }

@@ -48,7 +48,7 @@ main :: () {
 	Draw.line(100, 10, 120, 10);
 	Draw.line(100, 20, 100, 40, 3);
 	Draw.line(130, 10, 150, 30, 4);
-	Draw.color(255, 255, 255, 51);
+	Draw.color(255, 255, 255, 102);
 	Draw.rectangle(170.0, 5.5, 10, 10);
 	read();
 	show("background", 0, 0);
