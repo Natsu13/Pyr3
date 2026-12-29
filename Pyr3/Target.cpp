@@ -49,10 +49,11 @@ static string html_text(const string& text) {
 	return result;
 }
 
+//Files for the page and JavaScript are in the folder web
 static string load_template(const char* name) {
 	string text;
-	if (Utils::load_file(Utils::exe_path() / name, text)) return text;
-	printf("File '%s' is not next to the compiler\n", name);
+	if (Utils::load_file(Utils::exe_path() / "web" / name, text)) return text;
+	printf("File 'web/%s' is not next to the compiler\n", name);
 	exit(2);
 }
 

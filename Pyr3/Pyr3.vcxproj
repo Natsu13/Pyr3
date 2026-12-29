@@ -169,20 +169,25 @@
     <CopyFileToFolders Include="..\library\web.pyr">
       <FileType>Document</FileType>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="..\library\web.js">
+    <CopyFileToFolders Include="..\library\web\web.js">
       <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="..\library\library.js">
+    <CopyFileToFolders Include="..\library\web\library.js">
       <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="..\library\graphics.js">
+    <CopyFileToFolders Include="..\library\web\graphics.js">
       <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="..\library\events.js">
+    <CopyFileToFolders Include="..\library\web\events.js">
       <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="..\library\web.html">
+    <CopyFileToFolders Include="..\library\web\web.html">
       <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\runtime.pyr">
       <FileType>Document</FileType>

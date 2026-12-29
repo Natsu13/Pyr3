@@ -1033,9 +1033,10 @@ html_text :: (text: string) -> string {
 	return to_string(cast(ptr) result.data, result.count);
 }
 
+//Files for the page and JavaScript are in the folder web
 read_page_file :: (name: string) -> string {
-	text, ok := File.read(join(folder_of(exe_file()), name));
-	if !ok { print("File '"); print(name); println("' is not next to the compiler"); exit(2); }
+	text, ok := File.read(join(join(folder_of(exe_file()), "web"), name));
+	if !ok { print("File 'web/"); print(name); println("' is not next to the compiler"); exit(2); }
 	return text;
 }
 
