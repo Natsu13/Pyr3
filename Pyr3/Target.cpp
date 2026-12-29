@@ -78,7 +78,7 @@ static bool build_wasm(const Program& program, const fs::path& file, bool) {
 	WasmGenerator generator(program);
 	string content = generator.generate();
 	if (is_page(file)) content = fill_template(load_template("web.html"), {
-		{ "title", html_text(file.stem().u8string()) }, { "host", load_template("web.js") + "\n" + load_template("graphics.js") + "\n" + load_template("http.js") }, { "events", load_template("events.js") }, { "program", base64(content) }
+		{ "title", html_text(file.stem().u8string()) }, { "host", load_template("web.js") + "\n" + load_template("graphics.js") + "\n" + load_template("http.js") + "\n" + load_template("sound.js") }, { "events", load_template("events.js") }, { "sound", load_template("sound.js") }, { "program", base64(content) }
 	});
 	if (is_script(file) && !program.exports.empty()) {
 		auto& imports = generator.get_image().imports;
@@ -86,6 +86,7 @@ static bool build_wasm(const Program& program, const fs::path& file, bool) {
 		string modules;
 		if (uses("web_window_open")) modules += "export { page as default };\n\n" + load_template("graphics.js") + "\n" + load_template("events.js") + "\n";
 		if (uses("web_http_send")) modules += load_template("http.js") + "\n";
+		if (uses("web_sound_open")) modules += load_template("sound.js") + "\n";
 		content = fill_template(load_template("library.js"), { { "program", base64(content) }, { "procedures", program.header }, { "modules", modules } });
 	}
 	ofstream output(file, ios::binary | ios::trunc);

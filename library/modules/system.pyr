@@ -35,6 +35,7 @@
 		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 135";
 		sys_sigtimedwait :: (mask: *u64, info: ptr, time: ptr, size: s64) -> s64 #foreign "syscall 137";
 		sys_getpid :: () -> s64 #foreign "syscall 172";
+		sys_getuid :: () -> s64 #foreign "syscall 174";
 		sys_socket :: (family: s64, type: s64, protocol: s64) -> s64 #foreign "syscall 198";
 		sys_bind :: (socket: s64, address: ptr, size: s64) -> s64 #foreign "syscall 200";
 		sys_listen :: (socket: s64, count: s64) -> s64 #foreign "syscall 201";
@@ -87,6 +88,7 @@
 		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 14";
 		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
 		sys_getpid :: () -> s64 #foreign "syscall 39";
+		sys_getuid :: () -> s64 #foreign "syscall 102";
 		sys_socket :: (family: s64, type: s64, protocol: s64) -> s64 #foreign "syscall 41";
 		sys_connect :: (socket: s64, address: ptr, size: s64) -> s64 #foreign "syscall 42";
 		sys_sendto :: (socket: s64, data: ptr, size: s64, flags: s64, address: ptr, address_size: s64) -> s64 #foreign "syscall 44";

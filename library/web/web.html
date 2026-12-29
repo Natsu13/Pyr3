@@ -209,6 +209,8 @@ let worker = null;
 
 // ---------------------------------------- window
 {{events}}
+{{sound}}
+const sound = make_sound();
 //Program draws to canvas directly from its worker, that's why every start needs a new one
 function make_window() {
 	const canvas = document.createElement('canvas');
@@ -234,6 +236,7 @@ function show_window(it) {
 function finish(text, is_wrong) {
 	worker.terminate();
 	worker = null;
+	sound('close');
 	status_text.textContent = text;
 	status_text.className = is_wrong ? 'wrong' : '';
 	button.textContent = 'Run again';
@@ -247,7 +250,8 @@ function start() {
 	button.textContent = 'Stop';
 	worker = new Worker(host);
 	worker.onmessage = (event) => {
-		if (event.data.title !== undefined) show_window(event.data);
+		if (event.data.sound) sound(...event.data.sound);
+		else if (event.data.title !== undefined) show_window(event.data);
 		else if (typeof event.data != 'number') write(event.data);
 		else if (event.data == 0) finish('Finished', false);
 		else finish(`Ended with code ${event.data}`, true);

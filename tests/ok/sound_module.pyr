@@ -1,0 +1,145 @@
+//Reading of .wav and mixing, nothing is heard. The module gives the samples to the program
+Sound :: #import "sound";
+#import "arrays";
+
+near :: (a: f64, b: f64) -> bool { return abs(a - b) < 0.0001; }
+
+add_number :: (to: *Array(u8), value: s64, size: s64) { for i: 0..size - 1 { to.add(cast(u8) (value >> (i * 8) & 255)); } }
+add_text :: (to: *Array(u8), text: string) { for i: 0..text.count - 1 { to.add(cast(u8) text[i]); } }
+
+//There is also unknown part with odd size before the samples
+make_wav :: (kind: s64, channels: s64, rate: s64, bits: s64, data: u8[..], size: s64 = -1) -> Array(u8) {
+	result: Array(u8);
+	add_text(&result, "RIFF"); add_number(&result, 0, 4); add_text(&result, "WAVE");
+	add_text(&result, "note"); add_number(&result, 3, 4); add_text(&result, "abc"); add_number(&result, 0, 1);
+	add_text(&result, "fmt "); add_number(&result, if kind == 0xFFFE then 40 else 16, 4);
+	add_number(&result, kind, 2); add_number(&result, channels, 2); add_number(&result, rate, 4);
+	add_number(&result, rate * channels * bits / 8, 4); add_number(&result, channels * bits / 8, 2); add_number(&result, bits, 2);
+	if kind == 0xFFFE { add_number(&result, 22, 2); add_number(&result, bits, 2); add_number(&result, 3, 4); add_number(&result, 1, 2); add_text(&result, "12345678901234"); }
+	add_text(&result, "data"); add_number(&result, if size < 0 then data.count else size, 4);
+	for it: data { result.add(it); }
+	return result;
+}
+
+show :: (name: string, file: Array(u8)) {
+	clip, error := Sound.read(file.list());
+	print("%s: %d x %d at %d", name, clip.samples.count, clip.channels, clip.rate);
+	for it: clip.samples { print(" %.3f", it); }
+	println(if error == "" then "" else " " + error);
+	clip.free();
+	copy := file;
+	copy.free();
+}
+
+show_mix :: (count: s64) {
+	samples: float[32];
+	Sound.mix(samples[0..count * 2 - 1]);
+	for i: 0..count - 1 { print("%.3f/%.3f ", samples[i * 2], samples[i * 2 + 1]); }
+	println();
+}
+
+//Volume of the samples after so many blocks
+loudest :: (blocks: s64) -> f64, f64 {
+	samples: float[960];
+	left: f64;
+	right: f64;
+	for 1..blocks { Sound.mix(samples[0..959]); }
+	for i: 0..479 { left = max(left, abs(cast(f64) samples[i * 2])); right = max(right, abs(cast(f64) samples[i * 2 + 1])); }
+	return left, right;
+}
+
+main :: () {
+	bytes8: u8[4] = { 0, 128, 192, 255 };
+	show("8 bits", make_wav(1, 1, 8000, 8, bytes8[0..3]));
+	bytes16: u8[8] = { 0, 128, 0, 0, 0, 64, 255, 127 };
+	show("16 bits", make_wav(1, 2, 44100, 16, bytes16[0..7]));
+	bytes24: u8[6] = { 0, 0, 192, 255, 255, 127 };
+	show("24 bits", make_wav(1, 1, 48000, 24, bytes24[0..5]));
+	bytes32: u8[8] = { 0, 0, 0, 32, 0, 0, 0, 128 };
+	show("32 bits", make_wav(1, 1, 96000, 32, bytes32[0..7]));
+	floats: u8[8] = { 0, 0, 0, 63, 0, 0, 192, 127 };
+	show("float", make_wav(3, 1, 48000, 32, floats[0..7]));
+	doubles: u8[8] = { 0, 0, 0, 0, 0, 0, 208, 191 };
+	show("f64", make_wav(3, 1, 48000, 64, doubles[0..7]));
+	show("other header", make_wav(0xFFFE, 1, 48000, 16, bytes16[0..7]));
+	show("too big size", make_wav(1, 1, 48000, 16, bytes16[0..6], 0xFFFFFFFF));
+	show("other kind", make_wav(2, 1, 48000, 4, bytes16[0..7]));
+	show("more channels", make_wav(1, 6, 48000, 16, bytes16[0..7]));
+	short := make_wav(1, 1, 48000, 16, bytes16[0..7]);
+	short.count = 40;
+	show("short", short);
+	other: Array(u8);
+	add_text(&other, "OggS and more");
+	show("ogg", other);
+	nothing: Array(u8);
+	show("nothing", nothing);
+
+	Sound.by_hand = true;
+	println(Sound.is_available());
+	ramp: float[4] = { 0.1, 0.2, 0.3, 0.4 };
+	clip := Sound.make(ramp[0..3], 48000);
+	print("%.6f\n", clip.length());
+	playing := Sound.play(clip);
+	print("%s ", playing.is_playing());
+	show_mix(6);
+	println(playing.is_playing());
+
+	//Slower and faster, on one side, more at once
+	Sound.play(clip, speed = 0.5);
+	show_mix(9);
+	Sound.play(clip, speed = 2.0, pan = -1.0);
+	Sound.play(clip, volume = 2.0, pan = 0.5);
+	show_mix(5);
+	Sound.play(clip, volume = 5.0);			//more than 1 can't be there
+	show_mix(4);
+	stereo := Sound.make(ramp[0..3], 24000, 2);
+	Sound.play(stereo);
+	show_mix(5);
+
+	//Loop, pause and end
+	playing = Sound.play(clip, loop = true);
+	show_mix(10);
+	playing.stop();
+	print("%s ", playing.is_playing());
+	loudest(2);
+	print("%s\n", Sound.has_voices());
+
+	whole := Sound.tone(1000.0, 1.0);
+	print("%d %.3f\n", whole.samples.count, whole.length());
+	playing = Sound.play(whole);
+	left, right := loudest(2);
+	print("%s %s ", near(left, 0.5), near(right, 0.5));
+	playing.set_volume(0.5);
+	playing.set_pan(1.0);
+	left, right = loudest(2);
+	print("%s %s ", near(left, 0.0), near(right, 0.25));
+	Sound.set_volume(0.5);
+	left, right = loudest(2);
+	print("%s ", near(right, 0.125));
+	Sound.set_volume(1.0);
+	playing.pause();
+	left, right = loudest(2);
+	print("%s %s ", near(right, 0.0), playing.is_playing());
+	left, right = loudest(200);
+	playing.resume();
+	left, right = loudest(2);
+	print("%s ", near(right, 0.25));
+	playing.set_speed(4.0);
+	left, right = loudest(30);
+	println(playing.is_playing());
+
+	//The oldest ends when there are too many, but not music in loop
+	music := Sound.play(whole, loop = true);
+	first := Sound.play(whole);
+	last: Sound.Playing;
+	for 1..63 { last = Sound.play(whole); }
+	print("%s %s %s\n", music.is_playing(), first.is_playing(), last.is_playing());
+	whole.free();
+	print("%s %s\n", music.is_playing(), Sound.has_voices());
+	empty: Sound.Clip;
+	playing = Sound.play(empty);
+	playing.set_volume(1.0);
+	println(playing.is_playing());
+	clip.free();
+	stereo.free();
+}

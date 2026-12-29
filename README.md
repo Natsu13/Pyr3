@@ -228,9 +228,9 @@ console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
 - Wrong type is `TypeError`. Runtime error is `Error` with its text, then the library can't be used anymore, but the page goes on.
 - Code outside of procedures runs when the module is imported. `print` writes to the console.
 - What can't be in [WebAssembly](#webassembly) can't be there either.
-- It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`, with downloading from `http.js`. Older `geometry.js` is replaced only when Pyr3 created it.
+- It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`, with downloading from `http.js` and with sounds from `sound.js`. Older `geometry.js` is replaced only when Pyr3 created it.
 
-Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse` and `draw` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
+Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse`, `draw` and `sound` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
 ```js
 import page, { play } from './coins.js';
 page.canvas = document.querySelector('canvas');
@@ -250,9 +250,9 @@ Pyr3 --build --target=wasm game.pyr
 node library\web\web.js game.wasm
 ```
 Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
-and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js`, `events.js` and `http.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
+and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js`, `events.js`, `http.js` and `sound.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
 - `#asm`, threads, files, input from keyboard in the console and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
-- Modules which don't need the system work, also `math`, `random`, `time`, `console` and downloading by `http`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
+- Modules which don't need the system work, also `math`, `random`, `time`, `console`, `sound` and downloading by `http`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
 - Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.
 - Memory of WebAssembly starts at address 1024 of the program, so JavaScript must subtract 1024 from every pointer.
 - JavaScript can call any procedure of the program. Value of procedure given to `#foreign "web"` is index to the exported `table`, all its parameters are `BigInt`.
@@ -505,6 +505,13 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
 - `font` reads fonts `.ttf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
   Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.otf` and `.woff` aren't supported and the letters aren't moved closer to each other (kerning)
+- `sound` plays sounds: `jump := Sound.load(#embed "jump.wav");` and `Sound.play(jump);`, more of them at once. `Sound.play(jump, volume = 0.5, pan = -1.0, speed = 1.2)` is quieter, on the left side and higher.
+  - `music := Sound.play(song, loop = true);` returns the playing with `set_volume`, `set_pan`, `set_speed`, `pause`, `resume`, `stop`, `is_playing` and `wait`. `Sound.set_volume(0.5)` and `Sound.stop_all()` are for everything.
+  - `Sound.tone(440.0, 0.2)` is tone without file and `Sound.make(samples, 48000)` is from own `float[..]`. Sound must exist until it's played, `clip.free()` stops it.
+  - Files are `.wav` with 8, 16, 24 or 32 bits or floats, mono or stereo. Wrong file ends the program, for files from the user is `clip, error := Sound.read(data);`. `.mp3` and `.ogg` aren't supported.
+  - It needs no library on Linux, it talks with PulseAudio or PipeWire. Without them or without sound card is only nothing heard, `Sound.is_available()` says it. It can't be used in `#run` and with `--memory`.
+  - The browser allows sound after the first click or key in the page. What should already play then continues from the right place.
+  - The program doesn't wait for the end of sounds. `Sound.by_hand = true;` and `Sound.mix(samples);` give the mixed samples to the program instead of playing.
 - `gl` is OpenGL in the version which is the same everywhere (WebGL 2, in Linux it's OpenGL ES 3.0 and in Windows OpenGL 3.3), `glDrawArrays(GL_TRIANGLES, 0, 3)` is `GL.draw_arrays(GL.TRIANGLES, 0, 3)`
 - `time`: `now()` and `utc()` give `Date`, `timestamp()` seconds from year 1970, `local` and `to_date` change it to `Date` and `to_timestamp` back,
   `to_text`, `days_in_month`, `is_leap`, `clock()` is for measuring and `sleep(milliseconds)` waits

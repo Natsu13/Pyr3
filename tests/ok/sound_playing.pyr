@@ -1,0 +1,27 @@
+//Real device or time without it, volume is 0 so the test isn't heard
+Sound :: #import "sound";
+Time :: #import "time";
+
+tone := Sound.tone(440.0, 0.2);
+start := Time.clock();
+playing := Sound.play(tone, volume = 0.0);
+println(playing.is_playing());
+playing.wait();
+seconds := Time.clock() - start;
+println("%s %s", playing.is_playing(), seconds > 0.15 && seconds < 5.0);
+
+loop := Sound.play(tone, volume = 0.0, loop = true);
+paused := Sound.play(tone, volume = 0.0);
+paused.pause();
+Time.sleep(400);
+println("%s %s", loop.is_playing(), paused.is_playing());
+paused.resume();
+paused.wait();
+loop.stop();
+println("%s %s", loop.is_playing(), paused.is_playing());
+
+Sound.play(tone, volume = 0.0, loop = true);
+Sound.stop_all();
+tone.free();
+Sound.is_available();		//it's different in every computer
+println("end");

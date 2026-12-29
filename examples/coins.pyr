@@ -9,6 +9,7 @@ Draw :: #import "draw";
 Keyboard :: #import "keyboard";
 Mouse :: #import "mouse";
 Random :: #import "random";
+Sound :: #import "sound";
 #import "string";
 #import "memory";
 
@@ -22,10 +23,16 @@ coins: Coin[5];
 basket: f64;		//its middle
 score := 0;
 lives := 3;
+coin_sound: Sound.Clip;
+lost_sound: Sound.Clip;
+end_sound: Sound.Clip;
 
 main :: () {
 	Window.open("Mince", 640, 480);
 	picture = Draw.load(#embed "images/coin.png");
+	coin_sound = Sound.tone(1318.5, 0.12, 0.3);
+	lost_sound = Sound.tone(220.0, 0.25);
+	end_sound = Sound.tone(110.0, 0.9);
 	basket = 320.0;
 	start();
 	Window.run(draw);
@@ -59,8 +66,17 @@ draw :: (seconds: f64) {
 	if lives > 0 {
 		for *coin: coins {
 			coin.y += coin.speed * seconds;
-			if coin.y + SIZE > top && coin.y < top && abs(coin.x + SIZE / 2.0 - basket) < BASKET / 2.0 { score++; throw_coin(coin); }
-			else if coin.y > height { lives--; throw_coin(coin); }
+			if coin.y + SIZE > top && coin.y < top && abs(coin.x + SIZE / 2.0 - basket) < BASKET / 2.0 {
+				//From the side where the coin is and every next one is a bit higher
+				Sound.play(coin_sound, pan = (coin.x + SIZE / 2.0) / width * 2.0 - 1.0, speed = 1.0 + (score % 10) * 0.05);
+				score++;
+				throw_coin(coin);
+			}
+			else if coin.y > height {
+				lives--;
+				Sound.play(if lives == 0 then end_sound else lost_sound);
+				throw_coin(coin);
+			}
 		}
 	}
 	else if Keyboard.is_pressed(.Space) { start(); }

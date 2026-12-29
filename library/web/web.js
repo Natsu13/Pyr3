@@ -32,6 +32,7 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 	const bytes_of = (data, size) => new Uint8Array(exports.memory.buffer, Number(data) - FIRST_ADDRESS, size === undefined ? undefined : Number(size));
 	const text_of = (data, size) => new TextDecoder().decode(bytes_of(data, size));
 	const gl = typeof make_gl === 'function' ? make_gl(bytes_of) : null;		//it's in graphics.js, which is only in the page
+	const sound = tell && typeof make_sound_calls === 'function' ? make_sound_calls(bytes_of, (...command) => tell({ sound: command })) : null;		//also only in the page
 	let http = null;
 
 	const web = {
@@ -66,6 +67,7 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 			requestAnimationFrame(next);
 			throw new Stay();
 		},
+		web_sound_open() { return sound ? 1 : 0; },
 		web_next_event(to) {
 			if (!events.length) return 0;
 			const place = bytes_of(to, 24);
@@ -75,7 +77,8 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 		},
 	};
 	const for_http = (name) => name.startsWith('web_http_') && (http = http || load_http(bytes_of))[name];
-	const all = new Proxy(web, { get: (target, name) => target[name] || for_http(name) || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
+	const for_sound = (name) => name.startsWith('web_sound_') && (sound ? sound[name] : () => { });
+	const all = new Proxy(web, { get: (target, name) => target[name] || for_http(name) || for_sound(name) || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
 
 	//Error of WebAssembly is reported by the program itself, it ends by web_exit
 	function guard(action) {

@@ -48,12 +48,15 @@ const gl = typeof make_gl === 'function' ? make_gl(bytes_of) : null;
 const threads_name = 'node:worker_threads';
 const threads = typeof make_http === 'function' && typeof XMLHttpRequest === 'undefined' && typeof process === 'object' ? await import(/* webpackIgnore: true */ /* @vite-ignore */ threads_name) : null;
 let http = null;
+const sound = typeof make_sound === 'function' && typeof AudioContext === 'function' ? make_sound() : null;		//without it (in Node) is only nothing heard
+const sound_calls = typeof make_sound_calls === 'function' ? make_sound_calls(bytes_of, (...command) => { if (sound) sound(...command); }) : {};
 const for_http = (name) => typeof make_http === 'function' && (http = http || make_http(bytes_of, threads))[name];
 const events = [];
 let canvas = null;
 let stop_listening = null;		//when the window is opened
 function close_window() {
 	if (stop_listening) stop_listening();
+	if (sound) sound('silence');
 	stop_listening = null;
 }
 
@@ -106,6 +109,7 @@ const web = {
 		requestAnimationFrame(next);
 		throw new Stay();
 	},
+	web_sound_open: () => sound ? 1 : 0,
 	web_window_end: close_window,
 	web_next_event(to) {
 		if (!events.length) return 0;
@@ -114,7 +118,7 @@ const web = {
 		return 1;
 	},
 };
-const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || (() => { throw new Error(`'${name}' can't be used in library`); }) });
+const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || sound_calls[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
 
 //Runtime error is error of JavaScript, the program can't go on after it
 function run(action) {
