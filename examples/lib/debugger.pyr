@@ -11,9 +11,12 @@ String :: #import "string";
 File :: #import "file";
 Json :: #import "json";
 Process :: #import "process";
+System :: #import "system";
+Folder :: #import "folder";
+Time :: #import "time";
 #import "math";
 
-#if OS == Windows { IS_SUPPORTED :: true; } else #if OS == Linux { IS_SUPPORTED :: false; }
+#if OS == Windows { IS_SUPPORTED :: true; } else #if OS == Linux { IS_SUPPORTED :: ARCH == X64; }
 
 State :: enum { Nothing; Running; Stopped; }
 Step :: enum { Continue; Over; Into; Out; }
@@ -473,6 +476,204 @@ add_globals :: (parts: *Array(Part)) { for *it: globals { parts.add({ it.name.su
 
 base := 0;			//where is the exe in memory
 
+// ---------------------------------------- stopping, the same for all systems
+is_ready := false;			//the system prepared the program
+stopped_thread := 0;
+is_reported := false;		//the program already knows about its error
+
+Change :: struct { address: s64; old: u8; }
+changes: Array(Change);
+user_places: Array(s64);
+//Where the step ends, stack says in which call. Address can be there more times
+//Main and Message are only for output: it's printed at once, but text of error is read from the memory
+Goal_Kind :: enum { Line; Call; Return; Error; Main; Message; }
+Goal :: struct { address: s64; kind: Goal_Kind; stack: s64; }
+goals: Array(Goal);
+is_entering := false;		//stops on the first line of main
+
+
+prepare :: (is_from_main: bool) {
+	is_ready = false;
+	is_reported = false;
+	is_entering = is_from_main;
+	changes.clear();
+	goals.clear();
+	calls.clear();
+	problem = "";
+	process = 0;
+}
+
+//Breakpoint was reached, the program goes on when state is still .Running
+hit :: (thread: s64, address: s64) {
+	it := read_registers(thread);
+	it[PLACE] = address;		//it was already behind the instruction
+	write_registers(thread);
+	stack := it[STACK];
+	place := address - base;
+	is_wanted := false;
+	for one: user_places { if one == place { is_wanted = true; } }
+	is_error := false;
+	for *goal: goals {
+		if goal.address != place { continue; }
+		switch goal.kind {
+			case .Line { if thread == stopped_thread && stack == goal.stack { is_wanted = true; } }
+			case .Call { if thread == stopped_thread && (stack < goal.stack || goal.stack == 0) { is_wanted = true; } }
+			case .Return { if thread == stopped_thread && stack > goal.stack { is_wanted = true; } }
+			case .Error { is_error = true; }
+			case .Main { print_at_once(true); }
+			case .Message { print_at_once(false); }
+		}
+	}
+	if is_error && !is_reported {
+		is_reported = true;
+		stop_here(thread, last_error());
+		return;
+	}
+	if is_wanted { stop_here(thread, ""); }
+}
+
+stop_here :: (thread: s64, text: string) {
+	stand();
+	remove_changes();
+	problem = text;
+	stopped_thread = thread;
+	state = .Stopped;
+	goals.clear();
+	is_entering = false;
+	find_calls();
+}
+
+//Text of the error is ready to be printed
+last_error :: () -> string {
+	size := 0;
+	if memory_buffer == 0 || !read_memory(base + memory_used, cast(ptr) &size, 8) || size <= 0 { return "Runtime error"; }
+	size = min(size, 65536);
+	data: *char = malloc(size);
+	defer free(data);
+	if !read_memory(base + memory_buffer, data, size) { return "Runtime error"; }
+	START :: "runtime error: ";
+	for << i: 0..size - START.count {
+		q := 0;
+		while q < START.count && data[i + q] == START[q] { q++; }
+		if q < START.count { continue; }
+		end := i + q;
+		while end < size && data[end] != '\n' && data[end] != '\r' { end++; }
+		return to_string(data + i + q, end - i - q).substring(0, end - i - q);
+	}
+	return "Runtime error";
+}
+
+print_at_once :: (is_on: bool) {
+	value: u8 = if is_on then 1 else 0;
+	if memory_console != 0 { write_memory(base + memory_console, cast(ptr) &value, 1); }
+}
+
+add_change :: (place: s64) {
+	address := base + place;
+	for *it: changes { if it.address == address { return; } }
+	old: u8 = 0;
+	if !read_memory(address, cast(ptr) &old, 1) { return; }
+	stop: u8 = 0xCC;
+	write_memory(address, cast(ptr) &stop, 1);
+	changes.add({ address, old });
+}
+write_changes :: () {
+	for it: user_places { add_change(it); }
+	for *it: goals { add_change(it.address); }
+	for *it: procedures {
+		if it.is_ours { if it.name == "main" { add_own_goal(it, .Main); } }
+		else if it.name == "start_error" { add_own_goal(it, .Message); }
+		else if it.name == "end_error" { add_own_goal(it, .Error); }
+	}
+	code_changed();
+}
+add_own_goal :: (it: *Procedure, kind: Goal_Kind) {
+	place := it.start + it.body;
+	is_there := false;
+	for *goal: goals { if goal.address == place && goal.kind == kind { is_there = true; } }
+	if !is_there { goals.add({ place, kind, 0 }); }
+	add_change(place);
+}
+remove_changes :: () {
+	for *it: changes { write_memory(it.address, cast(ptr) &it.old, 1); }
+	changes.clear();
+	code_changed();
+}
+
+//They can be changed also when the program runs
+find_places :: () {
+	user_places.clear();
+	for *it: breakpoints { add_line_places(it.file, it.line, &user_places); }
+	if is_entering { for *it: procedures { if it.is_ours && it.name == "main" { user_places.add(it.start + it.body); } } }
+}
+breakpoints_changed :: () {
+	if state == .Nothing || !is_ready { return; }
+	if state == .Stopped || is_busy() { find_places(); return; }		//they will be written when it goes on
+	remove_changes();
+	find_places();
+	write_changes();
+}
+
+find_calls :: () {
+	calls.clear();
+	it := read_registers(stopped_thread);
+	address := it[PLACE] - base;
+	stack := it[STACK];
+	for i: 0..MOST_CALLS {
+		procedure := find_procedure(address);
+		if procedure == 0 { break; }
+		position := address - procedure.start;
+		call: Call;
+		call.procedure = procedure;
+		call.position = position;
+		call.stack = stack;
+		line := line_of(procedure, position);
+		if line != 0 { call.file = files[line.file]; call.line = line.row; }
+		call.scope = scope_of(procedure, line, position);
+		calls.add(call);
+		stack += frame_of(procedure, position);
+		back := 0;
+		if !read_memory(stack - 8, cast(ptr) &back, 8) { break; }
+		address = back - base - 1;		//the call is before it
+	}
+	selected = 0;
+	for *one, i: calls { if one.procedure.is_ours && one.line > 0 { selected = i; break; } }
+}
+MOST_CALLS :: 200;
+
+go :: (step: Step) {
+	if state != .Stopped { return; }
+	find_places();
+	goals.clear();
+	if step != .Continue && calls.count > 0 && !is_reported { add_goals(step); }
+	calls.clear();
+	problem = "";
+	state = .Running;
+	resume();
+}
+
+add_goals :: (step: Step) {
+	here := calls.data;
+	it := here.procedure;
+	if step != .Out {
+		line := line_of(it, here.position);
+		for *one: it.lines {
+			if one.is_error || one.position < it.body || (line != 0 && one.row == line.row && one.file == line.file) { continue; }
+			goals.add({ it.start + one.position, .Line, here.stack });
+		}
+	}
+	if step == .Into {
+		for *one: procedures { if one.is_ours && one.lines.count > 0 { goals.add({ one.start + one.body, .Call, here.stack }); } }
+	}
+	for i: 1..calls.count - 1 { //the first our procedure which called it
+		call := calls.data + i;
+		if !call.procedure.is_ours || call.line == 0 { continue; }
+		goals.add({ call.procedure.start + call.position + 1, .Return, call.stack - 1 });
+		break;
+	}
+}
+
+// ---------------------------------------- the system
 #if OS == Windows {
 	WaitForDebugEvent :: (event: ptr, time: u32) -> s32 #foreign "kernel32.dll";
 	ContinueDebugEvent :: (process: u32, thread: u32, status: u32) -> s32 #foreign "kernel32.dll";
@@ -492,24 +693,10 @@ base := 0;			//where is the exe in memory
 	threads: Array(Thread);
 	process: ptr = 0;
 	event: s64[24];				//DEBUG_EVENT
-	context: s64[160];			//CONTEXT, it has to be on address which can be divided by 16
-	is_ready := false;			//the system prepared the program
 	is_passing := false;		//one instruction runs without breakpoints
 	passing_thread := 0;
-	stopped_thread := 0;
-	is_reported := false;		//the program already knows about its error
 	is_exception := false;		//it has to be given to the program
-
-	Change :: struct { address: s64; old: u8; }
-	changes: Array(Change);
-	user_places: Array(s64);
-	//Where the step ends, stack says in which call. Address can be there more times
-	//Main and Message are only for output: it's printed at once, but text of error is read from the memory
-	Goal_Kind :: enum { Line; Call; Return; Error; Main; Message; }
-	Goal :: struct { address: s64; kind: Goal_Kind; stack: s64; }
-	goals: Array(Goal);
-	is_entering := false;		//stops on the first line of main
-
+	context: s64[160];			//CONTEXT, it has to be on address which can be divided by 16
 	registers :: () -> *s64 {
 		address := cast(s64) context.data;
 		return cast(ptr) ((address + 15) / 16 * 16);
@@ -535,19 +722,25 @@ base := 0;			//where is the exe in memory
 		return process != 0 && ReadProcessMemory(process, address, to, size, &count) != 0 && count == size;
 	}
 
+	write_memory :: (address: s64, from: ptr, size: s64) {
+		count := 0;
+		WriteProcessMemory(process, address, from, size, &count);
+	}
+	code_changed :: () { FlushInstructionCache(process, 0, 0); }
+	stand :: () { }		//all threads already do
+	is_busy :: () -> bool { return is_passing; }
+	resume :: () {
+		if is_exception { is_exception = false; write_changes(); continue_event(NOT_HANDLED); return; }
+		pass(stopped_thread);
+		continue_event(CONTINUE);
+	}
+
 	//Everything else has to be called from the same thread. Output is read as from any other program
 	start :: (program: string, is_from_main: bool) -> Process.Running {
-		is_ready = false;
+		prepare(is_from_main);
 		is_passing = false;
-		is_reported = false;
 		is_exception = false;
-		is_entering = is_from_main;
-		changes.clear();
-		goals.clear();
 		threads.clear();
-		calls.clear();
-		problem = "";
-		process = 0;
 		Process.creation_flags = 2;		//DEBUG_ONLY_THIS_PROCESS
 		nothing: string[];
 		result := Process.launch(program, nothing, has_input = true);
@@ -604,7 +797,7 @@ base := 0;			//where is the exe in memory
 				write_changes();
 				return CONTINUE;
 			}
-			for *change: changes { if change.address == address { return hit(thread, address); } }
+			for *change: changes { if change.address == address { hit(thread, address); if state == .Running { pass(thread); } return CONTINUE; } }
 			if find_procedure(address - base) == 0 { return CONTINUE; }
 			now: u8 = 0;
 			if !read_memory(address, cast(ptr) &now, 1) || now == 0xCC { return NOT_HANDLED; }		//it's written in the program
@@ -615,6 +808,7 @@ base := 0;			//where is the exe in memory
 		}
 		if code == SINGLE_STEP && is_passing && thread == passing_thread {
 			end_passing();
+			remove_changes();		//somebody could change them in the meantime
 			write_changes();
 			return CONTINUE;
 		}
@@ -632,37 +826,6 @@ base := 0;			//where is the exe in memory
 		return NOT_HANDLED;
 	}
 
-	//Breakpoint was reached, returns status when the program goes on
-	hit :: (thread: s64, address: s64) -> s64 {
-		it := read_registers(thread);
-		it[PLACE] = address;		//it was already behind the instruction
-		write_registers(thread);
-		stack := it[STACK];
-		place := address - base;
-		is_wanted := false;
-		for one: user_places { if one == place { is_wanted = true; } }
-		is_error := false;
-		for *goal: goals {
-			if goal.address != place { continue; }
-			switch goal.kind {
-				case .Line { if thread == stopped_thread && stack == goal.stack { is_wanted = true; } }
-				case .Call { if thread == stopped_thread && (stack < goal.stack || goal.stack == 0) { is_wanted = true; } }
-				case .Return { if thread == stopped_thread && stack > goal.stack { is_wanted = true; } }
-				case .Error { is_error = true; }
-				case .Main { print_at_once(true); }
-				case .Message { print_at_once(false); }
-			}
-		}
-		if is_error && !is_reported {
-			is_reported = true;
-			stop_here(thread, last_error());
-			return CONTINUE;
-		}
-		if is_wanted { stop_here(thread, ""); return CONTINUE; }
-		pass(thread);
-		return CONTINUE;
-	}
-
 	//The next instruction is the original one and breakpoints are returned behind it
 	pass :: (thread: s64) {
 		remove_changes();
@@ -677,150 +840,6 @@ base := 0;			//where is the exe in memory
 		if !is_passing { return; }
 		is_passing = false;
 		for it: threads { if it.id != passing_thread { ResumeThread(it.handle); } }
-	}
-
-	stop_here :: (thread: s64, text: string) {
-		remove_changes();
-		problem = text;
-		stopped_thread = thread;
-		state = .Stopped;
-		goals.clear();
-		is_entering = false;
-		find_calls();
-	}
-
-	//Text of the error is ready to be printed
-	last_error :: () -> string {
-		size := 0;
-		if memory_buffer == 0 || !read_memory(base + memory_used, cast(ptr) &size, 8) || size <= 0 { return "Runtime error"; }
-		size = min(size, 65536);
-		data: *char = malloc(size);
-		defer free(data);
-		if !read_memory(base + memory_buffer, data, size) { return "Runtime error"; }
-		START :: "runtime error: ";
-		for << i: 0..size - START.count {
-			q := 0;
-			while q < START.count && data[i + q] == START[q] { q++; }
-			if q < START.count { continue; }
-			end := i + q;
-			while end < size && data[end] != '\n' && data[end] != '\r' { end++; }
-			return to_string(data + i + q, end - i - q).substring(0, end - i - q);
-		}
-		return "Runtime error";
-	}
-
-	print_at_once :: (is_on: bool) {
-		value: u8 = if is_on then 1 else 0;
-		count := 0;
-		if memory_console != 0 { WriteProcessMemory(process, base + memory_console, cast(ptr) &value, 1, &count); }
-	}
-
-	add_change :: (place: s64) {
-		address := base + place;
-		for *it: changes { if it.address == address { return; } }
-		old: u8 = 0;
-		if !read_memory(address, cast(ptr) &old, 1) { return; }
-		stop: u8 = 0xCC;
-		count := 0;
-		WriteProcessMemory(process, address, cast(ptr) &stop, 1, &count);
-		changes.add({ address, old });
-	}
-	write_changes :: () {
-		for it: user_places { add_change(it); }
-		for *it: goals { add_change(it.address); }
-		for *it: procedures {
-			if it.is_ours { if it.name == "main" { add_own_goal(it, .Main); } }
-			else if it.name == "start_error" { add_own_goal(it, .Message); }
-			else if it.name == "end_error" { add_own_goal(it, .Error); }
-		}
-		FlushInstructionCache(process, 0, 0);
-	}
-	add_own_goal :: (it: *Procedure, kind: Goal_Kind) {
-		place := it.start + it.body;
-		is_there := false;
-		for *goal: goals { if goal.address == place && goal.kind == kind { is_there = true; } }
-		if !is_there { goals.add({ place, kind, 0 }); }
-		add_change(place);
-	}
-	remove_changes :: () {
-		count := 0;
-		for *it: changes { WriteProcessMemory(process, it.address, cast(ptr) &it.old, 1, &count); }
-		changes.clear();
-		FlushInstructionCache(process, 0, 0);
-	}
-
-	//They can be changed also when the program runs
-	find_places :: () {
-		user_places.clear();
-		for *it: breakpoints { add_line_places(it.file, it.line, &user_places); }
-		if is_entering { for *it: procedures { if it.is_ours && it.name == "main" { user_places.add(it.start + it.body); } } }
-	}
-	breakpoints_changed :: () {
-		if state != .Running || !is_ready || is_passing { if state == .Stopped { find_places(); } return; }
-		remove_changes();
-		find_places();
-		write_changes();
-	}
-
-	find_calls :: () {
-		calls.clear();
-		it := read_registers(stopped_thread);
-		address := it[PLACE] - base;
-		stack := it[STACK];
-		for i: 0..MOST_CALLS {
-			procedure := find_procedure(address);
-			if procedure == 0 { break; }
-			position := address - procedure.start;
-			call: Call;
-			call.procedure = procedure;
-			call.position = position;
-			call.stack = stack;
-			line := line_of(procedure, position);
-			if line != 0 { call.file = files[line.file]; call.line = line.row; }
-			call.scope = scope_of(procedure, line, position);
-			calls.add(call);
-			stack += frame_of(procedure, position);
-			back := 0;
-			if !read_memory(stack - 8, cast(ptr) &back, 8) { break; }
-			address = back - base - 1;		//the call is before it
-		}
-		selected = 0;
-		for *one, i: calls { if one.procedure.is_ours && one.line > 0 { selected = i; break; } }
-	}
-	MOST_CALLS :: 200;
-
-	go :: (step: Step) {
-		if state != .Stopped { return; }
-		find_places();
-		goals.clear();
-		if step != .Continue && calls.count > 0 && !is_reported { add_goals(step); }
-		calls.clear();
-		problem = "";
-		state = .Running;
-		if is_exception { is_exception = false; write_changes(); continue_event(NOT_HANDLED); return; }
-		pass(stopped_thread);
-		continue_event(CONTINUE);
-	}
-
-	add_goals :: (step: Step) {
-		here := calls.data;
-		it := here.procedure;
-		if step != .Out {
-			line := line_of(it, here.position);
-			for *one: it.lines {
-				if one.is_error || one.position < it.body || (line != 0 && one.row == line.row && one.file == line.file) { continue; }
-				goals.add({ it.start + one.position, .Line, here.stack });
-			}
-		}
-		if step == .Into {
-			for *one: procedures { if one.is_ours && one.lines.count > 0 { goals.add({ one.start + one.body, .Call, here.stack }); } }
-		}
-		for i: 1..calls.count - 1 { //the first our procedure which called it
-			call := calls.data + i;
-			if !call.procedure.is_ours || call.line == 0 { continue; }
-			goals.add({ call.procedure.start + call.position + 1, .Return, call.stack - 1 });
-			break;
-		}
 	}
 
 	//The program ends, module process can wait for it then
@@ -842,10 +861,297 @@ base := 0;			//where is the exe in memory
 	}
 }
 else #if OS == Linux {
-	read_memory :: (address: s64, to: ptr, size: s64) -> bool { return false; }
-	start :: (program: string, is_from_main: bool) -> Process.Running { nothing: Process.Running; return nothing; }
-	poll :: () { }
-	go :: (step: Step) { }
-	stop :: () { }
-	breakpoints_changed :: () { }
+	#if ARCH == ARM64 {
+		sys_ptrace :: (request: s64, thread: s64, address: s64, data: s64) -> s64 #foreign "syscall 117";
+		sys_waitid :: (kind: s64, id: s64, info: ptr, options: s64, usage: ptr) -> s64 #foreign "syscall 95";
+		sys_pread :: (file: s64, data: ptr, size: s64, offset: s64) -> s64 #foreign "syscall 67";
+		sys_pwrite :: (file: s64, data: ptr, size: s64, offset: s64) -> s64 #foreign "syscall 68";
+	}
+	else #if ARCH == X64 {
+		sys_ptrace :: (request: s64, thread: s64, address: s64, data: s64) -> s64 #foreign "syscall 101";
+		sys_waitid :: (kind: s64, id: s64, info: ptr, options: s64, usage: ptr) -> s64 #foreign "syscall 247";
+		sys_pread :: (file: s64, data: ptr, size: s64, offset: s64) -> s64 #foreign "syscall 17";
+		sys_pwrite :: (file: s64, data: ptr, size: s64, offset: s64) -> s64 #foreign "syscall 18";
+	}
+	PTRACE_CONT :: 7;
+	PTRACE_SINGLESTEP :: 9;
+	PTRACE_GETEVENTMSG :: 0x4201;
+	PTRACE_GETSIGINFO :: 0x4202;
+	PTRACE_GETREGSET :: 0x4204;
+	PTRACE_SETREGSET :: 0x4205;
+	PTRACE_SEIZE :: 0x4206;
+	PTRACE_INTERRUPT :: 0x4207;
+	OPTIONS :: 0x100018;		//the program ends with us, events are from clone and exec
+	EVENT_CLONE :: 3;
+	EVENT_EXEC :: 4;
+	EVENT_STOP :: 128;
+	SIGTRAP :: 5;
+
+	WNOHANG :: 1;
+	WSTOPPED :: 2;
+	WEXITED :: 4;
+	WNOWAIT :: 0x1000000;
+	WALL :: 0x40000000;
+
+	//Every thread is stopped and continued alone. Status is signal and event * 256, or ENDED
+	Thread :: struct {
+		id: s64;
+		is_running: bool;
+		waiting: s64;		//status which wasn't read yet, the thread stands until then
+		signal: s64;		//it gets it when it goes on
+	}
+	threads: Array(Thread);
+	process := 0;
+	memory := -1;			//file with memory of the program
+	values: s64[64];		//of registers
+	ENDED :: -1;
+
+	STACK :: 19;			//their places in it
+	PLACE :: 16;
+	Part_Of_Memory :: struct { data: ptr; size: s64; }
+	read_registers :: (thread: s64) -> *s64 {
+		part: Part_Of_Memory = { values.data, sizeof(values) };
+		sys_ptrace(PTRACE_GETREGSET, thread, 1, cast(s64) cast(ptr) &part);
+		return values.data;
+	}
+	write_registers :: (thread: s64) {
+		part: Part_Of_Memory = { values.data, REGISTERS_SIZE };
+		sys_ptrace(PTRACE_SETREGSET, thread, 1, cast(s64) cast(ptr) &part);
+	}
+	REGISTERS_SIZE :: 216;
+
+	read_memory :: (address: s64, to: ptr, size: s64) -> bool { return memory >= 0 && sys_pread(memory, to, size, address) == size; }
+	write_memory :: (address: s64, from: ptr, size: s64) { if memory >= 0 { sys_pwrite(memory, from, size, address); } }		//also where the program can't write
+	code_changed :: () { }
+
+	//Returns 0 when nothing happened. The end of the whole program stays for module process, it wants the code
+	wait_for :: (thread: s64, options: s64) -> s64 {
+		info: s64[16];
+		while true {
+			result := sys_waitid(1, thread, info.data, options | WSTOPPED | WEXITED | WALL | WNOWAIT, 0);
+			if result == -4 { continue; }		//interrupted
+			if result < 0 { return ENDED; }
+			break;
+		}
+		numbers: *s32 = cast(ptr) info.data;
+		if numbers[4] == 0 { return 0; }
+		kind := numbers[2];
+		is_end := kind >= 1 && kind <= 3;
+		status := cast(s64) numbers[6];
+		if !is_end || thread != process { sys_waitid(1, thread, info.data, WNOHANG | WSTOPPED | WEXITED | WALL, 0); }
+		return if is_end then ENDED else status;
+	}
+
+	//The shell stops itself, so we are there before the first instruction of the program. Everything else has to be called from the same thread
+	start :: (program: string, is_from_main: bool) -> Process.Running {
+		prepare(is_from_main);
+		threads.clear();
+		result := Process.launch("/bin/sh", { "-c", "kill -STOP $$; exec \"$0\"", program }, has_input = true);
+		if !result.is_started { return result; }
+		process = result.place.process;
+		status := wait_for(process, 0);
+		if status == ENDED || sys_ptrace(PTRACE_SEIZE, process, 0, OPTIONS) < 0 {
+			result.stop();
+			result.is_started = false;
+			process = 0;
+			return result;
+		}
+		threads.add({ process, true, 0, 0 });
+		System.sys_kill(process, 18);		//SIGCONT
+		state = .Running;
+		return result;
+	}
+
+	continue_thread :: (it: *Thread) {
+		sys_ptrace(PTRACE_CONT, it.id, 0, it.signal);
+		it.signal = 0;
+		it.is_running = true;
+	}
+	continue_threads :: () { for *it: threads { if !it.is_running && it.waiting == 0 { continue_thread(it); } } }
+
+	poll :: () {
+		start := Time.clock();
+		count := 0;
+		while state == .Running && count < MOST_EVENTS {
+			is_something := false;
+			i := 0;
+			while i < threads.count && state == .Running {
+				it := threads.data + i;
+				status := it.waiting;
+				it.waiting = 0;
+				if status == 0 && it.is_running { status = wait_for(it.id, WNOHANG); }
+				if status != 0 {
+					is_something = true;
+					count++;
+					it.is_running = false;
+					if status == ENDED {
+						if it.id == process { end(); return; }
+						threads.remove(i);
+						continue;
+					}
+					read_status(it.id, status);
+				}
+				i++;
+			}
+			if !is_something { //the next step is mostly there in a moment
+				if Time.clock() - start > 0.001 { return; }
+				Time.sleep(0);
+			}
+		}
+	}
+	MOST_EVENTS :: 500;		//in one picture
+
+	end :: () {
+		state = .Nothing;
+		process = 0;
+		threads.clear();
+		calls.clear();
+		if memory >= 0 { System.sys_close(memory); memory = -1; }
+	}
+
+	find_thread :: (id: s64) -> *Thread {
+		for *it: threads { if it.id == id { return it; } }
+		return 0;
+	}
+
+	//It could move in memory when other one was added, so only its number is here
+	read_status :: (id: s64, status: s64) {
+		signal := status & 127;
+		event := status >> 8;
+		if event == EVENT_CLONE { add_thread(id); }
+		else if event == EVENT_EXEC {
+			name := "/proc/" + to_string(process) + "/mem";
+			memory = System.sys_open(name, 0x80002, 0);		//O_RDWR, O_CLOEXEC
+			free(name.data);
+			is_ready = true;
+			find_places();
+			write_changes();
+		}
+		else if event == 0 && signal == SIGTRAP {
+			address := read_registers(id)[PLACE] - 1;
+			is_ours := false;
+			for *change: changes { if change.address == address { is_ours = true; } }
+			if is_ours {
+				hit(id, address);
+				if state == .Stopped { return; }
+				freeze(id);
+				step_over(id);
+				continue_threads();
+				return;
+			}
+			if !return_back(id, address) { find_thread(id).signal = signal; }		//it's written in the program
+		}
+		else if event == 0 {
+			find_thread(id).signal = signal;
+			is_error := signal == 11 || signal == 7 || signal == 8 || signal == 4;
+			registers := read_registers(id);
+			if is_error && !is_reported && find_procedure(registers[PLACE] - base) != 0 {
+				is_reported = true;
+				text := "The processor reported an error";
+				if signal == 11 || signal == 7 {
+					details: s64[16];
+					stack := registers[STACK];
+					sys_ptrace(PTRACE_GETSIGINFO, id, 0, cast(s64) cast(ptr) details.data);
+					text = if abs(details[2] - stack) < 1048576 then "Stack overflow" else "Access to invalid memory";
+				}
+				else if signal == 8 { text = "Division by zero"; }
+				stop_here(id, text);
+				return;
+			}
+		}
+		it := find_thread(id);
+		if it.waiting == 0 { continue_thread(it); }
+	}
+	add_thread :: (parent: s64) {
+		id := 0;
+		sys_ptrace(PTRACE_GETEVENTMSG, parent, 0, cast(s64) cast(ptr) &id);
+		if id > 0 && find_thread(id) == 0 { threads.add({ id, true, 0, 0 }); }		//its first stop will come
+	}
+
+	//Breakpoint was removed before the thread told about it
+	return_back :: (id: s64, address: s64) -> bool {
+		now: u8 = 0;
+		if !read_memory(address, cast(ptr) &now, 1) || now == 0xCC { return false; }
+		it := read_registers(id);
+		it[PLACE] = address;
+		write_registers(id);
+		return true;
+	}
+
+	//All of them stand behind it. Breakpoints of others are found again when they go on, everything else waits for poll
+	freeze :: (except: s64) {
+		i := 0;
+		while i < threads.count {
+			it := threads.data + i;
+			i++;
+			if it.id == except || !it.is_running { continue; }
+			sys_ptrace(PTRACE_INTERRUPT, it.id, 0, 0);
+			status := wait_for(it.id, 0);
+			it.is_running = false;
+			if status == ENDED {
+				it.waiting = ENDED;
+				continue;
+			}
+			if status >> 8 == EVENT_STOP { continue; }
+			if status == SIGTRAP {
+				address := read_registers(it.id)[PLACE] - 1;
+				is_ours := false;
+				for *change: changes { if change.address == address { is_ours = true; } }
+				if is_ours { values[PLACE] = address; write_registers(it.id); continue; }
+			}
+			if status >> 8 == EVENT_CLONE { add_thread(it.id); continue; }
+			it.waiting = status;
+		}
+	}
+
+	//One instruction without its breakpoint, others stand
+	step_over :: (id: s64) {
+		it := find_thread(id);
+		if it.signal != 0 { return; }
+		address := read_registers(id)[PLACE];
+		for *change: changes {
+			if change.address != address { continue; }
+			write_memory(address, cast(ptr) &change.old, 1);
+			for 1..10 {
+				sys_ptrace(PTRACE_SINGLESTEP, id, 0, 0);
+				status := wait_for(id, 0);
+				if status >> 8 == EVENT_STOP { continue; }		//from the last freeze
+				if status != SIGTRAP { it.waiting = status; }
+				break;
+			}
+			stop: u8 = 0xCC;
+			write_memory(address, cast(ptr) &stop, 1);
+			return;
+		}
+	}
+
+	stand :: () { freeze(0); }
+	is_busy :: () -> bool { return false; }
+	resume :: () {
+		write_changes();
+		step_over(stopped_thread);
+		continue_threads();
+	}
+
+	//Module process waits only for the program, so all its other threads have to be read here
+	stop :: () {
+		if state == .Nothing { return; }
+		System.sys_kill(process, 9);
+		folder := "/proc/" + to_string(process) + "/task";
+		for 1..1000 {
+			entries, is_read := Folder.list(folder);
+			if !is_read { break; }
+			others := 0;
+			for it: entries {
+				id := 0;
+				for letter: it.name { id = id * 10 + letter - '0'; }
+				if id != process { others++; wait_for(id, WNOHANG); }
+			}
+			Folder.free_list(entries);
+			if others == 0 { break; }
+			Time.sleep(1);
+		}
+		free(folder.data);
+		end();
+	}
 }

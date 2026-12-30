@@ -1,5 +1,5 @@
 # Goes through program line by line by examples\lib\debugger.pyr: .\tests\debugger.ps1 [-Exe Pyr3.exe]
-# Text for it (--debug-text) must be the same from both compilers and for all platforms, the second one is pyr-ex.exe next to the first
+# In Windows and also in Linux when there is WSL. Text for it (--debug-text) must be the same from both compilers and for all platforms, the second one is pyr-ex.exe next to the first
 param([string]$Exe)
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +27,14 @@ try {
     $expected = [IO.File]::ReadAllText("$PSScriptRoot\debugger\stepping.expected").Replace("`r", '').Trim()
     if ($text.Replace("`r", '').Trim() -ceq $expected) { Write-Host 'ok   stepping' }
     else { Write-Host "FAIL stepping`n$text"; $failed++ }
+
+    if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
+        $output = & $Exe "--build=$folder\linux" --target=linux-x64 --debug --no-optimize "--debug-text=$folder\linux.txt" $source
+        $output += & $Exe "--build=$folder\stepping" --target=linux-x64 "$PSScriptRoot\debugger\stepping.pyr"
+        $text = (wsl.exe --cd $folder -e ./stepping ./linux linux.txt $source.Replace('\', '/')) -join "`n"
+        if ($text.Replace("`r", '').Trim() -ceq $expected) { Write-Host 'ok   stepping in Linux' }
+        else { Write-Host "FAIL stepping in Linux`n$output`n$text"; $failed++ }
+    }
 }
 finally { Remove-Item -Recurse $folder }
 if ($failed) { exit 1 }
