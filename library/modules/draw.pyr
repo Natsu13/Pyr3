@@ -9,6 +9,8 @@
 //  }
 //More pictures can be in one file, for example steps of a figure. It's turned around its middle and mirrored:
 //  Draw.image(hero, x, y, part = { step * 32, 0, 32, 32 }, angle = 15.0, flip = true);
+//World bigger than the window is drawn with camera, the place given to it is in the middle of the window:
+//  Draw.camera(hero.x, hero.y, 2.0);  draw_level();  Draw.camera();  Draw.text("Skóre: 5", 10, 10);
 //Coordinates are pixels from the left upper corner, the same as Mouse.position(), and can have also part behind the dot. What is later is above.
 //Everything is collected and drawn at once at the end of the picture. Who uses also GL calls Draw.flush() before it, it changes the used program,
 //texture and buffer and turns off BLEND, DEPTH_TEST and CULL_FACE
@@ -42,19 +44,49 @@ clear :: (red: s64, green: s64, blue: s64) {
 	GL.clear(GL.COLOR_BUFFER_BIT);
 }
 
+// ---------------------------------------- camera
+//Everything what is drawn next is moved, so this place is in the middle of the window, and enlarged by zoom. Without parameters it's again as at the start.
+//It moves by whole pixels, so pictures stay sharp when zoom is whole number
+camera :: (x: f64, y: f64, zoom: f64 = 1.0) {
+	if zoom <= 0.0 { runtime.fail_here("Zoom of camera must be more than 0"); }
+	camera_zoom = zoom;
+	camera_x = round(Window.width() / 2.0 - x * zoom);
+	camera_y = round(Window.height() / 2.0 - y * zoom);
+}
+camera :: () {
+	camera_zoom = 1.0;
+	camera_x = 0.0;
+	camera_y = 0.0;
+}
+
+//Which part of the world is in the window, what is outside doesn't need to be drawn. Mouse is there at view.x + mouse.x / zoom
+view :: () -> Part { return { -camera_x / camera_zoom, -camera_y / camera_zoom, Window.width() / camera_zoom, Window.height() / camera_zoom }; }
+
+camera_zoom: f64 = 1.0;
+camera_x: f64;		//where is the start of the world in the window
+camera_y: f64;
+to_window_x :: (x: f64) -> f64 { return x * camera_zoom + camera_x; }
+to_window_y :: (y: f64) -> f64 { return y * camera_zoom + camera_y; }
+
+// ---------------------------------------- shapes
 rectangle :: (x: f64, y: f64, width: f64, height: f64) {
-	add_shape(x + width / 2.0, y + height / 2.0, 1.0, 0.0, abs(width) / 2.0, abs(height) / 2.0, false);
+	add_rectangle(to_window_x(x), to_window_y(y), width * camera_zoom, height * camera_zoom);
 }
 
 circle :: (x: f64, y: f64, radius: f64) {
-	if radius > 0.0 { add_shape(x, y, 1.0, 0.0, radius, radius, true); }
+	size := radius * camera_zoom;
+	if size > 0.0 { add_shape(to_window_x(x), to_window_y(y), 1.0, 0.0, size, size, true); }
 }
 
 //Horizontal and vertical ones are moved to whole pixels, so they are sharp
-line :: (x1: f64, y1: f64, x2: f64, y2: f64, width: f64 = 1.0) {
-	wide := max(width, 1.0);
-	if y1 == y2 { rectangle(min(x1, x2), round(y1 - wide / 2.0), abs(x2 - x1), wide); return; }
-	if x1 == x2 { rectangle(round(x1 - wide / 2.0), min(y1, y2), wide, abs(y2 - y1)); return; }
+line :: (from_x: f64, from_y: f64, to_x: f64, to_y: f64, width: f64 = 1.0) {
+	x1 := to_window_x(from_x);
+	y1 := to_window_y(from_y);
+	x2 := to_window_x(to_x);
+	y2 := to_window_y(to_y);
+	wide := max(width * camera_zoom, 1.0);
+	if y1 == y2 { add_rectangle(min(x1, x2), round(y1 - wide / 2.0), abs(x2 - x1), wide); return; }
+	if x1 == x2 { add_rectangle(round(x1 - wide / 2.0), min(y1, y2), wide, abs(y2 - y1)); return; }
 	length := sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
 	add_shape((x1 + x2) / 2.0, (y1 + y2) / 2.0, (x2 - x1) / length, (y2 - y1) / length, length / 2.0, wide / 2.0, false);
 }
@@ -105,22 +137,24 @@ image :: (it: Image, x: f64, y: f64, width: f64, height: f64, part: Part = { }, 
 	edge_x := min(from.width, 1.0) / 2.0 / it.width;
 	edge_y := min(from.height, 1.0) / 2.0 / it.height;
 	limits: Limits = { cast(float) (left + edge_x), cast(float) (top + edge_y), cast(float) (right - edge_x), cast(float) (bottom - edge_y) };
-	add_picture(it.texture, x, y, width, height, if flip then right else left, if flip_y then bottom else top, if flip then left else right, if flip_y then top else bottom, limits, angle);
+	add_picture(it.texture, to_window_x(x), to_window_y(y), width * camera_zoom, height * camera_zoom, if flip then right else left, if flip_y then bottom else top, if flip then left else right, if flip_y then top else bottom, limits, angle);
 }
 
 // ---------------------------------------- text
 //x, y is the left upper corner, size is height of the font in pixels. New line is under it
 text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
-	number := size_of(size);
-	scale := size / cast(f64) number;
-	left := x;
-	base := y + size;
+	real_size := size * camera_zoom;		//enlarged letters are sharp too
+	number := size_of(real_size);
+	scale := real_size / cast(f64) number;
+	start_x := to_window_x(x);
+	left := start_x;
+	base := to_window_y(y) + real_size;
 	i := 0;
 	while i < value.count {
 		start := i;
 		code: s64;
 		code, i = Font.next_letter(value, i);
-		if code == 10 { left = x; base += line_height(size); continue; }
+		if code == 10 { left = start_x; base += line_height(size) * camera_zoom; continue; }
 		if code < 32 { continue; }
 		it := find_letter(value, start, i - 1, code, number);
 		if it.width > 0 {
@@ -292,6 +326,11 @@ add :: (x: f64, y: f64, u: f64, v: f64, half_width: f64, half_height: f64, limit
 	it.color = cast(u32) current;
 	it.limits = limits;
 	count++;
+}
+
+//These are already in pixels of the window
+add_rectangle :: (x: f64, y: f64, width: f64, height: f64) {
+	add_shape(x + width / 2.0, y + height / 2.0, 1.0, 0.0, abs(width) / 2.0, abs(height) / 2.0, false);
 }
 
 //Direction is where goes its width. There is one more pixel around for the smooth border

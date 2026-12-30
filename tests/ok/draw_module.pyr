@@ -167,6 +167,48 @@ main :: () {
 	Draw.font();
 	println(own == Draw.text_width("x", 40) && Draw.text_width("A", 40) != 32.0);
 
+	//Camera, place 1000, 500 is in the middle of the window, which is 100, 50
+	picture.width = 2;
+	picture.height = 1;
+	picture.pixels = colors;
+	colors[7] = 255;
+	tile := Draw.create(picture, false);
+	Draw.clear(0, 0, 0);
+	Draw.color(255, 255, 255);
+	Draw.camera(1000, 500, 2.0);
+	view := Draw.view();
+	print("view %.1f %.1f %.1f %.1f\n", view.x, view.y, view.width, view.height);
+	Draw.rectangle(1000, 500, 5, 5);
+	Draw.circle(980, 500, 5);
+	Draw.line(1010, 480, 1020, 480, 2);
+	Draw.line(1010, 490, 1010, 500);
+	Draw.image(tile, 960, 480, 10, 10);
+	Draw.image(tile, 970, 480, 10, 10, angle = 180.0);
+	Draw.text("I", 1025, 480, 20);
+	Draw.camera();
+	Draw.rectangle(0, 95, 5, 5);
+	read();
+	show("rectangle", 100, 50); show("rectangle", 109, 59); show("beside", 110, 59); show("beside", 99, 50);
+	show("circle", 60, 50); show("circle", 51, 50); show("beside", 49, 50);
+	show("line", 120, 8); show("line", 139, 11); show("beside", 130, 7); show("beside", 130, 12); show("down", 119, 35); show("down", 120, 35); show("beside", 121, 35);
+	show("image", 20, 10); show("image", 39, 29); show("turned", 41, 11); show("turned", 59, 29); show("beside", 60, 29);
+	show("window", 0, 95); show("window", 4, 99);
+	enlarged := count_in(150, 10, 40, 42);
+	Draw.clear(0, 0, 0);
+	Draw.text("I", 150, 10, 40);
+	read();
+	println(enlarged > 50 && enlarged == count_in(150, 10, 40, 42));		//as sharp as in this size
+
+	//Pictures next to each other have no gap also when the zoom isn't whole and the camera is between pixels
+	Draw.clear(0, 0, 0);
+	Draw.camera(33.37, 7.71, 1.37);
+	Draw.color(255, 255, 255);
+	for i: -20..40 { Draw.image(tile, i * 4.0, 0.0, 4.0, 16.0, { 0, 0, 1, 1 }); }
+	Draw.camera();
+	read();
+	println(count_in(0, 50, 200, 1));
+	Draw.delete(tile);
+
 	//More letters than is the place for them and more shapes than goes at once
 	for size: 100..130 { Draw.text("ABCDW", 0, 0, size); }
 	Draw.clear(0, 0, 0);

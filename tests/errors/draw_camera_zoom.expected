@@ -1,0 +1,2 @@
+runtime error: Zoom of camera must be more than 0
+  called from main, draw_camera_zoom.pyr:3,

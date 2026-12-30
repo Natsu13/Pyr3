@@ -410,6 +410,8 @@ It's the same in Windows, in Linux and in the browser, `examples/coins.pyr` is s
 - `Draw.image(hero, x, y, part = { step * 32, 0, 32, 32 }, angle = 15.0, flip = true)` draws only a part of the picture (`x`, `y`, `width` and `height` in its pixels), so all steps of a figure can be in one file.
   It's turned to the right around its middle and `flip` changes the left and right side, `flip_y` the upper and lower one. Everything works also with other size: `Draw.image(hero, x, y, 64, 64, part)`.
   Edges of a turned picture aren't smooth, so leave there one clear pixel in the file.
+- `Draw.camera(hero.x, hero.y, 2.0);` is for worlds bigger than the window: everything what is drawn next is moved, so this place is in the middle of the window, and it's 2 times bigger. `Draw.camera();` ends it, for example before score and lives.
+  Lines, circles and text stay sharp, images also when the zoom is whole number. `Draw.view()` is the visible part with `x`, `y`, `width` and `height`, so the rest doesn't need to be drawn. Mouse is there at `view.x + mouse.x / zoom`.
 - Wrong file ends the program, for files from the user there is `Png.read` and `Draw.create(picture)`. `Draw.delete(coin)` returns the memory.
 - Text has the letters of the system, Segoe UI in Windows, in Linux DejaVu Sans or the first known font which is there. The height is `20` when it isn't given, `\n` starts new line. `Draw.text_width("Skóre", 24)` and `Draw.line_height(24)` help with its place.
   In the browser the widths can differ a bit. Arabic letters aren't joined and text always goes from the left.
