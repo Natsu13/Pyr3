@@ -168,6 +168,71 @@ void PdbWriter::add_variable(const NativeVariable& variable, size_t address, boo
 	add_symbol(symbols, 0x1111, content);
 }
 
+//Parts of code where are all bytes of the variable known
+vector<PdbWriter::Constant> PdbWriter::constants_of(const NativeVariable& variable) {
+	vector<Constant> result;
+	size_t size = variable.info->size;
+	vector<size_t> cuts;
+	for (auto& it : variable.places) {
+		if (it.kind != PLACE_NUMBER) continue;
+		cuts.push_back(it.from);
+		cuts.push_back(it.to);
+	}
+	sort(cuts.begin(), cuts.end());
+	for (size_t i = 0; i + 1 < cuts.size(); i++) {
+		if (cuts[i] == cuts[i + 1]) continue;
+		string bytes(size, 0);
+		size_t known = 0;
+		for (auto& it : variable.places) {
+			if (it.kind != PLACE_NUMBER || it.from > cuts[i] || it.to <= cuts[i]) continue;
+			size_t count = it.size == 0 ? size : it.size;
+			for (size_t k = 0; k < count && k < 8 && it.offset + k < size; k++, known++) bytes[it.offset + k] = (char)(it.value >> k * 8);
+		}
+		if (known != size) continue;
+		auto place = constant_places.insert({ bytes, constants.size() });
+		if (place.second) constants += bytes;
+		size_t offset = place.first->second;
+		if (!result.empty() && result.back().to == cuts[i] && result.back().offset == offset) result.back().to = cuts[i + 1];
+		else result.push_back({ cuts[i], cuts[i + 1], offset });
+	}
+	return result;
+}
+
+void PdbWriter::add_constant(const NativeVariable& variable, size_t offset) {
+	string content;
+	add_number(content, types.index_of(variable.info->type), 4);
+	constant_symbols.push_back(symbols.size() + 8);
+	add_number(content, offset, 4);
+	add_number(content, 0, 2);
+	content += variable.info->name->value + '\0';
+	add_symbol(symbols, 0x110C, content);
+}
+
+void PdbWriter::place_constants(size_t section, size_t offset) {
+	for (size_t it : constant_symbols) {
+		size_t place = 0;
+		for (int i = 3; i >= 0; i--) place = place << 8 | (unsigned char)symbols[it + i];
+		set_number(symbols, it, place + offset, 4);
+		set_number(symbols, it + 4, section, 2);
+	}
+}
+
+void PdbWriter::open_block(size_t parent, size_t from, size_t to) {
+	string block;
+	add_number(block, parent, 4);
+	add_number(block, 0, 4);
+	add_number(block, to - from, 4);
+	add_number(block, from, 4);
+	add_number(block, 1, 2);
+	block += '\0';
+	add_symbol(symbols, 0x1103, block);
+}
+
+void PdbWriter::close_block(size_t block) {
+	set_number(symbols, block + 8, symbols.size(), 4);
+	add_symbol(symbols, 6, "");
+}
+
 //Variable is visible only from the place where it has its value, so there are blocks inside of blocks
 void PdbWriter::add_variables(const Function& function, size_t start) {
 	size_t address = function.native->start;
@@ -175,9 +240,45 @@ void PdbWriter::add_variables(const Function& function, size_t start) {
 	variables.insert(variables.end(), function.variables.begin(), function.variables.end());
 	struct Block { size_t from, to, symbol; };
 	vector<Block> blocks = { { 0, function.native->end - address, start } };
+	//Variable which is constant only somewhere is there static and elsewhere normal, so the code is divided to more blocks
+	struct Mixed { const NativeVariable* variable; vector<Constant> constants; };
+	vector<Mixed> mixed;
+	size_t position = 0;
+	auto divide = [&](size_t end) {
+		size_t used = 0;
+		for (auto& it : mixed) if (it.variable->to > position) mixed[used++] = it;
+		mixed.resize(used);
+		while (position < end && !mixed.empty()) {
+			size_t to = end;
+			auto cut = [&](size_t place) { if (place > position && place < to) to = place; };
+			for (auto& it : mixed) {
+				cut(it.variable->to);
+				for (auto& constant : it.constants) { cut(constant.from); cut(constant.to); }
+			}
+			size_t block = symbols.size();
+			open_block(blocks.back().symbol, address + position, address + to);
+			for (auto& it : mixed) {
+				if (it.variable->to <= position) continue;
+				const Constant* known = NULL;
+				for (auto& constant : it.constants) if (constant.from <= position && constant.to > position) known = &constant;
+				if (known != NULL) { add_constant(*it.variable, known->offset); continue; }
+				auto part = *it.variable;
+				part.places.clear();
+				for (auto place : it.variable->places) {
+					place.from = max(place.from, position);
+					place.to = min(place.to, to);
+					if (place.from < place.to) part.places.push_back(place);
+				}
+				add_variable(part, address, false);
+			}
+			close_block(block);
+			position = to;
+		}
+		position = max(position, end);
+	};
 	auto close = [&]() {
-		set_number(symbols, blocks.back().symbol + 8, symbols.size(), 4);
-		add_symbol(symbols, 6, "");
+		divide(blocks.back().to);
+		close_block(blocks.back().symbol);
 		blocks.pop_back();
 	};
 	size_t number = 0;
@@ -185,19 +286,20 @@ void PdbWriter::add_variables(const Function& function, size_t start) {
 		while (blocks.back().to <= it.from) close();
 		size_t to = min(it.to, blocks.back().to);
 		if (blocks.back().from != it.from || blocks.back().to != to) {
-			string block;
-			add_number(block, blocks.back().symbol, 4);
-			add_number(block, 0, 4);
-			add_number(block, to - it.from, 4);
-			add_number(block, address + it.from, 4);
-			add_number(block, 1, 2);
-			block += '\0';
-			blocks.push_back({ it.from, to, symbols.size() });
-			add_symbol(symbols, 0x1103, block);
+			divide(it.from);
+			size_t block = symbols.size();
+			open_block(blocks.back().symbol, address + it.from, address + to);
+			blocks.push_back({ it.from, to, block });
 		}
-		add_variable(it, address, number++ < function.parameters.size());
+		bool is_parameter = number++ < function.parameters.size();
+		vector<Constant> known;
+		if (program.follows_variables && !is_parameter) known = constants_of(it);
+		if (known.empty()) add_variable(it, address, is_parameter);
+		else if (known.size() == 1 && known[0].from <= it.from && known[0].to >= to) add_constant(it, known[0].offset);
+		else mixed.push_back({ &it, known });
 	}
 	while (blocks.size() > 1) close();
+	divide(blocks.back().to);
 }
 
 void PdbWriter::add_lines(const NativeFunction& function, const vector<Line>& added) {

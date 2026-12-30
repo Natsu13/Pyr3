@@ -1,0 +1,36 @@
+x = 0n20
+pair = struct Pair
+half = 0.5
+small = 1.5
+is_big = true
+y = 0n10
+int 0n3
+int64 0n4
+x = 0n20
+pair = struct Pair
+half = 0.5
+small = 1.5
+is_big = true
+z = 0n7
+i = 0n1
+y = 0n10
+int 0n3
+int64 0n4
+x = 0n20
+pair = struct Pair
+half = 0.5
+small = 1.5
+is_big = true
+z = 0n1
+i = 0n1
+y = 0n10
+int 0n3
+int64 0n4
+x = 0n20
+pair = struct Pair
+half = 0.5
+small = 1.5
+is_big = true
+y = 0n16
+int 0n3
+int64 0n4

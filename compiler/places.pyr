@@ -20,6 +20,11 @@ part_of_note: Array(s64);
 place_numbers: Array(s64);
 number_of_note: Array(s64);
 
+number_index :: (value: s64, known_numbers: *Map(s64, s64)) -> s64 {
+	if !known_numbers.contains(value) { known_numbers.set(value, place_numbers.count); place_numbers.add(value); }
+	return known_numbers.get(value);
+}
+
 home_of :: (reg: s64) -> s64 { return if reg >= 0 && reg < place_homes.count then place_homes[reg] else -1; }
 
 prepare_parts :: (first: s64, known_parts: *Map(s64, s64), known_numbers: *Map(s64, s64)) {
@@ -29,15 +34,12 @@ prepare_parts :: (first: s64, known_parts: *Map(s64, s64), known_numbers: *Map(s
 		key := (it.variable << 32) + (it.offset << 4) + it.size;	//size is at most 8
 		if !known_parts.contains(key) { known_parts.set(key, place_parts.count); place_parts.add(*it); }
 		part_of_note[row - 1] = known_parts.get(key);
-		if it.kind == NoteKind.NUMBER {
-			if !known_numbers.contains(it.number) { known_numbers.set(it.number, place_numbers.count); place_numbers.add(it.number); }
-			number_of_note[row - 1] = known_numbers.get(it.number);
-		}
+		if it.kind == NoteKind.NUMBER { number_of_note[row - 1] = number_index(it.number, known_numbers); }
 		row = it.next;
 	}
 }
 
-//In the state are first the parts and where they are, then homes and which register has value there. Lower places are homes, then memory and numbers
+//In the state are first the parts and where they are, then homes and which register has value there, then homes and which number is there. Lower places are homes, then memory and numbers
 apply_notes :: (state: *s64, first: s64) {
 	row := first;
 	while row != 0 {
@@ -54,20 +56,26 @@ apply_notes :: (state: *s64, first: s64) {
 	}
 }
 
-change_places :: (state: *s64, it: *NativeInstruction) {
+change_places :: (state: *s64, it: *NativeInstruction, known_numbers: *Map(s64, s64)) {
+	numbers := state + place_parts.count + home_count;
+	number := -1;
+	if it.op == Op.CONST && (it.b == CONSTANT_NUMBER || it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE) { number = number_index(it.imm, known_numbers); }
+	else if it.op == Op.MOVE && home_of(it.a) >= 0 { number = numbers[home_of(it.a)]; }
 	each_result(it) reg: {
 		home := home_of(*reg);
 		if home >= 0 {
 			is_same := it.op == Op.MOVE && home_of(it.a) == home;	//value stays there
-			if !is_same { for i: 0..place_parts.count - 1 { if state[i] == home { state[i] = NOWHERE; } } }
+			known := if numbers[home] == -1 then NOWHERE else home_count + 1 + numbers[home];	//variable with number has it also then
+			if !is_same { for i: 0..place_parts.count - 1 { if state[i] == home { state[i] = known; } } }
 			state[place_parts.count + home] = *reg;
+			numbers[home] = number;
 		}
 	}
 }
 
 //State at the start of block is where all ways to it agree, starts are 0 for blocks where nobody came yet
 come_to_block :: (starts: *ptr, index: s64, state: *s64) -> bool {
-	size := place_parts.count + home_count;
+	size := place_parts.count + home_count * 2;
 	if starts[index] == 0 {
 		starts[index] = malloc((size + 1) * 8);
 		copy_memory(starts[index], state, size * 8);
@@ -85,6 +93,10 @@ opened: *s64 = 0;				//and from which position
 set_places :: (state: *s64, position: s64, found: #block (part: *VariableNote, place: s64, from: s64, to: s64)) {
 	for i: 0..place_parts.count - 1 {
 		next := if state == 0 then NOWHERE else state[i];
+		if place_parts[i].size > 0 && next >= 0 && next < home_count { //so struct with only numbers is whole
+			number := state[place_parts.count + home_count + next];
+			if number != -1 { next = home_count + 1 + number; }
+		}
 		if open_places[i] == next { continue; }
 		if open_places[i] != NOWHERE && position > opened[i] { found(place_parts.data + i, open_places[i], opened[i], position); }
 		open_places[i] = next;
@@ -109,7 +121,7 @@ find_places :: (positions: Array(CodeRange), result: *Array(NativePlace), variab
 
 	home_count = 0;
 	for i: 0..place_homes.count - 1 { home_count = max(home_count, place_homes[i] + 1); }
-	size := place_parts.count + home_count;
+	size := place_parts.count + home_count * 2;
 	state: *s64 = malloc((size + 1) * 8);
 	starts: *ptr = malloc(blocks.count * 8);
 	open_places = malloc((place_parts.count + 1) * 8);
@@ -132,7 +144,7 @@ find_places :: (positions: Array(CodeRange), result: *Array(NativePlace), variab
 			for i: block.start..block.end - 1 {
 				it := native[i];
 				apply_notes(state, it.before);
-				change_places(state, it);
+				change_places(state, it, &known_numbers);
 				if i == block.end - 1 && !it.is_removed && is_jump(it.op) { if come_to_block(starts, block.next[0], state) { changed = true; } }
 				apply_notes(state, it.behind);
 			}
@@ -149,7 +161,7 @@ find_places :: (positions: Array(CodeRange), result: *Array(NativePlace), variab
 			is_return := !it.is_removed && it.op == Op.RETURN;
 			apply_notes(state, it.before);
 			save_places(state, positions[i].start, result, variables);
-			change_places(state, it);
+			change_places(state, it, &known_numbers);
 			save_places(if is_return then 0 else state, positions[i].change, result, variables);
 			apply_notes(state, it.behind);
 			if is_return || (!it.is_removed && it.op == Op.JUMP) { continue; }	//nobody is behind it

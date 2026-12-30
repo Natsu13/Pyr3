@@ -157,16 +157,18 @@ vector<NativeCode::Place> NativeCode::find_places(const vector<int>& homes, cons
 	vector<int> number_of(notes.count(), -1);
 	map<tuple<int, int, int>, int> known_parts;
 	map<long long, int> known_numbers;
+	auto number_index = [&](long long value) {
+		auto number = known_numbers.insert({ value, (int)numbers.size() });
+		if (number.second) numbers.push_back(value);
+		return number.first->second;
+	};
 	auto prepare = [&](int row) {
 		for (int i = row; i >= 0; i = notes[i].next) {
 			auto& it = notes[i];
 			auto found = known_parts.insert({ make_tuple(it.variable, it.offset, it.size), (int)parts.size() });
 			if (found.second) parts.push_back({ it.variable, it.offset, it.size });
 			part_of[i] = found.first->second;
-			if (it.kind != NOTE_NUMBER) continue;
-			auto number = known_numbers.insert({ it.number, (int)numbers.size() });
-			if (number.second) numbers.push_back(it.number);
-			number_of[i] = number.first->second;
+			if (it.kind == NOTE_NUMBER) number_of[i] = number_index(it.number);
 		}
 	};
 	for (auto& it : code) {
@@ -179,7 +181,7 @@ vector<NativeCode::Place> NativeCode::find_places(const vector<int>& homes, cons
 	for (int home : homes) home_count = max(home_count, home + 1);
 	int part_count = (int)parts.size();
 	const int NOWHERE = -1, IN_MEMORY = home_count, NUMBERS = home_count + 1;	//lower ones are homes
-	//First are the parts and where they are, then homes and which register has value there
+	//First are the parts and where they are, then homes and which register has value there, then homes and which number is there
 	typedef vector<int> State;
 	auto home_of = [&](int reg) { return reg >= 0 && reg < (int)homes.size() ? homes[reg] : -1; };
 	auto apply = [&](State& state, int row) {
@@ -196,17 +198,22 @@ vector<NativeCode::Place> NativeCode::find_places(const vector<int>& homes, cons
 		}
 	};
 	auto change = [&](State& state, NativeInstruction& it) {
+		int number = -1;
+		if (it.typed < 0 && it.instruction == OP_CONST && (it.b == CONSTANT_NUMBER || it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE)) number = number_index(it.imm._s64);
+		else if (it.typed < 0 && it.instruction == OP_MOVE && home_of(it.a) >= 0) number = state[part_count + home_count + home_of(it.a)];
 		visit_results(it, [&](int& reg) {
 			int home = home_of(reg);
 			if (home < 0) return;
 			bool is_same = it.typed < 0 && it.instruction == OP_MOVE && home_of(it.a) == home;	//value stays there
-			if (!is_same) for (int i = 0; i < part_count; i++) if (state[i] == home) state[i] = NOWHERE;
+			int& known = state[part_count + home_count + home];
+			if (!is_same) for (int i = 0; i < part_count; i++) if (state[i] == home) state[i] = known == -1 ? NOWHERE : NUMBERS + known;	//variable with number has it also then
 			state[part_count + home] = reg;
+			known = number;
 		});
 	};
 
 	vector<State> starts(blocks.size());	//empty is for blocks where nobody came yet
-	starts[0].assign(part_count + home_count, -1);
+	starts[0].assign(part_count + home_count * 2, -1);
 	for (int i = 0; i < parameter_count; i++) if (ranges[i].first == -1 && home_of(i) >= 0) starts[0][part_count + homes[i]] = i;
 	auto come = [&](int block, const State& state) {
 		auto& start = starts[block];
@@ -235,14 +242,16 @@ vector<NativeCode::Place> NativeCode::find_places(const vector<int>& homes, cons
 	vector<size_t> opened(part_count, 0);
 	auto set = [&](const State& next, size_t position) {
 		for (int i = 0; i < part_count; i++) {
-			if (state[i] == next[i]) continue;
+			int place = next[i];
+			if (parts[i].size > 0 && place >= 0 && place < home_count && next[part_count + home_count + place] != -1) place = NUMBERS + next[part_count + home_count + place];	//so struct with only numbers is whole
+			if (state[i] == place) continue;
 			if (state[i] != NOWHERE && position > opened[i]) {
 				Place place = { parts[i].variable, parts[i].offset, parts[i].size, NOTE_REGISTER, state[i], opened[i], position };
 				if (state[i] == IN_MEMORY) place.kind = NOTE_MEMORY;
 				else if (state[i] >= NUMBERS) { place.kind = NOTE_NUMBER; place.value = numbers[state[i] - NUMBERS]; }
 				result.push_back(place);
 			}
-			state[i] = next[i];
+			state[i] = place;
 			opened[i] = position;
 		}
 	};

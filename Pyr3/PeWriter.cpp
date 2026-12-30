@@ -315,10 +315,12 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 	size_t debug_address = 0;
 	const size_t DEBUG_SIZE = sizeof(IMAGE_DEBUG_DIRECTORY);
 	if (pdb != NULL) {
+		string name = pdb_file.filename().u8string();
+		pdb->place_constants(parts.size() + 1, DEBUG_SIZE + 24 + name.size() + 1);
 		identity = pdb->identity(parts[SECTION_CODE].content, parts[SECTION_DATA].content);
 		string link = "RSDS" + identity;
 		add_number(link, 1, 4);
-		link += pdb_file.filename().u8string() + '\0';
+		link += name + '\0';
 
 		size_t position = align(sizeof(IMAGE_DOS_HEADER) + sizeof(IMAGE_NT_HEADERS64) + (parts.size() + 1) * sizeof(IMAGE_SECTION_HEADER), FILE_BLOCK);
 		for (auto& part : parts) position += align(part.content.size(), FILE_BLOCK);
@@ -330,7 +332,7 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 		directory.PointerToRawData = (DWORD)(position + DEBUG_SIZE);
 		string content;
 		add_struct(content, directory);
-		content += link;
+		content += link + pdb->known_constants();
 		add_part(".debug", READ, content, content.size());
 	}
 

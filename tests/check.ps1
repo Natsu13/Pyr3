@@ -69,6 +69,7 @@ if ($Full) {
     Add-Task 'lexer' 'lexer.ps1' ''
     Add-Task 'Visual Studio' 'msvc.ps1' ''
     Add-Task 'gdb' 'gdb.ps1' ''
+    Add-Task 'pdb' 'pdb.ps1' ''
     if ($Remote) { Add-Task "gdb $Remote" 'gdb.ps1' "-Remote $Remote" }
     Wait-Tasks
     foreach ($part in 0..3) { Add-Task "compilers $($part + 1)/4" 'compiler.ps1' "-Part $part -Parts 4" }
@@ -86,6 +87,7 @@ else {
         foreach ($part in 0..2) { Add-Task "compilers $($part + 1)/3" 'compiler.ps1' "-Quick -Part $part -Parts 3" }
         if ($changed -match '^(Pyr3/(Pyr3|PeWriter|Exports)|compiler/(pyr3|files|exports))\.') { Add-Task 'Visual Studio' 'msvc.ps1' '' }
         if ($changed -match '^(Pyr3|compiler)/.*(optimizer|native|generator|notes|places|dwarf|debug)') { Add-Task 'gdb' 'gdb.ps1' '' }
+        if ($changed -match '^(Pyr3|compiler)/.*(optimizer|native|generator|notes|places|pdb|debug|PeWriter|files)') { Add-Task 'pdb' 'pdb.ps1' '' }
         if ($changed -match '^(Pyr3|compiler)/.*(lexer|token)') { Add-Task 'lexer' 'lexer.ps1' '' }
         Wait-Tasks
     }
@@ -110,10 +112,10 @@ else {
     foreach ($file in $imports.Keys) {
         $path = $file.Substring("$root\".Length).Replace('\', '/')
         $folder, $name = (Split-Path (Split-Path $file) -Leaf), [IO.Path]::GetFileNameWithoutExtension($file)
-        if ($path -like 'library/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
+        if ($path -like 'library/*' -or $path -like 'tests/gdb/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
         if ($path -like 'examples/*') { $examples += $file } else { $names["$folder\$name"] = $true }
     }
-    foreach ($it in $changed) { if ($it -match '^tests/([^/]+)/([^/]+)\.(expected|input|mjs|c|addresses)$') { $names["$($Matches[1])\$($Matches[2])"] = $true } }
+    foreach ($it in $changed) { if ($it -match '^tests/(?!gdb/)([^/]+)/([^/]+)\.(expected|input|mjs|c|addresses)$') { $names["$($Matches[1])\$($Matches[2])"] = $true } }
 
     $only = ($names.Keys | Sort-Object) -join ','
     if ($only) {

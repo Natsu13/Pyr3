@@ -492,10 +492,11 @@ write_exe :: (file: string, without_console: bool) -> bool {
 	debug_address := 0;
 	if with_debugger() {
 		prepare_pdb();
+		name := name_of(pdb_file);
+		place_pdb_constants(parts.count + 1, DEBUG_SIZE + 24 + name.count + 1);
 		identity = pdb_identity();
 		position := align(64 + 264 + (parts.count + 1) * 40, FILE_BLOCK);
 		for i: 0..parts.count - 1 { position += align(parts[i].content.count, FILE_BLOCK); }
-		name := name_of(pdb_file);
 		debug_address = next_address();
 		content: Array(u8);
 		add_number(&content, 0, 12);
@@ -507,6 +508,7 @@ write_exe :: (file: string, without_console: bool) -> bool {
 		add_bytes(&content, identity);
 		add_number(&content, 1, 4);
 		add_ended_text(&content, name);
+		add_bytes(&content, pdb_constants);
 		add_part(".debug", READABLE | WITH_DATA, content, content.count);
 	}
 

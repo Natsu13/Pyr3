@@ -16,6 +16,16 @@ private:
 	void add_globals();
 	void add_variable(const NativeVariable& variable, size_t address, bool is_parameter);
 	void add_place(const NativePlace& place, int size, size_t address);
+	//Numbers known by the compiler are nowhere in the program, so they are next to the place of the pdb in exe and variable is there like static one
+	struct Constant { size_t from, to, offset; };
+	vector<Constant> constants_of(const NativeVariable& variable);
+	void add_constant(const NativeVariable& variable, size_t offset);
+	string constants;
+	map<string, size_t> constant_places;
+	vector<size_t> constant_symbols;	//offset and section will be written there
+
+	void open_block(size_t parent, size_t from, size_t to);
+	void close_block(size_t block);
 	void add_variables(const Function& function, size_t start);
 	void add_function(const Function& function);
 	void add_lines(const NativeFunction& function, const vector<Line>& added);
@@ -28,6 +38,8 @@ private:
 	string file_content() const;
 public:
 	PdbWriter(const Program& program, const NativeImage& image);
+	const string& known_constants() const { return constants; }
+	void place_constants(size_t section, size_t offset);
 	//16 bytes which are in the exe too, so the debugger knows that they belong together
 	string identity(const string& code, const string& data) const;
 	//sections are headers from the exe

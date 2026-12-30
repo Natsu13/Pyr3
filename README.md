@@ -285,7 +285,7 @@ Next to `game.exe` is created `game.pdb` with lines, procedures, variables and t
 open the `.pyr` file and add breakpoints. Local variables and constants are in `Locals`, global ones can be added to `Watch`. Visual Studio shows types by their names in C++ (`s64` is `__int64`)
 and expressions are written as in C++ too: `node->next->name`. `s64[]` is there `view<s64>` and enum with values has number of the used one in `tag`.
 It works also without `--no-optimize`, the program is then as fast as without `--debug`. Some lines can be joined or skipped there and variable is shown only when its value still exists:
-when nobody needs it any more, or when it's a number known already by the compiler, debugger says that it's optimized away. Constants are there only with `--no-optimize`. Code from library which is inlined to your procedure belongs to your line.
+when nobody needs it any more, debugger says that it's optimized away. Numbers known already by the compiler are there too, but they can't be changed in the debugger. Constants are there only with `--no-optimize`. Code from library which is inlined to your procedure belongs to your line.
 The pdb has full paths to the source code.
 
 ### Debugging in gdb
@@ -296,7 +296,7 @@ gdb ./game
 It's the same with `--target=linux-arm64`, there run gdb on the computer with ARM64. Everything is in the program: `break game.pyr:10`, `break main`, `run`, `next`, `step`, `finish`, `bt`, `info locals`, `info args`, `print node->next`. Types have the same names as in Pyr (`s64`).
 String in variable is shown with its content, for string in struct use `print *node->name`. Elements of `s64[]` are shown by `print *a.data@a.count`.
 Paths to the source code are for WSL when the program is built on Windows (`/mnt/d/game.pyr` for `D:\game.pyr`), elsewhere use `set substitute-path /mnt/d /new/path`.
-Don't use `strip`, build the program without `--debug` instead. Without `--no-optimize` it's the same as in Visual Studio, but numbers known by the compiler are shown too and other missing values are `<optimized out>`.
+Don't use `strip`, build the program without `--debug` instead. Without `--no-optimize` it's the same as in Visual Studio, missing values are `<optimized out>`.
 
 How it's made and what is needed for next platform:
 - `BytecodeBuilder` makes bytecode from the tree

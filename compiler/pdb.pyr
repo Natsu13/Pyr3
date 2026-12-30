@@ -4,6 +4,7 @@
 #import "debug";
 #import "pdb_types";
 #import "arrays";
+#import "maps";
 
 PdbSymbol :: struct {
 	name: string;
@@ -155,11 +156,10 @@ add_pdb_globals :: () {
 PdbBlock :: struct { from: s64; to: s64; symbol: s64; }
 pdb_blocks: Array(PdbBlock);
 
-close_pdb_block :: () {
+close_pdb_block :: (address: s64) {
+	divide_pdb_block(pdb_blocks[pdb_blocks.count - 1].to, address);
 	block := pdb_blocks.pop();
-	set_number(&pdb_symbols, block.symbol + 8, pdb_symbols.count, 4);
-	nothing: Array(u8);
-	add_symbol(&pdb_symbols, 6, nothing);
+	end_pdb_block(block.symbol);
 }
 
 //Every part of register has its own number: 1, 2, 4 and 8 bytes
@@ -217,6 +217,138 @@ add_pdb_variable :: (variable: NativeVariable, address: s64, is_parameter: bool)
 	add_symbol(&pdb_symbols, 0x1111, content);
 }
 
+//Numbers known by the compiler are nowhere in the program, so they are next to the place of the pdb in exe and variable is there like static one
+PdbConstant :: struct { from: s64; to: s64; offset: s64; }
+pdb_constants: Array(u8);
+pdb_constant_places: Map(string, s64);
+pdb_constant_symbols: Array(s64);	//offset and section will be written there
+
+//Parts of code where are all bytes of the variable known
+constants_of :: (variable: NativeVariable) -> Array(PdbConstant) {
+	result: Array(PdbConstant);
+	cuts: Array(s64);
+	defer cuts.free();
+	for i: 0..variable.places.count - 1 {
+		it := variable.places[i];
+		if it.kind == PlaceKind.NUMBER { cuts.add(it.from); cuts.add(it.to); }
+	}
+	if cuts.count == 0 { return result; }
+	for i: 1..cuts.count - 1 { //there are only a few of them
+		value := cuts[i];
+		k := i;
+		while k > 0 && cuts[k - 1] > value { cuts[k] = cuts[k - 1]; k--; }
+		cuts[k] = value;
+	}
+	size := size_of(type_of_declaration(variable.info.declaration));
+	for i: 0..cuts.count - 2 {
+		from := cuts[i];
+		if from == cuts[i + 1] { continue; }
+		bytes: Array(u8);
+		add_number(&bytes, 0, size);
+		known := 0;
+		for j: 0..variable.places.count - 1 {
+			it := variable.places[j];
+			if it.kind != PlaceKind.NUMBER || it.from > from || it.to <= from { continue; }
+			count := if it.size == 0 then size else it.size;
+			for k: 0..min(count, 8) - 1 {
+				if it.offset + k < size { bytes[it.offset + k] = cast(u8) (it.value >> k * 8); known++; }
+			}
+		}
+		if known != size { bytes.free(); continue; }
+		text := to_text(bytes);
+		if !pdb_constant_places.contains(text) {
+			pdb_constant_places.set(text, pdb_constants.count);
+			add_bytes(&pdb_constants, bytes);
+		}
+		offset := pdb_constant_places.get(text);
+		if result.count > 0 && result[result.count - 1].to == from && result[result.count - 1].offset == offset { result[result.count - 1].to = cuts[i + 1]; }
+		else { added: PdbConstant = { from, cuts[i + 1], offset }; result.add(added); }
+	}
+	return result;
+}
+
+add_pdb_constant :: (variable: NativeVariable, offset: s64) {
+	content: Array(u8);
+	defer content.free();
+	add_number(&content, type_index(type_of_declaration(variable.info.declaration)), 4);
+	pdb_constant_symbols.add(pdb_symbols.count + 8);
+	add_number(&content, offset, 4);
+	add_number(&content, 0, 2);
+	add_ended_text(&content, variable.info.name);
+	add_symbol(&pdb_symbols, 0x110C, content);
+}
+
+place_pdb_constants :: (section: s64, offset: s64) {
+	for it: pdb_constant_symbols {
+		place := 0;
+		for i: 0..3 { place = place << 8 | (cast(s64) pdb_symbols[it + 3 - i] & 255); }
+		set_number(&pdb_symbols, it, place + offset, 4);
+		set_number(&pdb_symbols, it + 4, section, 2);
+	}
+}
+
+open_pdb_block :: (parent: s64, from: s64, to: s64) {
+	block: Array(u8);
+	defer block.free();
+	add_number(&block, parent, 4);
+	add_number(&block, 0, 4);
+	add_number(&block, to - from, 4);
+	add_number(&block, from, 4);
+	add_number(&block, 1, 2);
+	add_number(&block, 0, 1);
+	add_symbol(&pdb_symbols, 0x1103, block);
+}
+
+end_pdb_block :: (block: s64) {
+	set_number(&pdb_symbols, block + 8, pdb_symbols.count, 4);
+	nothing: Array(u8);
+	add_symbol(&pdb_symbols, 6, nothing);
+}
+
+//Variable which is constant only somewhere is there static and elsewhere normal, so the code is divided to more blocks
+PdbMixed :: struct { variable: NativeVariable; constants: Array(PdbConstant); }
+pdb_mixed: Array(PdbMixed);
+pdb_position := 0;
+
+next_cut :: (to: s64, place: s64) -> s64 { return if place > pdb_position && place < to then place else to; }
+
+divide_pdb_block :: (end: s64, address: s64) {
+	used := 0;
+	for i: 0..pdb_mixed.count - 1 {
+		if pdb_mixed[i].variable.to > pdb_position { pdb_mixed[used] = pdb_mixed[i]; used++; }
+	}
+	pdb_mixed.count = used;
+	while pdb_position < end && pdb_mixed.count > 0 {
+		to := end;
+		for it: pdb_mixed {
+			to = next_cut(to, it.variable.to);
+			for constant: it.constants { to = next_cut(next_cut(to, constant.from), constant.to); }
+		}
+		block := pdb_symbols.count;
+		open_pdb_block(pdb_blocks[pdb_blocks.count - 1].symbol, address + pdb_position, address + to);
+		for it: pdb_mixed {
+			if it.variable.to <= pdb_position { continue; }
+			offset := -1;
+			for constant: it.constants { if constant.from <= pdb_position && constant.to > pdb_position { offset = constant.offset; } }
+			if offset != -1 { add_pdb_constant(it.variable, offset); continue; }
+			part := it.variable;
+			places: Array(NativePlace);
+			for i: 0..it.variable.places.count - 1 {
+				place := it.variable.places[i];
+				place.from = max(place.from, pdb_position);
+				place.to = min(place.to, to);
+				if place.from < place.to { places.add(place); }
+			}
+			part.places = places;
+			add_pdb_variable(part, address, false);
+			places.free();
+		}
+		end_pdb_block(block);
+		pdb_position = to;
+	}
+	pdb_position = max(pdb_position, end);
+}
+
 //Variable is visible only from the place where it has its value, so there are blocks inside of blocks
 add_pdb_variables :: (function: *DebugFunction, start: s64) {
 	address := function.native.start;
@@ -227,26 +359,28 @@ add_pdb_variables :: (function: *DebugFunction, start: s64) {
 	whole: PdbBlock = { 0, function.native.end - address, start };
 	pdb_blocks.clear();
 	pdb_blocks.add(whole);
+	pdb_mixed.clear();
+	pdb_position = 0;
 	for i: 0..variables.count - 1 {
 		it := variables[i];
-		while pdb_blocks[pdb_blocks.count - 1].to <= it.from { close_pdb_block(); }
+		while pdb_blocks[pdb_blocks.count - 1].to <= it.from { close_pdb_block(address); }
 		last := pdb_blocks[pdb_blocks.count - 1];
 		to := min(it.to, last.to);
 		if last.from != it.from || last.to != to {
-			block: Array(u8);
-			add_number(&block, last.symbol, 4);
-			add_number(&block, 0, 4);
-			add_number(&block, to - it.from, 4);
-			add_number(&block, address + it.from, 4);
-			add_number(&block, 1, 2);
-			add_number(&block, 0, 1);
+			divide_pdb_block(it.from, address);
 			added: PdbBlock = { it.from, to, pdb_symbols.count };
+			open_pdb_block(last.symbol, address + it.from, address + to);
 			pdb_blocks.add(added);
-			add_symbol(&pdb_symbols, 0x1103, block);
 		}
-		add_pdb_variable(it, address, i < function.parameters.count);
+		is_parameter := i < function.parameters.count;
+		known: Array(PdbConstant);
+		if follows_variables && !is_parameter { known = constants_of(it); }
+		if known.count == 0 { add_pdb_variable(it, address, is_parameter); }
+		else if known.count == 1 && known[0].from <= it.from && known[0].to >= to { add_pdb_constant(it, known[0].offset); }
+		else { mixed: PdbMixed = { it, known }; pdb_mixed.add(mixed); }
 	}
-	while pdb_blocks.count > 1 { close_pdb_block(); }
+	while pdb_blocks.count > 1 { close_pdb_block(address); }
+	divide_pdb_block(pdb_blocks[0].to, address);
 }
 
 add_pdb_lines :: (function: *NativeFunction, added: Array(DebugLine)) {

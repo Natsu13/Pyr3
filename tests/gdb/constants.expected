@@ -1,0 +1,28 @@
+pair = {a = 3, b = 4}
+half = 0.5
+small = 1.5
+is_big = true
+x = 20
+y = 10
+z = 7
+i = 1
+pair = {a = 3, b = 4}
+half = 0.5
+small = 1.5
+is_big = true
+x = 20
+y = 10
+z = 1
+i = 1
+pair = {a = 3, b = 4}
+half = 0.5
+small = 1.5
+is_big = true
+x = 20
+y = 10
+pair = {a = 3, b = 4}
+half = 0.5
+small = 1.5
+is_big = true
+x = 20
+y = 16
