@@ -4,6 +4,7 @@
 //It works only with text of the files, so the code doesn't have to be right or finished. Everything what isn't sure is left out
 #import "arrays";
 #import "sort";
+String :: #import "string";
 Folder :: #import "folder";
 File :: #import "file";
 
@@ -41,6 +42,8 @@ Item :: struct {
 	name: Word;
 	detail: Word;		//arguments or type
 	order: s64;			//smaller is higher
+	source: *Source;	//where it is declared, 0 for keywords
+	position: s64;
 }
 
 Token_Kind :: enum { End; Word; Number; Text; Symbol; }
@@ -720,17 +723,27 @@ detail_of :: (it: *Source, symbol: *Symbol) -> Word {
 	return word;
 }
 
+//draw.pyr:120
+add_origin :: (to: *String.Builder, it: *Source, position: s64) {
+	if it == 0 { return; }
+	for i: Folder.last_separator(it.path) + 1..it.path.count - 1 { String.add(to, it.path[i]); }
+	line := 1;
+	for i: 0..position - 1 { if it.text[i] == '\n' { line++; } }
+	String.add(to, ":");
+	String.add(to, line);
+}
+
 add_item :: (items: *Array(Item), written: Word, item: Item) {
 	if !starts_as(item.name, written) || is_same(item.name, written) { return; }
 	for *it: items { if is_same(it.name, item.name) { return; } }		//the same procedure for other types
 	items.add(item);
 }
 add_symbol :: (items: *Array(Item), written: Word, it: *Source, symbol: *Symbol, order: s64) {
-	add_item(items, written, { symbol.kind, at(it, symbol.name).word, detail_of(it, symbol), order });
+	add_item(items, written, { symbol.kind, at(it, symbol.name).word, detail_of(it, symbol), order, it, at(it, symbol.name).start });
 }
 add_words :: (items: *Array(Item), written: Word, words: string[], order: s64) {
 	none: Word;
-	for it: words { add_item(items, written, { .Keyword, { it.data, it.count }, none, order }); }
+	for it: words { add_item(items, written, { .Keyword, { it.data, it.count }, none, order, 0, 0 }); }
 }
 
 add_members :: (items: *Array(Item), written: Word, it: *Source, value: Value) {
@@ -820,6 +833,8 @@ Call :: struct {
 	detail: Word;
 	from: s64;			//argument which is written, place in detail
 	to: s64;
+	source: *Source;
+	position: s64;
 }
 
 //All procedures with the name, they can differ in arguments. Valid until the text is changed
@@ -893,6 +908,8 @@ add_call :: (calls: *Array(Call), it: *Source, symbol: *Symbol, index: s64, name
 	call: Call;
 	call.name = at(it, symbol.name).word;
 	call.detail = detail_of(it, symbol);
+	call.source = it;
+	call.position = at(it, symbol.name).start;
 	close := at(it, symbol.value).other;
 	first := at(it, symbol.value).start;
 	i := symbol.value + 1;

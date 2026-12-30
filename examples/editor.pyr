@@ -5,8 +5,10 @@
 //Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
-//Names are offered while writing or by Ctrl+Space: Tab writes the chosen one, arrows choose other and Enter writes it only behind them
+//Names are offered while writing or by Ctrl+Space: Tab writes the first one, arrows choose other and then also Enter writes it
+//F1 shows also file and line where they are declared
 //Behind ( are shown arguments of the procedure, also by Ctrl+Shift+Space
+//Long lines are moved by the bar below them or by wheel with Shift
 //Click into the output of running program lets you write to it: Enter sends the line, Ctrl+D ends the input and Escape goes back to the text
 //Errors are also underlined in the text until their line is changed. The compiler looks for them always a while after writing, nothing is saved or run for it
 //More files are in tabs: Ctrl+Tab goes to the next one, Ctrl+W closes it. The compiler is found alone or by --compiler=Release/Pyr3.exe behind the file
@@ -81,6 +83,7 @@ program_start := 0.0;
 compiler := "";
 output: Document.Document;	//what the program printed
 output_top := 0.0;
+output_left := 0.0;
 is_output_shown := false;
 is_output_active := false;	//the last click was there, so Ctrl+C is for it
 is_output_selecting := false;
@@ -106,6 +109,7 @@ marks_version := -1;
 items: Array(Names.Item);
 is_offered := false;
 is_chosen := false;			//by arrows
+has_origins := false;		//files and lines are shown there
 chosen := 0;
 first_item := 0;			//visible one
 offered_from := 0;			//start of the written part on the line of the cursor
@@ -233,7 +237,9 @@ draw_calls :: () {
 	width := 0.0;
 	for i: 0..rows - 1 {
 		it := calls.data + i;
-		width = max(width, Draw.text_width(Document.view(it.name.data, it.name.count), size) + Draw.text_width(Document.view(it.detail.data, it.detail.count), size));
+		one := Draw.text_width(Document.view(it.name.data, it.name.count), size) + Draw.text_width(Document.view(it.detail.data, it.detail.count), size);
+		if has_origins { one += origin_width(it.source, it.position) + 2.0 * SPACE; }
+		width = max(width, one);
 	}
 	width += 2.0 * SPACE;
 	all := cast(f64) rows * height;
@@ -259,7 +265,8 @@ draw_calls :: () {
 		Draw.color(120, 190, 255);
 		left = draw_part(it.detail.data + it.from, it.to - it.from, left, row);
 		Draw.color(150, 157, 172);
-		draw_part(it.detail.data + it.to, it.detail.count - it.to, left, row);
+		left = draw_part(it.detail.data + it.to, it.detail.count - it.to, left, row);
+		if has_origins { draw_origin(it.source, it.position, left + 2.0 * SPACE, row); }
 	}
 }
 MOST_CALLS :: 4;
@@ -287,8 +294,8 @@ press_in_offered :: (key: Keyboard.Key) -> bool {
 		}
 		else { return false; }
 	}
+	if is_chosen { chosen = clamp(chosen + step, 0, items.count - 1); } else { chosen = if step > 0 then 0 else items.count - 1; }
 	is_chosen = true;
-	chosen = clamp(chosen + step, 0, items.count - 1);
 	first_item = clamp(first_item, chosen - MOST_OFFERED + 1, chosen);
 	return true;
 }
@@ -314,6 +321,11 @@ draw_offered :: () {
 		details = max(details, Draw.text_width(Document.view(it.detail.data, min(it.detail.count, MOST_DETAIL)), size));
 	}
 	width := names + 2.0 * SPACE + (if details > 0.0 then details + 2.0 * SPACE else 0.0);
+	origins := 0.0;
+	if has_origins {
+		for i: first_item..first_item + rows - 1 { origins = max(origins, origin_width(items.data[i].source, items.data[i].position)); }
+		if origins > 0.0 { width += origins + 2.0 * SPACE; }
+	}
 	all := cast(f64) rows * height;
 	line := text.lines.data + text.cursor.line;
 	x := text_left() - from_left + width_to(line, offered_from) - SPACE;
@@ -327,7 +339,7 @@ draw_offered :: () {
 	for i: 0..rows - 1 {
 		it := items.data + first_item + i;
 		row := y + cast(f64) i * height;
-		if first_item + i == chosen { Draw.color(44, 72, 110); Draw.rectangle(x, row, width, height); }
+		if is_chosen && first_item + i == chosen { Draw.color(44, 72, 110); Draw.rectangle(x, row, width, height); }
 		switch it.kind {
 			case .Procedure { Draw.color(232, 214, 140); }
 			case .Struct, .Enum, .Module { Draw.color(95, 205, 180); }
@@ -337,9 +349,27 @@ draw_offered :: () {
 		Draw.text(Document.view(it.name.data, it.name.count), x + SPACE, row, size);
 		Draw.color(130, 137, 152);
 		Draw.text(Document.view(it.detail.data, min(it.detail.count, MOST_DETAIL)), x + names + 3.0 * SPACE, row, size);
+		if origins > 0.0 { draw_origin(it.source, it.position, x + width - SPACE - origins, row); }
 	}
 }
 MOST_DETAIL :: 50;
+
+//Small, it's only for somebody who looks for it
+origin_size :: () -> f64 { return max(round(size * 0.65), 9.0); }
+origin_width :: (source: *Names.Source, position: s64) -> f64 {
+	place: String.Builder;
+	defer String.free(&place);
+	Names.add_origin(&place, source, position);
+	return if place.count == 0 then 0.0 else Draw.text_width(Document.view(&place), origin_size());
+}
+draw_origin :: (source: *Names.Source, position: s64, x: f64, y: f64) {
+	place: String.Builder;
+	defer String.free(&place);
+	Names.add_origin(&place, source, position);
+	if place.count == 0 { return; }
+	Draw.color(98, 105, 121);
+	Draw.text(Document.view(&place), x, y + (size - origin_size()) * 0.9, origin_size());
+}
 
 //Returns if it was saved
 save :: (path: string) -> bool {
@@ -889,8 +919,7 @@ write_letters :: (letters: string, from: s64, to: s64) {
 			text.type(part);
 			follow();
 			offer(false);
-			last := part[part.count - 1];
-			if (last == '(' || last == ',') && has_colors() { is_calling = true; }
+			for i: 0..part.count - 1 { if (part[i] == '(' || part[i] == ',') && has_colors() { is_calling = true; } }
 		}
 		case .Ask { }
 		else { path.type(part); path_changed(); }
@@ -908,6 +937,11 @@ press :: (key: Keyboard.Key) {
 	if is_late() && !is_shortcut && key != .F5 { return; }
 	if is_writing() && press_in_input(key, is_shortcut) { return; }
 	if !(is_shortcut && (key == .C || key == .A)) { is_output_active = false; }
+	if key == .F1 && !is_shortcut {
+		has_origins = !has_origins;
+		if !is_offered && !is_calling { say(if has_origins then "Offered names have also their file and line, F1 hides it" else "Offered names are without their file and line"); }
+		return;
+	}
 	if is_shortcut && key == .Space { if is_shift { is_calling = true; calls_version = -1; } else { offer(true); } return; }
 	if is_calling && !is_offered && key == .Escape { is_calling = false; return; }
 	if is_offered && !is_shortcut && press_in_offered(key) { return; }
@@ -1121,10 +1155,11 @@ read_mouse :: () {
 		if line < output.lines.count { link, found_line := place_in_output(line); is_link = found_line != -1; }
 	}
 	Window.cursor(if is_link && !is_output_selecting then .Hand else if is_in_text || is_in_output then .Text else .Arrow);
+	if held_bar != .None || bar_at(cast(f64) place.x, y) != .None { Window.cursor(.Arrow); }
 	wheel := Mouse.wheel();
 	if wheel != 0.0 {
 		if is_control && !is_alt { resize(size + wheel * 2.0, y); }
-		else if is_in_output { output_top -= wheel * height * 3.0; }
+		else if is_in_output { if is_shift { output_left -= wheel * height * 3.0; } else { output_top -= wheel * height * 3.0; } }
 		else if is_shift { from_left -= wheel * height * 3.0; } else { top -= wheel * height * 3.0; }
 	}
 	if mode != .Edit { is_selecting = false; }
@@ -1132,12 +1167,21 @@ read_mouse :: () {
 		event := it;
 		event.y -= cast(s64) TABS;
 		if event.kind == .Down && event.y < 0 && mode != .Ask { click_tab(cast(f64) event.x, event.button == .Middle); continue; }
+		if held_bar != .None {
+			if event.kind == .Move { drag_bar(cast(f64) event.x, cast(f64) event.y); }
+			if event.kind == .Up && event.button == .Left { held_bar = .None; }
+			continue;
+		}
+		if event.kind == .Down && event.button == .Left {
+			bar := bar_at(cast(f64) event.x, cast(f64) event.y);
+			if bar != .None { take_bar(bar, cast(f64) event.x, cast(f64) event.y); continue; }
+		}
 		if event.kind == .Down && event.button == .Left && cast(f64) event.y >= text_height() && mode != .Ask {
 			if !is_output_shown || cast(f64) event.y >= text_height() + output_height() { continue; }
 			mode = .Edit;
 			is_output_active = true;
 			is_output_selecting = true;
-			output.move_to(place_in(&output, cast(f64) event.x - SPACE, cast(f64) event.y - output_start()));
+			output.move_to(place_in(&output, cast(f64) event.x - SPACE + output_left, cast(f64) event.y - output_start()));
 			continue;
 		}
 		if event.kind == .Move && is_output_selecting { select_output(event.x, event.y); }
@@ -1168,7 +1212,7 @@ read_mouse :: () {
 select_output :: (x: s64, y: s64) {
 	limit_output();
 	output.is_extending = true;
-	output.move_to(place_in(&output, cast(f64) x - SPACE, cast(f64) y - output_start()));
+	output.move_to(place_in(&output, cast(f64) x - SPACE + output_left, cast(f64) y - output_start()));
 	output.is_extending = false;
 }
 
@@ -1257,9 +1301,122 @@ output_height :: () -> f64 { return if is_output_shown then round((cast(f64) Win
 text_height :: () -> f64 { return max(cast(f64) Window.height() - BAR - TABS - output_height(), 1.0); }
 output_start :: () -> f64 { return text_height() + LINE - output_top; }		//of its first line, also above the window
 output_line :: (y: f64) -> s64 { return max(cast(s64) ((y - output_start()) / height), 0); }
-limit_output :: () { output_top = round(max(min(output_top, largest_output_top()), 0.0)); }
-largest_output_top :: () -> f64 { return max(cast(f64) output.lines.count * height - output_height() + LINE, 0.0); }
+limit_output :: () {
+	output_top = round(max(min(output_top, largest_output_top()), 0.0));
+	output_left = round(max(min(output_left, largest_output_left()), 0.0));
+}
+largest_output_top :: () -> f64 { return max(cast(f64) output.lines.count * height - output_height() + LINE + (if largest_output_left() > 0.0 then SCROLL else 0.0), 0.0); }
 LINE :: 4.0;		//empty place above the output
+
+// ---------------------------------------- scrollbars
+//Text has the map instead of the vertical one
+Bar :: enum { None; Text_Left; Output_Top; Output_Left; }
+SCROLL :: 12.0;
+held_bar: Bar;
+held_offset := 0.0;
+
+Widest :: struct { version: s64; count: s64; letters: s64; }
+widest_text: Widest;
+widest_output: Widest;
+
+//Of the longest line, all letters are equally wide
+widest_of :: (it: *Document.Document, known: *Widest) -> f64 {
+	if known.version != it.version || known.count != it.lines.count || known.letters == 0 {
+		known.version = it.version;
+		known.count = it.lines.count;
+		known.letters = 1;
+		for *line: it.lines {
+			letters := 0;
+			for i: 0..line.count - 1 {
+				letter := cast(s64) line.data[i];
+				if letter == '\t' { letters += Document.TAB - letters % Document.TAB; }
+				else if letter & 192 != 128 { letters++; }		//not the rest of longer letter
+			}
+			known.letters = max(known.letters, letters);
+		}
+	}
+	return cast(f64) (known.letters + 2) * letter_width;
+}
+seen_width :: () -> f64 { return map_left() - text_left() - SPACE; }
+largest_left :: () -> f64 { return max(widest_of(&text, &widest_text) - seen_width(), 0.0); }
+largest_output_left :: () -> f64 { return max(widest_of(&output, &widest_output) + 2.0 * SPACE - cast(f64) Window.width(), 0.0); }
+
+//Where it is and its length
+bar_place :: (bar: Bar) -> f64, f64, f64 {
+	width := cast(f64) Window.width();
+	bottom := text_height() + output_height();
+	switch bar {
+		case .Text_Left { return text_left(), text_height() - SCROLL, map_left() - text_left(); }
+		case .Output_Top { return width - SCROLL, text_height() + 1.0, output_height() - 1.0 - (if largest_output_left() > 0.0 then SCROLL else 0.0); }
+		case .Output_Left { return 0.0, bottom - SCROLL, width; }
+	}
+	return 0.0, 0.0, 0.0;
+}
+//How much is hidden and how much is visible
+bar_sizes :: (bar: Bar) -> f64, f64 {
+	switch bar {
+		case .Text_Left { return largest_left(), seen_width(); }
+		case .Output_Top { if is_output_shown { return largest_output_top(), output_height(); } }
+		case .Output_Left { if is_output_shown { return largest_output_left(), cast(f64) Window.width(); } }
+	}
+	return 0.0, 0.0;
+}
+bar_value :: (bar: Bar) -> f64 { return if bar == .Text_Left then from_left else if bar == .Output_Top then output_top else output_left; }
+
+//Start and size of the part which is moved
+bar_part :: (bar: Bar) -> f64, f64 {
+	x, y, length := bar_place(bar);
+	hidden, seen := bar_sizes(bar);
+	part := min(max(length * seen / (seen + hidden), 30.0), length);
+	return min(bar_value(bar) / hidden, 1.0) * (length - part), part;
+}
+
+bar_at :: (x: f64, y: f64) -> Bar {
+	bars: Bar[3] = { .Text_Left, .Output_Top, .Output_Left };
+	for bar: bars {
+		hidden, seen := bar_sizes(bar);
+		if hidden <= 0.0 { continue; }
+		left, start, length := bar_place(bar);
+		width := if bar == .Output_Top then SCROLL else length;
+		rows := if bar == .Output_Top then length else SCROLL;
+		if x >= left && x < left + width && y >= start && y < start + rows { return bar; }
+	}
+	return .None;
+}
+
+//Click out of the part moves its middle there
+take_bar :: (bar: Bar, x: f64, y: f64) {
+	left, start, length := bar_place(bar);
+	place := if bar == .Output_Top then y - start else x - left;
+	from, part := bar_part(bar);
+	held_bar = bar;
+	held_offset = if place >= from && place < from + part then place - from else part / 2.0;
+	drag_bar(x, y);
+}
+drag_bar :: (x: f64, y: f64) {
+	left, start, length := bar_place(held_bar);
+	hidden, seen := bar_sizes(held_bar);
+	from, part := bar_part(held_bar);
+	if hidden <= 0.0 || length <= part { return; }
+	place := if held_bar == .Output_Top then y - start else x - left;
+	value := max(min((place - held_offset) / (length - part), 1.0), 0.0) * hidden;
+	switch held_bar {
+		case .Text_Left { from_left = value; }
+		case .Output_Top { output_top = value; }
+		case .Output_Left { output_left = value; }
+	}
+}
+
+draw_scrollbar :: (bar: Bar) {
+	hidden, seen := bar_sizes(bar);
+	if hidden <= 0.0 { return; }
+	x, y, length := bar_place(bar);
+	from, part := bar_part(bar);
+	Draw.color(30, 33, 39);
+	if bar == .Output_Top { Draw.rectangle(x, y, SCROLL, length); } else { Draw.rectangle(x, y, length, SCROLL); }
+	if held_bar == bar { Draw.color(110, 120, 142); } else { Draw.color(72, 79, 95); }
+	if bar == .Output_Top { Draw.rectangle(x + 2.0, y + from, SCROLL - 4.0, part); } else { Draw.rectangle(x + from, y + 2.0, part, SCROLL - 4.0); }
+}
 
 //Behind numbers of lines
 text_left :: () -> f64 {
@@ -1446,13 +1603,14 @@ limit_view :: () {
 	if is_followed {
 		is_followed = false;
 		y := cast(f64) text.cursor.line * height;
+		if largest_left() > 0.0 { rows -= SCROLL; }
 		top = max(min(top, y), y + height - rows);
 		x := width_to(text.lines.data + text.cursor.line, text.cursor.at);
 		if x < from_left { from_left = x - width / 4.0; }
 		if x > from_left + width { from_left = x - width * 0.75; }
 	}
 	top = round(max(min(top, largest_top()), 0.0));
-	from_left = round(max(from_left, 0.0));
+	from_left = round(max(min(from_left, largest_left()), 0.0));
 }
 
 draw_text :: () {
@@ -1496,6 +1654,7 @@ draw_text :: () {
 		Draw.text(shown, left - 2.0 * SPACE + SPACE / 2.0 - cast(f64) number.count * letter_width, cast(f64) i * height - top, size);
 		String.free(&number);
 	}
+	draw_scrollbar(.Text_Left);
 }
 
 //Every word is one rectangle
@@ -1568,7 +1727,7 @@ draw_typed :: (width: f64) {
 	y := output_start() + cast(f64) last * height;
 	line := typed.lines.data;
 	//Long line is moved so the cursor is visible
-	left := SPACE + width_to(output.lines.data + last, output.lines.data[last].count);
+	left := SPACE - output_left + width_to(output.lines.data + last, output.lines.data[last].count);
 	place := width_to(line, typed.cursor.at);
 	left = min(left, width - place - 2.0 * SPACE);
 	Colors.pieces.clear();
@@ -1587,15 +1746,17 @@ draw_output :: () {
 	Draw.rectangle(0.0, y, width, output_height());
 	first := cast(s64) (output_top / height);
 	last := min(cast(s64) ((output_top + output_height()) / height), output.lines.count - 1);
-	if output.has_selection() { draw_selected(&output, first, last, SPACE, output_start()); }
+	if output.has_selection() { draw_selected(&output, first, last, SPACE - output_left, output_start()); }
 	for i: first..last {
 		line := output.lines.data + i;
 		place, is_place := Places.find_place(Document.view(line));
 		Colors.pieces.clear();
 		Colors.pieces.add({ 0, if find(Document.view(line), "error:") >= 0 then .Directive else if is_place then .Constant else .Plain });
-		draw_line(line, SPACE, y + LINE + cast(f64) i * height - output_top, width);
+		draw_line(line, SPACE - output_left, y + LINE + cast(f64) i * height - output_top, width);
 	}
 	draw_typed(width);
+	draw_scrollbar(.Output_Top);
+	draw_scrollbar(.Output_Left);
 	Draw.color(18, 20, 24);		//the first one can be over the text
 	Draw.rectangle(0.0, y, width, LINE);
 	Draw.color(60, 66, 80);

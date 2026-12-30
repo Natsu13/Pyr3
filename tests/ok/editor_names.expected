@@ -27,6 +27,9 @@ first :: () { a := "not closed; } main :: () { sp~ }   speed
 #if OS == Windows { only_here :: 5; } main :: () { only~ }   only_here
 main :: () { Shapes. wh~   while
 #i~   if implicit import inline
+first :: 1; second :: 2; main :: () { sec  'main.pyr:2'
+Shapes :: #import "shapes"; main :: () { Shapes.pai  'shapes.pyr:11'
+main :: () { whi  ''
 main :: () { help_me(~) }   help_me([count: s64]) -> s64
 main :: () { help_you(~   help_you[]()
 main :: () { Shapes.move(0, ~); }   move(it: *Shape, [x: f64])

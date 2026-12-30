@@ -64,6 +64,7 @@ change :: (code: s64, is_key_down: bool) {
 //The letter is number in Unicode, text is in UTF-8
 write :: (letter: s64) {
 	if letter < 32 || letter == 127 { return; }
+	if keys[cast(s64) Key.Control] && !keys[cast(s64) Key.Alt] { return; }		//shortcut isn't text, Windows sends space with Ctrl. AltGr is both of them
 	if letter < 128 { letters.add(cast(u8) letter); return; }
 	if letter < 2048 { letters.add(cast(u8) (192 + letter / 64)); }
 	else {

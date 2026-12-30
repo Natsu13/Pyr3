@@ -41,6 +41,14 @@ try :: (code: string) {
 	println();
 }
 
+origin :: (code: string) {
+	items: Array(Names.Item);
+	Names.complete("folder/main.pyr", code, code.count, &items);
+	place: String.Builder;
+	Names.add_origin(&place, items[0].source, items[0].position);
+	println("%s  '%s'", String.replace(code, "\n", " "), String.to_string(&place));
+}
+
 call :: (code: string) {
 	text := START + "\n" + code;
 	position := find(text, "~");
@@ -91,7 +99,15 @@ main :: () {
 	try("main :: () { Shapes.\nwh~");
 	try("#i~");
 
+	//Where they are declared
+	Names.library = "shapes";
+	Names.add_source("shapes/shapes.pyr", SHAPES);
+	origin("first :: 1;\nsecond :: 2;\nmain :: () { sec");
+	origin("Shapes :: #import \"shapes\";\nmain :: () { Shapes.pai");
+	origin("main :: () { whi");
+
 	//Arguments
+	Names.library = "";
 	call("main :: () { help_me(~) }");
 	call("main :: () { help_you(~");
 	call("main :: () { Shapes.move(0, ~); }");
