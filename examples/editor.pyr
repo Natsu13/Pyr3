@@ -2,7 +2,9 @@
 //Ctrl+S saves, Ctrl+Shift+S saves to other file, Ctrl+O opens other file, Ctrl+N starts new one, Ctrl+arrows go by words
 //Shift with arrows or mouse selects, double click selects word and triple one line, Ctrl+C, X, V and A work as everywhere
 //Ctrl+Z takes changes back, Ctrl+Y does them again, Tab and Shift+Tab move selected lines
-//The text itself is in lib/document.pyr, here is only its window
+//Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
+//Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
+//The text itself is in lib/document.pyr and its colors in lib/colors.pyr, here is only the window
 #if OS == Web { #compile_error("Files can't be opened in the browser"); }
 Window :: #import "window";
 Keyboard :: #import "keyboard";
@@ -16,14 +18,18 @@ Folder :: #import "folder";
 Arguments :: #import "arguments";
 String :: #import "string";
 Document :: #import "lib/document";
+Colors :: #import "lib/colors";
+#import "arrays";
 #import "math";
 
-SIZE :: 20.0;		//of letters
+USUAL_SIZE :: 20.0;	//of letters
 BAR :: 28.0;		//height of the line on the bottom
 SPACE :: 10.0;
+MAP_WIDTH :: 120.0;
+MAP_LINE :: 3.0;		//height of one line there, letter is one pixel wide
 
 //What is the line on the bottom for
-Mode :: enum { Edit; Open; Save; Ask; }
+Mode :: enum { Edit; Open; Save; Ask; Find; Line; }
 //What is done when the changes are saved or forgotten
 Next :: enum { Nothing; Close; Open; New; }
 
@@ -31,10 +37,22 @@ text: Document.Document;
 name := "";				//of the file, empty for new one
 mode := Mode.Edit;
 next := Next.Nothing;
-path: Document.Document;	//name of file which is just written in the bar
+path: Document.Document;	//name of file or what is found, it's just written in the bar
+wanted: String.Builder;		//what is found, also later by F3
+found_from: Document.Place;	//where the cursor was before it
+found: s64;					//how many of them and which one is selected, for this version of text and this place
+found_index: s64;
+found_version := -1;
+found_place: Document.Selection;
+states: Array(Colors.State);	//what is inside at the start of every line, the known ones
+brackets: Document.Place[2];	//pair around the cursor
+has_brackets := false;
+brackets_version := -1;
+brackets_place: Document.Place;
 message := "";
 is_error := false;
 
+size := 0.0;			//of letters
 height := 0.0;			//of line
 letter_width := 0.0;	//of the number
 top := 0.0;				//how many pixels are above the window and on the left
@@ -42,6 +60,8 @@ from_left := 0.0;
 blink := 0.0;
 is_followed := true;	//the cursor must be visible
 is_selecting := false;	//the left button was pressed in the text
+is_map_dragged := false;
+map_offset := 0.0;		//where the visible part was taken by the mouse
 click_time := 0.0;
 click_place: Mouse.Point;
 clicks := 0;			//behind each other on the same place
@@ -149,7 +169,8 @@ write_letters :: (letters: string, from: s64, to: s64) {
 	defer free(part.data);
 	switch mode {
 		case .Edit { text.type(part); follow(); }
-		case .Open, .Save { path.type(part); is_replacing = false; blink = 0.0; }
+		case .Ask { }
+		else { path.type(part); path_changed(); }
 	}
 }
 
@@ -161,6 +182,13 @@ follow :: () {
 
 press :: (key: Keyboard.Key) {
 	is_shortcut := is_control && !is_alt;		//AltGr is both of them
+	if is_shortcut {
+		switch key {
+			case .Plus, .NumPlus { resize(size + 2.0, 0.0); return; }
+			case .Minus, .NumMinus { resize(size - 2.0, 0.0); return; }
+			case .N0, .Num0 { resize(USUAL_SIZE, 0.0); return; }
+		}
+	}
 	if mode == .Ask { answer(key); return; }
 	text.is_extending = is_shift;
 	path.is_extending = is_shift;
@@ -174,6 +202,8 @@ press :: (key: Keyboard.Key) {
 			}
 			case .O { start(.Open); }
 			case .N { start(.New); }
+			case .F { start_finding(); }
+			case .G { ask_path(.Line, ""); }
 			case .Up { top -= height; }
 			case .Down { top += height; }
 			case .Home { text.move_to({ 0, 0 }); follow(); }
@@ -191,6 +221,7 @@ press :: (key: Keyboard.Key) {
 		case .Down { text.down(1); }
 		case .PageUp { turn_page(-1); }
 		case .PageDown { turn_page(1); }
+		case .F3 { find(is_shift); return; }
 		else { if !move(&text, key, false) { return; } }
 	}
 	follow();
@@ -234,12 +265,24 @@ paste :: () {
 	if content.count == 0 { return; }
 	defer free(content.data);
 	if mode == .Edit { text.write(content); follow(); }
-	if mode == .Open || mode == .Save { //only one line
+	if mode != .Edit && mode != .Ask { //only one line
 		count := 0;
 		while count < content.count && content[count] != '\n' && content[count] != '\r' { count++; }
 		path.write(Document.view(content.data, count));
-		is_replacing = false;
+		path_changed();
 	}
+}
+
+//The line at y stays there
+resize :: (wanted: f64, y: f64) {
+	old_height := height;
+	old_width := letter_width;
+	size = max(min(wanted, 60.0), 8.0);
+	height = Draw.line_height(size);
+	letter_width = Draw.text_width("0", size);
+	if old_height == 0.0 { return; }
+	top = (top + y) / old_height * height - y;
+	from_left = from_left / old_width * letter_width;
 }
 
 turn_page :: (direction: s64) {
@@ -255,14 +298,68 @@ press_in_path :: (key: Keyboard.Key, is_shortcut: bool) {
 			content := path.content();
 			defer String.free(&content);
 			if content.count == 0 { return; }
-			wanted := String.to_string(&content);
-			if mode == .Open { mode = .Edit; open(wanted); show_start(); return; }
-			if wanted != name && !is_replacing && File.exists(wanted) { is_replacing = true; return; }
+			if mode == .Find { find(is_shift); return; }
+			if mode == .Line { mode = .Edit; go_to_line(Document.view(&content)); return; }
+			file := String.to_string(&content);
+			if mode == .Open { mode = .Edit; open(file); show_start(); return; }
+			if file != name && !is_replacing && File.exists(file) { is_replacing = true; return; }
 			mode = .Edit;
-			if save(wanted) { if next != .Nothing { go_on(); } } else { next = .Nothing; }
+			if save(file) { if next != .Nothing { go_on(); } } else { next = .Nothing; }
 		}
-		else { move(&path, key, is_shortcut); is_replacing = false; blink = 0.0; }
+		case .F3 { if mode == .Find { find(is_shift); } }
+		else {
+			if is_shortcut && key == .F { path.select_all(); return; }
+			if is_shortcut && key == .C { copy(&path); return; }
+			move(&path, key, is_shortcut);
+			path_changed();
+		}
 	}
+}
+
+//Finds already when it's written
+path_changed :: () {
+	is_replacing = false;
+	blink = 0.0;
+	if mode != .Find { return; }
+	line := path.lines.data;
+	if line.count == wanted.count && Colors.is_word(Document.view(line), 0, line.count, Document.view(wanted.data, wanted.count, &wanted_view)) { return; }
+	String.clear(&wanted);
+	Document.add_bytes(&wanted, line.data, line.count);
+	found_version = -1;
+	if !text.find_next(&wanted, found_from) { text.move_to(found_from); }
+	follow();
+}
+wanted_view: Text;
+
+start_finding :: () {
+	from := text.first_place();
+	is_word := text.has_selection() && from.line == text.last_place().line;
+	content := text.selected();
+	defer String.free(&content);
+	found_from = from;
+	ask_path(.Find, if is_word then Document.view(&content) else "");
+	if !is_word { path.load(Document.view(&wanted)); }		//the last one
+	path.select_all();
+	path_changed();
+}
+
+find :: (is_back: bool) {
+	if wanted.count == 0 { return; }
+	is_there := if is_back then text.find_previous(&wanted, text.first_place()) else text.find_next(&wanted, text.last_place());
+	follow();
+	if is_there { found_from = text.first_place(); } else { say("It isn't there"); }
+}
+
+go_to_line :: (value: string) {
+	number := 0;
+	for i: 0..value.count - 1 {
+		if value[i] < '0' || value[i] > '9' || number > 1000000000 { break; }
+		number = number * 10 + value[i] - '0';
+	}
+	if number == 0 { return; }
+	text.move_to({ number - 1, 0 });
+	follow();
+	top = cast(f64) (number - 1) * height - text_height() / 2.0;		//to the middle
 }
 
 answer :: (key: Keyboard.Key) {
@@ -278,20 +375,44 @@ answer :: (key: Keyboard.Key) {
 read_mouse :: () {
 	place := Mouse.position();
 	y := cast(f64) place.y;
-	is_in_text := y < text_height() && place.x >= cast(s64) text_left() - 5;
+	is_in_text := y < text_height() && place.x >= cast(s64) text_left() - 5 && cast(f64) place.x < map_left() && !is_map_dragged;
 	Window.cursor(if is_in_text then .Text else .Arrow);
 	wheel := Mouse.wheel();
 	if wheel != 0.0 {
-		if is_shift { from_left -= wheel * height * 3.0; } else { top -= wheel * height * 3.0; }
+		if is_control && !is_alt { resize(size + wheel * 2.0, y); }
+		else if is_shift { from_left -= wheel * height * 3.0; } else { top -= wheel * height * 3.0; }
 	}
-	if mode != .Edit { is_selecting = false; return; }
+	if mode != .Edit { is_selecting = false; }
 	for event: Mouse.events() {
-		if event.kind == .Down && event.button == .Left && cast(f64) event.y < text_height() { click(event.x, event.y); }
+		if event.kind == .Down && event.button == .Left && cast(f64) event.y < text_height() {
+			if cast(f64) event.x >= map_left() { take_map(cast(f64) event.y); }
+			else if mode == .Edit { click(event.x, event.y); }
+		}
+		if event.kind == .Move && is_map_dragged { drag_map(cast(f64) event.y); }
 		if event.kind == .Move && is_selecting { select_to(event.x, event.y); }
-		if event.kind == .Up && event.button == .Left { is_selecting = false; }
+		if event.kind == .Up && event.button == .Left { is_selecting = false; is_map_dragged = false; }
 	}
 	//Above and below the window it goes on also without moving
 	if is_selecting && (y < 0.0 || y > text_height()) { select_to(place.x, place.y); }
+}
+
+//Only click out of the visible part goes to that place
+take_map :: (y: f64) {
+	start, part := map_view();
+	if y < start || y > start + part {
+		line := (y + map_top()) / MAP_LINE;
+		top = line * height - text_height() / 2.0;
+		limit_view();
+		start, part = map_view();
+	}
+	is_map_dragged = true;
+	map_offset = y - start;
+}
+
+drag_map :: (y: f64) {
+	start, part := map_view();
+	space := min(map_height(), text_height()) - part;
+	if space > 0.0 { top = max(min((y - map_offset) / space, 1.0), 0.0) * largest_top(); }
 }
 
 click :: (x: s64, y: s64) {
@@ -346,6 +467,22 @@ text_left :: () -> f64 {
 	return cast(f64) max(digits, 3) * letter_width + 2.0 * SPACE;
 }
 
+largest_top :: () -> f64 { return cast(f64) (text.lines.count - 1) * height; }		//the last line can be on the top
+
+map_left :: () -> f64 {
+	width := cast(f64) Window.width();
+	return if width < 500.0 then width else width - MAP_WIDTH;		//small window is only for the text
+}
+//With the empty place which can be seen behind the last line
+map_height :: () -> f64 { return (largest_top() + text_height()) / height * MAP_LINE; }
+//Long file moves in the map too, at the end of the file is also end of the map visible
+map_top :: () -> f64 {
+	hidden := map_height() - text_height();
+	return if hidden <= 0.0 then 0.0 else round(top / largest_top() * hidden);
+}
+//Where is the visible part and its height
+map_view :: () -> f64, f64 { return top / height * MAP_LINE - map_top(), text_height() / height * MAP_LINE; }
+
 //Width of the letter and where is the next one. x is from the start of the line, tab ends on its multiple
 next_letter :: (line: *String.Builder, at: s64, x: f64) -> f64, s64 {
 	letter, end := next_rune(Document.view(line), at);
@@ -353,7 +490,7 @@ next_letter :: (line: *String.Builder, at: s64, x: f64) -> f64, s64 {
 		tab := letter_width * cast(f64) Document.TAB;
 		return (floor(x / tab + 0.01) + 1.0) * tab - x, end;
 	}
-	return Draw.text_width(Document.view(line.data + at, end - at), SIZE), end;
+	return Draw.text_width(Document.view(line.data + at, end - at), size), end;
 }
 
 width_to :: (line: *String.Builder, at: s64) -> f64 {
@@ -367,8 +504,119 @@ width_to :: (line: *String.Builder, at: s64) -> f64 {
 	return x;
 }
 
-//Only letters which are in the window, so also very long line is fast to draw
+//Other files than Pyr are without colors
+has_colors :: () -> bool { return name == "" || Folder.extension(name) == "pyr"; }
+
+//State at the start of the line, everything before the first changed line is still right
+state_of :: (line: s64) -> Colors.State {
+	if text.first_changed != Document.NOTHING_CHANGED {
+		states.count = min(states.count, text.first_changed + 1);
+		text.first_changed = Document.NOTHING_CHANGED;
+	}
+	if states.count == 0 { nothing: Colors.State; states.add(nothing); }
+	while states.count <= line { states.add(Colors.read_line(Document.view(text.lines.data + states.count - 1), states[states.count - 1])); }
+	return states[line];
+}
+
+//To Colors.pieces
+read_colors :: (line: s64) {
+	if has_colors() {
+		state := state_of(line);		//first, it reads other lines
+		Colors.read_line(Document.view(text.lines.data + line), state);
+		return;
+	}
+	Colors.pieces.clear();
+	Colors.pieces.add({ 0, .Plain });
+}
+
+use_color :: (color: Colors.Color, alpha: s64 = 255) {
+	switch color {
+		case .Plain { Draw.color(214, 218, 226, alpha); }
+		case .Comment { Draw.color(110, 140, 105, alpha); }
+		case .Text { Draw.color(222, 165, 120, alpha); }
+		case .Number { Draw.color(190, 215, 150, alpha); }
+		case .Keyword { Draw.color(205, 145, 225, alpha); }
+		case .Directive { Draw.color(235, 135, 150, alpha); }
+		case .Type { Draw.color(90, 205, 190, alpha); }
+		case .Procedure { Draw.color(230, 215, 150, alpha); }
+		case .Constant { Draw.color(110, 190, 245, alpha); }
+		case .Sign { Draw.color(160, 168, 184, alpha); }
+	}
+}
+
+//Bracket next to the cursor and the other one, those in texts and comments don't count
+find_brackets :: () {
+	if brackets_version == text.version && brackets_place == text.cursor { return; }
+	brackets_version = text.version;
+	brackets_place = text.cursor;
+	has_brackets = false;
+	line := text.lines.data + text.cursor.line;
+	read_colors(text.cursor.line);
+	for at: text.cursor.at - 1..text.cursor.at {
+		if at < 0 || at >= line.count || !is_code(at) { continue; }
+		other: char;
+		step := 0;
+		switch line.data[at] {
+			case '(' { other = ')'; step = 1; }
+			case '[' { other = ']'; step = 1; }
+			case '{' { other = '}'; step = 1; }
+			case ')' { other = '('; step = -1; }
+			case ']' { other = '['; step = -1; }
+			case '}' { other = '{'; step = -1; }
+		}
+		if step == 0 { continue; }
+		brackets[0] = { text.cursor.line, at };
+		if find_other(line.data[at], other, step) { has_brackets = true; return; }
+		read_colors(text.cursor.line);
+	}
+}
+
+is_code :: (at: s64) -> bool {
+	color := Colors.Color.Plain;
+	for it: Colors.pieces { if it.start > at { break; } color = it.color; }
+	return color != .Text && color != .Comment;
+}
+
+MOST_LINES :: 20000;		//farther brackets aren't searched, so moving is always fast
+
+find_other :: (bracket: char, other: char, step: s64) -> bool {
+	depth := 0;
+	number := brackets[0].line;
+	at := brackets[0].at;
+	for i: 1..MOST_LINES {
+		line := text.lines.data + number;
+		while at >= 0 && at < line.count {
+			letter := line.data[at];
+			if (letter == bracket || letter == other) && is_code(at) {
+				depth += if letter == bracket then 1 else -1;
+				if depth == 0 { brackets[1] = { number, at }; return true; }
+			}
+			at += step;
+		}
+		number += step;
+		if number < 0 || number >= text.lines.count { return false; }
+		read_colors(number);
+		at = if step > 0 then 0 else text.lines.data[number].count - 1;
+	}
+	return false;
+}
+
+//Rectangles behind the text
+draw_found :: (number: s64, left: f64) {
+	line := text.lines.data + number;
+	at := Document.find_in(line, &wanted, 0);
+	Draw.color(92, 78, 38);
+	while at != -1 {
+		x := width_to(line, at);
+		if left + x > cast(f64) Window.width() { return; }
+		Draw.rectangle(left + x, cast(f64) number * height - top, width_to(line, at + wanted.count) - x, height);
+		at = Document.find_in(line, &wanted, at + wanted.count);
+	}
+}
+
+//Only letters which are in the window, so also very long line is fast to draw. Colors are in Colors.pieces
 draw_line :: (line: *String.Builder, left: f64, y: f64, right: f64) {
+	piece := 0;
 	x := cast(f64) 0.0;
 	i := 0;
 	start := -1;		//letters between tabs are drawn together
@@ -376,17 +624,22 @@ draw_line :: (line: *String.Builder, left: f64, y: f64, right: f64) {
 	while i < line.count && left + x < right {
 		width, end := next_letter(line, i, x);
 		is_drawn := line.data[i] != '\t' && left + x + width > 0.0;
+		if i == Colors.pieces[piece].start {
+			if start != -1 { Draw.text(Document.view(line.data + start, i - start), left + start_x, y, size); start = -1; }
+			use_color(Colors.pieces[piece].color);
+			if piece + 1 < Colors.pieces.count { piece++; }
+		}
 		if is_drawn && start == -1 { start = i; start_x = x; }
-		if !is_drawn && start != -1 { Draw.text(Document.view(line.data + start, i - start), left + start_x, y, SIZE); start = -1; }
+		if !is_drawn && start != -1 { Draw.text(Document.view(line.data + start, i - start), left + start_x, y, size); start = -1; }
 		x += width;
 		i = end;
 	}
-	if start != -1 { Draw.text(Document.view(line.data + start, i - start), left + start_x, y, SIZE); }
+	if start != -1 { Draw.text(Document.view(line.data + start, i - start), left + start_x, y, size); }
 }
 
 limit_view :: () {
 	rows := text_height();
-	width := cast(f64) Window.width() - text_left() - SPACE;
+	width := map_left() - text_left() - SPACE;
 	if is_followed {
 		is_followed = false;
 		y := cast(f64) text.cursor.line * height;
@@ -395,23 +648,34 @@ limit_view :: () {
 		if x < from_left { from_left = x - width / 4.0; }
 		if x > from_left + width { from_left = x - width * 0.75; }
 	}
-	top = round(max(min(top, cast(f64) (text.lines.count - 1) * height), 0.0));		//the last line can be on the top
+	top = round(max(min(top, largest_top()), 0.0));
 	from_left = round(max(from_left, 0.0));
 }
 
 draw_text :: () {
 	left := text_left();
-	right := cast(f64) Window.width();
+	right := map_left();
 	first := cast(s64) (top / height);
 	last := min(cast(s64) ((top + text_height()) / height), text.lines.count - 1);
 	line_y := cast(f64) text.cursor.line * height - top;
+	if mode == .Find { for i: first..last { draw_found(i, left - from_left); } }
 	if text.has_selection() { draw_selected(first, last, left - from_left); }
 	else {
 		Draw.color(33, 36, 43);
 		Draw.rectangle(0.0, line_y, right, height);
 	}
-	Draw.color(214, 218, 226);
-	for i: first..last { draw_line(text.lines.data + i, left - from_left, cast(f64) i * height - top, right); }
+	find_brackets();
+	if has_brackets {
+		Draw.color(70, 82, 104);
+		for it: brackets {
+			if it.line < first || it.line > last { continue; }
+			Draw.rectangle(left - from_left + width_to(text.lines.data + it.line, it.at), cast(f64) it.line * height - top, letter_width, height);
+		}
+	}
+	for i: first..last {
+		read_colors(i);
+		draw_line(text.lines.data + i, left - from_left, cast(f64) i * height - top, right);
+	}
 	if mode == .Edit && blink < 0.5 {
 		Draw.color(120, 190, 255);
 		Draw.rectangle(left - from_left + width_to(text.lines.data + text.cursor.line, text.cursor.at) - 1.0, line_y, 2.0, height);
@@ -425,8 +689,58 @@ draw_text :: () {
 		number: String.Builder;
 		String.add(&number, i + 1);
 		shown := Document.view(&number);
-		Draw.text(shown, left - 2.0 * SPACE + SPACE / 2.0 - cast(f64) number.count * letter_width, cast(f64) i * height - top, SIZE);
+		Draw.text(shown, left - 2.0 * SPACE + SPACE / 2.0 - cast(f64) number.count * letter_width, cast(f64) i * height - top, size);
 		String.free(&number);
+	}
+}
+
+//Every word is one rectangle
+draw_map :: () {
+	left := map_left();
+	width := cast(f64) Window.width();
+	if left >= width { return; }
+	rows := text_height();
+	hidden := map_top();
+	Draw.color(24, 26, 31);
+	Draw.rectangle(left, 0.0, MAP_WIDTH, rows);
+	first := cast(s64) (hidden / MAP_LINE);
+	last := min(cast(s64) ((hidden + rows) / MAP_LINE), text.lines.count - 1);
+	start, part := map_view();
+	Draw.color(48, 53, 64);
+	Draw.rectangle(left, start, MAP_WIDTH, min(part, rows - start));
+	from := text.first_place().line;
+	to := text.last_place().line;
+	for i: first..last {
+		y := cast(f64) i * MAP_LINE - hidden;
+		if text.has_selection() && i >= from && i <= to { Draw.color(44, 72, 110); Draw.rectangle(left, y, MAP_WIDTH, MAP_LINE); }
+		if mode == .Find && Document.find_in(text.lines.data + i, &wanted, 0) != -1 { Draw.color(150, 122, 40); Draw.rectangle(left, y, MAP_WIDTH, MAP_LINE); }
+		read_colors(i);
+		draw_map_line(text.lines.data + i, left + 4.0, y);
+	}
+	if !text.has_selection() { Draw.color(120, 190, 255); Draw.rectangle(left, cast(f64) text.cursor.line * MAP_LINE - hidden, 3.0, MAP_LINE); }
+}
+
+draw_map_line :: (line: *String.Builder, left: f64, y: f64) {
+	piece := 0;
+	most := cast(s64) MAP_WIDTH - 6;
+	column := 0;
+	start := -1;
+	for i: 0..line.count {
+		is_end := i == line.count || column >= most;
+		is_new := !is_end && i == Colors.pieces[piece].start;
+		is_space := !is_end && (line.data[i] == ' ' || line.data[i] == '\t');
+		if start != -1 && (is_end || is_new || is_space) {
+			Draw.rectangle(left + cast(f64) start, y, cast(f64) (column - start), 2.0);
+			start = -1;
+		}
+		if is_end { return; }
+		if is_new {
+			use_color(Colors.pieces[piece].color, 150);
+			if piece + 1 < Colors.pieces.count { piece++; }
+		}
+		if !is_space && start == -1 { start = column; }
+		if line.data[i] == '\t' { column = Document.behind_tab(column); }
+		else if (cast(s64) line.data[i] & 0xC0) != 0x80 { column++; }		//only the first byte of letter
 	}
 }
 
@@ -451,7 +765,7 @@ draw_bar :: () {
 	Draw.color(220, 224, 232);
 	if mode == .Ask { Draw.text("Changes aren't saved.  Enter: save   D: don't save   Escape: go back", SPACE, y, 16.0); return; }
 	if mode != .Edit {
-		title := if mode == .Open then "Open: " else if is_replacing then "This file already exists, Enter replaces it: " else "Save as: ";
+		title := if mode == .Open then "Open: " else if mode == .Find then "Find: " else if mode == .Line then "Go to line: " else if is_replacing then "This file already exists, Enter replaces it: " else "Save as: ";
 		Draw.text(title, SPACE, y, 16.0);
 		left := SPACE + Draw.text_width(title, 16.0);
 		line := path.lines.data;
@@ -469,6 +783,19 @@ draw_bar :: () {
 		}
 		Draw.text(Document.view(line.data + start, line.count - start), left, y, 16.0);
 		if blink < 0.5 { Draw.rectangle(left + before - moved, y, 2.0, 20.0); }
+		if mode == .Find && wanted.count > 0 {
+			if found_version != text.version || found_place != text.selection() {
+				found_version = text.version;
+				found_place = text.selection();
+				found, found_index = text.count_found(&wanted);
+			}
+			count: String.Builder;
+			defer String.free(&count);
+			String.add(&count, found_index);
+			String.add(&count, " / ");
+			String.add(&count, found);
+			Draw.text(Document.view(&count), width - SPACE - Draw.text_width(Document.view(&count), 16.0), y, 16.0);
+		}
 		return;
 	}
 	if is_error { Draw.color(255, 130, 120); }
@@ -499,6 +826,7 @@ draw :: (seconds: f64) {
 	limit_view();
 	Draw.clear(24, 26, 31);
 	draw_text();
+	draw_map();
 	draw_bar();
 	update_title();
 }
@@ -528,8 +856,7 @@ prepare :: () {
 	Window.open("Editor", 1100, 750);
 	Window.can_close = can_close;
 	load_font();
-	height = Draw.line_height(SIZE);
-	letter_width = Draw.text_width("0", SIZE);
+	resize(USUAL_SIZE, 0.0);
 	text.load("");
 	path.load("");
 }

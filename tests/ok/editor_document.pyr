@@ -102,6 +102,18 @@ main :: () {
 	text.select_all(); text.backspace(); show("empty");
 	text.undo(); show("undo");
 
+	//Searching goes around, small letters find also the big ones
+	text.load("one two One\n\nx ONE aaa");
+	wanted: String.Builder;
+	String.add(&wanted, "one");
+	for i: 1..4 { text.find_next(&wanted, text.last_place()); count, which := text.count_found(&wanted); print("%d:%d %d/%d ", text.anchor.line, text.anchor.at, which, count); }
+	for i: 1..4 { text.find_previous(&wanted, text.first_place()); print("%d:%d ", text.anchor.line, text.anchor.at); }
+	String.clear(&wanted); String.add(&wanted, "One");
+	print("%s %d:%d ", text.find_next(&wanted, { 0, 9 }), text.anchor.line, text.anchor.at);
+	String.clear(&wanted); print("%s ", text.find_next(&wanted, { 0, 0 }));
+	String.add(&wanted, "nothing longer than the line"); print("%s\n", text.find_previous(&wanted, { 0, 0 }));
+	String.free(&wanted);
+
 	//The same changes in plain text
 	PARTS: string[6] = { "a", "ž", "\n", "bc\nd", "\n\n", "1\n2\n3\n4" };
 	random := Random.create(7);

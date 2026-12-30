@@ -1,0 +1,31 @@
+//Colors from examples/editor.pyr, every piece is printed with the first letter of its color
+Colors :: #import "../../examples/lib/colors";
+
+LINES :: #text {
+	main :: () -> s64 { return 0x1F + 2.5 * a[0..3].count; }	//comment "x"
+	Point :: struct { x: f64; } /* one */ MAX := '"'; b := '\''; c := "a\"b // no" + d;
+	/* more
+	lines */ #if OS == Windows { p.if(5.); }
+	text := "over
+	lines"; print(text);
+	PAGE :: #text html { <b> "
+	{ in }
+	} + 1; # import "a"; #text
+};
+
+main :: () {
+	state: Colors.State;
+	start := 0;
+	for i: 0..LINES.count {
+		if i < LINES.count && LINES[i] != '\n' { continue; }
+		line := LINES.substring(start, i - start);
+		state = Colors.read_line(line, state);
+		for piece, q: Colors.pieces {
+			end := if q + 1 < Colors.pieces.count then Colors.pieces[q + 1].start else line.count;
+			part := line.substring(piece.start, end - piece.start);
+			if piece.color == .Plain { print("%s", part); } else { print("<%s %s>", to_string(piece.color).substring(0, 2), part); }
+		}
+		print(" | %s %d\n", state.inside, state.depth);
+		start = i + 1;
+	}
+}

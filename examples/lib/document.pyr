@@ -42,7 +42,10 @@ Document :: struct {
 	group: s64;
 	action: Action;
 	action_end: Place;
+	version: s64;			//other number after every change
+	first_changed: s64;		//line, who reads it sets it back to NOTHING_CHANGED
 }
+NOTHING_CHANGED :: 0x7FFFFFFFFFFFFFFF;
 
 // ---------------------------------------- whole text
 //When only some lines end by \r\n, it stays in them as letter. So saved file without changes is always the same as the read one
@@ -94,6 +97,7 @@ free :: (it: *Document) {
 	it.column = 0;
 	it.is_changed = false;
 	it.has_returns = false;
+	changed_from(it, 0);
 }
 
 // ---------------------------------------- changes
@@ -130,7 +134,13 @@ range :: (it: *Document, from: Place, to: Place) -> String.Builder {
 	return result;
 }
 
+changed_from :: (it: *Document, line: s64) {
+	it.version++;
+	it.first_changed = min(it.first_changed, line);
+}
+
 put :: (it: *Document, place: Place, data: *char, count: s64) -> Place {
+	changed_from(it, place.line);
 	added := 0;
 	for i: 0..count - 1 { if data[i] == '\n' { added++; } }
 	if added == 0 {
@@ -164,6 +174,7 @@ put :: (it: *Document, place: Place, data: *char, count: s64) -> Place {
 }
 
 take :: (it: *Document, from: Place, to: Place) {
+	changed_from(it, from.line);
 	first := it.lines.data + from.line;
 	last := it.lines.data + to.line;
 	if from.line == to.line {
@@ -499,13 +510,72 @@ kind_of :: (letter: rune) -> s64 {
 	return 2;
 }
 
+// ---------------------------------------- searching
+//Small letters find also the big ones, only a to z. The text is on one line. at is -1 when it isn't there
+find_in :: (line: *String.Builder, wanted: *String.Builder, start: s64) -> s64 {
+	if wanted.count == 0 { return -1; }
+	for i: start..line.count - wanted.count {
+		q := 0;
+		while q < wanted.count {
+			a := line.data[i + q];
+			b := wanted.data[q];
+			if a != b && !(b >= 'a' && b <= 'z' && a == b - 32) { break; }
+			q++;
+		}
+		if q == wanted.count { return i; }
+	}
+	return -1;
+}
+
+//Selects the first one from the place, behind the end it goes on from the start
+find_next :: (it: *Document, wanted: *String.Builder, from: Place) -> bool {
+	for i: 0..it.lines.count {
+		number := (from.line + i) % it.lines.count;
+		at := find_in(it.lines.data + number, wanted, if i == 0 then from.at else 0);
+		if at != -1 { select(it, { { number, at }, { number, at + wanted.count } }); return true; }
+	}
+	return false;
+}
+
+//The last one which starts before the place
+find_previous :: (it: *Document, wanted: *String.Builder, from: Place) -> bool {
+	for i: 0..it.lines.count {
+		number := (from.line - i + it.lines.count) % it.lines.count;
+		line := it.lines.data + number;
+		last := -1;
+		at := find_in(line, wanted, 0);
+		while at != -1 && (i > 0 || at < from.at) { last = at; at = find_in(line, wanted, at + 1); }
+		if last != -1 { select(it, { { number, last }, { number, last + wanted.count } }); return true; }
+	}
+	return false;
+}
+
+//How many are there and which one is selected, 0 when none
+count_found :: (it: *Document, wanted: *String.Builder) -> s64, s64 {
+	count := 0;
+	selected := 0;
+	from := first_place(it);
+	to := last_place(it);
+	for *line, number: it.lines {
+		at := find_in(line, wanted, 0);
+		while at != -1 {
+			count++;
+			if number == from.line && at == from.at && to.line == number && to.at == at + wanted.count { selected = count; }
+			at = find_in(line, wanted, at + 1);
+		}
+	}
+	return count, selected;
+}
+
 // ---------------------------------------- lines
 //Text which is valid only until the next call or change of the line
 view :: (line: *String.Builder) -> string { return view(line.data, line.count); }
-view :: (data: *char, count: s64) -> string {
-	shown.data = data;
-	shown.count = count;
-	address := &shown;
+view :: (data: *char, count: s64) -> string { return view(data, count, &shown); }
+//For two views at once, the second one has own place
+view :: (data: *char, count: s64, place: *Text) -> string {
+	place.data = data;
+	place.count = count;
+	address := place;
 	result: *string = cast(ptr) &address;
 	return *result;
 }

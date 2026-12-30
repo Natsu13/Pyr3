@@ -642,6 +642,10 @@ else #if OS == Linux {
 		if symbol >= 0xFFBE && symbol <= 0xFFC9 { return symbol - 0xFFBE + 112; }		//F1
 		if symbol >= 0xFFB0 && symbol <= 0xFFB9 { return symbol - 0xFFB0 + 96; }
 		switch symbol {
+			case 0x2B, 0x3D { return 187; }
+			case 0x2D { return 189; }
+			case 0xFFAB { return 107; }
+			case 0xFFAD { return 109; }
 			case 0xFF08 { return 8; }
 			case 0xFF09, 0xFE20 { return 9; }
 			case 0xFF0D, 0xFF8D { return 13; }

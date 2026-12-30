@@ -1,0 +1,152 @@
+//Colors of code in the editor without any window, used by examples/editor.pyr
+//  Colors.read_line("a := 5;", state) fills pieces and returns state for the next line
+//Only what is seen from the letters is known here, so every name with ( behind it is procedure
+#import "arrays";
+
+Color :: enum { Plain; Comment; Text; Number; Keyword; Directive; Type; Procedure; Constant; Sign; }
+
+//Bytes from start, to the start of the next piece
+Piece :: struct { start: s64; color: Color; }
+
+//What goes on from the line before. depth is how many { are opened in #text { }
+Inside :: enum { Code; Comment; String; Text; }
+State :: struct #compare { inside: Inside; depth: s64; }
+
+pieces: Array(Piece);		//of the last line
+
+KEYWORDS: string[21] = {
+	"if", "then", "else", "for", "while", "switch", "case", "return", "defer", "break", "continue", "struct", "union", "enum",
+	"cast", "sizeof", "typeof", "membersof", "operator", "true", "false",
+};
+TYPES: string[17] = { "s8", "s16", "s32", "s64", "u8", "u16", "u32", "u64", "f64", "float", "bool", "char", "rune", "string", "ptr", "int", "void" };
+
+read_line :: (line: string, before: State) -> State {
+	pieces.clear();
+	state := before;
+	i := 0;
+	while i < line.count {
+		start := i;
+		switch state.inside {
+			case .Comment {
+				while i < line.count && !(line[i] == '*' && at(line, i + 1) == '/') { i++; }
+				if i < line.count { i += 2; state.inside = .Code; }
+				add(start, .Comment);
+			}
+			case .String { i = behind_string(line, i, &state); add(start, .Text); }
+			case .Text {
+				while i < line.count {
+					if line[i] == '{' { state.depth++; }
+					if line[i] == '}' {
+						if state.depth == 0 { state.inside = .Code; break; }
+						state.depth--;
+					}
+					i++;
+				}
+				if i > start { add(start, .Text); }
+			}
+			case .Code { i = read_code(line, i, &state); }
+		}
+	}
+	return state;
+}
+
+//One word or sign, returns the place behind it
+read_code :: (line: string, start: s64, state: *State) -> s64 {
+	i := start;
+	letter := line[i];
+	next := at(line, i + 1);
+	if letter == '/' && next == '/' { add(start, .Comment); return line.count; }
+	if letter == '/' && next == '*' { state.inside = .Comment; add(start, .Comment); return i + 2; }
+	if letter == '"' {
+		add(start, .Text);
+		state.inside = .String;
+		return behind_string(line, i + 1, state);
+	}
+	if letter == '\'' {
+		i++;
+		while i < line.count && line[i] != '\'' { i += if line[i] == '\\' then 2 else 1; }
+		add(start, .Text);
+		return min(i + 1, line.count);
+	}
+	if is_digit(letter) {
+		while is_in_name(at(line, i)) || (at(line, i) == '.' && is_digit(at(line, i + 1))) { i++; }
+		if at(line, i) == '.' && at(line, i + 1) != '.' && !is_in_name(at(line, i + 1)) { i++; }		//5.
+		add(start, .Number);
+		return i;
+	}
+	if letter == '#' {
+		i = behind_spaces(line, i + 1);
+		name := i;
+		while is_in_name(at(line, i)) { i++; }
+		add(start, .Directive);
+		if is_word(line, name, i, "text") { //also with the language
+			end := behind_spaces(line, i);
+			language := end;
+			while is_in_name(at(line, end)) { end++; }
+			if at(line, behind_spaces(line, end)) == '{' {
+				if end > language { add(i, .Plain); add(language, .Type); }
+				i = behind_spaces(line, end);
+				add(i, .Sign);
+				state.inside = .Text;
+				state.depth = 0;
+				return i + 1;
+			}
+		}
+		return i;
+	}
+	if is_in_name(letter) {
+		while is_in_name(at(line, i)) { i++; }
+		add(start, color_of(line, start, i));
+		return i;
+	}
+	add(start, if letter == ' ' || letter == '\t' then .Plain else .Sign);
+	return i + 1;
+}
+
+color_of :: (line: string, start: s64, end: s64) -> Color {
+	is_member := start > 0 && line[start - 1] == '.' && !(start > 1 && line[start - 2] == '.');
+	if !is_member {
+		for it: KEYWORDS { if is_word(line, start, end, it) { return .Keyword; } }
+		for it: TYPES { if is_word(line, start, end, it) { return .Type; } }
+	}
+	next := behind_spaces(line, end);
+	if at(line, next) == '(' { return .Procedure; }
+	if at(line, next) == ':' && at(line, next + 1) == ':' && at(line, behind_spaces(line, next + 2)) == '(' { return .Procedure; }
+	if line[start] < 'A' || line[start] > 'Z' { return .Plain; }
+	for i: start..end - 1 { if line[i] >= 'a' && line[i] <= 'z' { return .Type; } }
+	return if end - start == 1 then .Type else .Constant;
+}
+
+behind_string :: (line: string, start: s64, state: *State) -> s64 {
+	i := start;
+	while i < line.count {
+		if line[i] == '"' { state.inside = .Code; return i + 1; }
+		i += if line[i] == '\\' then 2 else 1;
+	}
+	return line.count;
+}
+
+//The same color goes on in the same piece
+add :: (start: s64, color: Color) {
+	if pieces.count > 0 && pieces[pieces.count - 1].color == color { return; }
+	pieces.add({ start, color });
+}
+
+at :: (line: string, place: s64) -> char { return if place < line.count then line[place] else 0; }
+
+behind_spaces :: (line: string, start: s64) -> s64 {
+	i := start;
+	while at(line, i) == ' ' || at(line, i) == '\t' { i++; }
+	return i;
+}
+
+is_in_name :: (letter: char) -> bool {
+	return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') || (letter >= '0' && letter <= '9') || letter == '_';
+}
+is_digit :: (letter: char) -> bool { return letter >= '0' && letter <= '9'; }
+
+is_word :: (line: string, start: s64, end: s64, word: string) -> bool {
+	if end - start != word.count { return false; }
+	for i: 0..word.count - 1 { if line[start + i] != word[i] { return false; } }
+	return true;
+}
