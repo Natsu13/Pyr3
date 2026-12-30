@@ -562,6 +562,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `Process.run("sort", input = "b\na\n")` is what the program reads instead of keyboard. Without it there is nothing to read.
   - `program := Process.launch("git", { "fetch" });` runs together with this program. `program.read(&text)` adds to `String.Builder` what was printed from the last time, it never waits
     and returns false behind the end, then `program.code` is known. `program.stop();` ends it now.
+    With `Process.launch("sort", { }, has_input = true)` it can be written there: `program.write("text\n");` never waits and `program.close_input();` says that there won't be anything more.
   - `Process.shell("dir | sort")` runs the command by `cmd` or `sh`. Never put there text from somebody else, it could run anything.
 - `json` reads and writes JSON: `data, ok, error := Json.parse(text);`. `error` has `text`, `line` and `column`
   - `data["people"][0]["name"].text` is value from it, others are `number`, `integer`, `is_true`, `kind` and `count`. What isn't there is `NULL` with empty text and zeros.

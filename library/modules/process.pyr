@@ -8,11 +8,15 @@
 //  Process.shell("dir | sort");                           by cmd or sh, never use it with text from somebody else!
 //  code, ok := Process.run_here("git", { "status" });      the program uses keyboard and output of this one, nothing is returned as text
 //They end when the program and everything what prints to the same place ends
-//Program which runs together with this one, it has nothing to read from keyboard:
+//Program which runs together with this one:
 //  program := Process.launch("git", { "fetch" });
 //  while program.read(&text) { Time.sleep(10); }         adds what was printed from the last time, also errors. It never waits, false is only behind the end
 //  println(program.code);
 //  program.stop();                                       ends it now, without it the program goes on also behind the end of this one
+//It has nothing to read from keyboard, only with has_input:
+//  program := Process.launch("sort", { }, has_input = true);
+//  program.write("b\na\n");                               it never waits, what the program didn't take yet is sent by read
+//  program.close_input();                                there won't be anything more, many programs wait for it
 
 #import "system";
 #import "arrays";
@@ -35,11 +39,35 @@ free :: (result: *Result) {
 Running :: struct {
 	is_started: bool;		//false when there is no such program or it can't be run
 	is_running: bool;		//it's changed by read and stop
+	has_input: bool;		//something can be written to it
+	is_input_ending: bool;	//it's closed when everything is sent
+	waiting: String.Builder;
+	sent: s64;				//how much of waiting the program already has
 	code: s64;				//as in Result, only behind the end
 	place: Running_Place;
 }
 //More is read by the next call, so program which prints all the time doesn't stop this one
 MOST_READ :: 1048576;
+
+//Returns false when the program doesn't read any more
+write :: (it: *Running, text: string) -> bool {
+	if !it.is_running || !it.has_input || it.is_input_ending { return false; }
+	add_part(&it.waiting, text.data, text.count);
+	send(it);
+	return it.has_input;
+}
+close_input :: (it: *Running) {
+	if !it.is_running || !it.has_input { return; }
+	it.is_input_ending = true;
+	send(it);
+}
+//Moved only when the most of it is sent, so long input isn't moved again and again
+forget_sent :: (it: *Running) {
+	if it.sent * 2 < it.waiting.count { return; }
+	it.waiting.count -= it.sent;
+	for i: 0..it.waiting.count - 1 { it.waiting.data[i] = it.waiting.data[i + it.sent]; }
+	it.sent = 0;
+}
 
 // ----------------------------------------
 IN :: 0;
@@ -79,9 +107,9 @@ PART_SIZE :: 65536;
 		if process <= 0 { return 0, false; }
 		return wait_for(process), true;
 	}
-	Running_Place :: struct { process: s64; file: s64; }		//file is -1 when it's closed
+	Running_Place :: struct { process: s64; file: s64; input: s64; }		//file is -1 when it's closed
 
-	launch :: (program: string, arguments: string[..]) -> Running {
+	launch :: (program: string, arguments: string[..], has_input: bool = false) -> Running {
 		it: Running;
 		it.place.file = -1;
 		if program.count == 0 { return it; }
@@ -95,7 +123,8 @@ PART_SIZE :: 65536;
 		for argument: arguments { words.add(argument); }
 		it.place.process = start(words.list(), theirs);
 		words.free();
-		sys_close(input);
+		it.has_input = has_input && it.place.process > 0;
+		if it.has_input { it.place.input = input; } else { sys_close(input); }
 		sys_close(theirs[IN]);
 		sys_close(theirs[OUT]);
 		it.is_started = it.place.process > 0;
@@ -106,6 +135,7 @@ PART_SIZE :: 65536;
 
 	read :: (it: *Running, text: *String.Builder) -> bool {
 		if !it.is_running { return false; }
+		send(it);
 		wanted := text.count + MOST_READ;
 		while it.place.file >= 0 && text.count < wanted {
 			String.grow(text, PART_SIZE);
@@ -121,7 +151,33 @@ PART_SIZE :: 65536;
 		if sys_wait(it.place.process, &status, 1, 0) != it.place.process { return true; }		//WNOHANG
 		it.code = code_of(status);
 		it.is_running = false;
+		end_input(it);
 		return false;
+	}
+
+	send :: (it: *Running) {
+		if !it.has_input { return; }
+		mask: u64 = SIGPIPE_MASK;		//as in exchange
+		old: u64 = 0;
+		sys_sigprocmask(0, &mask, &old, 8);
+		count := 0;
+		while it.sent < it.waiting.count {
+			count = sys_write(it.place.input, it.waiting.data + it.sent, it.waiting.count - it.sent);
+			if count > 0 { it.sent += count; continue; }
+			if count != INTERRUPTED { break; }
+		}
+		if count == -32 {
+			time: s64[2];
+			sys_sigtimedwait(&mask, 0, time.data, 8);
+		}
+		sys_sigprocmask(2, &old, 0, 8);
+		forget_sent(it);
+		if (count < 0 && count != -11) || (it.is_input_ending && it.waiting.count == 0) { end_input(it); }
+	}
+	end_input :: (it: *Running) {
+		if it.has_input { sys_close(it.place.input); }
+		it.has_input = false;
+		String.free(&it.waiting);
 	}
 
 	//Programs started by it aren't stopped
@@ -131,6 +187,7 @@ PART_SIZE :: 65536;
 		sys_kill(it.place.process, 9);
 		it.code = wait_for(it.place.process);
 		it.is_running = false;
+		end_input(it);
 	}
 
 	wait_for :: (process: s64) -> s64 {
@@ -444,9 +501,9 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 		CloseHandle(process[1]);
 		return wait_for(process[0]), true;
 	}
-	Running_Place :: struct { process: ptr; job: ptr; channel: *Channel; }		//the system writes to the channel, so it stays on its place
+	Running_Place :: struct { process: ptr; job: ptr; channel: *Channel; input: *Channel; is_sending: bool; }		//the system writes to the channels, so they stay on their places
 
-	launch :: (program: string, arguments: string[..]) -> Running {
+	launch :: (program: string, arguments: string[..], has_input: bool = false) -> Running {
 		it: Running;
 		channels: Channel[2];
 		theirs: ptr[3];
@@ -456,8 +513,16 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 		theirs[ERRORS] = theirs[OUT];
 		if is_ready { it.place.process = start(text, theirs); }
 		for i: 0..1 { if theirs[i] != 0 { CloseHandle(theirs[i]); } }
-		if channels[IN].file != 0 { CloseHandle(channels[IN].file); }
-		if channels[IN].event != 0 { CloseHandle(channels[IN].event); }
+		it.has_input = has_input && it.place.process != 0;
+		if it.has_input {
+			it.place.input = malloc(sizeof(Channel));
+			*it.place.input = channels[IN];
+			it.place.input.data = malloc(PART_SIZE);
+		}
+		else {
+			if channels[IN].file != 0 { CloseHandle(channels[IN].file); }
+			if channels[IN].event != 0 { CloseHandle(channels[IN].event); }
+		}
 		if it.place.process == 0 {
 			if channels[OUT].file != 0 { CloseHandle(channels[OUT].file); }
 			if channels[OUT].event != 0 { CloseHandle(channels[OUT].event); }
@@ -476,6 +541,7 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 
 	read :: (it: *Running, text: *String.Builder) -> bool {
 		if !it.is_running { return false; }
+		send(it);
 		wanted := text.count + MOST_READ;
 		channel := it.place.channel;
 		while channel.file != 0 && text.count < wanted {
@@ -503,7 +569,46 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 		finish_running(it);
 	}
 
+	send :: (it: *Running) {
+		channel := it.place.input;
+		while it.has_input {
+			if it.place.is_sending {
+				if WaitForSingleObject(channel.event, 0) != 0 { return; }		//the program didn't take it yet
+				it.place.is_sending = false;
+				if cast(s32) channel.status < 0 { end_input(it); return; }
+				it.sent += channel.count;
+				forget_sent(it);
+			}
+			if it.waiting.count == 0 {
+				if it.is_input_ending { end_input(it); }
+				return;
+			}
+			size := min(it.waiting.count - it.sent, PART_SIZE);
+			copy_memory(channel.data, it.waiting.data + it.sent, size);
+			channel.status = 0;
+			channel.count = 0;
+			if NtWriteFile(channel.file, channel.event, 0, 0, channel, channel.data, cast(u32) size, 0, 0) < 0 { end_input(it); return; }
+			it.place.is_sending = true;
+		}
+	}
+	end_input :: (it: *Running) {
+		if !it.has_input { return; }
+		channel := it.place.input;
+		if it.place.is_sending {
+			CancelIoEx(channel.file, 0);
+			WaitForSingleObject(channel.event, 0xFFFFFFFF);
+			it.place.is_sending = false;
+		}
+		close(channel);
+		CloseHandle(channel.event);
+		free(channel.data);
+		free(channel);
+		it.has_input = false;
+		String.free(&it.waiting);
+	}
+
 	finish_running :: (it: *Running) {
+		end_input(it);
 		it.code = wait_for(it.place.process);
 		CloseHandle(it.place.job);
 		CloseHandle(it.place.channel.event);

@@ -12,6 +12,11 @@ true 7 [] []
 true true false 5
 first|second|
 false false true true
+true true true
+false
+first line|second|
+0 60000
+false false
 false false
 output and code of this one: here
 1 true

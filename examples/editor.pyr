@@ -5,6 +5,7 @@
 //Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
+//Click into the output of running program lets you write to it: Enter sends the line, Ctrl+D ends the input and Escape goes back to the text
 //Errors are also underlined in the text until their line is changed. The compiler looks for them always a while after writing, nothing is saved or run for it
 //More files are in tabs: Ctrl+Tab goes to the next one, Ctrl+W closes it. The compiler is found alone or by --compiler=Release/Pyr3.exe behind the file
 //The text itself is in lib/document.pyr and its colors in lib/colors.pyr, here is only the window
@@ -80,6 +81,8 @@ output_top := 0.0;
 is_output_shown := false;
 is_output_active := false;	//the last click was there, so Ctrl+C is for it
 is_output_selecting := false;
+typed: Document.Document;	//line for the program, it's shown behind the output
+input_end := -1.0;			//when the program ended during writing
 
 //Error in the text. When lines are added or removed above it, it's found by its line
 Mark :: struct {
@@ -297,8 +300,9 @@ run :: () {
 	is_followed = true;
 	program_file = name;
 	program_start = Time.clock();
-	program = Process.launch(compiler, { name });
-	if program.is_started { say("Running, Shift+F5 stops it"); } else { say("The compiler wasn't found, use --compiler=path", true); }
+	typed.load("");
+	program = Process.launch(compiler, { name }, has_input = true);
+	if program.is_started { say("Running, Shift+F5 stops it, click into the output to write there"); } else { say("The compiler wasn't found, use --compiler=path", true); }
 }
 
 stop :: () {
@@ -315,6 +319,8 @@ read_program :: () {
 		if is_at_end { output_top = largest_output_top(); }
 	}
 	if program.is_running { return; }
+	if is_output_active { input_end = Time.clock(); is_output_active = false; }
+	typed.load("");
 	if program.code != 0 { read_marks(&output, ""); }
 	result: String.Builder;
 	String.add(&result, if program.code == 0 then "Finished in " else "Ended with error in ");
@@ -326,6 +332,49 @@ read_program :: () {
 	say(String.to_string(&result), program.code != 0);
 	String.free(&result);
 }
+is_writing :: () -> bool { return is_output_active && mode == .Edit && program.is_running && program.has_input; }
+
+//The rest of the line was for the ended program, it can't go to the text
+is_late :: () -> bool { return Time.clock() - input_end < 0.7 && input_end >= 0.0; }
+
+send_typed :: () {
+	content := typed.content();
+	defer String.free(&content);
+	String.add(&content, "\n");
+	output.put(output.end(), content.data, content.count);
+	program.write(Document.view(&content));
+	typed.load("");
+}
+
+//Returns false when the key is for the editor
+press_in_input :: (key: Keyboard.Key, is_shortcut: bool) -> bool {
+	if is_shortcut {
+		switch key {
+			case .D { if typed.end().at > 0 { send_typed(); } program.close_input(); is_output_active = false; say("Input is ended"); return true; }
+			case .A, .C { return false; }
+			case .V, .X, .Z, .Y, .Left, .Right, .Backspace, .Delete { }
+			else { return false; }
+		}
+	}
+	else {
+		switch key {
+			case .Escape { is_output_active = false; return true; }
+			case .Enter { send_typed(); }
+			case .F5, .F3 { return false; }
+		}
+	}
+	typed.is_extending = is_shift;
+	if key != .Enter { move(&typed, key, is_shortcut); }
+	typed.is_extending = false;
+	show_typed();
+	return true;
+}
+show_typed :: () {
+	output.move_to(output.end());
+	output_top = largest_output_top();
+	blink = 0.0;
+}
+
 //Returns if there was something new
 read_printed :: (from: *Process.Running, to: *Document.Document) -> bool {
 	printed: String.Builder;
@@ -658,9 +707,10 @@ read_keys :: () {
 }
 
 write_letters :: (letters: string, from: s64, to: s64) {
-	if from == to || is_answered { return; }
+	if from == to || is_answered || is_late() { return; }
 	part := letters.substring(from, to - from);
 	defer free(part.data);
+	if is_writing() { typed.type(part); show_typed(); return; }
 	switch mode {
 		case .Edit { text.type(part); follow(); }
 		case .Ask { }
@@ -676,6 +726,8 @@ follow :: () {
 
 press :: (key: Keyboard.Key) {
 	is_shortcut := is_control && !is_alt;		//AltGr is both of them
+	if is_late() && !is_shortcut && key != .F5 { return; }
+	if is_writing() && press_in_input(key, is_shortcut) { return; }
 	if !(is_shortcut && (key == .C || key == .A)) { is_output_active = false; }
 	if is_shortcut {
 		switch key {
@@ -762,10 +814,11 @@ paste :: () {
 	if !is_there { return; }
 	if content.count == 0 { return; }
 	defer free(content.data);
-	if mode == .Edit { text.write(content); follow(); }
-	if mode != .Edit && mode != .Ask { //only one line
+	if mode == .Edit && !is_writing() { text.write(content); follow(); }
+	if (mode != .Edit && mode != .Ask) || is_writing() { //only one line
 		count := 0;
 		while count < content.count && content[count] != '\n' && content[count] != '\r' { count++; }
+		if is_writing() { typed.write(Document.view(content.data, count)); show_typed(); return; }
 		path.write(Document.view(content.data, count));
 		path_changed();
 	}
@@ -1240,7 +1293,7 @@ draw_text :: () {
 		draw_line(text.lines.data + i, left - from_left, cast(f64) i * height - top, right);
 	}
 	draw_marks(first, last, left - from_left, right);
-	if mode == .Edit && blink < 0.5 {
+	if mode == .Edit && blink < 0.5 && !is_writing() {
 		Draw.color(120, 190, 255);
 		Draw.rectangle(left - from_left + width_to(text.lines.data + text.cursor.line, text.cursor.at) - 1.0, line_y, 2.0, height);
 	}
@@ -1322,6 +1375,22 @@ draw_selected :: (it: *Document.Document, first: s64, last: s64, left: f64, star
 	}
 }
 
+draw_typed :: (width: f64) {
+	if !program.is_running { return; }
+	last := output.lines.count - 1;
+	y := output_start() + cast(f64) last * height;
+	line := typed.lines.data;
+	//Long line is moved so the cursor is visible
+	left := SPACE + width_to(output.lines.data + last, output.lines.data[last].count);
+	place := width_to(line, typed.cursor.at);
+	left = min(left, width - place - 2.0 * SPACE);
+	Colors.pieces.clear();
+	Colors.pieces.add({ 0, .Text });
+	if typed.has_selection() { draw_selected(&typed, 0, 0, left, y); }
+	draw_line(line, left, y, width);
+	if is_writing() && blink < 0.5 { Draw.color(120, 190, 255); Draw.rectangle(left + place - 1.0, y, 2.0, height); }
+}
+
 draw_output :: () {
 	if !is_output_shown { return; }
 	limit_output();
@@ -1339,6 +1408,7 @@ draw_output :: () {
 		Colors.pieces.add({ 0, if find(Document.view(line), "error:") >= 0 then .Directive else if is_place then .Constant else .Plain });
 		draw_line(line, SPACE, y + LINE + cast(f64) i * height - output_top, width);
 	}
+	draw_typed(width);
 	Draw.color(18, 20, 24);		//the first one can be over the text
 	Draw.rectangle(0.0, y, width, LINE);
 	Draw.color(60, 66, 80);
@@ -1490,6 +1560,7 @@ prepare :: () {
 	path.load("");
 	output.load("");
 	checker_output.load("");
+	typed.load("");
 	checker_file = temporary_file();
 	checker_option = "--check=" + checker_file;
 	compiler = find_compiler();

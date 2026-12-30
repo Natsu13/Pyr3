@@ -83,6 +83,33 @@ together :: () {
 	endless.stop();
 	String.free(&text);
 
+	//Written when it already runs
+	String.clear(&text);
+	sorting := Process.launch("sort", { }, has_input = true);
+	is_written := sorting.write("second\n");
+	Time.sleep(20);
+	is_waiting := sorting.read(&text);
+	println("%v %v %v", is_written, is_waiting, sorting.write("first line\n"));
+	sorting.close_input();
+	println("%v", sorting.write("late\n"));
+	while sorting.read(&text) { Time.sleep(5); }
+	println(String.join(String.split(String.replace(String.to_string(&text), "\r", ""), "\n"), "|"));
+
+	//More than fits to pipe, nobody waits
+	many: String.Builder;
+	for 1..60000 { String.add(&many, "some line\n"); }
+	String.clear(&text);
+	sorting = Process.launch("sort", { }, has_input = true);
+	sorting.write(String.to_string(&many));
+	sorting.close_input();
+	while sorting.read(&text) { Time.sleep(1); }
+	println("%d %d", sorting.code, String.count_of(String.replace(String.to_string(&text), "\r", ""), "\n"));
+	sorting = Process.launch("sort", { }, has_input = true);
+	sorting.write(String.to_string(&many));
+	sorting.stop();
+	println("%v %v", sorting.is_running, sorting.write("a"));
+	String.free(&many);
+
 	nothing := Process.launch("there_is_no_such_program", { "a" });
 	println("%v %v", nothing.is_started, nothing.read(&text));
 }
