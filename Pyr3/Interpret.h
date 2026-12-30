@@ -331,6 +331,7 @@ struct AST_BlockCall : public AST_Expression {
 	AST_Block* body = NULL;
 };
 const int UNOP_FLAG_WITH_BLOCK = 0x1; //call of AST_BlockCall
+const int UNOP_FLAG_RECEIVER = 0x4;	  //address of p in p.length(), when p is only copy from operator [] it's address of the copy
 const int UNOP_FLAG_METHOD = 0x2;	  //it was p.length(), changed to length(p), left is name of procedure and not of variable
 
 enum BinaryOp {

@@ -3235,6 +3235,11 @@ int BytecodeBuilder::build_unary(AST_Unary* unary) {
 	case UNOP_REF: {
 		auto object = with_place(unary->left, false);
 		Token* index = copied_index(object);
+		if (index != NULL && (unary->flags & UNOP_FLAG_RECEIVER) && object->type == AST_TYPE && types->type_of(((AST_Array*)object)->point_to)->kind == AST_TYPE_STRUCT) {
+			int address = build_expression(object);
+			index_copies.push_back({ current, address, (int)program.code.size(), index });
+			return address;
+		}
 		auto place = place_of(object);
 		if (index != NULL) index_copies.push_back({ current, place.address, (int)program.code.size(), index });
 		if (place.offset == 0) return place.address;

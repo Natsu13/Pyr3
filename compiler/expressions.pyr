@@ -1348,6 +1348,12 @@ build_unary :: (unary: *Node) -> s64 {
 		case REFERENCE {
 			object := with_place(unary.left, false);
 			index := copied_index(object);
+			if index != 0 && !is_failed && has(unary, IS_RECEIVER) && object.kind == NodeKind.TYPE && type_of(object.type).type_kind == TypeKind.STRUCT {
+				address := build_expression(object);
+				copy: IndexCopy = { current, address, code.count, index };
+				if !is_failed { index_copies.add(copy); }
+				return address;
+			}
 			place := place_of(object);
 			if index != 0 && !is_failed { copy: IndexCopy = { current, place.address, code.count, index }; index_copies.add(copy); }
 			if place.offset == 0 { return place.address; }

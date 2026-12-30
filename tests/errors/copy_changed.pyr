@@ -10,6 +10,8 @@ sum :: (point: *Point) -> s64 { return point.x + 1; }
 grow :: (point: *Point) #inline { point.x += 1; }
 follow_all :: (point: *Point) { list: *Point = point; println(list.x); }
 again :: (point: *Point, count: s64) { if count > 0 { again(point, count - 1); } else { point.x = 2; } }
+size :: (bag: *Bag) -> s64 { return bag.items.count + bag.point.x; }
+clean :: (bag: *Bag) { bag.point.x = 0; }
 main :: () {
 	bags: Bags;
 	bags.first.next = &bags.first.point;
@@ -25,4 +27,6 @@ main :: () {
 	twice(&bags["a"].point);
 	bags["a"].point.grow();
 	bags["a"].point.again(3);
+	bags["a"].clean();
+	println(bags["a"].size());
 }

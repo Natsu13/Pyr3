@@ -2236,6 +2236,7 @@ AST_Expression* TypeResolver::other_receiver(AST_Unary* call, AST_Procedure* pro
 	auto unary = interpret->create<AST_Unary>(receiver->token, call->scope);
 	unary->operation = operation;
 	unary->left = receiver;
+	if (operation == UNOP_REF) unary->flags |= UNOP_FLAG_RECEIVER;
 	return unary;
 }
 

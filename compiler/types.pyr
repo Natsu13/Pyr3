@@ -2508,6 +2508,7 @@ other_receiver :: (call: *Node, procedure: *Node) -> *Node {
 	unary := create(NodeKind.UNARY, receiver.token, call.scope);
 	unary.operation = operation;
 	unary.left = receiver;
+	if operation == REFERENCE { unary.flags = unary.flags | IS_RECEIVER; }
 	return unary;
 }
 

@@ -194,6 +194,7 @@ IS_MANY :: 64;			//args: $T...
 IS_TEST_CASE :: 128;	//#test "name" { }, value is its procedure
 
 WITH_BLOCK :: 1;		//UNARY, call of BLOCK_CALL
+IS_RECEIVER :: 4;		//UNARY, address of p in p.length(), when p is only copy from operator [] it's address of the copy
 IS_METHOD :: 2;			//it was p.length(), changed to length(p), left is name of procedure and not of variable
 IS_STATIC :: 1;			//CONDITION, #if
 IS_CHOICE :: 2;			//if a then b else c
