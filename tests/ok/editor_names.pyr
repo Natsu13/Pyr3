@@ -21,6 +21,22 @@ create :: (name: string) -> *Shape, bool { return 0, true; }
 all :: () -> Shape[] { nothing: Shape[]; return nothing; }
 };
 
+GENERIC :: #text {
+Point :: struct { x, y: f64; }
+Shape :: struct { name: string; center: Point; }
+List :: struct ($T) { data: *T; count: s64; }
+Pair :: struct ($A, $B) { first: A; second: B; }
+Shapes :: List(Shape);
+pop :: (list: *List($T)) -> T { return *list.data; }
+all :: (list: List($T)) -> T[] { nothing: T[]; return nothing; }
+first :: (value: $T) -> T { return value; }
+pick :: (seed: s64, list: $T[]) -> T { return list[seed]; }
+pick :: (list: $T[]) -> T { return list[0]; }
+parse :: (type: typeof($T), text: string) -> T, bool { value: T; return value, true; }
+change :: (list: $T[], by: (value: T) -> $R) -> R[] { nothing: R[]; return nothing; }
+larger :: (a: $T, b: T) -> T { return b; }
+};
+
 START :: #text {
 Shapes :: #import "shapes";
 #import "helpers";
@@ -40,6 +56,16 @@ try :: (code: string) {
 		print(" %s", to_string(it.name.data, it.name.count));
 		if it.detail.count > 0 && items.count < 4 { print("<%s>", to_string(it.detail.data, it.detail.count)); }
 	}
+	println();
+}
+
+generic :: (code: string) {
+	text := "#import \"generic\";\nmain :: () { " + code;
+	position := find(text, "~");
+	items: Array(Names.Item);
+	Names.complete("main.pyr", text.substring(0, position) + text.substring(position + 1, text.count), position, &items);
+	print("%s  ", code);
+	for *it: items { print(" %s", to_string(it.name.data, it.name.count)); }
 	println();
 }
 
@@ -116,6 +142,27 @@ main :: () {
 	origin("first :: 1;\nsecond :: 2;\nmain :: () { sec");
 	origin("Shapes :: #import \"shapes\";\nmain :: () { Shapes.pai");
 	origin("main :: () { whi");
+
+	//Procedures and structs with $T
+	Names.library = "";
+	Names.add_source("generic.pyr", GENERIC);
+	generic("s: Shape; first(s).~");
+	generic("list: Shape[3]; pick(list).~");
+	generic("list: Shape[3]; it := pick(list = list); it.~");
+	generic("list: List(Shape); list.pop().~");
+	generic("list: List(Shape); list.all()[0].~");
+	generic("list: List(Shape); for it: list.all() { it.~ }");
+	generic("list: List(Shape); list.data.~");
+	generic("list: List(List(Shape)); list.pop().pop().~");
+	generic("shapes: Shapes; shapes[0].~");
+	generic("shapes: Shapes; shapes.pop().~");
+	generic("pair: Pair(s64, Shape); pair.second.~");
+	generic("pair: Pair(List(Shape), Point); pair.first.pop().~");
+	generic("value, ok := parse(Shape, \"text\"); value.~");
+	generic("list: s64[3]; change(list, (x: s64) -> Shape { return make(); })[0].~");
+	generic("a: Shape; b: Shape; larger(a, b).center.~");
+	generic("first(5).~");
+	generic("first(nobody).~");
 
 	//Files
 	Folder.delete_all("names_test");

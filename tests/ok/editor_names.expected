@@ -30,6 +30,23 @@ main :: () { Shapes. wh~   while
 first :: 1; second :: 2; main :: () { sec  'main.pyr:2'
 Shapes :: #import "shapes"; main :: () { Shapes.pai  'shapes.pyr:11'
 main :: () { whi  ''
+s: Shape; first(s).~   name center
+list: Shape[3]; pick(list).~   name center
+list: Shape[3]; it := pick(list = list); it.~   name center
+list: List(Shape); list.pop().~   name center
+list: List(Shape); list.all()[0].~   name center
+list: List(Shape); for it: list.all() { it.~ }   name center
+list: List(Shape); list.data.~   name center
+list: List(List(Shape)); list.pop().pop().~   name center
+shapes: Shapes; shapes[0].~   name center
+shapes: Shapes; shapes.pop().~   name center
+pair: Pair(s64, Shape); pair.second.~   name center
+pair: Pair(List(Shape), Point); pair.first.pop().~   name center
+value, ok := parse(Shape, "text"); value.~   name center
+list: s64[3]; change(list, (x: s64) -> Shape { return make(); })[0].~   name center
+a: Shape; b: Shape; larger(a, b).center.~   x y
+first(5).~   pick
+first(nobody).~  
 #import "~  9 true  lib/ library/ other-one document draw
 #import "~";  9 true  lib/ library/ other-one document draw
 Draw :: #import "d~";  17 true  document draw
