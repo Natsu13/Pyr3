@@ -52,6 +52,7 @@
 		sys_mmap :: (address: ptr, size: s64, protection: s64, flags: s64, file: s64, offset: s64) -> s64 #foreign "syscall 222";
 		sys_mprotect :: (address: ptr, size: s64, protection: s64) -> s64 #foreign "syscall 226";
 		sys_wait :: (process: s64, status: *s64, options: s64, usage: ptr) -> s64 #foreign "syscall 260";
+		sys_kill :: (process: s64, signal: s64) -> s64 #foreign "syscall 129";
 		sys_getrandom :: (data: ptr, size: s64, flags: s64) -> s64 #foreign "syscall 278";
 		sys_memfd_create :: (name: string, flags: s64) -> s64 #foreign "syscall 279";
 		sys_execveat :: (folder: s64, path: string, arguments: ptr, environment: ptr, flags: s64) -> s64 #foreign "syscall 281";
@@ -103,6 +104,7 @@
 		sys_getsockopt :: (socket: s64, level: s64, name: s64, value: ptr, size: *s32) -> s64 #foreign "syscall 55";
 		sys_accept :: (socket: s64, address: ptr, size: ptr, flags: s64) -> s64 #foreign "syscall 288";
 		sys_wait :: (process: s64, status: *s64, options: s64, usage: ptr) -> s64 #foreign "syscall 61";
+		sys_kill :: (process: s64, signal: s64) -> s64 #foreign "syscall 62";
 		sys_fcntl :: (file: s64, command: s64, value: s64) -> s64 #foreign "syscall 72";
 		sys_getcwd :: (name: ptr, size: s64) -> s64 #foreign "syscall 79";
 		sys_chdir :: (name: string) -> s64 #foreign "syscall 80";
@@ -159,6 +161,11 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 	UpdateProcThreadAttribute :: (list: ptr, flags: u32, attribute: s64, value: ptr, size: s64, old: ptr, old_size: ptr) -> s32 #foreign "kernel32.dll";
 	DeleteProcThreadAttributeList :: (list: ptr) #foreign "kernel32.dll";
 	WaitForMultipleObjects :: (count: u32, handles: ptr, is_all: s32, milliseconds: u32) -> u32 #foreign "kernel32.dll";
+	CancelIoEx :: (file: ptr, status: ptr) -> s32 #foreign "kernel32.dll";
+	CreateJobObjectW :: (security: ptr, name: ptr) -> ptr #foreign "kernel32.dll";
+	AssignProcessToJobObject :: (job: ptr, process: ptr) -> s32 #foreign "kernel32.dll";
+	TerminateJobObject :: (job: ptr, code: u32) -> s32 #foreign "kernel32.dll";
+	TerminateProcess :: (process: ptr, code: u32) -> s32 #foreign "kernel32.dll";
 	WaitForSingleObject :: (handle: ptr, milliseconds: u32) -> u32 #foreign "kernel32.dll";
 	GetExitCodeProcess :: (process: ptr, code: *s32) -> s32 #foreign "kernel32.dll";
 	ExitProcess :: (code: u32) #foreign "kernel32.dll";

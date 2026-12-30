@@ -7,7 +7,12 @@
 //  Process.run("sort", input = "b\na\n");                 this is what the program reads instead of keyboard, it's empty without it
 //  Process.shell("dir | sort");                           by cmd or sh, never use it with text from somebody else!
 //  code, ok := Process.run_here("git", { "status" });      the program uses keyboard and output of this one, nothing is returned as text
-//It ends when the program and everything what prints to the same place ends
+//They end when the program and everything what prints to the same place ends
+//Program which runs together with this one, it has nothing to read from keyboard:
+//  program := Process.launch("git", { "fetch" });
+//  while program.read(&text) { Time.sleep(10); }         adds what was printed from the last time, also errors. It never waits, false is only behind the end
+//  println(program.code);
+//  program.stop();                                       ends it now, without it the program goes on also behind the end of this one
 
 #import "system";
 #import "arrays";
@@ -26,6 +31,15 @@ free :: (result: *Result) {
 	result.output = "";
 	result.errors = "";
 }
+
+Running :: struct {
+	is_started: bool;		//false when there is no such program or it can't be run
+	is_running: bool;		//it's changed by read and stop
+	code: s64;				//as in Result, only behind the end
+	place: Running_Place;
+}
+//More is read by the next call, so program which prints all the time doesn't stop this one
+MOST_READ :: 1048576;
 
 // ----------------------------------------
 IN :: 0;
@@ -65,9 +79,66 @@ PART_SIZE :: 65536;
 		if process <= 0 { return 0, false; }
 		return wait_for(process), true;
 	}
+	Running_Place :: struct { process: s64; file: s64; }		//file is -1 when it's closed
+
+	launch :: (program: string, arguments: string[..]) -> Running {
+		it: Running;
+		it.place.file = -1;
+		if program.count == 0 { return it; }
+		input: s64;
+		theirs: s64[3];
+		if !open_pipe(IN, &input, &theirs[IN]) { return it; }
+		if !open_pipe(OUT, &it.place.file, &theirs[OUT]) { sys_close(input); sys_close(theirs[IN]); return it; }
+		theirs[ERRORS] = theirs[OUT];
+		words: Array(string);
+		words.add(program);
+		for argument: arguments { words.add(argument); }
+		it.place.process = start(words.list(), theirs);
+		words.free();
+		sys_close(input);
+		sys_close(theirs[IN]);
+		sys_close(theirs[OUT]);
+		it.is_started = it.place.process > 0;
+		it.is_running = it.is_started;
+		if !it.is_started { sys_close(it.place.file); it.place.file = -1; }
+		return it;
+	}
+
+	read :: (it: *Running, text: *String.Builder) -> bool {
+		if !it.is_running { return false; }
+		wanted := text.count + MOST_READ;
+		while it.place.file >= 0 && text.count < wanted {
+			String.grow(text, PART_SIZE);
+			count := sys_read(it.place.file, text.data + text.count, PART_SIZE);
+			if count > 0 { text.count += count; continue; }
+			if count == INTERRUPTED { continue; }
+			if count == -11 { return true; }		//nothing is ready
+			sys_close(it.place.file);
+			it.place.file = -1;
+		}
+		if it.place.file >= 0 { return true; }
+		status := 0;
+		if sys_wait(it.place.process, &status, 1, 0) != it.place.process { return true; }		//WNOHANG
+		it.code = code_of(status);
+		it.is_running = false;
+		return false;
+	}
+
+	//Programs started by it aren't stopped
+	stop :: (it: *Running) {
+		if !it.is_running { return; }
+		if it.place.file >= 0 { sys_close(it.place.file); it.place.file = -1; }
+		sys_kill(it.place.process, 9);
+		it.code = wait_for(it.place.process);
+		it.is_running = false;
+	}
+
 	wait_for :: (process: s64) -> s64 {
 		status := 0;
 		while sys_wait(process, &status, 0, 0) == INTERRUPTED { }
+		return code_of(status);
+	}
+	code_of :: (status: s64) -> s64 {
 		return if status & 127 == 0 then status >> 8 & 255 else 128 + (status & 127);
 	}
 
@@ -373,6 +444,74 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 		CloseHandle(process[1]);
 		return wait_for(process[0]), true;
 	}
+	Running_Place :: struct { process: ptr; job: ptr; channel: *Channel; }		//the system writes to the channel, so it stays on its place
+
+	launch :: (program: string, arguments: string[..]) -> Running {
+		it: Running;
+		channels: Channel[2];
+		theirs: ptr[3];
+		text := make_command(program, arguments);
+		defer free(text.data);
+		is_ready := text.count > 0 && open_pipe(IN, &channels[IN], &theirs[IN]) && open_pipe(OUT, &channels[OUT], &theirs[OUT]);
+		theirs[ERRORS] = theirs[OUT];
+		if is_ready { it.place.process = start(text, theirs); }
+		for i: 0..1 { if theirs[i] != 0 { CloseHandle(theirs[i]); } }
+		if channels[IN].file != 0 { CloseHandle(channels[IN].file); }
+		if channels[IN].event != 0 { CloseHandle(channels[IN].event); }
+		if it.place.process == 0 {
+			if channels[OUT].file != 0 { CloseHandle(channels[OUT].file); }
+			if channels[OUT].event != 0 { CloseHandle(channels[OUT].event); }
+			return it;
+		}
+		it.place.job = CreateJobObjectW(0, 0);		//also with programs which will be started by it
+		AssignProcessToJobObject(it.place.job, it.place.process);
+		it.place.channel = malloc(sizeof(Channel));
+		*it.place.channel = channels[OUT];
+		it.place.channel.data = malloc(PART_SIZE);
+		read_part(it.place.channel);
+		it.is_started = true;
+		it.is_running = true;
+		return it;
+	}
+
+	read :: (it: *Running, text: *String.Builder) -> bool {
+		if !it.is_running { return false; }
+		wanted := text.count + MOST_READ;
+		channel := it.place.channel;
+		while channel.file != 0 && text.count < wanted {
+			if WaitForSingleObject(channel.event, 0) != 0 { return true; }		//nothing is ready
+			if cast(s32) channel.status < 0 { close(channel); break; }
+			add_part(text, channel.data, channel.count);
+			read_part(channel);
+		}
+		if channel.file != 0 || WaitForSingleObject(it.place.process, 0) != 0 { return true; }
+		finish_running(it);
+		return false;
+	}
+
+	//Also programs started by it
+	stop :: (it: *Running) {
+		if !it.is_running { return; }
+		TerminateJobObject(it.place.job, 1);
+		TerminateProcess(it.place.process, 1);
+		channel := it.place.channel;
+		if channel.file != 0 {
+			CancelIoEx(channel.file, 0);
+			WaitForSingleObject(channel.event, 0xFFFFFFFF);		//the system doesn't write to our memory any more
+			close(channel);
+		}
+		finish_running(it);
+	}
+
+	finish_running :: (it: *Running) {
+		it.code = wait_for(it.place.process);
+		CloseHandle(it.place.job);
+		CloseHandle(it.place.channel.event);
+		free(it.place.channel.data);
+		free(it.place.channel);
+		it.is_running = false;
+	}
+
 	wait_for :: (process: ptr) -> s64 {
 		WaitForSingleObject(process, 0xFFFFFFFF);
 		code: s32 = 0;
@@ -492,13 +631,14 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 		return channel.event != 0;
 	}
 
-	//The new process gets only these three handles, otherwise it could keep pipes of other one started at the same time
+	//The new process gets only these handles, otherwise it could keep pipes of other one started at the same time
 	start :: (command: string, files: ptr[]) -> ptr {
 		size := 0;
 		InitializeProcThreadAttributeList(0, 1, 0, &size);
 		list: ptr = malloc(size);
 		InitializeProcThreadAttributeList(list, 1, 0, &size);
-		UpdateProcThreadAttribute(list, 0, 0x20002, files.data, 24, 0, 0);
+		count := if files[OUT] == files[ERRORS] then 2 else 3;		//nothing can be there twice
+		UpdateProcThreadAttribute(list, 0, 0x20002, files.data, count * 8, 0, 0);
 
 		info: s64[14];				//STARTUPINFOEXW
 		info[0] = 112;
@@ -548,16 +688,17 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 	next_part :: (channels: Channel[], index: s64, input: string, written: s64) {
 		channel := &channels[index];
 		if index == IN && written == input.count { close(channel); return; }
-		status: s32 = 0;
+		if index != IN { read_part(channel); return; }
 		channel.status = 0;
 		channel.count = 0;
-		if index == IN {
-			size := cast(u32) min(input.count - written, PART_SIZE);
-			status = NtWriteFile(channel.file, channel.event, 0, 0, channel, input.data + written, size, 0, 0);
-		}
-		//ReadFile says only by GetLastError whether it's still working and that can be changed before we ask
-		else { status = NtReadFile(channel.file, channel.event, 0, 0, channel, channel.data, PART_SIZE, 0, 0); }
-		if status < 0 { close(channel); }
+		size := cast(u32) min(input.count - written, PART_SIZE);
+		if NtWriteFile(channel.file, channel.event, 0, 0, channel, input.data + written, size, 0, 0) < 0 { close(channel); }
+	}
+	//ReadFile says only by GetLastError whether it's still working and that can be changed before we ask
+	read_part :: (channel: *Channel) {
+		channel.status = 0;
+		channel.count = 0;
+		if NtReadFile(channel.file, channel.event, 0, 0, channel, channel.data, PART_SIZE, 0, 0) < 0 { close(channel); }
 	}
 	close :: (channel: *Channel) { CloseHandle(channel.file); channel.file = 0; }
 }

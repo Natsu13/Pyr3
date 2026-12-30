@@ -1,0 +1,15 @@
+//Places of errors from examples/editor.pyr
+Places :: #import "../../examples/lib/places";
+
+main :: () {
+	LINES: string[7] = {
+		"snake.pyr:12,5 error: Unexpected token", "  called from draw, my_file.pyr:709,24", "a.pyr: b.pyr:3 c.pyr:4,x d.pyr:5,6",
+		"", ".pyr:1,1", "   24 |     list[0].x = 5;", "end.pyr:1,",
+	};
+	for it: LINES {
+		place, is_found := Places.find_place(it);
+		if is_found { println("%s line %d column %d", place.name_from(it), place.line, place.column); } else { println("nothing"); }
+	}
+	path, is_there := Places.find_file("there_is_no_such_folder", "a.pyr", 3);
+	println("%s '%s'", is_there, path);
+}

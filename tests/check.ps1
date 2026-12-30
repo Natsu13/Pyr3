@@ -94,7 +94,7 @@ else {
 
     # Other targets only for their own files, or for tests of the changed modules
     $modules = @{}
-    foreach ($it in $changed) { if ($it -match '^library/modules/(.*)\.pyr$') { $modules[$Matches[1]] = $true } }
+    foreach ($it in $changed) { if ($it -match '^(?:library/modules|examples/lib)/(.*)\.pyr$') { $modules[$Matches[1]] = $true } }
     if ($changed -match '^library/web/') { foreach ($it in 'window', 'sound', 'clipboard', 'http', 'gamepad', 'storage') { $modules[$it] = $true } }
     $imports = @{}
     foreach ($file in Get-ChildItem "$root\library\modules", "$root\tests", "$root\examples" -Recurse -Filter *.pyr) {
@@ -112,7 +112,7 @@ else {
     foreach ($file in $imports.Keys) {
         $path = $file.Substring("$root\".Length).Replace('\', '/')
         $folder, $name = (Split-Path (Split-Path $file) -Leaf), [IO.Path]::GetFileNameWithoutExtension($file)
-        if ($path -like 'library/*' -or $path -like 'tests/gdb/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
+        if ($path -like 'library/*' -or $path -like 'examples/lib/*' -or $path -like 'tests/gdb/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
         if ($path -like 'examples/*') { $examples += $file } else { $names["$folder\$name"] = $true }
     }
     foreach ($it in $changed) { if ($it -match '^tests/(?!gdb/)([^/]+)/([^/]+)\.(expected|input|mjs|c|addresses)$') { $names["$($Matches[1])\$($Matches[2])"] = $true } }

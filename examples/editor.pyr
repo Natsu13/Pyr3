@@ -4,6 +4,8 @@
 //Ctrl+Z takes changes back, Ctrl+Y does them again, Tab and Shift+Tab move selected lines
 //Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
+//F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
+//More files are in tabs: Ctrl+Tab goes to the next one, Ctrl+W closes it. The compiler is found alone or by --compiler=Release/Pyr3.exe behind the file
 //The text itself is in lib/document.pyr and its colors in lib/colors.pyr, here is only the window
 #if OS == Web { #compile_error("Files can't be opened in the browser"); }
 Window :: #import "window";
@@ -19,11 +21,15 @@ Arguments :: #import "arguments";
 String :: #import "string";
 Document :: #import "lib/document";
 Colors :: #import "lib/colors";
+Places :: #import "lib/places";
+Process :: #import "process";
+System :: #import "system";
 #import "arrays";
 #import "math";
 
 USUAL_SIZE :: 20.0;	//of letters
 BAR :: 28.0;		//height of the line on the bottom
+TABS :: 30.0;		//height of names of files, everything else has y from there
 SPACE :: 10.0;
 MAP_WIDTH :: 120.0;
 MAP_LINE :: 3.0;		//height of one line there, letter is one pixel wide
@@ -31,7 +37,19 @@ MAP_LINE :: 3.0;		//height of one line there, letter is one pixel wide
 //What is the line on the bottom for
 Mode :: enum { Edit; Open; Save; Ask; Find; Line; }
 //What is done when the changes are saved or forgotten
-Next :: enum { Nothing; Close; Open; New; }
+Next :: enum { Nothing; Close; Tab; Run; }
+
+//The shown one is in variables below and here is its older state
+Tab :: struct {
+	text: Document.Document;
+	name: string;
+	top: f64;
+	from_left: f64;
+	is_forgotten: bool;		//the user doesn't want to save it when the window is closing
+}
+tabs: Array(Tab);
+active := 0;
+tabs_moved := 0.0;		//when they aren't all in the window
 
 text: Document.Document;
 name := "";				//of the file, empty for new one
@@ -51,6 +69,14 @@ brackets_version := -1;
 brackets_place: Document.Place;
 message := "";
 is_error := false;
+
+program: Process.Running;
+program_file := "";
+program_start := 0.0;
+compiler := "";
+output: Document.Document;	//what the program printed
+output_top := 0.0;
+is_output_shown := false;
 
 size := 0.0;			//of letters
 height := 0.0;			//of line
@@ -79,27 +105,43 @@ say :: (value: string, is_bad: bool = false) { message = value; is_error = is_ba
 
 //Without the file it's new one with this name
 open :: (path: string) {
+	for i: 0..tabs.count - 1 { if is_same_path(tab_name(i), path) { switch_to(i); return; } }
 	if !File.exists(path) {
-		text.load("");
+		new_tab();
 		name = path;
 		say("New file");
 		return;
 	}
 	content, is_read := File.read(path);
 	if !is_read { say("File can't be opened: " + path, true); return; }
+	new_tab();
 	text.load(content);
 	free(content.data);
 	name = path;
 	say("");
 }
 
-//Returns if it was saved
-save :: (path: string) -> bool {
-	content := text.content();
+is_same_path :: (a: string, b: string) -> bool {
+	if a.count != b.count { return false; }
+	for i: 0..a.count - 1 {
+		if a[i] != b[i] && !(is_separator(a[i]) && is_separator(b[i])) { return false; }
+	}
+	return true;
+}
+is_separator :: (letter: char) -> bool { return letter == '/' || letter == '\\'; }
+
+write_file :: (it: *Document.Document, path: string) -> bool {
+	content := it.content();
 	defer String.free(&content);
 	if !File.write(path, Document.view(&content)) { say("File can't be saved: " + path, true); return false; }
+	it.mark_saved();
+	return true;
+}
+
+//Returns if it was saved
+save :: (path: string) -> bool {
+	if !write_file(&text, path) { return false; }
 	name = path;
-	text.mark_saved();
 	say("Saved");
 	return true;
 }
@@ -116,12 +158,204 @@ go_on :: () {
 	next = .Nothing;
 	mode = .Edit;
 	switch wanted {
-		case .Close { Window.close(); }
-		case .Open { ask_path(.Open, Folder.folder_of(name)); }
-		case .New { text.load(""); name = ""; say(""); show_start(); }
+		case .Close { if can_close_tabs() { Window.close(); } }
+		case .Tab { remove_tab(); }
+		case .Run { run(); }
 	}
 }
 
+// ---------------------------------------- tabs
+tab_name :: (index: s64) -> string { return if index == active then name else tabs.data[index].name; }
+is_tab_changed :: (index: s64) -> bool { return if index == active then text.is_changed else tabs.data[index].text.is_changed; }
+
+keep_tab :: () {
+	it := tabs.data + active;
+	it.text = text;
+	it.name = name;
+	it.top = top;
+	it.from_left = from_left;
+}
+
+show_tab :: (index: s64) {
+	active = index;
+	it := tabs.data + index;
+	text = it.text;
+	name = it.name;
+	top = it.top;
+	from_left = it.from_left;
+	forget_known();
+	say("");
+}
+
+//What was computed from other text
+forget_known :: () {
+	text.first_changed = 0;
+	brackets_version = -1;
+	found_version = -1;
+	is_followed = false;
+	is_selecting = false;
+	blink = 0.0;
+}
+
+switch_to :: (index: s64) {
+	if index == active { return; }
+	keep_tab();
+	show_tab(index);
+}
+
+//Empty one is used again
+new_tab :: () {
+	is_empty := name == "" && !text.is_changed && text.lines.count == 1 && text.lines.data[0].count == 0;
+	if tabs.count == 0 || !is_empty {
+		if tabs.count > 0 { keep_tab(); }
+		tab: Tab;
+		tabs.add(tab);
+		active = tabs.count - 1;
+		text = tab.text;
+	}
+	text.load("");
+	name = "";
+	forget_known();
+	show_start();
+	say("");
+}
+
+remove_tab :: () {
+	text.free();
+	tabs.remove(active);
+	if tabs.count == 0 { new_tab(); } else { show_tab(min(active, tabs.count - 1)); }
+}
+
+//Asks about the first changed one, when all are saved it returns true
+can_close_tabs :: () -> bool {
+	for i: 0..tabs.count - 1 {
+		if !is_tab_changed(i) || tabs.data[i].is_forgotten { continue; }
+		switch_to(i);
+		mode = .Ask;
+		next = .Close;
+		return false;
+	}
+	program.stop();
+	return true;
+}
+
+// ---------------------------------------- running
+run_or_ask :: () {
+	if name != "" && !is_code_file(name) { say("Only files .pyr can be run", true); return; }
+	next = .Run;
+	save_or_ask();
+}
+
+run :: () {
+	//Other files can be imported by this one
+	for i: 0..tabs.count - 1 {
+		it := tabs.data + i;
+		if i != active && it.name != "" && it.text.is_changed && !write_file(&it.text, it.name) { return; }
+	}
+	program.stop();
+	output.load("");
+	output_top = 0.0;
+	is_output_shown = true;
+	is_followed = true;
+	program_file = name;
+	program_start = Time.clock();
+	program = Process.launch(compiler, { name });
+	if program.is_started { say("Running, Shift+F5 stops it"); } else { say("The compiler wasn't found, use --compiler=path", true); }
+}
+
+stop :: () {
+	if !program.is_running { return; }
+	program.stop();
+	say("Stopped");
+}
+
+read_program :: () {
+	if !program.is_running { return; }
+	printed: String.Builder;
+	defer String.free(&printed);
+	program.read(&printed);
+	count := 0;
+	for i: 0..printed.count - 1 { //without \r
+		if printed.data[i] == '\r' { continue; }
+		printed.data[count] = printed.data[i];
+		count++;
+	}
+	if count > 0 {
+		is_at_end := output_top >= largest_output_top() - 1.0;
+		output.put(output.end(), printed.data, count);
+		if output.lines.count > MOST_OUTPUT { output.take({ 0, 0 }, { output.lines.count - MOST_OUTPUT / 2, 0 }); }
+		if is_at_end { output_top = largest_output_top(); }
+	}
+	if program.is_running { return; }
+	result: String.Builder;
+	String.add(&result, if program.code == 0 then "Finished in " else "Ended with error in ");
+	tenths := cast(s64) round((Time.clock() - program_start) * 10.0);
+	String.add(&result, tenths / 10);
+	String.add(&result, ".");
+	String.add(&result, tenths % 10);
+	String.add(&result, " s");
+	say(String.to_string(&result), program.code != 0);
+	String.free(&result);
+}
+MOST_OUTPUT :: 20000;		//lines, the oldest ones are forgotten
+
+//The line of the error or the first one above it, the code from the program is printed below
+//Returns the line with the place too, it's -1 when there isn't any
+place_in_output :: (line: s64) -> Places.Place, s64 {
+	for << i: max(line - 2, 0)..line {
+		place, is_found := Places.find_place(Document.view(output.lines.data + i));
+		if is_found { return place, i; }
+	}
+	nothing: Places.Place;
+	return nothing, -1;
+}
+
+open_place :: (place: Places.Place, line: s64) {
+	searched := place.name_from(Document.view(output.lines.data + line));
+	file := program_file;
+	is_found := Folder.name_of(program_file) == searched;
+	if !is_found {
+		for i: 0..tabs.count - 1 { if Folder.name_of(tab_name(i)) == searched { file = tab_name(i); is_found = true; } }
+	}
+	if !is_found {
+		folder := Folder.folder_of(program_file);
+		file, is_found = Places.find_file(if folder == "" then "." else folder, searched, 3);
+		if is_found && folder == "" { file = file.substring(2, file.count); }
+	}
+	if !is_found { file, is_found = Places.find_file(Folder.join(Folder.folder_of(compiler), "modules"), searched, 0); }
+	if !is_found { say("File wasn't found: " + searched, true); return; }
+	open(file);
+	text.move_to({ place.line - 1, place.column - 1 });
+	follow();
+	show_in_middle(place.line - 1);
+}
+
+//The editor usually runs in the compiler, otherwise it's next to it or in PATH
+find_compiler :: () -> string {
+	for i: 0..Arguments.count - 1 {
+		it := Arguments.get(i);
+		if it.count > 11 && it.substring(0, 11) == "--compiler=" { return it.substring(11, it.count); }
+	}
+	#if OS == Windows {
+		wide: u16[1024];
+		letters := System.GetModuleFileNameW(0, wide.data, 1024);
+		data: *char = malloc(4096);
+		size := System.WideCharToMultiByte(65001, 0, wide.data, cast(s32) letters, data, 4096, 0, 0);
+		ours := to_string(data, size);
+		file := String.to_lower(Folder.name_of(ours));
+		if file == "pyr3.exe" || file == "pyr.exe" { return ours; }
+		next_to := Folder.join(Folder.folder_of(ours), "Pyr3.exe");
+		return if File.exists(next_to) then next_to else "Pyr3";
+	}
+	else #if OS == Linux {
+		data: *char = malloc(4096);
+		size := System.sys_readlink("/proc/self/exe", data, 4096);
+		next_to := Folder.join(Folder.folder_of(to_string(data, max(size, 0))), "pyr");
+		return if File.exists(next_to) then next_to else "pyr";
+	}
+}
+
+// ---------------------------------------- bar
 ask_path :: (wanted: Mode, value: string) {
 	mode = wanted;
 	is_replacing = false;
@@ -137,7 +371,8 @@ write_end :: (it: *Document.Document, value: string) {
 
 save_or_ask :: () {
 	if name == "" { ask_path(.Save, ""); return; }
-	if save(name) && next != .Nothing { go_on(); }
+	if !save(name) { next = .Nothing; return; }
+	if next != .Nothing { go_on(); }
 }
 
 show_start :: () {
@@ -200,8 +435,10 @@ press :: (key: Keyboard.Key) {
 				say("");
 				if is_shift { ask_path(.Save, name); } else { save_or_ask(); }
 			}
-			case .O { start(.Open); }
-			case .N { start(.New); }
+			case .O { ask_path(.Open, Folder.folder_of(name)); }
+			case .N { new_tab(); }
+			case .W { start(.Tab); }
+			case .Tab { switch_to((active + (if is_shift then tabs.count - 1 else 1)) % tabs.count); }
 			case .F { start_finding(); }
 			case .G { ask_path(.Line, ""); }
 			case .Up { top -= height; }
@@ -214,7 +451,8 @@ press :: (key: Keyboard.Key) {
 	}
 	if is_alt { return; }
 	switch key {
-		case .Escape { say(""); return; }
+		case .Escape { say(""); if !program.is_running { is_output_shown = false; } return; }
+		case .F5 { if is_shift { stop(); } else { run_or_ask(); } return; }
 		case .Enter { text.new_line(); }
 		case .Tab { if is_shift { text.unindent(); } else { text.indent(); } }
 		case .Up { text.down(-1); }
@@ -301,7 +539,7 @@ press_in_path :: (key: Keyboard.Key, is_shortcut: bool) {
 			if mode == .Find { find(is_shift); return; }
 			if mode == .Line { mode = .Edit; go_to_line(Document.view(&content)); return; }
 			file := String.to_string(&content);
-			if mode == .Open { mode = .Edit; open(file); show_start(); return; }
+			if mode == .Open { mode = .Edit; open(file); return; }
 			if file != name && !is_replacing && File.exists(file) { is_replacing = true; return; }
 			mode = .Edit;
 			if save(file) { if next != .Nothing { go_on(); } } else { next = .Nothing; }
@@ -359,14 +597,15 @@ go_to_line :: (value: string) {
 	if number == 0 { return; }
 	text.move_to({ number - 1, 0 });
 	follow();
-	top = cast(f64) (number - 1) * height - text_height() / 2.0;		//to the middle
+	show_in_middle(number - 1);
 }
+show_in_middle :: (line: s64) { top = cast(f64) line * height - text_height() / 2.0; }
 
 answer :: (key: Keyboard.Key) {
 	is_answered = true;
 	switch key {
-		case .Enter { mode = .Edit; say(""); save_or_ask(); if is_error { next = .Nothing; } }
-		case .D { go_on(); }
+		case .Enter { mode = .Edit; say(""); save_or_ask(); }
+		case .D { tabs.data[active].is_forgotten = true; go_on(); }
 		case .Escape { mode = .Edit; next = .Nothing; }
 	}
 }
@@ -374,17 +613,35 @@ answer :: (key: Keyboard.Key) {
 // ---------------------------------------- mouse
 read_mouse :: () {
 	place := Mouse.position();
+	place.y -= cast(s64) TABS;
 	y := cast(f64) place.y;
-	is_in_text := y < text_height() && place.x >= cast(s64) text_left() - 5 && cast(f64) place.x < map_left() && !is_map_dragged;
-	Window.cursor(if is_in_text then .Text else .Arrow);
+	is_in_output := y >= text_height() && y < text_height() + output_height();
+	is_in_text := y >= 0.0 && y < text_height() && place.x >= cast(s64) text_left() - 5 && cast(f64) place.x < map_left() && !is_map_dragged;
+	is_link := false;
+	if is_in_output {
+		line := output_line(y);
+		if line < output.lines.count { link, found_line := place_in_output(line); is_link = found_line != -1; }
+	}
+	Window.cursor(if is_link then .Hand else if is_in_text then .Text else .Arrow);
 	wheel := Mouse.wheel();
 	if wheel != 0.0 {
 		if is_control && !is_alt { resize(size + wheel * 2.0, y); }
+		else if is_in_output { output_top -= wheel * height * 3.0; }
 		else if is_shift { from_left -= wheel * height * 3.0; } else { top -= wheel * height * 3.0; }
 	}
 	if mode != .Edit { is_selecting = false; }
-	for event: Mouse.events() {
-		if event.kind == .Down && event.button == .Left && cast(f64) event.y < text_height() {
+	for it: Mouse.events() {
+		event := it;
+		event.y -= cast(s64) TABS;
+		if event.kind == .Down && event.y < 0 && mode != .Ask { click_tab(cast(f64) event.x, event.button == .Middle); continue; }
+		if event.kind == .Down && event.button == .Left && cast(f64) event.y >= text_height() && mode != .Ask {
+			line := output_line(cast(f64) event.y);
+			if !is_output_shown || cast(f64) event.y >= text_height() + output_height() || line >= output.lines.count { continue; }
+			link, found_line := place_in_output(line);
+			if found_line != -1 { mode = .Edit; open_place(link, found_line); }
+			continue;
+		}
+		if event.kind == .Down && event.button == .Left {
 			if cast(f64) event.x >= map_left() { take_map(cast(f64) event.y); }
 			else if mode == .Edit { click(event.x, event.y); }
 		}
@@ -394,6 +651,20 @@ read_mouse :: () {
 	}
 	//Above and below the window it goes on also without moving
 	if is_selecting && (y < 0.0 || y > text_height()) { select_to(place.x, place.y); }
+}
+
+click_tab :: (x: f64, is_middle: bool) {
+	left := -tabs_moved;
+	for i: 0..tabs.count - 1 {
+		width := tab_width(i);
+		if x >= left && x < left + width {
+			mode = .Edit;
+			switch_to(i);
+			if is_middle || x > left + width - CROSS { start(.Tab); }
+			return;
+		}
+		left += width;
+	}
 }
 
 //Only click out of the visible part goes to that place
@@ -457,7 +728,11 @@ place_at :: (x: f64, y: f64) -> Document.Place {
 }
 
 // ---------------------------------------- drawing
-text_height :: () -> f64 { return cast(f64) Window.height() - BAR; }
+output_height :: () -> f64 { return if is_output_shown then round((cast(f64) Window.height() - BAR - TABS) * 0.35) else 0.0; }
+text_height :: () -> f64 { return max(cast(f64) Window.height() - BAR - TABS - output_height(), 1.0); }
+output_line :: (y: f64) -> s64 { return max(cast(s64) ((y - text_height() - LINE + output_top) / height), 0); }
+largest_output_top :: () -> f64 { return max(cast(f64) output.lines.count * height - output_height() + LINE, 0.0); }
+LINE :: 4.0;		//empty place above the output
 
 //Behind numbers of lines
 text_left :: () -> f64 {
@@ -505,7 +780,8 @@ width_to :: (line: *String.Builder, at: s64) -> f64 {
 }
 
 //Other files than Pyr are without colors
-has_colors :: () -> bool { return name == "" || Folder.extension(name) == "pyr"; }
+has_colors :: () -> bool { return name == "" || is_code_file(name); }
+is_code_file :: (path: string) -> bool { return path.count > 4 && Colors.is_word(path, path.count - 4, path.count, ".pyr"); }
 
 //State at the start of the line, everything before the first changed line is still right
 state_of :: (line: s64) -> Colors.State {
@@ -756,8 +1032,64 @@ draw_selected :: (first: s64, last: s64, left: f64) {
 	}
 }
 
-draw_bar :: () {
+draw_output :: () {
+	if !is_output_shown { return; }
+	output_top = round(max(min(output_top, largest_output_top()), 0.0));
 	y := text_height();
+	width := cast(f64) Window.width();
+	Draw.color(18, 20, 24);
+	Draw.rectangle(0.0, y, width, output_height());
+	first := cast(s64) (output_top / height);
+	last := min(cast(s64) ((output_top + output_height()) / height), output.lines.count - 1);
+	for i: first..last {
+		line := output.lines.data + i;
+		place, is_place := Places.find_place(Document.view(line));
+		Colors.pieces.clear();
+		Colors.pieces.add({ 0, if find(Document.view(line), "error:") >= 0 then .Directive else if is_place then .Constant else .Plain });
+		draw_line(line, SPACE, y + LINE + cast(f64) i * height - output_top, width);
+	}
+	Draw.color(18, 20, 24);		//the first one can be over the text
+	Draw.rectangle(0.0, y, width, LINE);
+	Draw.color(60, 66, 80);
+	Draw.rectangle(0.0, y, width, 1.0);
+}
+
+CROSS :: 26.0;		//width of the place for closing
+//It's only view, valid until the next call
+tab_title :: (index: s64) -> string {
+	value := tab_name(index);
+	if value == "" { return "New file"; }
+	start := Folder.last_separator(value) + 1;
+	return Document.view(value.data + start, value.count - start, &title_view);
+}
+title_view: Text;
+tab_width :: (index: s64) -> f64 { return round(Draw.text_width(tab_title(index), 16.0)) + 2.0 * SPACE + CROSS; }
+
+draw_tabs :: () {
+	width := cast(f64) Window.width();
+	Draw.color(18, 20, 24);
+	Draw.rectangle(0.0, 0.0, width, TABS);
+	//The active one is always visible
+	start := cast(f64) 0.0;
+	all := cast(f64) 0.0;
+	for i: 0..tabs.count - 1 { if i == active { start = all; } all += tab_width(i); }
+	tabs_moved = max(min(tabs_moved, start), start + tab_width(active) - width);
+	tabs_moved = max(min(tabs_moved, all - width), 0.0);
+	left := -tabs_moved;
+	for i: 0..tabs.count - 1 {
+		size := tab_width(i);
+		if i == active { Draw.color(24, 26, 31); Draw.rectangle(left, 0.0, size, TABS); Draw.color(120, 190, 255); Draw.rectangle(left, 0.0, size, 2.0); }
+		if i == active { Draw.color(220, 224, 232); } else { Draw.color(150, 157, 172); }
+		Draw.text(tab_title(i), left + SPACE, 4.0, 16.0);
+		x := left + size - CROSS / 2.0 - 3.0;
+		if is_tab_changed(i) { Draw.circle(x, TABS / 2.0, 4.0); }		//not saved
+		else { Draw.line(x - 4.0, TABS / 2.0 - 4.0, x + 4.0, TABS / 2.0 + 4.0, 1.5); Draw.line(x - 4.0, TABS / 2.0 + 4.0, x + 4.0, TABS / 2.0 - 4.0, 1.5); }
+		left += size;
+	}
+}
+
+draw_bar :: () {
+	y := cast(f64) Window.height() - BAR;
 	width := cast(f64) Window.width();
 	if mode == .Edit { Draw.color(40, 44, 52); } else { Draw.color(38, 62, 92); }
 	Draw.rectangle(0.0, y, width, BAR);
@@ -823,10 +1155,15 @@ draw :: (seconds: f64) {
 	read_keys();
 	paste();
 	read_mouse();
+	read_program();
 	limit_view();
 	Draw.clear(24, 26, 31);
+	Draw.camera(Window.width() / 2.0, Window.height() / 2.0 - TABS);		//everything is moved below the tabs
 	draw_text();
 	draw_map();
+	draw_output();
+	Draw.camera();
+	draw_tabs();
 	draw_bar();
 	update_title();
 }
@@ -857,19 +1194,22 @@ prepare :: () {
 	Window.can_close = can_close;
 	load_font();
 	resize(USUAL_SIZE, 0.0);
-	text.load("");
+	new_tab();
 	path.load("");
+	output.load("");
+	compiler = find_compiler();
 }
 
 can_close :: () -> bool {
-	if !text.is_changed { return true; }
-	mode = .Ask;
-	next = .Close;
-	return false;
+	for *it: tabs { it.is_forgotten = false; }
+	return can_close_tabs();
 }
 
 main :: () {
 	prepare();
-	if Arguments.count > 0 { open(Arguments.get(0)); }
+	for i: 0..Arguments.count - 1 {
+		it := Arguments.get(i);
+		if it.count > 0 && it[0] != '-' { open(it); }
+	}
 	Window.run(draw);
 }

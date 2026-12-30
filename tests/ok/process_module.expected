@@ -9,6 +9,10 @@ true 7 [] []
 <><a b><q"x><end\><$HOME *>
 <a b><c\d><x"y><>
 137
+true true false 5
+first|second|
+false false true true
+false false
 output and code of this one: here
 1 true
 0 false

@@ -1,6 +1,7 @@
 //Running of other programs, only with what is on every system
 Process :: #import "process";
 Threads :: #import "thread";
+Time :: #import "time";
 String :: #import "string";
 #import "memory";
 
@@ -48,6 +49,44 @@ else {
 	}
 }
 
+#if OS == Linux {
+	SLOW_PROGRAM :: "sh";
+	SLOW: string[2] = { "-c", "echo first; sleep 1; echo second >&2; exit 5" };
+	LONG: string[2] = { "-c", "echo first; exec sleep 30" };
+}
+else {
+	SLOW_PROGRAM :: "powershell";
+	SLOW: string[3] = { "-NoProfile", "-Command", "echo first; Start-Sleep 1; [Console]::Error.WriteLine('second'); exit 5" };
+	LONG: string[3] = { "-NoProfile", "-Command", "echo first; ping -n 30 127.0.0.1" };
+}
+
+//Programs which run together with this one
+together :: () {
+	text: String.Builder;
+	slow := Process.launch(SLOW_PROGRAM, SLOW);
+	is_first_alone := false;
+	while slow.read(&text) {
+		line := String.to_string(&text);
+		if String.trim(line) == "first" { is_first_alone = true; }
+		free(line.data);
+		Time.sleep(5);
+	}
+	println("%v %v %v %d", slow.is_started, is_first_alone, slow.is_running, slow.code);
+	println(String.join(String.split(String.replace(String.to_string(&text), "\r", ""), "\n"), "|"));
+
+	start := Time.clock();
+	String.clear(&text);
+	endless := Process.launch(SLOW_PROGRAM, LONG);
+	while text.count == 0 { endless.read(&text); Time.sleep(5); }
+	endless.stop();
+	println("%v %v %v %v", endless.is_running, endless.read(&text), endless.code != 0, Time.clock() - start < 20.0);
+	endless.stop();
+	String.free(&text);
+
+	nothing := Process.launch("there_is_no_such_program", { "a" });
+	println("%v %v", nothing.is_started, nothing.read(&text));
+}
+
 main :: () {
 	println(AT_COMPILATION);
 	show(Process.shell("echo one&& exit 3"));
@@ -66,6 +105,7 @@ main :: () {
 	show(Process.shell("exit 7", input = input));		//nobody reads it
 
 	arguments();
+	together();
 
 	ids: s64[4];
 	for i: 0..3 { ids[i] = i + 1; }

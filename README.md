@@ -559,6 +559,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   - `code, ok := Process.run_here("git", { "status" });` lets the program use the same console, so its output isn't returned.
   - `Process.run("git", { "commit", "-m", message })` gives the arguments exactly as they are, without any quotes.
   - `Process.run("sort", input = "b\na\n")` is what the program reads instead of keyboard. Without it there is nothing to read.
+  - `program := Process.launch("git", { "fetch" });` runs together with this program. `program.read(&text)` adds to `String.Builder` what was printed from the last time, it never waits
+    and returns false behind the end, then `program.code` is known. `program.stop();` ends it now.
   - `Process.shell("dir | sort")` runs the command by `cmd` or `sh`. Never put there text from somebody else, it could run anything.
 - `json` reads and writes JSON: `data, ok, error := Json.parse(text);`. `error` has `text`, `line` and `column`
   - `data["people"][0]["name"].text` is value from it, others are `number`, `integer`, `is_true`, `kind` and `count`. What isn't there is `NULL` with empty text and zeros.
@@ -908,7 +910,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `editor` is editor of code in own window (`Pyr3 examples\editor.pyr file.pyr`), `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `editor` is editor of code in own window with colors, finding, tabs and running by F5 (`Pyr3 examples\editor.pyr file.pyr`), `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
   `geometry` is library for programs in C
 
 Example of Factorial!
