@@ -416,9 +416,9 @@ parse_choice :: () -> *Node {
 	node.condition = parse_binary(0);
 	if !is(TokenType.IDENT) || token().value != "then" { fail(token(), "Expected 'then' after condition, value is 'if a then b else c'"); }
 	eat();
-	node.pass = parse_binary(0);
+	node.pass = parse_side(0);
 	expect(TokenType.KEYWORD_ELSE, "after value for 'then'");
-	node.failed = parse_binary(0);
+	node.failed = parse_side(0);
 	return node;
 }
 
@@ -452,7 +452,7 @@ parse_expression :: () -> *Node {
 	}
 	assigment := make_binary(operation, eat(), left);
 	mark_changed(left);
-	if operation == ASSIGN { assigment.right = parse_list_or_expression(); } else { assigment.right = parse_expression(); }
+	if operation == ASSIGN || is(TokenType.LEFT_BLOCK) { assigment.right = parse_list_or_expression(); } else { assigment.right = parse_expression(); }
 	return assigment;
 }
 
@@ -481,6 +481,9 @@ binary_operator :: (type: TokenType) -> s64, s64 {
 	return 0, 0;
 }
 
+//Also { 1, 2 }, body can't start behind operator, then and else
+parse_side :: (precedence: s64) -> *Node { return if is(TokenType.LEFT_BLOCK) then parse_list() else parse_binary(precedence); }
+
 parse_binary :: (precedence: s64) -> *Node {
 	left := parse_prefix();
 	while true {
@@ -490,7 +493,7 @@ parse_binary :: (precedence: s64) -> *Node {
 		operation, stronger := binary_operator(token().type);
 		if stronger <= precedence { return left; }
 		left = make_binary(operation, eat(), left);
-		left.right = parse_binary(stronger);
+		left.right = parse_side(stronger);
 	}
 }
 
@@ -1426,7 +1429,7 @@ parse_for :: () -> *Node {
 		expect(TokenType.COLON, "in for");
 	}
 
-	node.each = parse_binary(0);
+	node.each = if node.item != 0 then parse_side(0) else parse_binary(0);		//for it: { 1, 2, 3 }
 	if is(TokenType.RANGE) {
 		range := make(NodeKind.RANGE, eat());
 		range.left = node.each;

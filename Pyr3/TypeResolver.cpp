@@ -355,12 +355,16 @@ static bool is_bits(int operation) { return operation == BINOP_BITWISE_AND || op
 //.Circle(2.5)
 static bool is_short_call(AST_Expression* expression) { return expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_CALL && ((AST_Unary*)expression)->left->type == AST_SHORT; }
 
-//Value written as .Pear or .Circle(2.5), also .Read | .Write and if a then .Pear else .Apple
+//Value written as .Pear or .Circle(2.5), also .Read | .Write, if a then .Pear else .Apple and if a then { 1, 2 } else { 3, 4 }
 bool TypeResolver::is_short(AST_Expression* expression) {
 	switch (expression->type) {
 	case AST_SHORT:		return true;
 	case AST_UNARYOP:	return is_short_call(expression);
-	case AST_CONDITION:	return (expression->flags & AST_CONDITION_FLAG_VALUE) && is_short(((AST_Condition*)expression)->body_pass) && is_short(((AST_Condition*)expression)->body_fail);
+	case AST_CONDITION: {
+		auto pass = ((AST_Condition*)expression)->body_pass;
+		auto fail = ((AST_Condition*)expression)->body_fail;
+		return (expression->flags & AST_CONDITION_FLAG_VALUE) && (is_short(pass) || is_list(pass)) && (is_short(fail) || is_list(fail));
+	}
 	case AST_BINARY:	return is_bits(((AST_Binary*)expression)->operation) && is_short(((AST_Binary*)expression)->left) && is_short(((AST_Binary*)expression)->right);
 	}
 	return false;
@@ -372,6 +376,7 @@ bool TypeResolver::short_matches(AST_Expression* expression, AST_Type* type) {
 	switch (expression->type) {
 	case AST_SHORT:		return is_enum(type) && find_in_block(((AST_Ident*)((AST_Binary*)expression)->right)->name->value, enum_members(type)) != NULL;
 	case AST_UNARYOP:	return type->kind == AST_TYPE_VARIANT && short_matches(((AST_Unary*)expression)->left, type);
+	case AST_BLOCK:		return list_matches((AST_Block*)expression, type) != CONVERSION_NONE;
 	case AST_CONDITION:	return short_matches(((AST_Condition*)expression)->body_pass, type) && short_matches(((AST_Condition*)expression)->body_fail, type);
 	}
 	return short_matches(((AST_Binary*)expression)->left, type) && short_matches(((AST_Binary*)expression)->right, type);
@@ -398,6 +403,8 @@ void TypeResolver::set_short(AST_Expression* expression, AST_Type* type) {
 		return;
 	}
 	case AST_CONDITION:
+		set_list(((AST_Condition*)expression)->body_pass, type);
+		set_list(((AST_Condition*)expression)->body_fail, type);
 		set_short(((AST_Condition*)expression)->body_pass, type);
 		set_short(((AST_Condition*)expression)->body_fail, type);
 		return;
@@ -413,6 +420,41 @@ void TypeResolver::set_short_side(AST_Expression* left, AST_Expression* right) {
 	AST_Type* type = type_of(is_left ? right : left);
 	auto variant = variant_type(type); //shape == .Circle can be also with pointer
 	set_short(is_left ? left : right, variant != NULL ? variant : type);
+}
+
+void TypeResolver::set_list(AST_Expression*& expression, AST_Type* type) {
+	if (!is_list(expression)) return;
+	if (is_view(type)) interpret->fail(expression->token, "'%s' has no memory for values, save them to array with size first", type_to_string(type).c_str());
+	if (type->kind != AST_TYPE_STRUCT && !is_fixed_array(type)) interpret->fail(expression->token, "List of values can be used only for array or struct");
+	auto cast = interpret->create<AST_Cast>(expression->token, expression->scope);
+	cast->flags |= CAST_LIST;
+	cast->cast_to = type;
+	cast->cast_expression = expression;
+	expression = cast;
+}
+
+//position == { 1, 2 }, the type is known from the other side
+void TypeResolver::set_list_side(AST_Expression*& left, AST_Expression*& right) {
+	if (is_list(left) == is_list(right)) return;
+	auto& list = is_list(left) ? left : right;
+	set_list(list, type_of(is_list(left) ? right : left));
+}
+
+//for it: { 1, 2, 3 } { }, the first value which has type says it for all of them
+void TypeResolver::set_list_in_for(AST_For* ast_for) {
+	if (!is_list(ast_for->each)) return;
+	auto list = (AST_Block*)ast_for->each;
+	if (!list->names.empty()) interpret->fail(list->names[0], "Values in 'for' can't have names");
+	AST_Type* element = NULL;
+	for (auto it : list->expressions) {
+		if (is_list(it) || is_short(it)) continue;
+		AST_Type* type = type_of(it);
+		if (is_basic(type, AST_Type_void)) interpret->fail(it->token, "Value in 'for' is void");
+		if (element == NULL) element = type;
+		else if (!same_type(type, element)) interpret->fail(it->token, "Values in 'for' have different types '%s' and '%s'", type_to_string(element).c_str(), type_to_string(type).c_str());
+	}
+	if (element == NULL) interpret->fail(list->token, "Type of the list of values isn't known here");
+	set_list(ast_for->each, make_array(element, (long long)list->expressions.size()));
 }
 
 AST_Struct* TypeResolver::variant_type(AST_Type* type) {
@@ -1372,7 +1414,7 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 	}
 	case AST_CAST: {
 		AST_Type* type = resolve_type(((AST_Cast*)expression)->cast_to);
-		if (is_typed_list(expression) && type->kind != AST_TYPE_STRUCT) interpret->fail(expression->token, "Values in { } behind the name can be used only for struct, not for '%s'", type_to_string(type).c_str());
+		if (is_typed_list(expression) && !(expression->flags & CAST_LIST) && type->kind != AST_TYPE_STRUCT) interpret->fail(expression->token, "Values in { } behind the name can be used only for struct, not for '%s'", type_to_string(type).c_str());
 		return type;
 	}
 	case AST_BINARY:	return resolve_binary((AST_Binary*)expression);
@@ -1388,6 +1430,7 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 	case AST_CONDITION: {
 		auto condition = (AST_Condition*)expression;
 		if (!(condition->flags & AST_CONDITION_FLAG_VALUE)) break;
+		set_list_side(condition->body_pass, condition->body_fail);
 		set_short_side(condition->body_pass, condition->body_fail);
 		AST_Type* pass = type_of(condition->body_pass);
 		if (!is_basic(pass, AST_Type_void) && same_type(pass, type_of(condition->body_fail))) return pass;
@@ -1423,6 +1466,7 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 	const char* name = declaration->ident->name->value.c_str();
 
 	if (declaration->belongs_to_for != NULL) {
+		set_list_in_for(declaration->belongs_to_for);
 		auto each = declaration->belongs_to_for->each;
 		if (each->type == AST_RANGE) return interpret->type_s64;
 		auto ast_enum = enum_in_for(each);
@@ -1620,6 +1664,7 @@ AST_Type* TypeResolver::resolve_binary(AST_Binary* binary) {
 	case BINOP_LOGIC_OR:
 		return interpret->type_bool;
 	}
+	set_list_side(binary->left, binary->right);
 	if (assigned_operation(binary->operation) != 0) return find_setter(binary->left) != NULL ? interpret->type_void : type_of(binary->left);
 
 	set_short_side(binary->left, binary->right);

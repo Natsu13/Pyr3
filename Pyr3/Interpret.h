@@ -175,7 +175,8 @@ struct AST_Enum : public AST_Type {
 
 enum AST_CAST_FLAGS {
 	CAST_STATIC = 0x1,
-	CAST_NOCHECK = 0x2
+	CAST_NOCHECK = 0x2,
+	CAST_LIST = 0x4		//made from { 1, 2 }, its type is from the place where it's used
 };
 struct AST_Cast : public AST_Expression {
 	AST_Cast() { type = AST_CAST; }

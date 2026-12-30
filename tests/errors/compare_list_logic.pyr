@@ -1,0 +1,9 @@
+P :: struct #compare { x: s64; y: s64; }
+E :: enum { A; B; }
+f :: (v: s64[]) { }
+main :: () {
+	p: P;
+	a := true;
+	n := 1;
+	if a && { 1 } { }
+}

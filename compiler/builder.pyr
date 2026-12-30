@@ -1303,6 +1303,8 @@ build_members_for :: (node: *Node) {
 }
 
 build_for :: (node: *Node) {
+	set_list_in_for(node);
+	if is_failed { return; }
 	if is_membersof(node.each) { build_members_for(node); return; }
 	if node.each.kind != NodeKind.RANGE && enum_in_for(node.each) == 0 {
 		each_type := type_of(node.each);

@@ -1415,6 +1415,7 @@ void BytecodeBuilder::build_members_for(AST_For* ast_for) {
 }
 
 void BytecodeBuilder::build_for(AST_For* ast_for) {
+	types->set_list_in_for(ast_for);
 	if (ast_for->each->type == AST_TYPESIZEOF && (ast_for->each->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) return build_members_for(ast_for);
 	if (ast_for->each->type != AST_RANGE && types->enum_in_for(ast_for->each) == NULL) {
 		AST_Type* each_type = types->type_of(ast_for->each);
@@ -3168,6 +3169,24 @@ int BytecodeBuilder::build_assigment(AST_Binary* binary) {
 
 	int operation = assigned_operation(binary->operation);
 	types->set_short(binary->right, type);
+	if (types->find_operator(operation, binary->left, binary->right, binary->token) != NULL) { //a += b is a = a + b, but the place is computed only once
+		auto target = binary->left;
+		if (target->type != AST_IDENT) {
+			target = with_place(target, true);
+			int address = new_register();
+			emit(OP_MOVE, address, build_unary(make_unary(interpret, UNOP_REF, target, binary->token)));
+			target = make_unary(interpret, UNOP_DEF, hidden_variable(types->make_pointer(type), address, binary->token, binary->scope), binary->token);
+		}
+		auto value = interpret->create<AST_Binary>(binary->token, binary->scope);
+		value->operation = operation;
+		value->left = target;
+		value->right = binary->right;
+		auto assigment = interpret->create<AST_Binary>(binary->token, binary->scope);
+		assigment->operation = BINOP_ASIGN;
+		assigment->left = target;
+		assigment->right = value;
+		return build_assigment(assigment);
+	}
 	AST_Type* right_type = types->type_of(binary->right);
 	if (types->is_basic(type, AST_Type_f64) && types->can_convert(right_type, type, binary->right) != CONVERSION_NONE) right_type = type;
 	int right = keep_value(build_value(binary->right, right_type), binary->left);

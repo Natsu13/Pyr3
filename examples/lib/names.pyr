@@ -347,7 +347,8 @@ read_symbol :: (it: *Source, i: s64, end: s64, is_top: bool, blocks: *Array(s64)
 	if is_at(it, before, "*") { before--; }
 	if is_at(it, before, "<<") { before--; }
 	if is_at(it, before, "for") && is_at(it, last + 1, ":") {
-		open := find_symbol(it, last + 2, "{", ";");
+		is_list := is_at(it, last + 2, "{");		//for it: { 1, 2 } { }
+		open := find_symbol(it, if is_list then max(at(it, last + 2).other, last + 2) + 1 else last + 2, "{", ";");
 		to := if is_at(it, open, "{") then end_of(it, open) else at(it, open).end;
 		for q: 0..names { it.symbols.add({ .Variable, i + q * 2, last + 2, false, true, q, token.start, to, false }); }
 		return last + 2;
@@ -834,6 +835,17 @@ type_of :: (it: *Source, symbol: *Symbol) -> Type {
 	if depth > MOST_DEEP { return unknown_type; }
 	depth++;
 	defer { depth--; }
+	if symbol.is_loop && is_at(it, symbol.value, "{") { //the first value which has type says it
+		if symbol.index > 0 { return basic_type("s64"); }
+		i := symbol.value + 1;
+		while is_at(it, i, "{") || is_at(it, i, ".") {
+			comma := find_symbol(it, i, ",", ";");
+			if !is_at(it, comma, ",") { return unknown_type; }
+			i = comma + 1;
+		}
+		first := evaluate(it, i, it.tokens.count, 0);
+		return if first.kind == .Object then first.type else unknown_type;
+	}
 	value := evaluate(it, symbol.value, it.tokens.count, if symbol.is_loop then 0 else symbol.index);
 	if value.kind != .Object { return unknown_type; }
 	if !symbol.is_loop { return value.type; }
@@ -911,6 +923,11 @@ evaluate :: (it: *Source, start: s64, end: s64, index: s64) -> Value {
 			}
 			else if value.kind == .Name { value = object(value.type, after); }
 			else { return unknown; }
+		}
+		else if is_at(it, next, "{") && value.kind == .Name { //Point { 1, 2 }, but for it: Color { }
+			source, symbol := find_type(value.type);
+			if symbol == 0 || symbol.kind != .Struct { break; }
+			value = object(value.type, at(it, next).other + 1);
 		}
 		else { break; }
 	}

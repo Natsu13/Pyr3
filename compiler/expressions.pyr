@@ -1276,6 +1276,25 @@ build_assigment :: (binary: *Node) -> s64 {
 
 	operation := assigned_operation(binary.operation);
 	set_short(binary.right, type);
+	if find_operator(operation, binary.left, binary.right, binary.token) != 0 {	//a += b is a = a + b, but the place is computed only once
+		target := binary.left;
+		if target.kind != NodeKind.IDENT {
+			target = with_place(target, true);
+			address := new_register();
+			emit(Op.MOVE, address, build_unary(make_unary(REFERENCE, target, binary.token)));
+			if is_failed { return 0; }
+			target = make_unary(DEREFERENCE, hidden_variable(make_pointer(type), address, binary.token, binary.scope), binary.token);
+		}
+		value := create(NodeKind.BINARY, binary.token, binary.scope);
+		value.operation = operation;
+		value.left = target;
+		value.right = binary.right;
+		assigment := create(NodeKind.BINARY, binary.token, binary.scope);
+		assigment.operation = ASSIGN;
+		assigment.left = target;
+		assigment.right = value;
+		return build_assigment(assigment);
+	}
 	right_type := type_of(binary.right);
 	if is_basic(type, Basic.F64) && can_convert(right_type, type, binary.right, false) != NO_CONVERSION { right_type = type; }
 	right := keep_value(build_value(binary.right, right_type, false), binary.left);

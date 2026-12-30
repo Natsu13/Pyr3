@@ -155,6 +155,7 @@ AST_Expression* Copier::copy(AST_Expression* expression) {
 	}
 	case AST_CAST: {
 		auto old = (AST_Cast*)expression;
+		if (old->flags & CAST_LIST) return copy(old->cast_expression); //type can be other in the copy
 		auto news = create_copy<AST_Cast>(old);
 		news->cast_to = copy(old->cast_to);
 		news->cast_expression = copy(old->cast_expression);

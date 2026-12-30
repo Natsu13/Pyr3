@@ -47,6 +47,9 @@ map: Map(Shape, Point); map[0].~   x y
 group: Group; for it, place: group { it.~ }   name center
 group: Group; for it, place: group { place.~ }   x y
 group: Group; for it, place, other: group { other.~ }  
+for it, i: { Point { 1, 2 }, { 3, 4 } } { it.~ }   x y
+a: Shape; for it: { { }, a } { it.ce~ }   center
+for it, i: { "a", "b" } { i.~ }   pick
 list: List(List(Shape)); list.pop().pop().~   name center
 shapes: Shapes; shapes[0].~   name center
 shapes: Shapes; shapes.pop().~   name center

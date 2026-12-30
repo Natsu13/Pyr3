@@ -305,7 +305,7 @@ function Write-Result($name, $time, $problem) {
 function Start-Remote($programs) {
     $count = $programs.Count
     #Compiler needs also its library, it's next to the exe, and sources of the tests
-    $compiler_files = if ($Pyr) { @('pyr', '-C', (Split-Path $Exe), 'prelude.pyr', 'runtime.pyr', 'linux.pyr', 'windows.pyr', 'modules', '-C', $root, 'tests') } else { @() }
+    $compiler_files = if ($Pyr) { @('pyr', '-C', (Split-Path $Exe), 'prelude.pyr', 'runtime.pyr', 'linux.pyr', 'windows.pyr', 'modules', '-C', $root, 'tests', 'examples/lib') } else { @() }
     [IO.File]::WriteAllText("$folder\run.sh", $remote_script.Replace("`r", '') + "`n")
     & "$env:SystemRoot\System32\tar.exe" -czf "$folder\programs.tar.gz" -C $folder run.sh $programs.Keys $compiler_files
     if ($LASTEXITCODE -ne 0) { throw "tar.exe can't pack the programs" }

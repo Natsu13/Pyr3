@@ -399,12 +399,12 @@ find_member :: (type: *Node, name: string) -> *Node {
 	return find_in_block(name, type.members);
 }
 
-//Value written as .Pear or .Circle(2.5), also .Read | .Write and if a then .Pear else .Apple. Its enum must be known from the place around
+//Value written as .Pear or .Circle(2.5), also .Read | .Write, if a then .Pear else .Apple and if a then { 1, 2 } else { 3, 4 }. Its type must be known from the place around
 is_short :: (node: *Node) -> bool {
 	switch node.kind {
 		case NodeKind.SHORT { return true; }
 		case NodeKind.UNARY { return is_short_call(node); }
-		case NodeKind.CONDITION { return has(node, IS_CHOICE) && is_short(node.pass) && is_short(node.failed); }
+		case NodeKind.CONDITION { return has(node, IS_CHOICE) && (is_short(node.pass) || is_list(node.pass)) && (is_short(node.failed) || is_list(node.failed)); }
 		case NodeKind.BINARY { return is_bits(node.operation) && is_short(node.left) && is_short(node.right); }
 	}
 	return false;
@@ -418,6 +418,7 @@ short_matches :: (node: *Node, type: *Node) -> bool {
 	switch node.kind {
 		case NodeKind.SHORT { return is_enum(type) && find_in_block(node.right.name.value, type.members) != 0; }
 		case NodeKind.UNARY { return type.type_kind == TypeKind.VARIANT && short_matches(node.left, type); }
+		case NodeKind.BLOCK { return list_matches(node, type) != NO_CONVERSION; }
 		case NodeKind.CONDITION { return short_matches(node.pass, type) && short_matches(node.failed, type); }
 	}
 	return short_matches(node.left, type) && short_matches(node.right, type);
@@ -439,7 +440,12 @@ set_short :: (node: *Node, type: *Node) {
 			set_short(node.left, type);
 			if !is_failed && resolve_variant(node) == 0 { fail(node.left.right.name, "'%' has no value", node.left.right.name.value); }
 		}
-		case NodeKind.CONDITION { set_short(node.pass, type); set_short(node.failed, type); }
+		case NodeKind.CONDITION {
+			node.pass = with_type(node.pass, type);
+			node.failed = with_type(node.failed, type);
+			set_short(node.pass, type);
+			set_short(node.failed, type);
+		}
 		case NodeKind.BINARY { set_short(node.left, type); set_short(node.right, type); }
 	}
 }
@@ -450,6 +456,42 @@ set_short_side :: (left: *Node, right: *Node) {
 	type := type_of(if is_short(left) then right else left);
 	variant := variant_type(type);		//shape == .Circle can be also with pointer
 	set_short(if is_short(left) then left else right, if variant != 0 then variant else type);
+}
+
+//Changes { 1, 2 } to Point { 1, 2 }, others stay as they are
+with_type :: (node: *Node, type: *Node) -> *Node {
+	if is_failed || !is_list(node) { return node; }
+	if is_view(type) { fail(node.token, "'%' has no memory for values, save them to array with size first", type_to_string(type)); return node; }
+	if type.type_kind != TypeKind.STRUCT && !is_fixed_array(type) { fail(node.token, "List of values can be used only for array or struct"); return node; }
+	made := create(NodeKind.CAST, node.token, node.scope);
+	made.flags = made.flags | IS_FROM_LIST;
+	made.type = type;
+	made.left = node;
+	return made;
+}
+
+//position == { 1, 2 }, the type is known from the other side
+set_list_side :: (left: **Node, right: **Node) {
+	if is_list(*left) == is_list(*right) { return; }
+	if is_list(*left) { *left = with_type(*left, type_of(*right)); } else { *right = with_type(*right, type_of(*left)); }
+}
+
+//for it: { 1, 2, 3 } { }, the first value which has type says it for all of them
+set_list_in_for :: (node: *Node) {
+	list := node.each;
+	if is_failed || !is_list(list) { return; }
+	if list.names.count > 0 { fail(list.names[0], "Values in 'for' can't have names"); return; }
+	element: *Node = 0;
+	for it: list.items.list() {
+		if is_list(it) || is_short(it) { continue; }
+		type := type_of(it);
+		if is_failed { return; }
+		if is_basic(type, Basic.VOID) { fail(it.token, "Value in 'for' is void"); return; }
+		if element == 0 { element = type; }
+		else if !same_type(type, element) { fail(it.token, "Values in 'for' have different types '%' and '%'", type_to_string(element), type_to_string(type)); return; }
+	}
+	if element == 0 { fail(list.token, "Type of the list of values isn't known here"); return; }
+	node.each = with_type(list, make_array(element, list.items.count));
 }
 
 //Shape.Circle of enum with values, 0 for others
@@ -1463,7 +1505,7 @@ resolve_type_of :: (node: *Node) -> *Node {
 		}
 		case NodeKind.CAST {
 			type := resolve_type(node.type);
-			if !is_failed && is_typed_list(node) && type.type_kind != TypeKind.STRUCT {
+			if !is_failed && is_typed_list(node) && !has(node, IS_FROM_LIST) && type.type_kind != TypeKind.STRUCT {
 				fail(node.token, "Values in { } behind the name can be used only for struct, not for '%'", type_to_string(type));
 				return type_failed;
 			}
@@ -1483,6 +1525,7 @@ resolve_type_of :: (node: *Node) -> *Node {
 		}
 		case NodeKind.CONDITION {
 			if has(node, IS_CHOICE) {
+				set_list_side(&node.pass, &node.failed);
 				set_short_side(node.pass, node.failed);
 				pass := type_of(node.pass);
 				if !is_basic(pass, Basic.VOID) && same_type(pass, type_of(node.failed)) { return pass; }
@@ -1515,6 +1558,8 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 	name := declaration.name.value;
 
 	if declaration.of_for != 0 {
+		set_list_in_for(declaration.of_for);
+		if is_failed { return type_failed; }
 		each := declaration.of_for.each;
 		if each.kind == NodeKind.RANGE { return type_s64; }
 		values := enum_in_for(each);
@@ -1716,6 +1761,7 @@ resolve_binary :: (binary: *Node) -> *Node {
 		}
 		case LOGIC_AND, LOGIC_OR { return type_bool; }
 	}
+	set_list_side(&binary.left, &binary.right);
 	if assigned_operation(operation) != 0 { return if find_setter(binary.left) != 0 then type_void else type_of(binary.left); }
 
 	set_short_side(binary.left, binary.right);

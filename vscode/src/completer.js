@@ -509,6 +509,12 @@ class Completer {
 		if (symbol.loop) {
 			const [start, end] = symbol.loop;
 			if (symbol.doc.find(start, end, ['..']) < end) return basic('s64');
+			if (symbol.doc.v(start) === '{') {	// for it: { a, b } { }, the first value which has type says it
+				if (symbol.loop_index > 0) return basic('s64');
+				const values = symbol.doc.split(start + 1, symbol.doc.close.get(start)).filter(([from]) => !['{', '.'].includes(symbol.doc.v(from)));
+				const first = values.length > 0 ? this.value_of({ value: this.evaluate(values[0][0], values[0][1], place) }) : null;
+				return first && symbol.is_address ? { is: 'value', type: { k: 'pointer', to: first.type }, ctx: first.ctx } : first;
+			}
 			if (symbol.doc.v(start) === 'membersof') {
 				if (symbol.loop_index > 0) return basic('string');
 				const of = this.in_membersof(symbol.doc, start, place);

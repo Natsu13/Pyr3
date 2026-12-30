@@ -74,6 +74,7 @@ private:
 	AST_Expression* parse_case(Token* name);
 	AST_Block* parse_case_body(AST_Expression* condition, Token* name, AST_Expression* value);
 	AST_Expression* parse_for();
+	AST_Expression* parse_side(int prec);
 	AST_Expression* parse_return();
 	AST_Expression* parse_cast();
 	AST_Expression* parse_typesizeof();

@@ -1,0 +1,35 @@
+Point :: struct #compare { x: s64; y: s64; }
+Color :: enum { RED; GREEN; BLUE; }
+
+sum :: (values: s64[..]) -> s64 { all := 0; for it: values { all += it; } return all; }
+first :: (a: $T, b: T) -> string { result := ""; for it: { a, b } { result = result + format("%v ", it); } return result; }
+count :: (text: string) -> s64 { print(text); return text.count; }
+
+main :: () {
+	for it: { ".exe", ".pdb", ".txt" } { print(it); }
+	println("");
+	for it, i: { 1, 2, 3 } { print("%d:%d ", i, it); }
+	for << it: { 1, 2, 3 } { print("%d ", it); }
+	println("");
+	for it: { Point { 1, 2 }, { 3, 4 }, { y = 5 } } { print("%d,%d ", it.x, it.y); }
+	for it: { Color.GREEN, .BLUE } { print("%v ", it); }
+	println("");
+	x := 10;
+	for *it: { x, x + 1 } { *it += 1; print("%d ", *it); }
+	println(x);
+
+	//The values are computed once, before the loop
+	for it: { count("a"), count("bb") } { for other: { it * 10, it * 100 } { print(" %d", other); } }
+	println("");
+	println("%s%s", first(1, 2), first("a", "b"));
+	for it: {
+		"on more",
+		"lines",
+	} {
+		if it == "lines" { break; }
+		println(it);
+	}
+	a: s64[2] = { 5, 6 };
+	for row: { a, { 7, 8 } } { print("%d ", row[1]); }
+	println("");
+}

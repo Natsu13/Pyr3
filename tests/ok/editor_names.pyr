@@ -175,6 +175,9 @@ main :: () {
 	generic("group: Group; for it, place: group { it.~ }");
 	generic("group: Group; for it, place: group { place.~ }");
 	generic("group: Group; for it, place, other: group { other.~ }");
+	generic("for it, i: { Point { 1, 2 }, { 3, 4 } } { it.~ }");
+	generic("a: Shape; for it: { { }, a } { it.ce~ }");
+	generic("for it, i: { \"a\", \"b\" } { i.~ }");
 	generic("list: List(List(Shape)); list.pop().pop().~");
 	generic("shapes: Shapes; shapes[0].~");
 	generic("shapes: Shapes; shapes.pop().~");

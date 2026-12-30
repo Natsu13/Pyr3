@@ -206,6 +206,8 @@ IS_SHORT :: 2;			//BINARY, it was .Pear (SHORT) and left is the enum. 1 is a?.b
 
 IS_PAYLOAD :: 4;		//BINARY, value for case .Circle radius, left is the hidden variable of switch
 
+IS_FROM_LIST :: 4;		//CAST, made from { 1, 2 }, its type is from the place where it's used
+
 IS_IMPORT :: 3;			//DIRECTIVE, this is not flag but value of operation
 IS_PROGRAM :: 2;
 IS_RUNTIME :: 1;

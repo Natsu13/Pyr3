@@ -707,7 +707,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
     `join_all :: (args: $T..., between := ", ") { }` and `join_all(1, 2, between = "-")`. Without default value the name is required.
   - Procedure without `...` is always used first. `last :: (head: $T, rest: $R...) { last(rest...); }` can go through them one by one.
 - `if a > 3 then 1 else 2` is value: `b := if a > 3 then 1 else 2;`, more of them can be in a row, `if x < 0 then -1 else if x > 0 then 1 else 0`.
-  Only the right side which is needed runs. With constants it's also constant. Everything behind `else` belongs to it, `(if a then 1 else 2) + 1` needs parentheses.
+  Sides can be also lists: `p: Point = if big then { 1, 2 } else { 3, 4 };`. Only the right side which is needed runs. With constants it's also constant. Everything behind `else` belongs to it, `(if a then 1 else 2) + 1` needs parentheses.
   Numbers there have the type which is needed, as when they are alone, so `small(if a then 1 else 0)` works for `s32` and a number which doesn't fit is an error.
 - `'a'` is `char`, also `'\n'`, `'\t'`, `'\r'`, `'\0'`, `'\''` and `'\\'`. It's one byte. `text[0] - '0'` is number.
 - `'č'` is `rune`, one letter in Unicode with 32 bits. `char` changes to it alone, so `letter == 'a'` works with both. `print` and `%c` write it as letter, `%d` as its number,
@@ -715,9 +715,9 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - Members of struct can have default values: `Window :: struct { title := "window"; width: s64 = 640; }`. They are set in every variable without value
   and for members which are missing in the list. They are computed every time again. Memory from `malloc` doesn't have them.
 - List of values can have names, `p: Point = { y = 2, x = 1 };`, the ones without name are first. It can be also in assigment, `return` and arguments:
-  `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. It can't be given to `$T`, because its type isn't known.
+  `p = { 1, 2 };`, `return { x = 1 };`, `move({ 1, 2 })` and `sum({ 1, 2, 3 })` for `s64[]`. Behind operator it has type of the left side: `if p == { 1, 2 } { }`, `p + { 0, 5 }` and `p += { 0, 5 };`. It can't be given to `$T`, because its type isn't known.
 - `Point { x = 1, y = 2 }` is value with the type, so it can be anywhere: `p := Point { 1, 2 };`, `print(Point { 1, 2 });`, `CENTER :: Point { 5, 6 };`, `Pair(s64, string) { 5, "a" }`.
-  It's only for structs. In `if`, `while`, `for` and `switch` is `{` start of the body, so there it needs brackets: `if p == (Point { 1, 2 }) { }`.
+  It's only for structs. In `if`, `while`, `for` and `switch` is `{` start of the body, so there it needs brackets: `switch (Point { 1, 2 }).x { }`.
 - `T.is_enum`, `T.is_variant` (enum with values), `T.is_struct`, `T.is_array` (`s64[3]` and `s64[]`), `T.is_view` (only `s64[]` and `s64[..]`), `T.is_integer`, `T.is_signed` and `T.is_type` are answers known in compilation, they are for `#if` in generic procedures
   as in `print` in `runtime.pyr`. `typeof(x).name` is the name as string.
 - `#compile_error("Can't use %s", T.name);` is error with own text in compilation, but only when its branch of `#if` is used: `#if !T.is_struct { #compile_error("Only for structs"); }`.
@@ -849,6 +849,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - When there is `show` for both `s64[]` and `s64[..]`, the first one is used for everything what can be changed.
 - `a[1..3]` is part of array as `s64[]`, both ends are included as in `for`. `a[2..]` goes to the end and `a[..3]` from the start, `a[2..1]` is empty.
   Nothing is copied, so change is visible in the original. Part of string is new string: `"hello"[1..3]` is `ell`. Pointer needs the end, `pointer[0..9]`.
+- `for it: { ".exe", ".pdb" } { }` goes through values written directly there. All must have the same type, `{ 1, 2 }` and `.Red` take it from the first value which has some:
+  `for it: { Point { 1, 2 }, { 3, 4 } } { }`. Values which must be freed have to be in variables.
 - `for *it: list { it.x = 1; }` gives pointer to the element, so it can be changed. Number is `*it += 1;`.
 - Index of array and string is checked, wrong one ends the program with error. Pointers (`*s64`) don't know their size, so they are not checked.
 - `float` has 32 bits and `f64` has 64 bits. Number like `0.1` is `f64`, but it's `float` when `float` is needed: `x: float = 0.1;`, `x * 0.1` or in call.
@@ -879,7 +881,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   Without it `list[0].x = 5;` and `list[0].items.add(5);` are errors, because only the copy would be changed. Procedure which only reads can be called. `Array` and `Map` have it. The address in `Map` is valid until the next added or removed key.
 - `operator + :: (a: Vector, b: Vector) -> Vector { }` defines operator, at least one side must be struct, union, array or string.
   Exact types are used first. Strings can be joined with `+` from prelude. `a + b + c` is one `join` with one block of memory
-  and texts written next to each other (`"a" + "b"`) are joined already in compilation. `free(text.data)` frees the result. `+=` can't be defined.
+  and texts written next to each other (`"a" + "b"`) are joined already in compilation. `free(text.data)` frees the result. `a += b;` is `a = a + b;` with the same operator and it's the same for `-=`, `*=` and others,
+  only the place on the left is computed once. So `text += "b";` makes new text and the old one isn't freed, `Builder` is better for long texts.
 - `operator free :: (list: *List) { }` is called for every local variable of this type at the end of its block, also after `break`, `continue` and `return`,
   and before the variable gets other value. Types without it don't change and nothing is slower.
   - Value from call and local variable in `return` are only moved, so nothing is copied.

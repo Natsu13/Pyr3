@@ -1,0 +1,56 @@
+Arrays :: #import "arrays";
+Vector :: struct { x: f64; y: f64; }
+operator + :: (a: Vector, b: Vector) -> Vector { return { a.x + b.x, a.y + b.y }; }
+operator - :: (a: Vector, b: Vector) -> Vector { return { a.x - b.x, a.y - b.y }; }
+operator * :: (a: Vector, b: f64) -> Vector { return { a.x * b, a.y * b }; }
+Hero :: struct { position: Vector; speeds: Vector[3]; name: string; }
+
+Buffer :: struct { data: *s64; }
+operator + :: (a: Buffer, b: s64) -> Buffer { result: Buffer; result.data = malloc(8); *result.data = *a.data + b; return result; }
+operator free :: (buffer: *Buffer) { if buffer.data != 0 { print("free %d ", *buffer.data); free(buffer.data); } }
+operator = :: (to: *Buffer, from: *Buffer) { to.data = malloc(8); *to.data = *from.data; }
+
+calls := 0;
+place :: () -> s64 { calls += 1; return 1; }
+hero: Hero;
+pointer :: () -> *Hero { calls += 1; return &hero; }
+
+main :: () {
+	a: Vector = { 1, 2 };
+	a += { 10, 20 };
+	a -= a * 0.5;
+	a *= 2;
+	println("%v %v", a.x, a.y);
+
+	hero.position += a;
+	hero.speeds[place()] += { 1, 1 };
+	hero.speeds[place()] *= 3;
+	pointer().position -= { 1, 1 };
+	println("%v %v %v calls %d", hero.position.x, hero.position.y, hero.speeds[1].y, calls);
+	p := &hero;
+	p.position += p.position;
+	println(p.position.x);
+
+	text := "a";
+	text += "b";
+	for it: { "c", "d" } { text += it; }
+	hero.name = "";
+	hero.name += text;
+	hero.name += "!";
+	println("%s %s", text, hero.name);
+
+	list: Arrays.Array(Vector);
+	list.add(a);
+	list[0] += { 1, 1 };
+	println("%v", list[0].x);
+	list[0].x += 1;
+	println("%v", list[0].x);
+	list.free();
+
+	b: Buffer;
+	b.data = malloc(8);
+	*b.data = 1;
+	b += 2;
+	b += 3;
+	println("value %d", *b.data);
+}

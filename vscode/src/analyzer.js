@@ -271,7 +271,8 @@ class Analyzer {
 	}
 
 	walk_for(names, at, end, scope, is_address, is_reversed) {
-		const block = this.find(at, end, ['{', ';']);
+		const is_list = this.v(at) === '{' && this.close.has(at);	// for it: { 1, 2 } { }
+		const block = this.find(is_list ? this.close.get(at) + 1 : at, end, ['{', ';']);
 		const close = this.v(block) === '{' ? this.close.get(block) : block;
 		const child = this.make_scope(scope, this.tokens[names[0]].s, this.start(close));
 		names.forEach((name, k) => this.add(child, 'variable', name, { loop: [at, block], loop_index: k, is_address, is_reversed }));

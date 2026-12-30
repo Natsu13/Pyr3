@@ -1,0 +1,44 @@
+Point :: struct #compare { x: s64; y: s64 = 7; }
+Line :: struct { from: Point; to: Point; }
+Shape :: enum { Dot; Circle: Point; }
+operator + :: (a: Point, b: Point) -> Point { return { a.x + b.x, a.y + b.y }; }
+operator * :: (a: Point, b: s64) -> Point { return { a.x * b, a.y * b }; }
+
+show :: (p: Point) { print("%d,%d ", p.x, p.y); }
+show :: (text: string) { print("%s ", text); }
+choose :: (is_big: bool) -> Point { return if is_big then { 100, 200 } else { 1 }; }
+twice :: (a: $T) -> T { return if a == { 1, 2 } then a + { 1, 1 } else { x = 9 }; }
+numbers :: (is_big: bool) -> s64 {
+	values: s64[3] = if is_big then { 10, 20, 30 } else { 1 };
+	return values[0] + values[1] + values[2];
+}
+
+main :: () {
+	big := true;
+	p: Point = if big then { 1, 2 } else { 3, 4 };
+	show(p);
+	p = if !big then { 1, 2 } else { 3, 4 };
+	show(p);
+	q := if big then { 5 } else p;
+	show(q);
+	q = if big then p else { 8, 8 };
+	show(q);
+	q = if !big then { 1, 1 } else if big then { 2, 2 } else { 3, 3 };
+	show(q);
+	q = if !big then { 1, 1 } else if big then { x = 6 } else p;
+	show(q);
+	show(if big then { 11, 12 } else { 0, 0 });
+	show(choose(true)); show(choose(false));
+	println("%d %d", numbers(true), numbers(false));
+
+	if p == { 3, 4 } { print("same "); }
+	if p != { 3 } && p == { y = 4, x = 3 } { print("also "); }
+	while p == { 3, 4 } { p.x = 0; }
+	println(p == { 0, 4 });
+	show(twice(Point { 1, 2 })); show(twice(Point { 5, 5 }));
+	show((p + { 1, 1 }) * 2);
+	line: Line = { if big then { 1, 1 } else { 2, 2 }, { 3, 3 } };
+	line.to += { 0, 5 };
+	show(line.from); show(line.to);
+	println("");
+}

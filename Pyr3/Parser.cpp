@@ -399,9 +399,9 @@ AST_Expression* Parser::parse_choice() {
 	condition->condition = parse_binary(0);
 	if (!is(TOKEN_IDENT) || token()->value != "then") interpret->fail(token(), "Expected 'then' after condition, value is 'if a then b else c'");
 	eat();
-	condition->body_pass = parse_binary(0);
+	condition->body_pass = parse_side(0);
 	expect(TOKEN_KEYWORD_ELSE, "after value for 'then'");
-	condition->body_fail = parse_binary(0);
+	condition->body_fail = parse_side(0);
 	return condition;
 }
 
@@ -439,7 +439,7 @@ AST_Expression* Parser::parse_expression() {
 	assigment->operation = operation;
 	assigment->left = left;
 	mark_changed(left);
-	assigment->right = operation == BINOP_ASIGN ? parse_list_or_expression() : parse_expression();
+	assigment->right = operation == BINOP_ASIGN || is('{') ? parse_list_or_expression() : parse_expression();
 	return assigment;
 }
 
@@ -472,6 +472,9 @@ static BinaryOperator get_binary_operator(int token_type) {
 	return { 0, 0 };
 }
 
+//Also { 1, 2 }, body can't start behind operator, then and else
+AST_Expression* Parser::parse_side(int prec) { return is('{') ? parse_list() : parse_binary(prec); }
+
 AST_Expression* Parser::parse_binary(int prec) {
 	AST_Expression* left = parse_prefix();
 
@@ -486,7 +489,7 @@ AST_Expression* Parser::parse_binary(int prec) {
 		auto binary = make<AST_Binary>(eat());
 		binary->operation = op.operation;
 		binary->left = left;
-		binary->right = parse_binary(op.prec);
+		binary->right = parse_side(op.prec);
 		left = binary;
 	}
 }
@@ -1253,6 +1256,7 @@ AST_Expression* Parser::parse_while() {
  *  for value: 0..5 {
  *  for 0..5 {
  *  for value, key: array {
+ *  for value: { 1, 2, 3 } {
  */
 AST_Expression* Parser::parse_for() {
 	auto ast_for = make<AST_For>(eat());
@@ -1277,7 +1281,7 @@ AST_Expression* Parser::parse_for() {
 		expect(':', "in for");
 	}
 
-	ast_for->each = parse_binary(0);
+	ast_for->each = ast_for->value != NULL ? parse_side(0) : parse_binary(0);
 	if (is(TOKEN_RANGE)) {
 		auto range = make<AST_Range>(eat());
 		range->from = ast_for->each;

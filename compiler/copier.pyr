@@ -143,6 +143,7 @@ copy :: (old: *Node) -> *Node {
 			node.value = copy(old.value);
 		}
 		case NodeKind.CAST {
+			if has(old, IS_FROM_LIST) { return copy(old.left); }	//type can be other in the copy
 			node.type = copy(old.type);
 			node.left = copy(old.left);
 		}
