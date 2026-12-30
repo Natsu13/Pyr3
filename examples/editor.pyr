@@ -5,6 +5,7 @@
 //Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
+//Names are offered while writing or by Ctrl+Space: Tab writes the chosen one, arrows choose other and Enter writes it only behind them
 //Click into the output of running program lets you write to it: Enter sends the line, Ctrl+D ends the input and Escape goes back to the text
 //Errors are also underlined in the text until their line is changed. The compiler looks for them always a while after writing, nothing is saved or run for it
 //More files are in tabs: Ctrl+Tab goes to the next one, Ctrl+W closes it. The compiler is found alone or by --compiler=Release/Pyr3.exe behind the file
@@ -24,6 +25,7 @@ String :: #import "string";
 Document :: #import "lib/document";
 Colors :: #import "lib/colors";
 Places :: #import "lib/places";
+Names :: #import "lib/names";
 Process :: #import "process";
 System :: #import "system";
 #import "arrays";
@@ -99,6 +101,14 @@ Mark :: struct {
 marks: Array(Mark);
 marks_version := -1;
 
+//Names which can be written at the cursor
+items: Array(Names.Item);
+is_offered := false;
+is_chosen := false;			//by arrows
+chosen := 0;
+first_item := 0;			//visible one
+offered_from := 0;			//start of the written part on the line of the cursor
+
 //The compiler with --check, it runs next to the editor
 checker: Process.Running;
 checked_version := -1;		//of the text
@@ -168,8 +178,98 @@ write_file :: (it: *Document.Document, path: string) -> bool {
 	defer String.free(&content);
 	if !File.write(path, Document.view(&content)) { say("File can't be saved: " + path, true); return false; }
 	it.mark_saved();
+	is_offered = false;
+	Names.forget();		//it can be imported by other one
 	return true;
 }
+
+// ---------------------------------------- offered names
+offer :: (is_wanted: bool) {
+	is_offered = false;
+	if mode != .Edit || is_writing() || text.has_selection() || !has_colors() { return; }
+	line := text.lines.data + text.cursor.line;
+	before := if text.cursor.at > 0 then line.data[text.cursor.at - 1] else ' ';
+	if !is_wanted && !Names.is_letter(before) && !Names.is_number(before) && before != '.' && before != '#' { return; }
+	content := text.content();
+	defer String.free(&content);
+	position := text.cursor.at;
+	for i: 0..text.cursor.line - 1 { position += text.lines.data[i].count + (if text.has_returns then 2 else 1); }
+	start := Names.complete(name, Document.view(&content), position, &items);
+	offered_from = text.cursor.at - (position - start);
+	is_offered = items.count > 0;
+	is_chosen = false;
+	chosen = 0;
+	first_item = 0;
+}
+
+//Returns false when the key is for the text
+press_in_offered :: (key: Keyboard.Key) -> bool {
+	step := 0;
+	switch key {
+		case .Up { step = -1; }
+		case .Down { step = 1; }
+		case .PageUp { step = -MOST_OFFERED; }
+		case .PageDown { step = MOST_OFFERED; }
+		case .Escape { is_offered = false; return true; }
+		case .Tab, .Enter {
+			if is_shift || (key == .Enter && !is_chosen) { is_offered = false; return false; }
+			write_offered();
+			return true;
+		}
+		else { return false; }
+	}
+	is_chosen = true;
+	chosen = clamp(chosen + step, 0, items.count - 1);
+	first_item = clamp(first_item, chosen - MOST_OFFERED + 1, chosen);
+	return true;
+}
+MOST_OFFERED :: 8;
+
+write_offered :: () {
+	is_offered = false;
+	word := items.data[chosen].name;
+	text.select({ { text.cursor.line, offered_from }, text.cursor });
+	text.write(Document.view(word.data, word.count));
+	follow();
+}
+
+draw_offered :: () {
+	if !is_offered || mode != .Edit { return; }
+	rows := min(items.count, MOST_OFFERED);
+	names := 0.0;
+	details := 0.0;
+	for i: first_item..first_item + rows - 1 {
+		it := items.data + i;
+		names = max(names, Draw.text_width(Document.view(it.name.data, it.name.count), size));
+		details = max(details, Draw.text_width(Document.view(it.detail.data, min(it.detail.count, MOST_DETAIL)), size));
+	}
+	width := names + 2.0 * SPACE + (if details > 0.0 then details + 2.0 * SPACE else 0.0);
+	all := cast(f64) rows * height;
+	line := text.lines.data + text.cursor.line;
+	x := text_left() - from_left + width_to(line, offered_from) - SPACE;
+	x = max(min(x, map_left() - width), 0.0);
+	y := cast(f64) (text.cursor.line + 1) * height - top;
+	if y + all > text_height() && y - height - all >= 0.0 { y -= height + all; }
+	Draw.color(60, 66, 80);
+	Draw.rectangle(x - 1.0, y - 1.0, width + 2.0, all + 2.0);
+	Draw.color(32, 35, 42);
+	Draw.rectangle(x, y, width, all);
+	for i: 0..rows - 1 {
+		it := items.data + first_item + i;
+		row := y + cast(f64) i * height;
+		if first_item + i == chosen { Draw.color(44, 72, 110); Draw.rectangle(x, row, width, height); }
+		switch it.kind {
+			case .Procedure { Draw.color(232, 214, 140); }
+			case .Struct, .Enum, .Module { Draw.color(95, 205, 180); }
+			case .Keyword { Draw.color(200, 140, 230); }
+			else { Draw.color(220, 224, 232); }
+		}
+		Draw.text(Document.view(it.name.data, it.name.count), x + SPACE, row, size);
+		Draw.color(130, 137, 152);
+		Draw.text(Document.view(it.detail.data, min(it.detail.count, MOST_DETAIL)), x + names + 3.0 * SPACE, row, size);
+	}
+}
+MOST_DETAIL :: 50;
 
 //Returns if it was saved
 save :: (path: string) -> bool {
@@ -225,6 +325,8 @@ forget_known :: () {
 	text.first_changed = 0;
 	brackets_version = -1;
 	marks_version = -1;
+	is_offered = false;
+	Names.forget();
 	forget_check();
 	found_version = -1;
 	is_followed = false;
@@ -712,7 +814,7 @@ write_letters :: (letters: string, from: s64, to: s64) {
 	defer free(part.data);
 	if is_writing() { typed.type(part); show_typed(); return; }
 	switch mode {
-		case .Edit { text.type(part); follow(); }
+		case .Edit { text.type(part); follow(); offer(false); }
 		case .Ask { }
 		else { path.type(part); path_changed(); }
 	}
@@ -729,6 +831,11 @@ press :: (key: Keyboard.Key) {
 	if is_late() && !is_shortcut && key != .F5 { return; }
 	if is_writing() && press_in_input(key, is_shortcut) { return; }
 	if !(is_shortcut && (key == .C || key == .A)) { is_output_active = false; }
+	if is_shortcut && key == .Space { offer(true); return; }
+	if is_offered && !is_shortcut && press_in_offered(key) { return; }
+	was_offered := is_offered;
+	is_offered = false;
+	defer { if was_offered && key == .Backspace && !is_shortcut { offer(false); } }
 	if is_shortcut {
 		switch key {
 			case .Plus, .NumPlus { resize(size + 2.0, 0.0); return; }
@@ -1021,6 +1128,7 @@ drag_map :: (y: f64) {
 }
 
 click :: (x: s64, y: s64) {
+	is_offered = false;
 	is_output_active = false;
 	now := Time.clock();
 	is_same := now - click_time < 0.4 && abs(x - click_place.x) < 4 && abs(y - click_place.y) < 4;
@@ -1524,6 +1632,7 @@ draw :: (seconds: f64) {
 	draw_text();
 	draw_map();
 	draw_output();
+	draw_offered();
 	Draw.camera();
 	draw_tabs();
 	draw_bar();
@@ -1565,6 +1674,7 @@ prepare :: () {
 	checker_option = "--check=" + checker_file;
 	compiler = find_compiler();
 	modules_folder = Folder.join(Folder.folder_of(compiler), "modules");
+	Names.library = Folder.folder_of(compiler);
 }
 
 can_close :: () -> bool {

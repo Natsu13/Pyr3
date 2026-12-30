@@ -1,0 +1,29 @@
+main :: () { sp~ }   speed
+main :: () { help~ }   help_me<(count: s64) -> s64> help_you<()>
+main :: () { wh~   while
+main :: (first: s64, final: bool) { found := 1; { fourth := 2; } f~ }   final first found f32 f64 false ...
+main :: () { Shapes.~ }   all Color create move paint Point ...
+main :: () { Shapes.cr~ }   create<(name: string) -> *Shape, bool>
+main :: () { s: Shapes.Shape; s.~ }   name color points center move paint
+main :: () { s: *Shapes.Shape; s.center.~ }   x<f64> y<f64>
+main :: () { s, ok := Shapes.create("a"); s.p~ }   points<Array(Point)> paint<(it: *Shape, color: Color) -> bool>
+main :: () { for it: Shapes.all() { it.co~ } }   color<Color>
+main :: () { s: Shapes.Shape; s.points[0].~ }   x<f64> y<f64>
+main :: () { s: Shapes.Shape; for *point, i: s.points { point.~ } }   x<f64> y<f64>
+main :: () { s: Shapes.Shape; s.name.co~ }   count
+main :: () { s: Shapes.Shape; if s.color == .~ }   Red Green Blue
+main :: () { s: Shapes.Shape; switch s.color { case .Red { } case .~ } }   Red Green Blue
+main :: () { s: Shapes.Shape; s.paint(.G~); }   Green
+main :: () { Shapes.Color.~ }   Red Green Blue
+main :: () { color: Shapes.Color = .~ }   Red Green Blue
+main :: () { list: Shapes.Shape[5]; list[1].center.~; }   x<f64> y<f64>
+main :: () { //sp~ }  
+main :: () { a := "sp~"; }  
+main :: () { a := 5~; }  
+main :: () { nobody.~ }  
+main :: () { for i: 0..~ }  
+first :: () { if speed > ( { main :: () { sp~ }   speed
+first :: () { a := "not closed; } main :: () { sp~ }   speed
+#if OS == Windows { only_here :: 5; } main :: () { only~ }   only_here
+main :: () { Shapes. wh~   while
+#i~   if implicit import inline

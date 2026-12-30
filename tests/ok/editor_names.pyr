@@ -1,0 +1,79 @@
+//Completing from examples/editor.pyr. ~ in the text is the cursor, all files are only here
+Names :: #import "../../examples/lib/names";
+String :: #import "string";
+#import "arrays";
+
+SHAPES :: #text {
+//Shapes
+Color :: enum { Red; Green; Blue; }
+Point :: struct { x, y: f64; }
+Shape :: struct {
+	name: string;
+	color: Color;
+	points: Array(Point);
+	center: Point;
+}
+move :: (it: *Shape, x: f64) { }
+paint :: (it: *Shape, color: Color) -> bool { return true; }
+create :: (name: string) -> *Shape, bool { return 0, true; }
+all :: () -> Shape[] { nothing: Shape[]; return nothing; }
+};
+
+START :: #text {
+Shapes :: #import "shapes";
+#import "helpers";
+LIMIT :: 10;
+speed := 5;
+};
+
+try :: (code: string) {
+	text := START + "\n" + code;
+	position := find(text, "~");
+	text = text.substring(0, position) + text.substring(position + 1, text.count);
+	items: Array(Names.Item);
+	Names.complete("main.pyr", text, position, &items);
+	print("%s  ", String.replace(code, "\n", " "));
+	for *it, i: items {
+		if i == 6 { print(" ..."); break; }
+		print(" %s", to_string(it.name.data, it.name.count));
+		if it.detail.count > 0 && items.count < 4 { print("<%s>", to_string(it.detail.data, it.detail.count)); }
+	}
+	println();
+}
+
+main :: () {
+	Names.add_source("shapes.pyr", SHAPES);
+	Names.add_source("helpers.pyr", "help_me :: (count: s64) -> s64 { return count; }\nhelp_you :: () { }");
+
+	try("main :: () { sp~ }");
+	try("main :: () { help~ }");
+	try("main :: () { wh~");
+	try("main :: (first: s64, final: bool) { found := 1; { fourth := 2; } f~ }");
+	try("main :: () { Shapes.~ }");
+	try("main :: () { Shapes.cr~ }");
+	try("main :: () { s: Shapes.Shape; s.~ }");
+	try("main :: () { s: *Shapes.Shape; s.center.~ }");
+	try("main :: () { s, ok := Shapes.create(\"a\"); s.p~ }");
+	try("main :: () { for it: Shapes.all() { it.co~ } }");
+	try("main :: () { s: Shapes.Shape; s.points[0].~ }");
+	try("main :: () { s: Shapes.Shape; for *point, i: s.points { point.~ } }");
+	try("main :: () { s: Shapes.Shape; s.name.co~ }");
+	try("main :: () { s: Shapes.Shape; if s.color == .~ }");
+	try("main :: () { s: Shapes.Shape; switch s.color { case .Red { } case .~ } }");
+	try("main :: () { s: Shapes.Shape; s.paint(.G~); }");
+	try("main :: () { Shapes.Color.~ }");
+	try("main :: () { color: Shapes.Color = .~ }");
+	try("main :: () { list: Shapes.Shape[5]; list[1].center.~; }");
+	//Nothing is offered there
+	try("main :: () { //sp~ }");
+	try("main :: () { a := \"sp~\"; }");
+	try("main :: () { a := 5~; }");
+	try("main :: () { nobody.~ }");
+	try("main :: () { for i: 0..~ }");
+	//Not finished code above
+	try("first :: () { if speed > ( {\nmain :: () { sp~ }");
+	try("first :: () { a := \"not closed;\n}\nmain :: () { sp~ }");
+	try("#if OS == Windows { only_here :: 5; }\nmain :: () { only~ }");
+	try("main :: () { Shapes.\nwh~");
+	try("#i~");
+}

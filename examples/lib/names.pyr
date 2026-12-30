@@ -1,0 +1,847 @@
+//Which names can be written at some place, used by examples/editor.pyr:
+//  start := Names.complete("snake.pyr", text, position, &items);		the written part is from start to position
+//It works only with text of the files, so the code doesn't have to be right or finished. Everything what isn't sure is left out
+#import "arrays";
+#import "sort";
+Folder :: #import "folder";
+File :: #import "file";
+
+library := "";		//folder with prelude.pyr and modules
+
+Word :: struct { data: *char; count: s64; }		//part of the text, it isn't copied
+is_word :: (word: Word, text: string) -> bool {
+	if word.count != text.count { return false; }
+	for i: 0..word.count - 1 { if word.data[i] != text[i] { return false; } }
+	return true;
+}
+is_same :: (a: Word, b: Word) -> bool {
+	if a.count != b.count { return false; }
+	for i: 0..a.count - 1 { if a.data[i] != b.data[i] { return false; } }
+	return true;
+}
+lower :: (letter: char) -> char { return if letter >= 'A' && letter <= 'Z' then letter + 32 else letter; }
+is_before :: (a: Word, b: Word) -> bool {
+	for i: 0..min(a.count, b.count) - 1 {
+		x := lower(a.data[i]);
+		y := lower(b.data[i]);
+		if x != y { return x < y; }
+	}
+	return a.count < b.count;
+}
+starts_as :: (word: Word, start: Word) -> bool {
+	if word.count < start.count { return false; }
+	for i: 0..start.count - 1 { if lower(word.data[i]) != lower(start.data[i]) { return false; } }
+	return true;
+}
+
+Kind :: enum { Procedure; Struct; Enum; Module; Constant; Variable; Member; Value; Keyword; }
+Item :: struct {
+	kind: Kind;
+	name: Word;
+	detail: Word;		//arguments or type
+	order: s64;			//smaller is higher
+}
+
+Token_Kind :: enum { End; Word; Number; Text; Symbol; }
+Token :: struct {
+	kind: Token_Kind;
+	word: Word;
+	start: s64;
+	end: s64;
+	other: s64;			//the second bracket
+	is_open: bool;		//{ of #if, names from it are visible also behind it
+}
+Symbol :: struct {
+	kind: Kind;
+	name: s64;			//tokens
+	value: s64;			//type or value, for procedure it's (
+	is_typed: bool;		//value is type
+	is_loop: bool;		//value is what is gone through
+	index: s64;			//which one of returned values
+	from: s64;			//where it's visible
+	to: s64;
+	is_top: bool;
+}
+Source :: struct {
+	path: string;
+	text: string;
+	tokens: Array(Token);
+	comments: Array(s64);		//start and end
+	symbols: Array(Symbol);
+	imports: Array(s64);
+	visit: s64;
+}
+sources: Array(*Source);
+visit := 0;
+nothing: Token;
+
+// ---------------------------------------- files
+free :: (it: *Source) {
+	free(it.path.data);
+	free(it.text.data);
+	it.tokens.free();
+	it.comments.free();
+	it.symbols.free();
+	it.imports.free();
+	memory: ptr = it;		//not this procedure again
+	free(memory);
+}
+//Files can be changed, so they are read again
+forget :: () {
+	for it: sources { it.free(); }
+	sources.clear();
+	for it: missing { free(it.data); }
+	missing.clear();
+}
+missing: Array(string);		//so the disk isn't asked again and again
+copy :: (text: string) -> string { return text.substring(0, text.count); }
+
+add_source :: (path: string, text: string) -> *Source {
+	for i: 0..sources.count - 1 {
+		if sources[i].path == path { sources[i].free(); sources.remove(i); break; }
+	}
+	it: *Source = malloc(sizeof(Source));
+	it.path = copy(path);
+	it.text = copy(text);
+	read_tokens(it);
+	find_brackets(it);
+	read_symbols(it);
+	sources.add(it);
+	return it;
+}
+
+load :: (path: string) -> *Source {
+	for it: sources { if it.path == path { return it; } }
+	for it: missing { if it == path { return 0; } }
+	if !File.exists(path) { missing.add(copy(path)); return 0; }
+	text, is_read := File.read(path);
+	if !is_read { return 0; }
+	it := add_source(path, text);
+	free(text.data);
+	return it;
+}
+load_in :: (folder: string, name: string) -> *Source {
+	path := if folder == "" then copy(name) else Folder.join(folder, name);
+	defer free(path.data);
+	return load(path);
+}
+//Text is with quotes
+find_import :: (from: *Source, token: s64) -> *Source {
+	word := at(from, token).word;
+	if word.count < 3 { return 0; }
+	start := at(from, token).start + 1;
+	name := from.text.substring(start, word.count - 2);
+	folder := Folder.folder_of(from.path);
+	defer { free(name.data); free(folder.data); }
+	return find_file(folder, name);
+}
+find_file :: (folder: string, name: string) -> *Source {
+	full := name + ".pyr";
+	defer free(full.data);
+	found := load_in(folder, full);
+	if found == 0 { found = load_in(library, full); }
+	if found == 0 && library != "" {
+		modules := Folder.join(library, "modules");
+		defer free(modules.data);
+		found = load_in(modules, full);
+	}
+	return found;
+}
+
+// ---------------------------------------- tokens
+at :: (it: *Source, index: s64) -> *Token { return if index >= 0 && index < it.tokens.count then it.tokens.data + index else &nothing; }
+is_at :: (it: *Source, index: s64, text: string) -> bool {
+	token := at(it, index);
+	return token.kind != .Text && is_word(token.word, text);
+}
+is_name :: (it: *Source, index: s64) -> bool { return at(it, index).kind == .Word && !is_keyword(at(it, index).word); }
+
+is_letter :: (letter: char) -> bool { return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') || letter == '_'; }
+is_number :: (letter: char) -> bool { return letter >= '0' && letter <= '9'; }
+
+KEYWORDS: string[] = { "if", "else", "for", "while", "switch", "case", "return", "defer", "break", "continue", "true", "false", "enum", "struct",
+	"union", "cast", "operator", "typeof", "sizeof", "membersof", "then" };
+TYPES: string[] = { "s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64", "f32", "f64", "int", "float", "char", "rune", "bool", "string", "ptr" };
+DIRECTIVES: string[] = { "import", "param", "if", "inline", "file", "line", "column", "procedure", "expand", "caller", "method", "asm", "implicit", "must",
+	"foreign", "c_call", "export", "c_struct", "complete", "block", "below", "compare", "run", "test", "assert", "embed", "embed_text", "text", "compile_error" };
+is_keyword :: (word: Word) -> bool {
+	for it: KEYWORDS { if is_word(word, it) { return true; } }
+	return false;
+}
+
+read_tokens :: (it: *Source) {
+	SYMBOLS :: "::  :=  ->  ..  ==  !=  <=  >=  &&  ||  +=  -=  *=  /=  <<  >>  ";
+	text := it.text;
+	i := 0;
+	while i < text.count {
+		letter := text[i];
+		if letter == ' ' || letter == '\t' || letter == '\n' || letter == '\r' { i++; continue; }
+		start := i;
+		next := if i + 1 < text.count then text[i + 1] else ' ';
+		if letter == '/' && (next == '/' || next == '*') {
+			i += 2;
+			if next == '/' { while i < text.count && text[i] != '\n' { i++; } }
+			else {
+				while i < text.count && !(text[i] == '/' && text[i - 1] == '*' && i > start + 2) { i++; }
+				i++;
+			}
+			it.comments.add(start);
+			it.comments.add(i);
+			continue;
+		}
+		kind: Token_Kind = .Symbol;
+		if letter == '"' || letter == '\'' { //not finished one ends with the line, so the rest of the file is still code
+			kind = .Text;
+			i++;
+			while i < text.count && text[i] != letter && text[i] != '\n' { if text[i] == '\\' { i++; } i++; }
+			if i < text.count && text[i] == letter { i++; }
+			i = min(i, text.count);
+		}
+		else if is_letter(letter) {
+			kind = .Word;
+			while i < text.count && (is_letter(text[i]) || is_number(text[i])) { i++; }
+		}
+		else if is_number(letter) {
+			kind = .Number;
+			while i < text.count && (is_letter(text[i]) || is_number(text[i]) || (text[i] == '.' && i + 1 < text.count && is_number(text[i + 1]))) { i++; }
+		}
+		else {
+			i++;
+			q := 0;
+			while q < SYMBOLS.count { if SYMBOLS[q] == letter && SYMBOLS[q + 1] == next { i++; break; } q += 4; }
+		}
+		it.tokens.add({ kind, { text.data + start, i - start }, start, i, 0, false });
+	}
+}
+
+closing_of :: (letter: char) -> char { return if letter == '(' then ')' else if letter == '[' then ']' else if letter == '{' then '}' else ' '; }
+is_bracket :: (it: *Source, index: s64) -> bool { token := at(it, index); return token.kind == .Symbol && closing_of(token.word.data[0]) != ' '; }
+
+//Name with :: at the start of line can't be inside of anything, so one missing bracket doesn't break the rest
+find_brackets :: (it: *Source) {
+	open: Array(s64);
+	defer open.free();
+	for i: 0..it.tokens.count - 1 {
+		token := at(it, i);
+		is_first := token.start == 0 || it.text[token.start - 1] == '\n';
+		if is_first && token.kind == .Word && is_at(it, i + 1, "::") {
+			for q: 0..open.count - 1 { at(it, open[q]).other = i; }
+			open.clear();
+		}
+		if token.kind != .Symbol { continue; }
+		letter := token.word.data[0];
+		if closing_of(letter) != ' ' { open.add(i); continue; }
+		if letter != ')' && letter != ']' && letter != '}' { continue; }
+		place := open.count - 1;
+		while place >= 0 && closing_of(at(it, open[place]).word.data[0]) != letter {
+			if letter != '}' && is_at(it, open[place], "{") { place = -1; break; }
+			place--;
+		}
+		if place < 0 { token.other = i; continue; }
+		token.other = open[place];
+		while open.count > place { at(it, open.pop()).other = i; }
+	}
+	for q: 0..open.count - 1 { at(it, open[q]).other = it.tokens.count; }
+}
+
+//The first one of these which isn't in brackets
+find_symbol :: (it: *Source, from: s64, first: string, second: string) -> s64 {
+	i := from;
+	while i < it.tokens.count {
+		if is_at(it, i, first) || is_at(it, i, second) { return i; }
+		if is_at(it, i, "}") { return i; }
+		i = if is_bracket(it, i) then max(at(it, i).other, i + 1) else i + 1;
+	}
+	return i;
+}
+
+// ---------------------------------------- symbols
+read_symbols :: (it: *Source) {
+	blocks: Array(s64);
+	defer blocks.free();
+	i := 0;
+	while i < it.tokens.count {
+		while blocks.count > 0 && i >= at(it, blocks[blocks.count - 1]).other { blocks.pop(); }
+		end := it.text.count;
+		is_top := true;
+		for << block: blocks {
+			if at(it, block).is_open { continue; }
+			end = end_of(it, block);
+			is_top = false;
+			break;
+		}
+		i = read_symbol(it, i, end, is_top, &blocks);
+	}
+}
+end_of :: (it: *Source, open: s64) -> s64 { return if at(it, open).other < it.tokens.count then at(it, at(it, open).other).start else it.text.count; }
+
+is_statement :: (it: *Source, i: s64) -> bool {
+	return i == 0 || is_at(it, i - 1, ";") || is_at(it, i - 1, "{") || is_at(it, i - 1, "}") || (is_at(it, i - 1, "param") && is_at(it, i - 2, "#"));
+}
+
+//Returns the next token
+read_symbol :: (it: *Source, i: s64, end: s64, is_top: bool, blocks: *Array(s64)) -> s64 {
+	token := at(it, i);
+	if is_at(it, i, "{") {
+		if is_at(it, token.other + 1, "else") && token.is_open { at(it, token.other + 2).is_open = is_at(it, token.other + 2, "{"); }
+		blocks.add(i);
+		return i + 1;
+	}
+	if is_at(it, i, "#") {
+		if is_at(it, i + 1, "if") {
+			open := find_symbol(it, i + 2, "{", ";");
+			if is_at(it, open, "{") { at(it, open).is_open = true; }
+		}
+		if is_at(it, i + 1, "import") && !is_at(it, i - 1, "::") { it.imports.add(i + 2); return i + 3; }
+		return i + 2;
+	}
+	if is_at(it, i, "(") && !is_name(it, i - 1) { read_arguments(it, i); return i + 1; }
+	if !is_name(it, i) || is_at(it, i - 1, ".") { return i + 1; }
+
+	if is_at(it, i + 1, "::") {
+		value := i + 2;
+		kind: Kind = .Constant;
+		if is_at(it, value, "(") { kind = .Procedure; }
+		if is_at(it, value, "struct") || is_at(it, value, "union") { kind = .Struct; }
+		if is_at(it, value, "enum") { kind = .Enum; }
+		if is_at(it, value, "#") && (is_at(it, value + 1, "import") || is_at(it, value + 1, "runtime")) { kind = .Module; }
+		it.symbols.add({ kind, i, value, false, false, 0, if is_top then 0 else token.end, end, is_top });
+		if kind == .Struct || kind == .Enum {
+			open := find_symbol(it, value, "{", ";");
+			if is_at(it, open, "{") { return at(it, open).other + 1; }
+		}
+		return value;
+	}
+
+	last := i;
+	while is_at(it, last + 1, ",") && is_name(it, last + 2) { last += 2; }
+	names := (last - i) / 2;
+	before := i - 1;
+	if is_at(it, before, "*") { before--; }
+	if is_at(it, before, "<<") { before--; }
+	if is_at(it, before, "for") && is_at(it, last + 1, ":") {
+		open := find_symbol(it, last + 2, "{", ";");
+		to := if is_at(it, open, "{") then end_of(it, open) else at(it, open).end;
+		for q: 0..names { it.symbols.add({ .Variable, i + q * 2, last + 2, false, true, q, token.start, to, false }); }
+		return last + 2;
+	}
+	if !is_statement(it, i) { return i + 1; }
+	is_typed := is_at(it, last + 1, ":");
+	if !is_typed && !is_at(it, last + 1, ":=") { return i + 1; }
+	kind: Kind = if is_at(it, i - 1, "param") then .Constant else .Variable;
+	value := last + 2;
+	for q: 0..names {
+		index := q;
+		if !is_typed && q > 0 { //a, b := 1, 2;
+			comma := find_symbol(it, value, ",", ";");
+			if is_at(it, comma, ",") { value = comma + 1; }
+		}
+		if !is_typed && is_at(it, value - 1, ",") { index = 0; }
+		it.symbols.add({ kind, i + q * 2, value, is_typed, false, index, if is_top then 0 else at(it, last).end, end, is_top });
+	}
+	return last + 2;
+}
+
+//Of procedure, they are visible to the end of its body
+read_arguments :: (it: *Source, open: s64) {
+	close := at(it, open).other;
+	if !is_name(it, open + 1) || !(is_at(it, open + 2, ":") || is_at(it, open + 2, ":=")) { return; }
+	body := close + 1;
+	while body < it.tokens.count && !is_at(it, body, "{") && !is_at(it, body, ";") && !is_at(it, body, ",") && !is_at(it, body, ")") {
+		body = if is_bracket(it, body) then max(at(it, body).other, body) + 1 else body + 1;
+	}
+	to := if is_at(it, body, "{") then end_of(it, body) else end_of(it, open);
+	i := open + 1;
+	while i < close {
+		if is_name(it, i) && (is_at(it, i + 1, ":") || is_at(it, i + 1, ":=")) {
+			it.symbols.add({ .Variable, i, i + 2, is_at(it, i + 1, ":"), false, 0, at(it, open).start, to, false });
+		}
+		i = find_symbol(it, i, ",", ")") + 1;
+	}
+}
+
+//Members of struct or values of enum
+read_members :: (it: *Source, value: s64, members: *Array(Symbol)) {
+	open := find_symbol(it, value, "{", ";");
+	if !is_at(it, open, "{") { return; }
+	close := at(it, open).other;
+	is_enum := is_at(it, value, "enum");
+	i := open + 1;
+	while i < close {
+		last := i;
+		while is_at(it, last + 1, ",") && is_name(it, last + 2) { last += 2; }
+		if is_name(it, i) {
+			for q: 0..(last - i) / 2 {
+				members.add({ if is_enum then .Value else .Member, i + q * 2, last + 2, is_at(it, last + 1, ":"), false, 0, 0, 0, false });
+			}
+		}
+		i = find_symbol(it, last, ";", ";") + 1;
+	}
+}
+
+// ---------------------------------------- searching
+new_visit :: () { visit++; }
+
+prelude :: () -> *Source {
+	if library == "" { return 0; }
+	return load_in(library, "prelude.pyr");
+}
+
+//Files whose names are visible in this one, with it
+add_visible :: (it: *Source, list: *Array(*Source)) {
+	if it == 0 || it.visit == visit { return; }
+	it.visit = visit;
+	list.add(it);
+	for i: 0..it.imports.count - 1 { add_visible(find_import(it, it.imports[i]), list); }
+}
+visible_from :: (it: *Source) -> Array(*Source) {
+	list: Array(*Source);
+	new_visit();
+	add_visible(it, &list);
+	add_visible(prelude(), &list);
+	return list;
+}
+
+find_top :: (it: *Source, word: Word) -> *Symbol {
+	for *symbol: it.symbols { if symbol.is_top && is_same(at(it, symbol.name).word, word) { return symbol; } }
+	return 0;
+}
+//The most inner one
+find_name :: (it: *Source, word: Word, position: s64) -> *Source, *Symbol {
+	found: *Symbol = 0;
+	for *symbol: it.symbols {
+		if position < symbol.from || position > symbol.to || !is_same(at(it, symbol.name).word, word) { continue; }
+		if found == 0 || symbol.from >= found.from { found = symbol; }
+	}
+	if found != 0 { return it, found; }
+	list := visible_from(it);
+	defer list.free();
+	for other: list {
+		found = find_top(other, word);
+		if found != 0 { return other, found; }
+	}
+	return it, found;
+}
+
+// ---------------------------------------- types
+Type :: struct {
+	source: *Source;	//0 when it isn't known
+	token: s64;
+	taken: s64;			//how many [] behind it are already used
+}
+Value_Kind :: enum { Unknown; Object; Name; Module; Procedure; }		//Name is type itself
+Value :: struct {
+	kind: Value_Kind;
+	type: Type;
+	source: *Source;	//of the module or procedure
+	symbol: *Symbol;
+	is_method: bool;
+	next: s64;			//token behind it
+}
+unknown: Value;
+unknown_type: Type;
+MOST_DEEP :: 30;
+depth := 0;
+
+is_known :: (type: Type) -> bool { return type.source != 0; }
+
+basic_type :: (name: string) -> Type {
+	it := load("basic types");
+	if it == 0 {
+		all := "string s64 f64 bool";
+		it = add_source("basic types", all);
+	}
+	for i: 0..it.tokens.count - 1 { if is_at(it, i, name) { return { it, i, 0 }; } }
+	return unknown_type;
+}
+
+skip_pointers :: (type: Type) -> s64 {
+	i := type.token;
+	while is_at(type.source, i, "*") || is_at(type.source, i, "$") { i++; }
+	return i;
+}
+//The last word of the name
+last_of :: (type: Type) -> s64 {
+	i := skip_pointers(type);
+	while is_at(type.source, i + 1, ".") && is_name(type.source, i + 2) { i += 2; }
+	return i;
+}
+skip_type :: (it: *Source, token: s64) -> s64 {
+	type: Type = { it, token, 0 };
+	i := last_of(type) + 1;
+	while is_at(it, i, "(") || is_at(it, i, "[") { i = max(at(it, i).other, i) + 1; }
+	return i;
+}
+arrays_of :: (type: Type) -> s64 {
+	i := last_of(type) + 1;
+	if is_at(type.source, i, "(") { i = at(type.source, i).other + 1; }
+	count := 0;
+	while is_at(type.source, i, "[") { count++; i = max(at(type.source, i).other, i) + 1; }
+	return count - type.taken;
+}
+
+find_type :: (type: Type) -> *Source, *Symbol {
+	it := type.source;
+	symbol: *Symbol = 0;
+	if it == 0 || depth > MOST_DEEP { return it, symbol; }
+	depth++;
+	defer { depth--; }
+	i := skip_pointers(type);
+	if !is_name(it, i) { return it, symbol; }
+	it, symbol = find_name(it, at(it, i).word, at(it, i).start);
+	while symbol != 0 && symbol.kind == .Module && is_at(type.source, i + 1, ".") {
+		module := module_of(it, symbol);
+		i += 2;
+		symbol = 0;
+		if module == 0 { return it, symbol; }
+		it = module;
+		symbol = find_top(module, at(type.source, i).word);
+	}
+	if symbol != 0 && symbol.kind == .Constant { //other name for it
+		other: Type = { it, symbol.value, 0 };
+		return find_type(other);
+	}
+	return it, symbol;
+}
+
+module_of :: (it: *Source, symbol: *Symbol) -> *Source {
+	if is_at(it, symbol.value + 1, "runtime") { return load_in(library, "runtime.pyr"); }
+	return find_import(it, symbol.value + 2);
+}
+
+//Of numbers[0], also for Array and Map
+element_of :: (type: Type) -> Type {
+	if !is_known(type) { return type; }
+	if arrays_of(type) > 0 { type.taken++; return type; }
+	it := type.source;
+	open := last_of(type) + 1;
+	if !is_at(it, open, "(") { return unknown_type; }
+	first: Type = { it, open + 1, 0 };
+	comma := find_symbol(it, open + 1, ",", ")");
+	if is_at(it, comma, ",") { first.token = comma + 1; }		//key is before it
+	return first;
+}
+
+result_of :: (it: *Source, symbol: *Symbol, index: s64) -> Type {
+	i := at(it, symbol.value).other + 1;
+	if !is_at(it, i, "->") { return unknown_type; }
+	i++;
+	if is_at(it, i, "(") { i++; }
+	for 1..index {
+		i = skip_type(it, i);
+		if !is_at(it, i, ",") { return unknown_type; }
+		i++;
+	}
+	return { it, i, 0 };
+}
+
+object :: (type: Type, next: s64) -> Value {
+	value: Value;
+	if is_known(type) { value.kind = .Object; value.type = type; }
+	value.next = next;
+	return value;
+}
+
+type_of :: (it: *Source, symbol: *Symbol) -> Type {
+	if symbol.is_typed { return { it, symbol.value, 0 }; }
+	if depth > MOST_DEEP { return unknown_type; }
+	depth++;
+	defer { depth--; }
+	value := evaluate(it, symbol.value, it.tokens.count, symbol.index);
+	if value.kind != .Object { return unknown_type; }
+	if !symbol.is_loop { return value.type; }
+	if is_at(it, value.next, "..") { return basic_type("s64"); }
+	return if symbol.index == 0 then element_of(value.type) else basic_type("s64");
+}
+
+symbol_value :: (it: *Source, symbol: *Symbol, next: s64) -> Value {
+	value: Value;
+	value.next = next;
+	value.source = it;
+	value.symbol = symbol;
+	switch symbol.kind {
+		case .Module {
+			value.source = module_of(it, symbol);
+			if value.source != 0 { value.kind = .Module; }
+		}
+		case .Struct, .Enum { value.kind = .Name; value.type = { it, symbol.name, 0 }; }
+		case .Procedure { value.kind = .Procedure; }
+		case .Variable, .Member { return object(type_of(it, symbol), next); }
+		case .Constant {
+			if depth > MOST_DEEP { return value; }
+			depth++;
+			value = evaluate(it, symbol.value, it.tokens.count, 0);
+			depth--;
+			value.next = next;
+		}
+	}
+	return value;
+}
+
+//Value of the expression from this token, it stops before end. Index is which one of returned values
+evaluate :: (it: *Source, start: s64, end: s64, index: s64) -> Value {
+	i := start;
+	while is_at(it, i, "*") || is_at(it, i, "&") || is_at(it, i, "-") { i++; }
+	token := at(it, i);
+	value: Value;
+	if i >= end { return value; }
+	if token.kind == .Text { value = object(basic_type("string"), i + 1); }
+	else if token.kind == .Number { value = object(basic_type("s64"), i + 1); }
+	else if is_at(it, i, "cast") {
+		type: Type = { it, i + 2, 0 };
+		return object(type, at(it, i + 1).other + 1);
+	}
+	else if is_at(it, i, "if") {
+		then_at := i;
+		while then_at < end && !is_at(it, then_at, "then") && !is_at(it, then_at, ";") { then_at++; }
+		if !is_at(it, then_at, "then") { return value; }
+		return evaluate(it, then_at + 1, end, index);
+	}
+	else if is_at(it, i, "(") {
+		value = evaluate(it, i + 1, end, 0);
+		value.next = token.other + 1;
+	}
+	else if is_name(it, i) {
+		source, symbol := find_name(it, token.word, token.start);
+		if symbol == 0 { return value; }
+		value = symbol_value(source, symbol, i + 1);
+	}
+	while value.kind != .Unknown && value.next < end {
+		next := value.next;
+		if is_at(it, next, ".") && is_name(it, next + 1) { value = member_of(it, value, next + 1); }
+		else if is_at(it, next, "[") { value = object(element_of(value.type), at(it, next).other + 1); }
+		else if is_at(it, next, "(") {
+			after := at(it, next).other + 1;
+			if value.kind == .Procedure {
+				is_last := !(is_at(it, after, ".") || is_at(it, after, "[")) || after >= end;
+				value = object(result_of(value.source, value.symbol, if is_last then index else 0), after);
+			}
+			else if value.kind == .Name { value = object(value.type, after); }
+			else { return unknown; }
+		}
+		else { break; }
+	}
+	return value;
+}
+
+member_of :: (it: *Source, value: Value, token: s64) -> Value {
+	word := at(it, token).word;
+	if value.kind == .Module {
+		symbol := find_top(value.source, word);
+		if symbol == 0 { return unknown; }
+		return symbol_value(value.source, symbol, token + 1);
+	}
+	if value.kind == .Name { return object(value.type, token + 1); }		//Color.Red
+	if value.kind != .Object { return unknown; }
+	if is_word(word, "count") && (arrays_of(value.type) > 0 || is_text(value.type)) { return object(basic_type("s64"), token + 1); }
+	source, symbol := find_type(value.type);
+	if symbol != 0 && symbol.kind == .Struct && arrays_of(value.type) == 0 {
+		members: Array(Symbol);
+		defer members.free();
+		read_members(source, symbol.value, &members);
+		for *member: members { if is_same(at(source, member.name).word, word) { return symbol_value(source, member, token + 1); } }
+	}
+	list := methods_places(it, source);
+	defer list.free();
+	for other: list {
+		for *symbol: other.symbols {
+			if symbol.kind != .Procedure || !symbol.is_top || !is_same(at(other, symbol.name).word, word) || !is_method_of(other, symbol, value.type) { continue; }
+			result := symbol_value(other, symbol, token + 1);
+			result.is_method = true;
+			return result;
+		}
+	}
+	return unknown;
+}
+is_text :: (type: Type) -> bool { return arrays_of(type) == 0 && is_at(type.source, skip_pointers(type), "string"); }
+
+//Procedure for the type can be visible here or it's in the file with the type
+methods_places :: (it: *Source, source: *Source) -> Array(*Source) {
+	list := visible_from(it);
+	if source != 0 { add_visible(source, &list); }
+	return list;
+}
+
+is_method_of :: (it: *Source, symbol: *Symbol, type: Type) -> bool {
+	first := symbol.value + 1;
+	if !is_name(it, first) || !is_at(it, first + 1, ":") { return false; }
+	wanted: Type = { it, first + 2, 0 };
+	arrays := arrays_of(type) > 0;
+	if arrays != (arrays_of(wanted) > 0) { return false; }
+	i := skip_pointers(wanted);
+	if is_at(it, i - 1, "$") { return arrays; }		//anything, that would be everywhere
+	return is_same(at(it, last_of(wanted)).word, at(type.source, last_of(type)).word);
+}
+
+//Start of a.b[1].c(2) which ends with this token
+chain_start :: (it: *Source, last: s64) -> s64 {
+	i := last;
+	while i >= 0 {
+		if is_at(it, i, ")") || is_at(it, i, "]") {
+			open := at(it, i).other;
+			if open >= i { return -1; }
+			if is_name(it, open - 1) || is_at(it, open - 1, "]") || is_at(it, open - 1, ")") { i = open - 1; continue; }
+			return if is_at(it, i, ")") then open else -1;
+		}
+		if at(it, i).kind != .Text && !is_name(it, i) { return -1; }
+		if !is_at(it, i - 1, ".") { return i; }
+		i -= 2;
+	}
+	return -1;
+}
+
+// ---------------------------------------- items
+detail_of :: (it: *Source, symbol: *Symbol) -> Word {
+	word: Word;
+	first := at(it, symbol.value);
+	if symbol.kind == .Module { word = at(it, symbol.value + 2).word; return word; }
+	if symbol.kind != .Procedure && !symbol.is_typed { return word; }
+	word.data = first.word.data;
+	last := symbol.value;
+	if symbol.kind == .Procedure {
+		last = first.other;
+		if is_at(it, last + 1, "->") {
+			last += 2;
+			if is_at(it, last, "(") { last = at(it, last).other; }
+			else {
+				last = skip_type(it, last) - 1;
+				while is_at(it, last + 1, ",") { last = skip_type(it, last + 2) - 1; }
+			}
+		}
+	}
+	else { last = skip_type(it, last) - 1; }
+	word.count = max(at(it, last).end - first.start, 0);
+	for i: 0..word.count - 1 { if word.data[i] == '\n' || word.data[i] == '\r' { word.count = i; break; } }
+	return word;
+}
+
+add_item :: (items: *Array(Item), written: Word, item: Item) {
+	if !starts_as(item.name, written) || is_same(item.name, written) { return; }
+	for *it: items { if is_same(it.name, item.name) { return; } }		//the same procedure for other types
+	items.add(item);
+}
+add_symbol :: (items: *Array(Item), written: Word, it: *Source, symbol: *Symbol, order: s64) {
+	add_item(items, written, { symbol.kind, at(it, symbol.name).word, detail_of(it, symbol), order });
+}
+add_words :: (items: *Array(Item), written: Word, words: string[], order: s64) {
+	none: Word;
+	for it: words { add_item(items, written, { .Keyword, { it.data, it.count }, none, order }); }
+}
+
+add_members :: (items: *Array(Item), written: Word, it: *Source, value: Value) {
+	if value.kind == .Module {
+		for *symbol: value.source.symbols { if symbol.is_top { add_symbol(items, written, value.source, symbol, 0); } }
+		return;
+	}
+	if value.kind != .Object && value.kind != .Name { return; }
+	source, symbol := find_type(value.type);
+	is_array := arrays_of(value.type) > 0;
+	if value.kind == .Name && (symbol == 0 || symbol.kind != .Enum) { return; }
+	if !is_array && symbol != 0 && (symbol.kind == .Struct || value.kind == .Name) {
+		members: Array(Symbol);
+		read_members(source, symbol.value, &members);
+		for *member, i: members { add_symbol(items, written, source, member, i); }
+		members.free();
+	}
+	if value.kind == .Name { return; }
+	if is_array || is_text(value.type) {
+		words: string[2] = { "count", "data" };
+		add_words(items, written, words, 0);
+	}
+	list := methods_places(it, source);
+	defer list.free();
+	for other: list {
+		for *symbol: other.symbols {
+			if symbol.kind == .Procedure && symbol.is_top && is_method_of(other, symbol, value.type) { add_symbol(items, written, other, symbol, 1000); }
+		}
+	}
+}
+
+//Values of enum for .Red, dot is the first token
+add_expected :: (items: *Array(Item), written: Word, it: *Source, dot: s64) {
+	value: Value;
+	before := dot - 1;
+	i := dot - 1;
+	while i >= 0 && !is_at(it, i, "case") && !is_at(it, i, "{") && !is_at(it, i, ";") && !is_at(it, i, "}") { i--; }
+	if is_at(it, i, "case") {
+		open := outer_bracket(it, i);
+		i = open;
+		while i >= 0 && !is_at(it, i, "switch") && !is_at(it, i, ";") { i--; }
+		if is_at(it, i, "switch") { value = evaluate(it, i + 1, open, 0); }
+	}
+	else if is_at(it, before, "==") || is_at(it, before, "!=") || is_at(it, before, "=") {
+		start := chain_start(it, before - 1);
+		if start >= 0 && is_at(it, before, "=") && is_at(it, start - 1, ":") {
+			type: Type = { it, start, 0 };
+			value = object(type, before);
+		}
+		else if start >= 0 { value = evaluate(it, start, before, 0); }
+	}
+	else if is_at(it, before, "(") || is_at(it, before, ",") {
+		open := outer_bracket(it, dot);
+		if !is_at(it, open, "(") { return; }
+		index := 0;
+		for q: open + 1..before { if is_at(it, q, ",") && outer_bracket(it, q) == open { index++; } }
+		start := chain_start(it, open - 1);
+		if start < 0 { return; }
+		called := evaluate(it, start, open, 0);
+		if called.kind != .Procedure { return; }
+		if called.is_method { index++; }
+		argument := called.symbol.value + 1;
+		for 1..index { argument = find_symbol(called.source, argument, ",", ")") + 1; }
+		if !is_at(called.source, argument + 1, ":") { return; }
+		type: Type = { called.source, argument + 2, 0 };
+		value = object(type, open);
+	}
+	if value.kind != .Object && value.kind != .Name { return; }
+	source, symbol := find_type(value.type);
+	if symbol == 0 || symbol.kind != .Enum || arrays_of(value.type) > 0 { return; }
+	value.kind = .Name;
+	add_members(items, written, it, value);
+}
+outer_bracket :: (it: *Source, token: s64) -> s64 {
+	i := token - 1;
+	while i >= 0 {
+		if is_bracket(it, i) { return i; }
+		if is_at(it, i, ")") || is_at(it, i, "]") || is_at(it, i, "}") { i = min(at(it, i).other, i); }
+		i--;
+	}
+	return -1;
+}
+
+//Items are valid until the next call, returned is start of the written part. The text is from the file which can be changed
+complete :: (path: string, text: string, position: s64, items: *Array(Item)) -> s64 {
+	items.clear();
+	it := add_source(if path == "" then "New file" else path, text);
+	start := position;
+	while start > 0 && (is_letter(text[start - 1]) || is_number(text[start - 1])) { start--; }
+	written: Word = { it.text.data + start, position - start };
+	if start < position && is_number(text[start]) { return start; }
+	for i: 0..it.comments.count / 2 - 1 { if position > it.comments[i * 2] && position <= it.comments[i * 2 + 1] { return start; } }
+	token := it.tokens.count;		//the first one from the start
+	while token > 0 && at(it, token - 1).start >= start { token--; }
+	last := token - 1;
+	if at(it, last).kind == .Text && position < at(it, last).end { return start; }
+	if at(it, last).kind == .Text && position == at(it, last).end && (at(it, last).word.count < 2 || text[position - 1] != text[at(it, last).start]) { return start; }
+
+	if is_at(it, last, ".") && at(it, last).end == start {
+		chain := chain_start(it, last - 1);
+		if at(it, last - 1).end == at(it, last).start && chain >= 0 { add_members(items, written, it, evaluate(it, chain, last, 0)); }
+		else { add_expected(items, written, it, last); }
+	}
+	else if is_at(it, last, "#") { add_words(items, written, DIRECTIVES, 0); }
+	else if !is_at(it, last, "..") || written.count > 0 {
+		for *symbol: it.symbols {
+			if !symbol.is_top && position >= symbol.from && position <= symbol.to && symbol.name != token { add_symbol(items, written, it, symbol, 0); }
+		}
+		list := visible_from(it);
+		defer list.free();
+		for source, i: list {
+			for *symbol: source.symbols { if symbol.is_top && !(source == it && symbol.name == token) { add_symbol(items, written, source, symbol, if i == 0 then 1 else 2); } }
+		}
+		add_words(items, written, KEYWORDS, 1);
+		add_words(items, written, TYPES, 1);
+	}
+	sort(items.list(), (a: Item, b: Item) -> bool { return if a.order != b.order then a.order < b.order else is_before(a.name, b.name); });
+	return start;
+}

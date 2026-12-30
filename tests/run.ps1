@@ -227,7 +227,7 @@ if ($isArm) { $folders += "$PSScriptRoot\arm64\*.pyr" }
 if ($isWasm) { $folders += "$PSScriptRoot\wasm\*.pyr" }
 $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'errors\run_asm', 'linux\syscall' #others for ARM64 are in arm64
 #Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
-$not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'editor_places', 'file_module', 'folder_module', 'garbage_collector', 'http_module', 'https_module', 'input_module', 'memory_places', 'net_module', 'prelude_own', 'process_module',
+$not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'editor_names', 'editor_places', 'file_module', 'folder_module', 'garbage_collector', 'http_module', 'https_module', 'input_module', 'memory_places', 'net_module', 'prelude_own', 'process_module',
     'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow', 'window_module', 'draw_module', 'clipboard_module', 'storage_module'
 #Window needs running desktop, programs find it by DISPLAY
 $hasScreen = $false
