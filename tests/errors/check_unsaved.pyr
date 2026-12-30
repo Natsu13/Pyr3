@@ -1,0 +1,7 @@
+//run: --check --unsaved=tests/errors/import/unsaved_lib.pyr=tests/errors/check_unsaved.txt
+//Text of the imported file is in check_unsaved.txt, there double_of has other argument and new_one is only there
+Lib :: #import "import/unsaved_lib";
+main :: () {
+	Lib.new_one();
+	Lib.double_of(5);
+}

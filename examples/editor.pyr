@@ -497,6 +497,7 @@ can_close_tabs :: () -> bool {
 	checker.stop();
 	checked_version = text.version;		//no other check
 	File.delete(checker_file);
+	for it: unsaved_files { File.delete(it); }
 	return true;
 }
 
@@ -752,7 +753,14 @@ check :: () {
 	checked_name = Folder.name_of(source);
 	checker_output.load("");
 	checker_start = Time.clock();
-	checker = Process.launch(compiler, { checker_option, source });
+	options: Array(string);
+	options.add(checker_option);
+	made := options.count;
+	add_unsaved(&options);
+	options.add(source);
+	checker = Process.launch(compiler, options.list());
+	for i: made..options.count - 2 { free(options[i].data); }
+	options.free();
 }
 BEFORE_CHECK :: 0.4;		//seconds without writing
 LONGEST_CHECK :: 10.0;
@@ -796,6 +804,27 @@ is_part :: () -> bool {
 	return false;
 }
 modules_folder := "";
+unsaved_files: Array(string);	//with texts of other tabs, they are deleted at the end
+
+//The compiler gets also what is written in other tabs
+add_unsaved :: (options: *Array(string)) {
+	used := 0;
+	for i: 0..tabs.count - 1 {
+		path := tab_name(i);
+		if i == active || !is_tab_changed(i) || path == "" || !is_code_file(path) || !File.exists(path) { continue; }
+		if used == unsaved_files.count { unsaved_files.add(checker_file.substring(0, checker_file.count - 4) + "-" + to_string(used) + ".pyr"); }
+		content := tabs.data[i].text.content();
+		is_written := File.write(unsaved_files[used], Document.view(&content));
+		String.free(&content);
+		if !is_written { continue; }
+		start := "--unsaved=" + path;
+		option := start + "=";
+		options.add(option + unsaved_files[used]);
+		free(start.data);
+		free(option.data);
+		used++;
+	}
+}
 
 //For text which is checked, every editor has its own
 temporary_file :: () -> string {

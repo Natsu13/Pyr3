@@ -285,6 +285,17 @@ import_module :: (directive: *Node) {
 	resolve_directives(block);
 }
 
+Unsaved :: struct { path: string; text: string; }
+unsaved: Array(Unsaved);	//--unsaved, texts for whole paths of imported files
+
+//Text from --unsaved when it's there for this file
+unsaved_text :: (path: string, code: string) -> string {
+	if unsaved.count == 0 { return code; }
+	path = full_path(path);
+	for <<it: unsaved { if it.path == path { return it.text; } }
+	return code;
+}
+
 //Next to the file with #import, then in same places as the main file and then in folder with modules. Extension .pyr is optional
 find_import :: (directive: *Node) -> string, string {
 	name := directive.value.text;
@@ -297,7 +308,7 @@ find_import :: (directive: *Node) -> string, string {
 			if place == 2 { path = join(folder_of(exe_file()), file); }
 			if place == 3 { path = join(join(folder_of(exe_file()), "modules"), file); }
 			code, ok := File.read(path);
-			if ok { return path, code; }
+			if ok { return path, unsaved_text(path, code); }
 		}
 	}
 	fail(directive.value.token, "File '%' for import not found", name);

@@ -67,6 +67,7 @@ print_help :: () {
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
 	println("  --check             print only errors, nothing runs. --check=other.txt reads the code from there, for example text which isn't saved yet");
+	println("  --unsaved=lib.pyr=other.txt  with --check, the same for imported file. It can be there more times");
 	println("  --target=name       platform for --build, windows-x64, linux-x64, linux-arm64 or wasm. --build=name.html is page with it");
 	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
 	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
@@ -80,6 +81,20 @@ print_help :: () {
 }
 
 option_value :: (argument: string, name: string) -> string { return substring(argument, name.count, argument.count - name.count); }
+
+//lib.pyr=other.txt
+add_unsaved :: (value: string) {
+	middle := value.count - 1;
+	while middle >= 0 && value[middle] != '=' { middle--; }
+	if middle < 0 { println("Use --unsaved=lib.pyr=other.txt"); exit(2); }
+	name := substring(value, 0, middle);
+	other := substring(value, middle + 1, value.count - middle - 1);
+	path := full_path(name);
+	if path == "" { println("File '%s' can't be opened", name); exit(2); }
+	text, is_read := File.read(other);
+	if !is_read { println("File '%s' can't be opened", other); exit(2); }
+	unsaved.add({ path, text });
+}
 
 //In the current folder or next to the exe
 find_file :: (name: string) -> string {
@@ -130,6 +145,7 @@ main :: () {
 	is_target_set := false;
 	is_run := false;
 	checked_text := "";
+	unsaved_names: Array(string);		//lib.pyr=other.txt
 	only_failed := false;
 	test_names: Array(string);
 	addresses: Array(s64);
@@ -145,6 +161,7 @@ main :: () {
 		else if argument == "--run" { is_run = true; }
 		else if argument == "--check" { is_checking = true; }
 		else if starts_with(argument, "--check=") { is_checking = true; checked_text = option_value(argument, "--check="); }
+		else if starts_with(argument, "--unsaved=") { unsaved_names.add(option_value(argument, "--unsaved=")); }
 		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); is_target_set = true; }
 		else if argument == "--debug" { is_debug = true; }
 		else if starts_with(argument, "--address=") { addresses.add(to_address(option_value(argument, "--address="))); }
@@ -178,6 +195,7 @@ main :: () {
 		println("--check can't be used with --build, --test, --address and --memory");
 		exit(2);
 	}
+	if unsaved_names.count > 0 && !is_checking { println("--unsaved can be used only with --check"); exit(2); }
 	if is_testing && source.count > 0 && (is_build || is_run) { run_tests_first(first_argument - 2, is_build); is_testing = false; }
 	if addresses.count > 0 {
 		if is_debug { println("--address is only for exe without --debug and --memory"); exit(2); }
@@ -218,6 +236,7 @@ main :: () {
 		if !is_read { println("File '%s' can't be opened", checked_text); exit(2); }
 		text = other;
 	}
+	for it: unsaved_names { add_unsaved(it); }
 	compile(path, text, prelude_file);
 	if is_checking { exit(0); }		//#run isn't run either
 	if runs.count > 0 {

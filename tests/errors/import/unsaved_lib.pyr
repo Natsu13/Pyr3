@@ -1,0 +1,1 @@
+double_of :: (number: s64) -> s64 { return number * 2; }

@@ -58,7 +58,8 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name and `--build=name.dll`, `--build=name.so` or `--build=name.js` makes [library](#library) for other programs
-- `--check` only prints errors, the program and `#run` don't run and `main` can be missing. `--check=other.txt` reads the code from this file instead, so editor can check text which isn't saved yet
+- `--check` only prints errors, the program and `#run` don't run and `main` can be missing. `--check=other.txt` reads the code from this file instead, so editor can check text which isn't saved yet.
+  `--unsaved=lib.pyr=other.txt` does the same for imported file `lib.pyr` and can be there more times.
 - `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets). `--build=name.html` and `--build=name.js` use `wasm` also without it, `--build=name.so` uses `linux-x64`
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times

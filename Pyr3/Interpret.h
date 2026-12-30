@@ -585,6 +585,7 @@ public:
 	const bool is_direct_run;	//without exe
 	bool is_testing = false;	//--test, main runs tests of the main file
 	bool is_checking = false;	//--check, main is optional
+	map<string, string> unsaved;	//--unsaved, texts for whole paths of imported files
 	string library_name;		//of the built library without extension, empty for normal program
 	bool is_debug = true;		//errors show calls with lines and names, otherwise only addresses
 	const int pointer_size;

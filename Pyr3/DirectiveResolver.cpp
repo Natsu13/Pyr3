@@ -261,6 +261,10 @@ string DirectiveResolver::argument_key(AST_Expression* value, bool is_default) {
 }
 
 string DirectiveResolver::load(AST_Directive* directive, const fs::path& path) {
+	if (!interpret->unsaved.empty()) {
+		auto text = interpret->unsaved.find(full_path(path).u8string());
+		if (text != interpret->unsaved.end()) return text->second;
+	}
 	string code;
 	if (!Utils::load_file(path, code))
 		interpret->fail(directive->value0->token, "File '%s' can't be opened", path.filename().u8string().c_str());

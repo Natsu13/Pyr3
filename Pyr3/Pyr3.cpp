@@ -25,6 +25,7 @@ static void print_help() {
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
 		"  --check             print only errors, nothing runs. --check=other.txt reads the code from there, for example text which isn't saved yet\n"
+		"  --unsaved=lib.pyr=other.txt  with --check, the same for imported file. It can be there more times\n"
 		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm. --build=name.html is page with it\n"
 		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
 		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
@@ -232,6 +233,7 @@ int main(int argc, char* argv[])
 	bool run = false;
 	bool check = false;
 	wstring checked_text;	//file with the code instead of the main one
+	vector<wstring> unsaved;	//lib.pyr=other.txt
 	vector<wstring> test_names;
 	bool without_console = false;
 	string build_name;
@@ -264,6 +266,7 @@ int main(int argc, char* argv[])
 			check = true;
 			checked_text = arguments[i].substr(8);
 		}
+		else if (argument.compare(0, 10, "--unsaved=") == 0) unsaved.push_back(arguments[i].substr(10));
 		else if (argument == "--build") build = true;
 		else if (argument.compare(0, 8, "--build=") == 0) {
 			build = true;
@@ -323,6 +326,10 @@ int main(int argc, char* argv[])
 		printf("--check can't be used with --build, --test, --address and --memory\n");
 		return 2;
 	}
+	if (!unsaved.empty() && !check) {
+		printf("--unsaved can be used only with --check\n");
+		return 2;
+	}
 	if (!addresses.empty()) {
 		if (is_debug || print_memory || !memory_lines.empty()) {
 			printf("--address is only for exe without --debug and --memory\n");
@@ -366,6 +373,24 @@ int main(int argc, char* argv[])
 		return 2;
 	}
 
+	map<string, string> unsaved_texts;
+	for (auto& it : unsaved) {
+		size_t middle = it.rfind(L'=');
+		if (middle == wstring::npos) {
+			printf("Use --unsaved=lib.pyr=other.txt\n");
+			return 2;
+		}
+		error_code error;
+		auto file = fs::canonical(fs::path(it.substr(0, middle)), error);
+		auto other = fs::path(it.substr(middle + 1));
+		string text;
+		if (error || !Utils::load_file(other, text)) {
+			printf("File '%s' can't be opened\n", (error ? fs::path(it.substr(0, middle)) : other).u8string().c_str());
+			return 2;
+		}
+		unsaved_texts[file.u8string()] = text;
+	}
+
 	fs::path prelude;
 	if (!prelude_name.empty()) {
 		prelude = Utils::find_file(fs::path(prelude_name));
@@ -396,6 +421,7 @@ int main(int argc, char* argv[])
 	interpret.is_debug = !build || is_debug || test;
 	interpret.is_testing = test;
 	interpret.is_checking = check;
+	interpret.unsaved = unsaved_texts;
 	if (is_library && !test) interpret.library_name = fs::u8path(build_name).stem().u8string();
 	bool with_variables = build && is_debug && !optimize && !test;
 	if (with_variables) builder.show_variables();
