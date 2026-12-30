@@ -52,6 +52,13 @@ operator [] :: (map: Map($K, $V), key: K) -> V {
 }
 operator []= :: (map: *Map($K, $V), key: K, value: V) { set(map, key, value); }
 
+//Address of the value for points["a"].x = 5; and &points["a"], the key must be there. It's valid only until next set or remove
+operator [] * :: (map: *Map($K, $V), key: K) -> *V {
+	place := find(map, key);
+	assert(place != 0);
+	return place;
+}
+
 //Don't add or remove keys inside of the loop
 operator for :: (map: *Map($K, $V), body: #block (key: K, value: V)) { for i: 0..map.count - 1 { body(map.keys[i], map.values[i]); } }
 

@@ -146,6 +146,9 @@
     <ClInclude Include="BytecodeOptimizer.h">
       <Filter>Hlavičkové soubory</Filter>
     </ClInclude>
+    <ClInclude Include="VariableNotes.h">
+      <Filter>Hlavičkové soubory</Filter>
+    </ClInclude>
     <ClInclude Include="NativeCode.h">
       <Filter>Hlavičkové soubory</Filter>
     </ClInclude>

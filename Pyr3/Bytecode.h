@@ -152,6 +152,23 @@ struct VariableInfo {
 	int ready;		//from here has the variable its value
 	int to;			//-1 when it's still open
 	const void* declaration;	//copies of inline procedure have the same names
+	int size;
+};
+
+//Variable has from this place its value there, for debugger in optimized program
+enum NoteKind { NOTE_LOST, NOTE_REGISTER, NOTE_NUMBER, NOTE_MEMORY };
+struct VariableNote {
+	int variable;		//index in ProcedureCode::variables, -1 for removed note
+	NoteKind kind;
+	int offset, size;	//part of the variable, size is 0 for the whole one
+	int reg;
+	long long number;
+	int next;			//in VariableNotes
+};
+struct PlacedNote {
+	int place;			//instruction
+	bool is_behind;
+	VariableNote note;
 };
 
 struct ProcedureCode {
@@ -166,6 +183,7 @@ struct ProcedureCode {
 	ValueKind callback_result = KIND_S64;	//other only for #export
 	bool is_runtime = false;	//from file with runtime
 	vector<VariableInfo> variables;
+	vector<PlacedNote> notes;	//only with Program::follows_variables, sorted by place
 };
 
 struct ForeignProcedure {
@@ -212,6 +230,7 @@ struct Program {
 	vector<VariableInfo> globals;
 	TypeResolver* types = NULL;	//for the file for debugger
 	bool with_variables = false;	//debugger sees variables, so each has its own place and nothing changes them
+	bool follows_variables = false;	//debugger sees them too, but code is optimized and they are where the optimizer left them
 	int init_procedure = -1;
 	int start_procedure = -1;	//in prelude, it calls main
 	int main_procedure = -1;

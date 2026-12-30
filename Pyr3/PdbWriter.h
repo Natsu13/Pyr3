@@ -14,7 +14,8 @@ private:
 	vector<pair<string, size_t>> globals;	//name and position in references
 
 	void add_globals();
-	void add_variable(const NativeVariable& variable);
+	void add_variable(const NativeVariable& variable, size_t address, bool is_parameter);
+	void add_place(const NativePlace& place, int size, size_t address);
 	void add_variables(const Function& function, size_t start);
 	void add_function(const Function& function);
 	void add_lines(const NativeFunction& function, const vector<Line>& added);

@@ -1,0 +1,35 @@
+value = 4
+i = 1
+sum = 4
+limit = 1000
+big = 2.5
+word = -6
+small = 201 '\311'
+pair = {a = 1, b = 0.5, c = -1, ok = false}
+count = 3
+name = {data = address "row", count = 3}
+value = 9
+i = 2
+sum = 13
+limit = 1000
+big = 5
+word = -7
+small = 202 '\312'
+pair = {a = 3, b = 1, c = -3, ok = false}
+sum = 28
+limit = 1000
+big = 10
+word = -8
+small = 203 '\313'
+pair = {a = 6, b = 1.5, c = -6, ok = true}
+width = 1
+height = 4
+i = 1
+sum = 0
+limit = 1000
+big = 2.5
+word = -6
+small = 201 '\311'
+pair = {a = 1, b = 0.5, c = -1, ok = false}
+i = 4
+total = 28

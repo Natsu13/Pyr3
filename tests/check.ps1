@@ -68,6 +68,8 @@ if ($Full) {
     Add-Task 'WebAssembly' 'run.ps1' "-Target wasm -Jobs $some"
     Add-Task 'lexer' 'lexer.ps1' ''
     Add-Task 'Visual Studio' 'msvc.ps1' ''
+    Add-Task 'gdb' 'gdb.ps1' ''
+    if ($Remote) { Add-Task "gdb $Remote" 'gdb.ps1' "-Remote $Remote" }
     Wait-Tasks
     foreach ($part in 0..3) { Add-Task "compilers $($part + 1)/4" 'compiler.ps1' "-Part $part -Parts 4" }
     Wait-Tasks
@@ -83,6 +85,7 @@ else {
         Add-Task 'Windows -Pyr' 'run.ps1' "-Pyr -Jobs $([int]($cores / 2))"
         foreach ($part in 0..2) { Add-Task "compilers $($part + 1)/3" 'compiler.ps1' "-Quick -Part $part -Parts 3" }
         if ($changed -match '^(Pyr3/(Pyr3|PeWriter|Exports)|compiler/(pyr3|files|exports))\.') { Add-Task 'Visual Studio' 'msvc.ps1' '' }
+        if ($changed -match '^(Pyr3|compiler)/.*(optimizer|native|generator|notes|places|dwarf|debug)') { Add-Task 'gdb' 'gdb.ps1' '' }
         if ($changed -match '^(Pyr3|compiler)/.*(lexer|token)') { Add-Task 'lexer' 'lexer.ps1' '' }
         Wait-Tasks
     }

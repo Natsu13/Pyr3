@@ -71,6 +71,8 @@ Instruction :: struct {
 	to: s64;
 	source: s64;		//the same for reading
 	from: s64;
+	before: s64;		//notes about variables, see notes.pyr
+	behind: s64;
 	loop_end: s64;		//what is added before start of loop is out of the loop, it's index of the end + 1
 	added: *Instruction;	//new instructions before this one
 	next_added: *Instruction;
@@ -119,8 +121,25 @@ VariableInfo :: struct {
 	index: s64;			//register or offset in memory
 	from: s64;
 	to: s64;			//-1 when it's still open
-	ready: s64;			//from here has the variable its value, only for debugger and without optimizer
+	ready: s64;			//from here has the variable its value, only for debugger
 	declaration: *Node;
+}
+
+//Variable has from this place its value there, for debugger in optimized program
+NoteKind :: enum { LOST; REGISTER; NUMBER; MEMORY; }
+VariableNote :: struct {
+	variable: s64;		//index in variables of the procedure, -1 for removed note
+	kind: NoteKind;
+	offset: s64;		//part of the variable, size is 0 for the whole one
+	size: s64;
+	reg: s64;
+	number: s64;
+	next: s64;
+}
+PlacedNote :: struct {
+	place: s64;			//instruction
+	is_behind: bool;
+	note: VariableNote;
 }
 
 ProcedureCode :: struct {
@@ -136,6 +155,7 @@ ProcedureCode :: struct {
 	is_runtime: bool;	//from file with runtime
 	makes_text: bool;	//it only makes new text, nothing else changes
 	variables: Array(*VariableInfo);
+	notes: Array(PlacedNote);	//only with follows_variables, sorted by place
 	service: Service;		//for #run
 	callback_address: s64;
 }
@@ -175,6 +195,7 @@ foreigns: Array(*Foreign);
 globals: Array(*VariableInfo);
 globals_size := 0;
 with_variables := false;			//debugger sees variables, so each has its own place and nothing changes them
+follows_variables := false;			//debugger sees them too, but code is optimized and they are where the optimizer left them
 startup: Array(s64);				//procedures called one after another
 fail_procedure := -1;				//gets place in source code and message
 fail_index_procedure := -1;			//gets place, index, count and if it was string

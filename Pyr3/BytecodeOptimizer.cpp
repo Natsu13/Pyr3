@@ -120,6 +120,7 @@ void BytecodeOptimizer::optimize(int index, int end, vector<ByteCode>& result) {
 		code.push_back(it);
 	}
 
+	if (program.follows_variables) start_notes();
 	clean_jumps();
 	move_to_registers();
 	for (int round = 0; round < MAX_ROUNDS; round++) {
@@ -151,6 +152,7 @@ void BytecodeOptimizer::optimize(int index, int end, vector<ByteCode>& result) {
 	for (auto& it : procedure->variables)
 		for (int* place : { &it.from, &it.ready, &it.to }) if (*place >= 0) *place = places[*place - start] + new_start;
 
+	if (program.follows_variables) save_notes(new_start);
 	procedure->address = new_start;
 	for (auto& it : code) {
 		if (is_jump(it)) it.imm._s64 += new_start;
@@ -158,11 +160,100 @@ void BytecodeOptimizer::optimize(int index, int end, vector<ByteCode>& result) {
 	}
 }
 
+// ---------------------------------------------------------------- variables for debugger
+
+void BytecodeOptimizer::add_note(int& row, int variable, NoteKind kind, int offset, int size, int reg) {
+	row = notes.join(row, notes.add({ variable, kind, offset, size, reg, 0 }));
+}
+
+//Variable is in its register or memory from the place where it's ready, register has new value behind every instruction which changes it
+void BytecodeOptimizer::start_notes() {
+	notes.clear();
+	auto& all = procedure->variables;
+	map<int, vector<int>> owners;	//variables by register
+	for (int i = 0; i < (int)all.size(); i++) {
+		auto& it = all[i];
+		if (it.from >= it.to) continue;
+		int ready = it.ready - procedure->address;
+		if (ready < (int)code.size()) add_note(code[ready].before, i, it.in_register ? NOTE_REGISTER : NOTE_MEMORY, 0, 0, it.index);
+		if (it.in_register) owners[it.index].push_back(i);
+	}
+	for (int i = 0; i < (int)code.size(); i++) {
+		int place = procedure->address + i;
+		visit_results(code[i], [&](int& reg) {
+			auto found = owners.find(reg);
+			if (found == owners.end()) return;
+			for (int owner : found->second) if (place >= all[owner].from && place < all[owner].to) add_note(code[i].behind, owner, NOTE_REGISTER, 0, 0, reg);
+		});
+	}
+}
+
+void BytecodeOptimizer::save_notes(int start) {
+	for (int i = 0; i < (int)code.size(); i++) {
+		for (int note = code[i].before; note >= 0; note = notes[note].next) if (notes[note].variable >= 0) procedure->notes.push_back({ start + i, false, notes[note] });
+		for (int note = code[i].behind; note >= 0; note = notes[note].next) if (notes[note].variable >= 0) procedure->notes.push_back({ start + i, true, notes[note] });
+	}
+}
+
+//The instruction doesn't write the register any more
+void BytecodeOptimizer::move_notes(const Block& block, int place, int reg, NoteKind kind, int new_reg, long long number) {
+	if (!program.follows_variables) return;
+	notes.move(code, blocks, (int)(&block - blocks.data()), place, reg, { -1, kind, 0, 0, new_reg, number },
+		[&](Instruction& it, auto visit) { visit_results(it, visit); }, [&](int block) { return blocks[block].continues; });
+}
+
+//New jump goes over the instruction directly to the place
+void BytecodeOptimizer::skip_notes(int skipped, int place) {
+	if (!program.follows_variables || place >= (int)code.size()) return;
+	if (place == skipped + 1) code[place].before = notes.join_lost(code[skipped].behind, code[place].before);
+	code[place].before = notes.join_lost(code[skipped].before, code[place].before);
+}
+
+//Variables whose memory is just now changed to registers have value in more parts
+void BytecodeOptimizer::add_member_notes() {
+	auto& all = procedure->variables;
+	int start = procedure->address;
+	vector<bool> is_moved(all.size(), false);
+	auto is_part = [&](const VariableInfo& it, int variable, int place) {
+		if (it.in_register || variable < 0 || variables[variable].in_memory) return false;
+		long long offset = variables[variable].start - it.index;
+		return offset >= 0 && offset < it.size && place >= it.from && place < it.to;
+	};
+	for (int i = 0; i < (int)code.size(); i++) {
+		auto& access = accesses[i];
+		if (access.target < 0 && access.source < 0) continue;
+		auto& it = code[i];
+		int place = start + it.origin;
+		bool is_store = typed(it) == TYPED_STORE;
+		for (int v = 0; v < (int)all.size(); v++) {
+			if (is_part(all[v], access.source, place)) is_moved[v] = true;
+			if (!is_part(all[v], access.target, place)) continue;
+			is_moved[v] = true;
+			auto& target = variables[access.target];
+			long long from = access.to + (is_store ? it.imm._s64 : 0);
+			long long size = is_store ? 1 : it.imm._s64;
+			for (auto& member : target.members)
+				if (member.offset >= from && member.offset < from + size)
+					add_note(it.behind, v, NOTE_REGISTER, (int)(target.start + member.offset) - all[v].index, kind_size(member.kind), member.reg);
+		}
+	}
+	for (int i = 0; i < notes.count(); i++) if (notes[i].kind == NOTE_MEMORY && notes[i].variable >= 0 && is_moved[notes[i].variable]) notes[i].variable = -1;
+}
+
 //Really removes the removed instructions and adds new ones before the given places
 void BytecodeOptimizer::compact() {
 	vector<Instruction> changed;
 	vector<int> places, places_in_loop, old_places;
+	bool has_notes = program.follows_variables;
+	vector<bool> is_target(has_notes ? code.size() + 1 : 0, false);
+	if (has_notes) for (auto& it : code) if (is_jump(it) && !it.removed) is_target[(size_t)it.imm._s64] = true;
+	int last = -1;			//in this block
+	int waiting = -1;		//notes from the start of the block
 	for (int i = 0; i < (int)code.size(); i++) {
+		if (has_notes && is_target[i]) { //others come here too, they don't know the notes
+			notes.lose(waiting);
+			last = -1;
+		}
 		places.push_back((int)changed.size());
 		auto found = added.find(i);
 		if (found != added.end()) {
@@ -171,12 +262,23 @@ void BytecodeOptimizer::compact() {
 				(ByteCode&)it = bc;
 				it.token = code[i].token;
 				it.origin = code[i].origin;
+				it.before = waiting;
+				waiting = -1;
+				last = (int)changed.size();
 				changed.push_back(it);
 				old_places.push_back(i);
 			}
 		}
 		places_in_loop.push_back((int)changed.size());
-		if (code[i].removed) continue;
+		if (code[i].removed) {
+			int row = notes.join(code[i].before, code[i].behind);
+			if (last >= 0) changed[last].behind = notes.join(changed[last].behind, row);
+			else waiting = notes.join(waiting, row);
+			continue;
+		}
+		code[i].before = notes.join(waiting, code[i].before);
+		waiting = -1;
+		last = (int)changed.size();
 		changed.push_back(code[i]);
 		old_places.push_back(i);
 	}
@@ -278,10 +380,15 @@ bool BytecodeOptimizer::clean_jumps() {
 				else if (is_jump(target) && it.instruction != OP_JUMP && target.a == it.a) //the result of the condition is already known
 					place = target.instruction == it.instruction ? target.imm._s64 : it.imm._s64 + 1;
 				if (place == -1 || place == it.imm._s64) break;
+				skip_notes((int)it.imm._s64, (int)place);
 				it.imm._s64 = place;
 				changed = true;
 			}
-			if (it.imm._s64 == i + 1) it.removed = again = true;
+			if (it.imm._s64 == i + 1) {
+				it.removed = again = true;
+				if (it.instruction == OP_JUMP) it.behind = -1;
+				else notes.lose(it.behind);	//the jump went over them
+			}
 		}
 		if (again) compact();
 
@@ -305,7 +412,10 @@ void BytecodeOptimizer::remove_unreachable() {
 		for (int next : blocks[index].next) waiting.push_back(next);
 	}
 	for (size_t i = 0; i < blocks.size(); i++)
-		if (!reachable[i]) for (int q = blocks[i].start; q < blocks[i].end; q++) code[q].removed = true;
+		if (!reachable[i]) for (int q = blocks[i].start; q < blocks[i].end; q++) {
+			code[q].removed = true;
+			code[q].before = code[q].behind = -1;
+		}
 }
 
 // ---------------------------------------------------------------- values
@@ -416,6 +526,7 @@ void BytecodeOptimizer::simplify(Instruction& it) {
 			if ((value(it.a) != 0) == (it.instruction == OP_JUMP_IF)) {
 				it.instruction = OP_JUMP;
 				it.a = -1;
+				it.behind = -1;
 			}
 			else it.removed = true;
 			break;
@@ -542,6 +653,9 @@ bool BytecodeOptimizer::remove_useless() {
 			auto& it = code[i];
 			if (is_pure(it) && (!has(live, it.r) || (it.instruction == OP_MOVE && it.a == it.r))) {
 				it.removed = changed = true;
+				bool is_number = it.instruction == OP_CONST && (it.b == CONSTANT_NUMBER || it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE);
+				if (it.instruction != OP_MOVE) move_notes(block, i, it.r, is_number ? NOTE_NUMBER : NOTE_LOST, -1, is_number ? it.imm._s64 : 0);
+				else if (it.a != it.r) move_notes(block, i, it.r, NOTE_REGISTER, it.a);
 				continue;
 			}
 			if (it.instruction == OP_MOVE && !has(live, it.a) && join_original(block, i, block.start)) {
@@ -572,6 +686,17 @@ bool BytecodeOptimizer::join_original(const Block& block, int move, int first) {
 		if (is_result) {
 			if (count != 1) return false;
 			it.r = to;
+			if (program.follows_variables) {
+				for (int q = i; q < move; q++) {
+					for (int row : { q > i ? code[q].before : -1, code[q].behind }) {
+						notes.replace(row, to, { -1, NOTE_LOST });
+						notes.replace(row, from, { -1, NOTE_REGISTER, 0, 0, to });
+					}
+				}
+				notes.replace(code[move].before, to, { -1, NOTE_LOST });
+				notes.replace(code[move].before, from, { -1, NOTE_REGISTER, 0, 0, to });
+				move_notes(block, move, from, NOTE_REGISTER, to);
+			}
 			return true;
 		}
 		visit_uses(it, [&](int& reg) { is_used |= reg == from || reg == to; });
@@ -768,6 +893,7 @@ bool BytecodeOptimizer::move_to_registers() {
 	find_variables();
 	for (auto& variable : variables)
 		if (!variable.in_memory) for (auto& it : variable.members) it.reg = procedure->register_count++;
+	if (program.follows_variables) add_member_notes();
 
 	bool changed = false;
 	for (int i = 0; i < (int)code.size(); i++) {
@@ -1007,7 +1133,10 @@ bool BytecodeOptimizer::join_texts(const Block& block) {
 				call.imm._s64 = program.join_procedure;
 				program.text_joins.insert(procedure->address + call.origin);
 			}
-			else call.removed = true;
+			else {
+				call.removed = true;
+				move_notes(block, join.place, call.r);
+			}
 			start += max(join.part, 0);
 			size = inside;
 		}

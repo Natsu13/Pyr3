@@ -7,7 +7,7 @@ class DwarfWriter : private DebugWriter {
 private:
 	TypeResolver* types;
 	TypeNames names;
-	string info, lines, frames;
+	string info, lines, frames, places;
 	vector<pair<string, AST_Type*>> used_types;		//written at the end, the first ones have no type
 	map<string, size_t> type_indexes;
 	vector<pair<size_t, size_t>> type_uses;			//place in info and index of the type, address is known later
@@ -16,7 +16,9 @@ private:
 	void use_type(AST_Type* type);
 	bool is_text(AST_Type* type) const;
 	void add_variable(int kind, const string& name, AST_Type* type, const string& place);
-	void add_local(int kind, const NativeVariable& variable);
+	void add_local(int kind, const NativeVariable& variable, size_t start);
+	string place_of(const NativePlace& place, const NativeVariable& variable) const;
+	void add_places(const NativeVariable& variable, size_t start);
 	void add_function(const Function& function, size_t address);
 	void add_lines(const Function& function, size_t address);
 	void add_frame(const NativeFunction& function, size_t address);

@@ -89,4 +89,34 @@ main :: () {
 	by_name.set("a", &points[0]);
 	by_name["a"].x += 1;
 	println(points[0].x);
+
+	//Value in the map is changed too
+	items: Map(string, Item);
+	items["a"] = item;
+	items["b"] = item;
+	items["b"].point.x = 5;
+	items["b"].point.x += 2;
+	items["b"].sizes[1]++;
+	items["b"].children.add(3);
+	items["b"].children.add(4);
+	items["b"].children[0] = 30;
+	items["b"].point.move();
+	place := &items["a"].point.x;
+	*place = 8;
+	print("%d %d %d %d %d ", items["b"].point.x, items["b"].sizes[1], items["b"].children.count, items["b"].children[0], items["b"].children[1]);
+	print("%d %d %d\n", items["a"].point.x, items["a"].children.count, items.count);
+	groups: Map(s64, Map(string, Point));
+	group: Map(string, Point);
+	group["x"] = points[1];
+	groups[7] = group;
+	groups[7]["x"].x = 6;
+	groups[7]["y"] = { 9, 1.0 };
+	print("%d %d %d\n", groups[7]["x"].x, groups[7]["y"].x, groups[7].count);
+	counts: Map(string, s64);
+	counts["a"] = 1;
+	counts["a"] += 4;
+	counts["a"]++;
+	number := &counts["a"];
+	*number *= 2;
+	println(counts["a"]);
 }

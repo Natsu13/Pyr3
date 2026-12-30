@@ -102,6 +102,13 @@ NativeCode::NativeCode(const Program& program, int index, int end, const vector<
 		code.push_back(it);
 	}
 
+	has_notes = program.follows_variables;
+	for (auto& it : procedure.notes) {
+		auto& code_it = code[it.place - procedure.address];
+		int& row = it.is_behind ? code_it.behind : code_it.before;
+		row = notes.join(row, notes.add(it.note));
+	}
+
 	find_blocks();
 	use_constants();
 	find_blocks(); //some jumps are gone
@@ -130,6 +137,131 @@ void NativeCode::keep_registers() {
 		ranges[i].last = (int)code.size();
 	}
 	kept.resize(ranges.size(), false);
+}
+
+//The instruction doesn't write the register any more
+void NativeCode::move_notes(int block, int place, int reg, NoteKind kind, int new_reg, long long number) {
+	if (!has_notes) return;
+	notes.move(code, blocks, block, place, reg, { -1, kind, 0, 0, new_reg, number },
+		[](NativeInstruction& it, const Visitor& visit) { visit_results(it, visit); }, [&](int block) { return !is_target[blocks[block].start]; });
+}
+
+//Goes through the code as it runs and remembers where are the variables just now. When there are more ways to the block, it must be the same in all of them
+vector<NativeCode::Place> NativeCode::find_places(const vector<int>& homes, const vector<CodeRange>& positions) const {
+	auto notes = this->notes;
+	auto code = this->code;
+	struct Part { int variable, offset, size; };
+	vector<Part> parts;
+	vector<int> part_of(notes.count(), -1);
+	vector<long long> numbers;
+	vector<int> number_of(notes.count(), -1);
+	map<tuple<int, int, int>, int> known_parts;
+	map<long long, int> known_numbers;
+	auto prepare = [&](int row) {
+		for (int i = row; i >= 0; i = notes[i].next) {
+			auto& it = notes[i];
+			auto found = known_parts.insert({ make_tuple(it.variable, it.offset, it.size), (int)parts.size() });
+			if (found.second) parts.push_back({ it.variable, it.offset, it.size });
+			part_of[i] = found.first->second;
+			if (it.kind != NOTE_NUMBER) continue;
+			auto number = known_numbers.insert({ it.number, (int)numbers.size() });
+			if (number.second) numbers.push_back(it.number);
+			number_of[i] = number.first->second;
+		}
+	};
+	for (auto& it : code) {
+		prepare(it.before);
+		prepare(it.behind);
+	}
+	if (parts.empty()) return {};
+
+	int home_count = 0;
+	for (int home : homes) home_count = max(home_count, home + 1);
+	int part_count = (int)parts.size();
+	const int NOWHERE = -1, IN_MEMORY = home_count, NUMBERS = home_count + 1;	//lower ones are homes
+	//First are the parts and where they are, then homes and which register has value there
+	typedef vector<int> State;
+	auto home_of = [&](int reg) { return reg >= 0 && reg < (int)homes.size() ? homes[reg] : -1; };
+	auto apply = [&](State& state, int row) {
+		for (int i = row; i >= 0; i = notes[i].next) {
+			auto& it = notes[i];
+			int place = NOWHERE;
+			if (it.kind == NOTE_MEMORY) place = IN_MEMORY;
+			else if (it.kind == NOTE_NUMBER) place = NUMBERS + number_of[i];
+			else if (it.kind == NOTE_REGISTER) {
+				int home = home_of(it.reg);
+				if (home >= 0 && state[part_count + home] == it.reg) place = home;
+			}
+			state[part_of[i]] = place;
+		}
+	};
+	auto change = [&](State& state, NativeInstruction& it) {
+		visit_results(it, [&](int& reg) {
+			int home = home_of(reg);
+			if (home < 0) return;
+			bool is_same = it.typed < 0 && it.instruction == OP_MOVE && home_of(it.a) == home;	//value stays there
+			if (!is_same) for (int i = 0; i < part_count; i++) if (state[i] == home) state[i] = NOWHERE;
+			state[part_count + home] = reg;
+		});
+	};
+
+	vector<State> starts(blocks.size());	//empty is for blocks where nobody came yet
+	starts[0].assign(part_count + home_count, -1);
+	for (int i = 0; i < parameter_count; i++) if (ranges[i].first == -1 && home_of(i) >= 0) starts[0][part_count + homes[i]] = i;
+	auto come = [&](int block, const State& state) {
+		auto& start = starts[block];
+		if (start.empty()) { start = state; return true; }
+		bool is_changed = false;
+		for (size_t i = 0; i < start.size(); i++) if (start[i] != state[i] && start[i] != -1) { start[i] = -1; is_changed = true; }
+		return is_changed;
+	};
+	for (bool changed = true; changed;) {
+		changed = false;
+		for (int b = 0; b < (int)blocks.size(); b++) {
+			if (starts[b].empty()) continue;
+			State state = starts[b];
+			for (int i = blocks[b].start; i < blocks[b].end; i++) {
+				apply(state, code[i].before);
+				change(state, code[i]);
+				if (i == blocks[b].end - 1 && !code[i].removed && is_jump(code[i])) changed |= come(blocks[b].next[0], state);
+				apply(state, code[i].behind);
+			}
+			for (int next : blocks[b].next) if (next == b + 1) changed |= come(next, state);
+		}
+	}
+
+	vector<Place> result;
+	State state(part_count, NOWHERE);
+	vector<size_t> opened(part_count, 0);
+	auto set = [&](const State& next, size_t position) {
+		for (int i = 0; i < part_count; i++) {
+			if (state[i] == next[i]) continue;
+			if (state[i] != NOWHERE && position > opened[i]) {
+				Place place = { parts[i].variable, parts[i].offset, parts[i].size, NOTE_REGISTER, state[i], opened[i], position };
+				if (state[i] == IN_MEMORY) place.kind = NOTE_MEMORY;
+				else if (state[i] >= NUMBERS) { place.kind = NOTE_NUMBER; place.value = numbers[state[i] - NUMBERS]; }
+				result.push_back(place);
+			}
+			state[i] = next[i];
+			opened[i] = position;
+		}
+	};
+	const State nothing(part_count, NOWHERE);
+	for (int b = 0; b < (int)blocks.size(); b++) {
+		if (starts[b].empty()) continue;
+		State now = starts[b];
+		for (int i = blocks[b].start; i < blocks[b].end; i++) {
+			apply(now, code[i].before);
+			set(now, positions[i].start);
+			change(now, code[i]);
+			set(!code[i].removed && code[i].typed < 0 && code[i].instruction == OP_RETURN ? nothing : now, positions[i].change);
+			apply(now, code[i].behind);
+			if (!code[i].removed && code[i].typed < 0 && (code[i].instruction == OP_RETURN || code[i].instruction == OP_JUMP)) continue;	//nobody is behind it
+			set(now, positions[i].end);
+		}
+	}
+	set(nothing, positions.back().end);
+	return result;
 }
 
 void NativeCode::find_blocks() {
@@ -178,7 +310,10 @@ void NativeCode::remove_unreachable() {
 	}
 	for (size_t i = 0; i < blocks.size(); i++) {
 		if (reachable[i]) continue;
-		for (int q = blocks[i].start; q < blocks[i].end; q++) code[q].removed = true;
+		for (int q = blocks[i].start; q < blocks[i].end; q++) {
+			code[q].removed = true;
+			code[q].before = code[q].behind = -1;
+		}
 		blocks[i].next.clear();
 	}
 }
@@ -232,7 +367,10 @@ void NativeCode::use_constants() {
 				it.a = it.b = -1;
 			}
 			else if ((it.instruction == OP_JUMP_IF || it.instruction == OP_JUMP_IF_NOT) && known.count(it.a)) {
-				if ((known[it.a] != 0) == (it.instruction == OP_JUMP_IF)) it.instruction = OP_JUMP;
+				if ((known[it.a] != 0) == (it.instruction == OP_JUMP_IF)) {
+					it.instruction = OP_JUMP;
+					it.behind = -1;
+				}
 				else it.removed = true;
 			}
 
@@ -283,6 +421,11 @@ bool NativeCode::remove_useless() {
 			if (is_pure(it) && (!live[it.r] || (it.instruction == OP_MOVE && it.a == it.r))) {
 				it.removed = true;
 				changed = true;
+				bool is_number = it.typed < 0 && it.instruction == OP_CONST && (it.b == CONSTANT_NUMBER || it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE);
+				bool is_move = it.typed < 0 && it.instruction == OP_MOVE;
+				int index = (int)(&block - blocks.data());
+				if (!is_move) move_notes(index, i, it.r, is_number ? NOTE_NUMBER : NOTE_LOST, -1, is_number ? it.imm._s64 : 0);
+				else if (it.a != it.r) move_notes(index, i, it.r, NOTE_REGISTER, it.a);
 				continue;
 			}
 
@@ -293,6 +436,15 @@ bool NativeCode::remove_useless() {
 				if (previous >= block.start && (is_pure(code[previous]) || code[previous].typed >= 0) && code[previous].typed != TYPED_STORE
 					&& code[previous].r == it.a) {
 					code[previous].r = it.r;
+					if (has_notes) {
+						for (int q = previous; q <= i; q++) {
+							for (int row : { q > previous ? code[q].before : -1, q < i ? code[q].behind : -1 }) {
+								notes.replace(row, it.r, { -1, NOTE_LOST });
+								notes.replace(row, it.a, { -1, NOTE_REGISTER, 0, 0, it.r });
+							}
+						}
+						move_notes((int)(&block - blocks.data()), i, it.a, NOTE_REGISTER, it.r);
+					}
 					it.removed = true;
 					changed = true;
 					continue;
@@ -350,6 +502,7 @@ void NativeCode::split_registers() {
 			visit_results(code[i], [&](int& reg) {
 				if (is_local[i - block.start][index++]) {
 					names[reg] = count;
+					move_notes((int)(&block - blocks.data()), i, reg, NOTE_REGISTER, count);
 					reg = count++;
 				}
 				else names.erase(reg);
@@ -369,6 +522,7 @@ void NativeCode::fuse_jumps() {
 		while (previous >= block.start && code[previous].removed) previous--;
 		if (previous < block.start || !is_comparison(code[previous]) || code[previous].r != jump.a) continue;
 		if (is_float_kind(code[previous].kind) && (code[previous].typed == TYPED_EQ || code[previous].typed == TYPED_NE)) continue; //these need two jumps because of NaN
+		move_notes((int)(&block - blocks.data()), previous, jump.a);	//it will not be in any register
 		code[previous].fused = true;
 		jump.fused = true;
 	}

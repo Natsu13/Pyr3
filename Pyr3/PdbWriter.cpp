@@ -1,4 +1,5 @@
 #include "PdbWriter.h"
+#include "Assembler.h"
 using namespace Pdb;
 
 //Format is described in LLVM documentation (The PDB File Format). The file has more streams, every one is divided to blocks
@@ -115,8 +116,51 @@ void PdbWriter::add_globals() {
 	}
 }
 
-void PdbWriter::add_variable(const NativeVariable& variable) {
+//Every part of register has its own number: 1, 2, 4 and 8 bytes
+static int register_number(int reg, int size) {
+	static const int SMALL[] = { 1, 2, 3, 4, 327, 326, 324, 325 };	//al, cl, dl, bl, spl, bpl, sil, dil
+	if (reg >= R8) return (size == 1 ? 344 : size == 2 ? 352 : size == 4 ? 360 : 336) + reg - R8;
+	if (size == 1) return SMALL[reg];
+	static const int WHOLE[] = { 328, 330, 331, 329, 335, 334, 332, 333 };
+	return size == 2 ? 9 + reg : size == 4 ? 17 + reg : WHOLE[reg];
+}
+
+//One record is only for less than 64 KB of code
+void PdbWriter::add_place(const NativePlace& place, int size, size_t address) {
+	const size_t MAX_SIZE = 0xF000;
+	bool is_part = place.size > 0;
+	if (place.kind == PLACE_NUMBER || place.offset >= 4096) return;	//there is no record for them
+	for (size_t from = place.from; from < place.to; from += MAX_SIZE) {
+		string content;
+		if (place.kind == PLACE_IN_REGISTER) {
+			add_number(content, register_number((int)place.value, is_part ? place.size : size), 2);
+			add_number(content, 0, 2);
+			if (is_part) add_number(content, place.offset, 4);
+		}
+		else {
+			add_number(content, 335, 2);	//rsp
+			add_number(content, is_part ? 1 | place.offset << 4 : 0, 2);
+			add_number(content, place.value, 4);
+		}
+		add_number(content, address + from, 4);
+		add_number(content, 1, 2);
+		add_number(content, min(place.to - from, MAX_SIZE), 2);
+		add_symbol(symbols, place.kind == PLACE_ON_STACK ? 0x1145 : is_part ? 0x1143 : 0x1141, content);
+	}
+}
+
+void PdbWriter::add_variable(const NativeVariable& variable, size_t address, bool is_parameter) {
 	string content;
+	if (program.follows_variables) {
+		bool is_known = false;
+		for (auto& it : variable.places) is_known |= it.kind != PLACE_NUMBER;
+		add_number(content, types.index_of(variable.info->type), 4);
+		add_number(content, (is_parameter ? 1 : 0) | (is_known ? 0 : 0x100), 2);	//0x100 is optimized away
+		content += variable.info->name->value + '\0';
+		add_symbol(symbols, 0x113E, content);
+		for (auto& it : variable.places) add_place(it, variable.info->size, address);
+		return;
+	}
 	add_number(content, variable.offset, 4);
 	add_number(content, types.index_of(variable.info->type), 4);
 	add_number(content, 335, 2);	//rsp
@@ -136,6 +180,7 @@ void PdbWriter::add_variables(const Function& function, size_t start) {
 		add_symbol(symbols, 6, "");
 		blocks.pop_back();
 	};
+	size_t number = 0;
 	for (auto& it : variables) {
 		while (blocks.back().to <= it.from) close();
 		size_t to = min(it.to, blocks.back().to);
@@ -150,7 +195,7 @@ void PdbWriter::add_variables(const Function& function, size_t start) {
 			blocks.push_back({ it.from, to, symbols.size() });
 			add_symbol(symbols, 0x1103, block);
 		}
-		add_variable(it);
+		add_variable(it, address, number++ < function.parameters.size());
 	}
 	while (blocks.size() > 1) close();
 }

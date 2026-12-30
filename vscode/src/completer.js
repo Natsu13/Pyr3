@@ -735,6 +735,24 @@ class Completer {
 		return [];
 	}
 
+	// Value before the dot has type from generic parameter, so its members are known only when the procedure is called
+	is_generic(file, position) {
+		const doc = this.load(file);
+		const i = doc.tokens.findIndex((token) => token.e === position);
+		const start = i > 0 ? doc.chain_start(i - 1) : -1;
+		const ctx = { doc, pos: position, subst: EMPTY };
+		let value = start === -1 ? null : this.guard(() => this.evaluate(start, i, ctx));
+		if (value && value.is === 'symbols') value = this.value_of({ value });
+		for (let steps = 0; steps < 16 && value && value.type; steps++) {
+			const known = value.type.k === 'name' && value.ctx && value.ctx.subst && value.ctx.subst.get(value.type.name);	// T of Array(*$Code)
+			if (value.type.k === 'pointer') value = { type: value.type.to, ctx: value.ctx };
+			else if (known) value = known;
+			else break;
+		}
+		if (value && value.type && value.type.generic !== undefined) return true;
+		return !!value && !!value.type && value.type.k === 'name' && this.lookup(value.type.name, value.ctx || ctx).some((it) => it.symbol.kind === 'generic');
+	}
+
 	// ---------------------------------------- results
 	describe({ symbol, ctx }) {
 		if (symbol.kind === 'procedure') return symbol.procedure.signature;

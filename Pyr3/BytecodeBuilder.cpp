@@ -171,7 +171,7 @@ void BytecodeBuilder::add_variable_info(AST_Declaration* declaration, AST_Type* 
 	if (caller != NULL) return;
 	int position = (int)program.code.size();
 	auto& list = variable.storage == STORAGE_GLOBAL ? program.globals : program.procedures[current].variables;
-	list.push_back({ declaration->ident->name, type, variable.storage == STORAGE_REGISTER, variable.index, position, position, -1, declaration });
+	list.push_back({ declaration->ident->name, type, variable.storage == STORAGE_REGISTER, variable.index, position, position, -1, declaration, types->size_of(type) });
 }
 
 void BytecodeBuilder::set_variable_ready(AST_Declaration* declaration) {

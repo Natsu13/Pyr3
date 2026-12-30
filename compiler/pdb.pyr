@@ -162,8 +162,54 @@ close_pdb_block :: () {
 	add_symbol(&pdb_symbols, 6, nothing);
 }
 
-add_pdb_variable :: (variable: NativeVariable) {
+//Every part of register has its own number: 1, 2, 4 and 8 bytes
+pdb_register :: (reg: s64, size: s64) -> s64 {
+	small: s64[8] = { 1, 2, 3, 4, 327, 326, 324, 325 };	//al, cl, dl, bl, spl, bpl, sil, dil
+	whole: s64[8] = { 328, 330, 331, 329, 335, 334, 332, 333 };
+	if reg >= R8 { return (if size == 1 then 344 else if size == 2 then 352 else if size == 4 then 360 else 336) + reg - R8; }
+	return if size == 1 then small[reg] else if size == 2 then 9 + reg else if size == 4 then 17 + reg else whole[reg];
+}
+
+//One record is only for less than 64 KB of code
+MAX_PDB_RANGE :: 0xF000;
+add_pdb_place :: (place: NativePlace, size: s64, address: s64) {
+	is_part := place.size > 0;
+	if place.kind == PlaceKind.NUMBER || place.offset >= 4096 { return; }	//there is no record for them
+	from := place.from;
+	while from < place.to {
+		content: Array(u8);
+		defer content.free();
+		if place.kind == PlaceKind.REGISTER {
+			add_number(&content, pdb_register(place.value, if is_part then place.size else size), 2);
+			add_number(&content, 0, 2);
+			if is_part { add_number(&content, place.offset, 4); }
+		}
+		else {
+			add_number(&content, 335, 2);	//rsp
+			add_number(&content, if is_part then 1 | place.offset << 4 else 0, 2);
+			add_number(&content, place.value, 4);
+		}
+		add_number(&content, address + from, 4);
+		add_number(&content, 1, 2);
+		add_number(&content, min(place.to - from, MAX_PDB_RANGE), 2);
+		add_symbol(&pdb_symbols, if place.kind == PlaceKind.STACK then 0x1145 else if is_part then 0x1143 else 0x1141, content);
+		from += MAX_PDB_RANGE;
+	}
+}
+
+add_pdb_variable :: (variable: NativeVariable, address: s64, is_parameter: bool) {
 	content: Array(u8);
+	if follows_variables {
+		type := type_of_declaration(variable.info.declaration);
+		is_known := false;
+		for i: 0..variable.places.count - 1 { if variable.places[i].kind != PlaceKind.NUMBER { is_known = true; } }
+		add_number(&content, type_index(type), 4);
+		add_number(&content, (if is_parameter then 1 else 0) | (if is_known then 0 else 0x100), 2);	//0x100 is optimized away
+		add_ended_text(&content, variable.info.name);
+		add_symbol(&pdb_symbols, 0x113E, content);
+		for i: 0..variable.places.count - 1 { add_pdb_place(variable.places[i], size_of(type), address); }
+		return;
+	}
 	add_number(&content, variable.offset, 4);
 	add_number(&content, type_index(type_of_declaration(variable.info.declaration)), 4);
 	add_number(&content, 335, 2);		//rsp
@@ -198,7 +244,7 @@ add_pdb_variables :: (function: *DebugFunction, start: s64) {
 			pdb_blocks.add(added);
 			add_symbol(&pdb_symbols, 0x1103, block);
 		}
-		add_pdb_variable(it);
+		add_pdb_variable(it, address, i < function.parameters.count);
 	}
 	while pdb_blocks.count > 1 { close_pdb_block(); }
 }

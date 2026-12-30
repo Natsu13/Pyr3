@@ -198,6 +198,7 @@ main :: () {
 	if is_debug && is_build && !is_testing { //for debugger
 		with_places = true;
 		with_variables = !with_optimizer;
+		follows_variables = with_optimizer && target_system != "Web";
 	}
 
 	if is_library && !is_testing { library_stem = without_extension(name_of(build_name)); }

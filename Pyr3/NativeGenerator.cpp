@@ -123,17 +123,25 @@ void NativeGenerator::generate_procedure(int index, int end) {
 	for (size_t i = 0; i <= native.code.size(); i++) instruction_labels.push_back(native.is_target[i] ? code.new_label() : -1);
 
 	vector<size_t> positions;	//of instructions
+	vector<CodeRange> code_ranges;
 	Token* last = native.code[0].token;
 	for (size_t i = 0; i < native.code.size(); i++) {
 		auto& it = native.code[i];
 		if (native.is_target[i]) code.set_label(instruction_labels[i]);
 		positions.push_back(code.position() - function.start);
+		size_t position = code.position() - function.start;
+		code_ranges.push_back({ position, position, position });
 		if (it.removed) continue;
 		if (it.token != last) {
 			last = it.token;
 			add_line(code.position(), last);
 		}
+		change_position = 0;
 		generate_instruction(it);
+		auto& range = code_ranges.back();
+		range.end = code.position() - function.start;
+		range.change = change_position > 0 ? change_position - function.start : position;
+		if (it.instruction != OP_RETURN) range.change = min(range.change + 1, range.end);	//debugger stopped at that place still sees the old value
 		if (it.instruction == OP_ASM) last = NULL;	//it has its own lines
 	}
 	positions.push_back(code.position() - function.start);
@@ -143,9 +151,38 @@ void NativeGenerator::generate_procedure(int index, int end) {
 			function.variables.push_back({ &it, offset, positions[it.ready - info.address], positions[it.to - info.address] });
 			if ((int)function.variables.size() <= info.parameter_count) function.body = max(function.body, (int)function.variables.back().from);
 		}
+	if (program.follows_variables) {
+		for (auto& it : info.variables) {
+			size_t from = positions[it.ready - info.address], to = positions[it.to - info.address];
+			function.variables.push_back({ &it, 0, from, to });
+			if ((int)function.variables.size() <= info.parameter_count) function.body = max(function.body, (int)from);
+		}
+		find_places(function, code_ranges);
+	}
 	generate_errors();
 	function.end = code.position();
 	image.functions.push_back(function);
+}
+
+void NativeGenerator::find_places(NativeFunction& function, const vector<CodeRange>& ranges) {
+	const int STACK = 32;	//homes with lower numbers are registers
+	vector<int> places;
+	for (size_t i = 0; i < homes.size(); i++)
+		places.push_back(!procedure->ranges[i].is_used() ? -1 : homes[i].is_register() ? homes[i].reg : STACK + homes[i].offset / 8);
+	for (auto& it : procedure->find_places(places, ranges)) {
+		auto& variable = function.variables[it.variable];
+		NativePlace place = { it.offset, it.size, PLACE_NUMBER, it.value, max(it.from, variable.from), min(it.to, variable.to) };
+		if (place.from >= place.to) continue;
+		if (it.kind == NOTE_MEMORY) {
+			place.kind = PLACE_ON_STACK;
+			place.value = memory_offset + variable.info->index;
+		}
+		else if (it.kind == NOTE_REGISTER) {
+			place.kind = it.value < STACK ? PLACE_IN_REGISTER : PLACE_ON_STACK;
+			if (it.value >= STACK) place.value = (it.value - STACK) * 8;
+		}
+		variable.places.push_back(place);
+	}
 }
 
 //The most used values are in registers of processor, two values can share one when they don't exist at the same time
@@ -480,6 +517,7 @@ void NativeGenerator::generate_instruction(const NativeInstruction& it) {
 				code.store(Operand(RSP, frame + 8 + 8 * (max(procedure->parameter_count, 4) + i - 4)), RAX);
 			}
 		}
+		change_position = code.position();
 		generate_epilogue(*current_function);
 		break;
 	case OP_NO_RETURN:		code.jump(error(it, "Procedure '" + program.procedures[(size_t)imm].name + "' ended without return")); break;
@@ -551,6 +589,7 @@ void NativeGenerator::generate_call(const NativeInstruction& it) {
 		code.call(RAX);
 	}
 	else code.call(labels[(size_t)it.imm._s64]);
+	change_position = code.position();
 	for (int i = 0; i < (int)it.results.size(); i++) {
 		if (i < 4) save(it.results[i], RESULT_REGISTERS[i]);
 		else {
@@ -590,6 +629,7 @@ void NativeGenerator::generate_foreign_call(const NativeInstruction& it) {
 		if (!platform.is_arm) code.constant(RAX, floats); //Linux wants it for procedures with ...
 		code.call(Symbol{ SECTION_IMPORT, (size_t)imports[(size_t)it.imm._s64] });
 	}
+	change_position = code.position();
 	if (platform.is_arm) code.move(RAX, RCX);
 	if (is_float_kind(foreign.result)) code.store_float(RAX, 0, foreign.result == KIND_F64);
 	save(it.r, RAX);
@@ -612,6 +652,7 @@ void NativeGenerator::generate_asm(const NativeInstruction& it) {
 		memcpy(&image.code[start + place.offset], &offset, 4);
 	}
 	for (auto& line : source.lines) add_line(start + line.first, line.second);
+	change_position = code.position();
 
 	for (int i = 0; i < (int)it.results.size(); i++) {
 		Reg reg = target(it.results[i], RAX);

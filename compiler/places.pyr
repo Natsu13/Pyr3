@@ -1,0 +1,170 @@
+//Finds where are variables in the finished code of the procedure, for debugger in optimized program. The same is NativeCode::find_places in Pyr3/NativeCode.cpp
+//Goes through the code as it runs and remembers where are the variables just now. When there are more ways to the block, it must be the same in all of them
+
+#import "native";
+#import "arrays";
+#import "maps";
+
+//Positions of machine code made from one instruction
+CodeRange :: struct {
+	start: s64;
+	change: s64;		//from here can be the old value of result overwritten, for RETURN all of them
+	end: s64;
+}
+
+NOWHERE :: -1;
+place_homes: Array(s64);		//numbers of places where are the registers, -1 for the ones without it
+home_count := 0;
+place_parts: Array(VariableNote);	//only variable, offset and size are used
+part_of_note: Array(s64);
+place_numbers: Array(s64);
+number_of_note: Array(s64);
+
+home_of :: (reg: s64) -> s64 { return if reg >= 0 && reg < place_homes.count then place_homes[reg] else -1; }
+
+prepare_parts :: (first: s64, known_parts: *Map(s64, s64), known_numbers: *Map(s64, s64)) {
+	row := first;
+	while row != 0 {
+		it := note_at(row);
+		key := (it.variable << 32) + (it.offset << 4) + it.size;	//size is at most 8
+		if !known_parts.contains(key) { known_parts.set(key, place_parts.count); place_parts.add(*it); }
+		part_of_note[row - 1] = known_parts.get(key);
+		if it.kind == NoteKind.NUMBER {
+			if !known_numbers.contains(it.number) { known_numbers.set(it.number, place_numbers.count); place_numbers.add(it.number); }
+			number_of_note[row - 1] = known_numbers.get(it.number);
+		}
+		row = it.next;
+	}
+}
+
+//In the state are first the parts and where they are, then homes and which register has value there. Lower places are homes, then memory and numbers
+apply_notes :: (state: *s64, first: s64) {
+	row := first;
+	while row != 0 {
+		it := note_at(row);
+		place := NOWHERE;
+		if it.kind == NoteKind.MEMORY { place = home_count; }
+		else if it.kind == NoteKind.NUMBER { place = home_count + 1 + number_of_note[row - 1]; }
+		else if it.kind == NoteKind.REGISTER {
+			home := home_of(it.reg);
+			if home >= 0 && state[place_parts.count + home] == it.reg { place = home; }
+		}
+		state[part_of_note[row - 1]] = place;
+		row = it.next;
+	}
+}
+
+change_places :: (state: *s64, it: *NativeInstruction) {
+	each_result(it) reg: {
+		home := home_of(*reg);
+		if home >= 0 {
+			is_same := it.op == Op.MOVE && home_of(it.a) == home;	//value stays there
+			if !is_same { for i: 0..place_parts.count - 1 { if state[i] == home { state[i] = NOWHERE; } } }
+			state[place_parts.count + home] = *reg;
+		}
+	}
+}
+
+//State at the start of block is where all ways to it agree, starts are 0 for blocks where nobody came yet
+come_to_block :: (starts: *ptr, index: s64, state: *s64) -> bool {
+	size := place_parts.count + home_count;
+	if starts[index] == 0 {
+		starts[index] = malloc((size + 1) * 8);
+		copy_memory(starts[index], state, size * 8);
+		return true;
+	}
+	is_changed := false;
+	start: *s64 = starts[index];
+	for i: 0..size - 1 { if start[i] != state[i] && start[i] != NOWHERE { start[i] = NOWHERE; is_changed = true; } }
+	return is_changed;
+}
+
+open_places: *s64 = 0;			//where are the parts now
+opened: *s64 = 0;				//and from which position
+
+set_places :: (state: *s64, position: s64, found: #block (part: *VariableNote, place: s64, from: s64, to: s64)) {
+	for i: 0..place_parts.count - 1 {
+		next := if state == 0 then NOWHERE else state[i];
+		if open_places[i] == next { continue; }
+		if open_places[i] != NOWHERE && position > opened[i] { found(place_parts.data + i, open_places[i], opened[i], position); }
+		open_places[i] = next;
+		opened[i] = position;
+	}
+}
+
+find_places :: (positions: Array(CodeRange), result: *Array(NativePlace), variables: *Array(s64)) {
+	place_parts.clear();
+	place_numbers.clear();
+	part_of_note.clear();
+	number_of_note.clear();
+	for 1..variable_notes.count { part_of_note.add(-1); number_of_note.add(-1); }
+	known_parts: Map(s64, s64);
+	known_numbers: Map(s64, s64);
+	defer { known_parts.free(); known_numbers.free(); }
+	for i: 0..native.count - 2 {
+		prepare_parts(native[i].before, &known_parts, &known_numbers);
+		prepare_parts(native[i].behind, &known_parts, &known_numbers);
+	}
+	if place_parts.count == 0 { return; }
+
+	home_count = 0;
+	for i: 0..place_homes.count - 1 { home_count = max(home_count, place_homes[i] + 1); }
+	size := place_parts.count + home_count;
+	state: *s64 = malloc((size + 1) * 8);
+	starts: *ptr = malloc(blocks.count * 8);
+	open_places = malloc((place_parts.count + 1) * 8);
+	opened = malloc((place_parts.count + 1) * 8);
+	defer {
+		for i: 0..blocks.count - 1 { free(starts[i]); }
+		free(starts); free(state); free(open_places); free(opened);
+	}
+
+	for i: 0..size - 1 { state[i] = NOWHERE; }
+	for i: 0..native_parameters - 1 { if ranges[i].is_used && ranges[i].first == -1 && home_of(i) >= 0 { state[place_parts.count + place_homes[i]] = i; } }
+	come_to_block(starts, 0, state);
+	changed := true;
+	while changed {
+		changed = false;
+		for b: 0..blocks.count - 1 {
+			if starts[b] == 0 { continue; }
+			block := blocks[b];
+			copy_memory(state, starts[b], size * 8);
+			for i: block.start..block.end - 1 {
+				it := native[i];
+				apply_notes(state, it.before);
+				change_places(state, it);
+				if i == block.end - 1 && !it.is_removed && is_jump(it.op) { if come_to_block(starts, block.next[0], state) { changed = true; } }
+				apply_notes(state, it.behind);
+			}
+			for i: 0..block.next.count - 1 { if block.next[i] == b + 1 { if come_to_block(starts, b + 1, state) { changed = true; } } }
+		}
+	}
+
+	for i: 0..place_parts.count - 1 { open_places[i] = NOWHERE; }
+	for b: 0..blocks.count - 1 {
+		if starts[b] == 0 { continue; }
+		copy_memory(state, starts[b], size * 8);
+		for i: blocks[b].start..blocks[b].end - 1 {
+			it := native[i];
+			is_return := !it.is_removed && it.op == Op.RETURN;
+			apply_notes(state, it.before);
+			save_places(state, positions[i].start, result, variables);
+			change_places(state, it);
+			save_places(if is_return then 0 else state, positions[i].change, result, variables);
+			apply_notes(state, it.behind);
+			if is_return || (!it.is_removed && it.op == Op.JUMP) { continue; }	//nobody is behind it
+			save_places(state, positions[i].end, result, variables);
+		}
+	}
+	save_places(0, positions[positions.count - 1].end, result, variables);
+}
+
+save_places :: (state: *s64, position: s64, result: *Array(NativePlace), variables: *Array(s64)) {
+	set_places(state, position) part, place, from, to: {
+		added: NativePlace = { part.offset, part.size, PlaceKind.REGISTER, place, from, to };
+		if place == home_count { added.kind = PlaceKind.STACK; added.value = -1; }		//memory of the variable
+		else if place > home_count { added.kind = PlaceKind.NUMBER; added.value = place_numbers[place - home_count - 1]; }
+		result.add(added);
+		variables.add(part.variable);
+	}
+}

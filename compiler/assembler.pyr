@@ -42,12 +42,24 @@ Relocation :: struct {
 	rest: s64;			//bytes of the instruction behind this place
 }
 
+//Part of the variable is there between two positions, only in optimized program
+PlaceKind :: enum { REGISTER; STACK; NUMBER; }
+NativePlace :: struct {
+	offset: s64;		//in the variable, size is 0 for the whole one
+	size: s64;
+	kind: PlaceKind;
+	value: s64;			//register, offset from rsp or the number
+	from: s64;
+	to: s64;
+}
+
 //Where is the variable on the stack, positions are from the start of the function
 NativeVariable :: struct {
 	info: *VariableInfo;
 	offset: s64;		//from rsp
 	from: s64;
 	to: s64;
+	places: Array(NativePlace);	//only with follows_variables, offset isn't used then
 }
 
 NativeFunction :: struct {
@@ -62,7 +74,7 @@ NativeFunction :: struct {
 	change_offsets: Array(s64);		//stack behind the start: position and size of the frame with address of return
 	change_sizes: Array(s64);
 	body: s64;			//parameters are on their places from here
-	variables: Array(NativeVariable);	//only with with_variables
+	variables: Array(NativeVariable);	//only with with_variables or follows_variables
 }
 
 LabelUse :: struct {

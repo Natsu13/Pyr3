@@ -18,12 +18,22 @@ struct Relocation {
 	int rest;			//bytes of the instruction behind this place
 };
 
+//Part of the variable is there between two positions, only in optimized program
+enum PlaceKind { PLACE_IN_REGISTER, PLACE_ON_STACK, PLACE_NUMBER };
+struct NativePlace {
+	int offset, size;	//in the variable, size is 0 for the whole one
+	PlaceKind kind;
+	long long value;	//register, offset from rsp or the number
+	size_t from, to;
+};
+
 //Where is the variable on the stack, positions are from the start of the function
 struct NativeVariable {
 	const VariableInfo* info;
 	int offset;			//from rsp
 	size_t from;
 	size_t to;
+	vector<NativePlace> places;	//only with Program::follows_variables, offset isn't used then
 };
 
 struct NativeFunction {
@@ -36,7 +46,7 @@ struct NativeFunction {
 	int stack_size;
 	vector<pair<int, int>> stack_changes;	//behind the start: position and size of the frame with address of return
 	int body = 0;		//parameters are on their places from here
-	vector<NativeVariable> variables;	//only with Program::with_variables
+	vector<NativeVariable> variables;	//only with Program::with_variables or follows_variables
 };
 
 //Place in source code for option --address, the exe has only a part of them

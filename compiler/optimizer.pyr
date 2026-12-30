@@ -9,6 +9,7 @@
 
 #import "builder";
 #import "native";
+#import "notes";
 #import "arrays";
 
 MAX_DONE :: 48;			//how many instructions are compared, so long blocks aren't slow
@@ -179,6 +180,7 @@ optimize :: (index: s64, end: s64, result: *Array(*Instruction)) {
 		part.add(it);
 	}
 
+	if follows_variables { start_notes(); }
 	clean_jumps();
 	move_to_registers();
 	for round: 0..MAX_ROUNDS - 1 {
@@ -191,7 +193,7 @@ optimize :: (index: s64, end: s64, result: *Array(*Instruction)) {
 		find_code_blocks();
 		find_live_registers();
 		joined := false;
-		for i: 0..code_blocks.count - 1 { if join_texts(code_blocks[i]) { joined = true; } }
+		for i: 0..code_blocks.count - 1 { if join_texts(i) { joined = true; } }
 		if joined {
 			compact();
 			while remove_useless_code() { }
@@ -217,14 +219,123 @@ optimize :: (index: s64, end: s64, result: *Array(*Instruction)) {
 	for v: 0..optimized.variables.count - 1 {
 		variable := optimized.variables[v];
 		variable.from = places[variable.from - start] + new_start;
+		variable.ready = places[variable.ready - start] + new_start;
 		if variable.to >= 0 { variable.to = places[variable.to - start] + new_start; }
 	}
 
+	if follows_variables { save_notes(new_start); }
 	optimized.address = new_start;
 	for w: 0..part.count - 1 {
 		it := part[w];
 		if is_jump(it.op) { it.imm += new_start; }
 		result.add(it);
+	}
+}
+
+// ---------------------------------------- variables for debugger
+each_change :: (it: *Instruction, visit: #block (reg: *s64)) { each_written(it) reg: { visit(reg); } }
+
+//Returns the row with the new note
+add_variable_note :: (row: s64, variable: s64, kind: NoteKind, offset: s64, size: s64, reg: s64) -> s64 {
+	note := note_of(kind, reg, 0);
+	note.variable = variable;
+	note.offset = offset;
+	note.size = size;
+	return join_notes(row, new_note(note));
+}
+
+//Variable is in its register or memory from the place where it's ready, register has new value behind every instruction which changes it
+start_notes :: () {
+	clear_notes();
+	all := optimized.variables;
+	owner_of: *s64 = malloc((optimized.register_count + 1) * 8);	//first variable in the register + 1
+	next_owner: *s64 = malloc((all.count + 1) * 8);
+	defer { free(owner_of); free(next_owner); }
+	for << i: 0..all.count - 1 {
+		it := all[i];
+		if !it.in_register || it.from >= it.to { continue; }
+		next_owner[i] = owner_of[it.index];
+		owner_of[it.index] = i + 1;
+	}
+	for i: 0..all.count - 1 {
+		it := all[i];
+		ready := it.ready - optimized.address;
+		if it.from >= it.to || ready >= part.count { continue; }
+		part[ready].before = add_variable_note(part[ready].before, i, if it.in_register then NoteKind.REGISTER else NoteKind.MEMORY, 0, 0, it.index);
+	}
+	for i: 0..part.count - 1 {
+		it := part[i];
+		place := optimized.address + i;
+		each_written(it) reg: {
+			owner := if *reg < optimized.register_count then owner_of[*reg] else 0;
+			while owner != 0 {
+				if place >= all[owner - 1].from && place < all[owner - 1].to { it.behind = add_variable_note(it.behind, owner - 1, NoteKind.REGISTER, 0, 0, *reg); }
+				owner = next_owner[owner - 1];
+			}
+		}
+	}
+}
+
+save_notes :: (start: s64) {
+	for i: 0..part.count - 1 {
+		save_notes(start + i, false, part[i].before);
+		save_notes(start + i, true, part[i].behind);
+	}
+}
+save_notes :: (place: s64, is_behind: bool, first: s64) {
+	row := first;
+	while row != 0 {
+		saved_note: PlacedNote = { place, is_behind, *note_at(row) };
+		row = note_at(row).next;
+		if saved_note.note.variable >= 0 { optimized.notes.add(saved_note); }
+	}
+}
+
+//The instruction doesn't write the register any more
+lose_result :: (block: s64, place: s64, reg: s64) { if follows_variables { move_notes(part, code_blocks, block, place, reg, NoteKind.LOST, -1, 0); } }
+
+//New jump goes over the instruction directly to the place
+skip_notes :: (skipped: s64, place: s64) {
+	if !follows_variables || place >= part.count { return; }
+	if place == skipped + 1 { part[place].before = join_lost_notes(part[skipped].behind, part[place].before); }
+	part[place].before = join_lost_notes(part[skipped].before, part[place].before);
+}
+
+is_part_of :: (it: *VariableInfo, size: s64, variable: s64, place: s64) -> bool {
+	if it.in_register || !is_free_variable(variable) { return false; }
+	offset := memory_variables[variable].start - it.index;
+	return offset >= 0 && offset < size && place >= it.from && place < it.to;
+}
+
+//Variables whose memory is just now changed to registers have value in more parts
+add_member_notes :: () {
+	all := optimized.variables;
+	is_moved: *bool = malloc(all.count + 1);
+	sizes: *s64 = malloc((all.count + 1) * 8);
+	defer { free(is_moved); free(sizes); }
+	for i: 0..all.count - 1 { sizes[i] = size_of(type_of_declaration(all[i].declaration)); }
+	for i: 0..part.count - 1 {
+		it := part[i];
+		if it.target < 0 && it.source < 0 { continue; }
+		place := optimized.address + it.origin;
+		for v: 0..all.count - 1 {
+			if is_part_of(all[v], sizes[v], it.source, place) { is_moved[v] = true; }
+			if !is_part_of(all[v], sizes[v], it.target, place) { continue; }
+			is_moved[v] = true;
+			target := memory_variables[it.target];
+			from := if it.op == Op.STORE then it.to + it.imm else it.to;
+			size := if it.op == Op.STORE then 1 else it.imm;
+			for q: 0..target.members.count - 1 {
+				member := target.members[q];
+				if is_in_range(member.offset, from, size) {
+					it.behind = add_variable_note(it.behind, v, NoteKind.REGISTER, target.start + member.offset - all[v].index, kind_size(member.kind), member.reg);
+				}
+			}
+		}
+	}
+	for i: 1..variable_notes.count {
+		it := note_at(i);
+		if it.kind == NoteKind.MEMORY && it.variable >= 0 && is_moved[it.variable] { it.variable = -1; }
 	}
 }
 
@@ -236,13 +347,25 @@ compact :: () {
 	defer { free(places); free(places_in_loop); old_places.free(); }
 	changed: Array(*Instruction);
 	changed.reserve(part.count);
+	is_target: *bool = malloc(part.count + 1);
+	defer free(is_target);
+	if follows_variables { for i: 0..part.count - 1 { if is_jump(part[i].op) && !part[i].is_removed { is_target[part[i].imm] = true; } } }
+	last: *Instruction = 0;	//in this block
+	waiting := 0;			//notes from the start of the block
 	for i: 0..part.count - 1 {
 		it := part[i];
+		if is_target[i] { //others come here too, they don't know the notes
+			lose_notes(waiting);
+			last = 0;
+		}
 		places[i] = changed.count;
 		fresh := it.added;
 		while fresh != 0 {
 			fresh.token = it.token;
 			fresh.origin = it.origin;
+			fresh.before = waiting;
+			waiting = 0;
+			last = fresh;
 			changed.add(fresh);
 			old_places.add(i);
 			next := fresh.next_added;
@@ -251,7 +374,14 @@ compact :: () {
 		}
 		it.added = 0;
 		places_in_loop[i] = changed.count;
-		if it.is_removed { continue; }
+		if it.is_removed {
+			row := join_notes(it.before, it.behind);
+			if last != 0 { last.behind = join_notes(last.behind, row); } else { waiting = join_notes(waiting, row); }
+			continue;
+		}
+		it.before = join_notes(waiting, it.before);
+		waiting = 0;
+		last = it;
 		changed.add(it);
 		old_places.add(i);
 	}
@@ -390,11 +520,16 @@ clean_jumps :: () -> bool {
 					if target.op == it.op { place = target.imm; }
 				}
 				if place == -1 || place == it.imm { break; }
+				skip_notes(it.imm, place);
 				it.imm = place;
 				changed = true;
 				steps++;
 			}
-			if it.imm == i + 1 { it.is_removed = true; again = true; }
+			if it.imm == i + 1 {
+				it.is_removed = true;
+				again = true;
+				if it.op == Op.JUMP { it.behind = 0; } else { lose_notes(it.behind); }	//the jump went over them
+			}
 		}
 		if again { compact(); }
 
@@ -422,7 +557,7 @@ remove_unreachable_code :: () {
 	}
 	for i: 0..code_blocks.count - 1 {
 		if reachable[i] { continue; }
-		for q: code_blocks[i].start..code_blocks[i].end - 1 { part[q].is_removed = true; }
+		for q: code_blocks[i].start..code_blocks[i].end - 1 { part[q].is_removed = true; part[q].before = 0; part[q].behind = 0; }
 	}
 }
 
@@ -721,8 +856,11 @@ remove_useless_code :: () -> bool {
 		i := block.end - 1;
 		while i >= block.start {
 			it := part[i];
-			if is_useless_without_result(it) && (!has_register(live, it.r) || (it.op == Op.MOVE && it.a == it.r)) { it.is_removed = true; }
-			else if it.op == Op.MOVE && !has_register(live, it.a) && join_original(i, block.start) { it.is_removed = true; }
+			if is_useless_without_result(it) && (!has_register(live, it.r) || (it.op == Op.MOVE && it.a == it.r)) {
+				it.is_removed = true;
+				if follows_variables { move_removed_notes(part, code_blocks, b, i); }
+			}
+			else if it.op == Op.MOVE && !has_register(live, it.a) && join_original(b, i, block.start) { it.is_removed = true; }
 			else {
 				each_written(it) reg: { remove_register(live, *reg); }
 				each_read(it) reg: { add_register(live, *reg); }
@@ -736,7 +874,7 @@ remove_useless_code :: () -> bool {
 }
 
 // t = a + b; x = t;   ->   x = a + b;
-join_original :: (move_index: s64, first: s64) -> bool {
+join_original :: (block: s64, move_index: s64, first: s64) -> bool {
 	from := part[move_index].a;
 	to := part[move_index].r;
 	i := move_index - 1;
@@ -755,6 +893,13 @@ join_original :: (move_index: s64, first: s64) -> bool {
 		if is_result {
 			if count != 1 { return false; }
 			it.r = to;
+			if follows_variables {
+				for q: i + 1..move_index {
+					if q > i + 1 { rename_notes(part[q].before, from, to); }
+					if q < move_index { rename_notes(part[q].behind, from, to); }
+				}
+				move_notes(part, code_blocks, block, move_index, from, NoteKind.REGISTER, to, 0);
+			}
 			return true;
 		}
 		each_read(it) reg: { if *reg == from || *reg == to { is_used = true; } }
@@ -993,6 +1138,8 @@ move_to_registers :: () -> bool {
 		}
 	}
 
+	if follows_variables { add_member_notes(); }
+
 	changed := false;
 	for i: 0..part.count - 1 {
 		it := part[i];
@@ -1214,7 +1361,8 @@ connect_join :: (index: s64) {
 }
 
 // a = x + y; a = a + z;   ->   a = join(x, y, z);   the text between them would be only copied and nobody else sees it
-join_texts :: (block: *CodeBlock) -> bool {
+join_texts :: (block_index: s64) -> bool {
+	block := code_blocks[block_index];
 	if join_procedure < 0 { return false; }
 	count := 0;
 	for i: block.start..block.end - 1 { if is_join_call(part[i]) { count++; } }
@@ -1225,7 +1373,7 @@ join_texts :: (block: *CodeBlock) -> bool {
 	changed := false;
 	for last: 0..joins.count - 1 {
 		if !joins[last].is_used || joins[last].next >= 0 { continue; }
-		build_one_join(last);
+		build_one_join(block_index, last);
 		changed = true;
 	}
 	return changed;
@@ -1236,7 +1384,7 @@ previous_join :: (index: s64) -> s64 {
 	return -1;
 }
 
-build_one_join :: (last: s64) {
+build_one_join :: (block: s64, last: s64) {
 	total := 1;
 	i := last;
 	while i >= 0 { total += joins[i].parts.count - 1; i = previous_join(i); }
@@ -1279,7 +1427,7 @@ build_one_join :: (last: s64) {
 			call.imm = join_procedure;
 			call.is_text_join = true;
 		}
-		else { call.is_removed = true; }
+		else { call.is_removed = true; lose_result(block, current_join.place, call.r); }
 		start += max(current_join.part, 0);
 		size = inside;
 		i = previous_join(i);

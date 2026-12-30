@@ -418,6 +418,7 @@ int main(int argc, char* argv[])
 	}
 	Program* program = compilation.program;
 
+	program->follows_variables = build && is_debug && optimize && !test && !is_wasm(target);
 	//Memory is printed with all variables, optimizer would remove some of them
 	if (optimize && !with_memory) BytecodeOptimizer(*program, interpret.pointer_size, interpret.target != NULL).optimize();
 

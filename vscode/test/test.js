@@ -443,7 +443,7 @@ for (const file of files) {
 	}
 	count++;
 }
-// every name behind a dot in the compiler must be known
+// every name behind a dot in the compiler must be known, only members of $T can't be
 let unknown = 0, dots = 0;
 for (const file of sources) {
 	const doc = completer.load(file);
@@ -451,6 +451,7 @@ for (const file of sources) {
 		if (i % PARTS !== part || token.v !== '.' || !doc.is_name(i + 1)) return;
 		dots++;
 		if (completer.complete(file, token.e).some((it) => it.name === doc.tokens[i + 1].v)) return;
+		if (completer.is_generic(file, token.e)) return;
 		unknown++;
 		if (process.argv.includes('-v')) console.log(`${path.relative(root, file)}:${doc.text.slice(0, token.s).split('\n').length} ${doc.text.slice(token.s - 25, token.e + 15).replace(/\s+/g, ' ')}`);
 	});

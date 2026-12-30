@@ -767,6 +767,7 @@ add_elf_sections :: (content: *Array(u8), data_offset: s64) {
 		add_debug_section(content, ".debug_info", dwarf_info);
 		add_debug_section(content, ".debug_line", dwarf_lines);
 		add_debug_section(content, ".debug_frame", dwarf_frames);
+		if dwarf_places.count > 0 { add_debug_section(content, ".debug_loc", dwarf_places); }
 	}
 	names_size := elf_section_names.count + 10;		//with its own name
 	add_elf_section(".shstrtab", 3, 0, 0, content.count, names_size, 1);

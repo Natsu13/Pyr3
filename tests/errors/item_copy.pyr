@@ -1,6 +1,7 @@
-#import "maps";
 Point :: struct { x: s64; }
+Points :: struct { first: Point; }
+operator [] :: (points: Points, name: string) -> Point { return points.first; }
 main :: () {
-	points: Map(string, Point);
+	points: Points;
 	points["a"].x = 5;
 }

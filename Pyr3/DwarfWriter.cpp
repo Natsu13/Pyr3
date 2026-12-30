@@ -7,7 +7,7 @@ using namespace Pdb;
 //number, tag, has it children, pairs of attribute and its form, 0, 0
 enum Node {
 	NODE_UNIT = 1, NODE_FUNCTION, NODE_PARAMETER, NODE_VARIABLE, NODE_BLOCK, NODE_BASE, NODE_POINTER, NODE_ADDRESS,
-	NODE_STRUCT, NODE_UNION, NODE_MEMBER, NODE_ARRAY, NODE_COUNT, NODE_ENUM, NODE_ENUM_VALUE, NODE_PROCEDURE
+	NODE_STRUCT, NODE_UNION, NODE_MEMBER, NODE_ARRAY, NODE_COUNT, NODE_ENUM, NODE_ENUM_VALUE, NODE_PROCEDURE, NODE_PARAMETER_PLACES, NODE_VARIABLE_PLACES
 };
 static const unsigned char NODES[] = {
 	1, 0x11, 1, 0x25, 0x08, 0x13, 0x0B, 0x03, 0x08, 0x11, 0x01, 0x12, 0x07, 0x10, 0x17, 0, 0,	//producer, language, name, start, size, lines
@@ -26,13 +26,15 @@ static const unsigned char NODES[] = {
 	14, 0x04, 1, 0x03, 0x08, 0x0B, 0x0F, 0x49, 0x13, 0, 0,	//name, size, type
 	15, 0x28, 0, 0x03, 0x08, 0x1C, 0x0D, 0, 0,				//name, value
 	16, 0x15, 0, 0x27, 0x19, 0, 0,							//prototyped
+	17, 0x05, 0, 0x03, 0x08, 0x49, 0x13, 0x02, 0x17, 0, 0,	//name, type, list of places
+	18, 0x34, 0, 0x03, 0x08, 0x49, 0x13, 0x02, 0x17, 0, 0,
 	0
 };
 
 //Types which are always there
 enum { TYPE_S64, TYPE_CHAR, TYPE_CHARS, TYPE_TEXT };
 enum { ENCODING_BOOL = 2, ENCODING_FLOAT = 4, ENCODING_SIGNED = 5, ENCODING_CHAR = 6, ENCODING_UNSIGNED = 7 };
-enum { PLACE_ADDRESS = 0x03, PLACE_POINTED = 0x06, PLACE_RSP = 0x77, PLACE_ARM_STACK = 0x8F, PLACE_FRAME = 0x91 };
+enum { PLACE_ADDRESS = 0x03, PLACE_POINTED = 0x06, PLACE_RSP = 0x77, PLACE_ARM_STACK = 0x8F, PLACE_FRAME = 0x91, PLACE_REGISTER = 0x50, PLACE_AT_REGISTER = 0x70, PLACE_PART = 0x93, PLACE_VALUE = 0x9E };
 //Debugger has other numbers of registers
 static const int REGISTERS[] = { 0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15 };
 static const int RETURN_ADDRESS = 16;
@@ -225,7 +227,87 @@ void DwarfWriter::add_variable(int kind, const string& name, AST_Type* type, con
 	if (is_text(type)) info += (char)PLACE_POINTED;
 }
 
-void DwarfWriter::add_local(int kind, const NativeVariable& variable) {
+string DwarfWriter::place_of(const NativePlace& place, const NativeVariable& variable) const {
+	string result;
+	bool is_whole_text = place.size == 0 && is_text(variable.info->type);
+	if (place.kind == PLACE_IN_REGISTER) {
+		int reg = image.is_arm ? Arm64Assembler::register_number((Reg)place.value) : REGISTERS[place.value];
+		result += (char)((is_whole_text ? PLACE_AT_REGISTER : PLACE_REGISTER) + reg);
+		if (is_whole_text) result += '\0';
+	}
+	else if (place.kind == PLACE_ON_STACK) {
+		result += (char)PLACE_FRAME;
+		add_signed(result, place.value);
+		if (is_whole_text) result += (char)PLACE_POINTED;
+	}
+	else {
+		int size = place.size > 0 ? place.size : variable.info->size;
+		result += (char)PLACE_VALUE;
+		add_unsigned(result, size);
+		add_number(result, place.value, size);
+	}
+	return result;
+}
+
+//List of places by position in the code. When the variable has more parts, all of them are together
+void DwarfWriter::add_places(const NativeVariable& variable, size_t start) {
+	vector<size_t> positions;
+	for (auto& it : variable.places) {
+		positions.push_back(it.from);
+		positions.push_back(it.to);
+	}
+	sort(positions.begin(), positions.end());
+	positions.erase(unique(positions.begin(), positions.end()), positions.end());
+
+	size_t from = 0, to = 0;
+	string last;
+	auto close = [&]() {
+		if (last.empty()) return;
+		add_number(places, start + from, 8);
+		add_number(places, start + to, 8);
+		add_number(places, last.size(), 2);
+		places += last;
+	};
+	for (size_t i = 0; i + 1 < positions.size(); i++) {
+		string text;
+		vector<const NativePlace*> parts;
+		for (auto& it : variable.places) {
+			if (it.from > positions[i] || it.to < positions[i + 1]) continue;
+			if (it.size == 0) text = place_of(it, variable);
+			else parts.push_back(&it);
+		}
+		if (text.empty()) {
+			stable_sort(parts.begin(), parts.end(), [](const NativePlace* a, const NativePlace* b) { return a->offset < b->offset; });
+			int end = 0;
+			for (auto it : parts) {
+				if (it->offset < end) continue;
+				if (it->offset > end) { text += (char)PLACE_PART; add_unsigned(text, it->offset - end); }	//unknown part
+				text += place_of(*it, variable) + (char)PLACE_PART;
+				add_unsigned(text, it->size);
+				end = it->offset + it->size;
+			}
+		}
+		if (text != last || to != positions[i]) {
+			close();
+			from = positions[i];
+			last = text;
+		}
+		to = positions[i + 1];
+	}
+	close();
+	add_number(places, 0, 8);
+	add_number(places, 0, 8);
+}
+
+void DwarfWriter::add_local(int kind, const NativeVariable& variable, size_t start) {
+	if (program.follows_variables) {
+		info += (char)(kind == NODE_PARAMETER ? NODE_PARAMETER_PLACES : NODE_VARIABLE_PLACES) + variable.info->name->value + '\0';
+		if (is_text(variable.info->type)) use_type((size_t)TYPE_TEXT);
+		else use_type(variable.info->type);
+		add_number(info, places.size(), 4);
+		add_places(variable, start);
+		return;
+	}
 	string place(1, (char)PLACE_FRAME);
 	add_signed(place, variable.offset);
 	add_variable(kind, variable.info->name->value, variable.info->type, place);
@@ -238,7 +320,7 @@ void DwarfWriter::add_function(const Function& function, size_t address) {
 	add_number(info, address, 8);
 	add_number(info, size, 4);
 	info += string(1, (char)2) + (char)(image.is_arm ? PLACE_ARM_STACK : PLACE_RSP) + '\0';
-	for (auto& it : function.parameters) add_local(NODE_PARAMETER, it);
+	for (auto& it : function.parameters) add_local(NODE_PARAMETER, it, function.native->start);
 
 	vector<pair<size_t, size_t>> blocks = { { 0, size } };
 	for (auto& it : function.variables) {
@@ -250,7 +332,7 @@ void DwarfWriter::add_function(const Function& function, size_t address) {
 			add_number(info, block.second - block.first, 4);
 			blocks.push_back(block);
 		}
-		add_local(NODE_VARIABLE, it);
+		add_local(NODE_VARIABLE, it, function.native->start);
 	}
 	info.append(blocks.size(), 0);
 }
@@ -423,5 +505,7 @@ vector<pair<string, string>> DwarfWriter::sections(size_t code, size_t zero) {
 	info += '\0';
 	set_number(info, 0, info.size() - 4, 4);
 	set_number(lines, 0, lines.size() - 4, 4);
-	return { { ".debug_abbrev", string((const char*)NODES, sizeof(NODES)) }, { ".debug_info", info }, { ".debug_line", lines }, { ".debug_frame", frames } };
+	vector<pair<string, string>> result = { { ".debug_abbrev", string((const char*)NODES, sizeof(NODES)) }, { ".debug_info", info }, { ".debug_line", lines }, { ".debug_frame", frames } };
+	if (!places.empty()) result.push_back({ ".debug_loc", places });
+	return result;
 }

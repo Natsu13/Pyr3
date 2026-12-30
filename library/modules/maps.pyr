@@ -3,6 +3,7 @@
 //  ages: Map(string, s64);
 //  ages["Eva"] = 30;  ages["Eva"] += 1;  println(ages["Eva"]);   reading of key which isn't there ends the program
 //  age, ok := ages.get("Eva");
+//  points["a"].x = 5;  bags["a"].items.add(5);   change the value in the map
 //  for name, age: ages { println("%s %d", name, age); }
 //Key can be string, number, char, bool, enum or pointer. Strings are compared by content, but the map doesn't copy them.
 //Memory is returned by ages.free()

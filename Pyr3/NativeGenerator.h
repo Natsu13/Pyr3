@@ -55,6 +55,8 @@ private:
 	vector<int> instruction_labels;
 	vector<Error> errors;
 	Condition condition = IF_EQUAL;	//for the next jump
+	size_t change_position = 0;		//where are results of the instruction written when it isn't at its start
+	void find_places(NativeFunction& function, const vector<CodeRange>& ranges);
 
 	void generate_procedure(int index, int end);
 	void choose_homes(bool has_calls, bool has_foreign, int arguments, int asm_registers, int asm_variables);

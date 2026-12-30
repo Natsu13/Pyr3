@@ -134,6 +134,7 @@
     <ClInclude Include="ModuleResolver.h" />
     <ClInclude Include="Target.h" />
     <ClInclude Include="BytecodeOptimizer.h" />
+    <ClInclude Include="VariableNotes.h" />
     <ClInclude Include="NativeCode.h" />
     <ClInclude Include="X64Assembler.h" />
     <ClInclude Include="Assembler.h" />

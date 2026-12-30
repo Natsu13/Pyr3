@@ -1,5 +1,5 @@
 #pragma once
-#include "Bytecode.h"
+#include "VariableNotes.h"
 
 //Changes finished bytecode to shorter one which does the same, for normal run and also for exe:
 // - numbers known already now are computed: 2 * 10 * 3
@@ -14,6 +14,7 @@ private:
 	struct Instruction : ByteCode {
 		int origin;				//index in the original procedure
 		bool removed = false;
+		int before = -1, behind = -1;	//notes about variables
 	};
 	typedef vector<uint64_t> Set;	//of registers
 	struct Block {
@@ -87,6 +88,7 @@ private:
 	vector<Variable> variables;
 	vector<Access> accesses;	//for every instruction
 	map<int, vector<ByteCode>> added;	//new instructions before the given places
+	VariableNotes notes;
 	map<int, int> loop_ends;	//what is added before start of loop is out of the loop
 
 	template<class F> void visit_uses(ByteCode& it, F visit);
@@ -100,6 +102,12 @@ private:
 	static void remove(Set& set, int reg) { set[reg / 64] &= ~(1ULL << (reg % 64)); }
 
 	void optimize(int index, int end, vector<ByteCode>& result);
+	void start_notes();
+	void save_notes(int start);
+	void add_note(int& row, int variable, NoteKind kind, int offset, int size, int reg);
+	void move_notes(const Block& block, int place, int reg, NoteKind kind = NOTE_LOST, int new_reg = -1, long long number = 0);
+	void skip_notes(int skipped, int place);
+	void add_member_notes();
 	void compact();
 	void add_before(int place, Bytecode_Instruction instruction, int r, int a, int b, long long imm);
 	void find_blocks();

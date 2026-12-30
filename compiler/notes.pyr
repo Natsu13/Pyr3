@@ -1,0 +1,162 @@
+//Where are variables for debugger while the code is optimized. Every instruction has notes about variables which have new value: before it (it's true
+//for everybody who comes there) and behind it (only for who continues to the next one). Notes aren't use of the register, so the code is the same without them.
+//The same is in Pyr3/VariableNotes.h
+
+#import "bytecode";
+#import "arrays";
+
+variable_notes: Array(VariableNote);	//row of notes has number of the first one from 1, 0 is empty row
+is_noted: Array(bool);					//registers
+
+clear_notes :: () {
+	variable_notes.clear();
+	is_noted.clear();
+}
+
+note_at :: (row: s64) -> *VariableNote { return variable_notes.data + row - 1; }
+
+new_note :: (note: VariableNote) -> s64 {
+	fresh := note;
+	fresh.next = 0;
+	if fresh.kind == NoteKind.REGISTER { note_register(fresh.reg); }
+	variable_notes.add(fresh);
+	return variable_notes.count;
+}
+
+note_register :: (reg: s64) {
+	while is_noted.count <= reg { is_noted.add(false); }
+	is_noted[reg] = true;
+}
+has_note :: (reg: s64) -> bool { return reg >= 0 && reg < is_noted.count && is_noted[reg]; }
+
+//The second row is joined to the end of the first one
+join_notes :: (first: s64, second: s64) -> s64 {
+	if first == 0 { return second; }
+	last := note_at(first);
+	while last.next != 0 { last = note_at(last.next); }
+	last.next = second;
+	return first;
+}
+
+lose_notes :: (first: s64) {
+	i := first;
+	while i != 0 { note_at(i).kind = NoteKind.LOST; i = note_at(i).next; }
+}
+
+is_same_part :: (a: *VariableNote, b: *VariableNote) -> bool { return a.variable == b.variable && a.offset == b.offset && a.size == b.size; }
+
+//These notes will be skipped by a new jump, nobody knows there which value is right
+join_lost_notes :: (skipped: s64, first: s64) -> s64 {
+	result := first;
+	i := skipped;
+	while i != 0 {
+		is_known := false;
+		q := result;
+		while q != 0 {
+			if is_same_part(note_at(q), note_at(i)) { is_known = true; }
+			q = note_at(q).next;
+		}
+		if !is_known {
+			lost := *note_at(i);
+			lost.kind = NoteKind.LOST;
+			result = join_notes(new_note(lost), result);
+		}
+		i = note_at(i).next;
+	}
+	return result;
+}
+
+replace_notes :: (first: s64, reg: s64, by: *VariableNote) {
+	i := first;
+	while i != 0 {
+		it := note_at(i);
+		i = it.next;
+		if it.kind != NoteKind.REGISTER || it.reg != reg { continue; }
+		it.kind = by.kind;
+		it.reg = by.reg;
+		it.number = by.number;
+		if by.kind == NoteKind.REGISTER { note_register(by.reg); }
+	}
+}
+
+note_of :: (kind: NoteKind, reg: s64, number: s64) -> VariableNote {
+	note: VariableNote;
+	note.variable = -1;
+	note.kind = kind;
+	note.reg = reg;
+	note.number = number;
+	return note;
+}
+
+//What was in one register is from now in the other one, the old value of it is lost
+rename_notes :: (row: s64, from: s64, to: s64) {
+	lost := note_of(NoteKind.LOST, -1, 0);
+	renamed := note_of(NoteKind.REGISTER, to, 0);
+	replace_notes(row, to, &lost);
+	replace_notes(row, from, &renamed);
+}
+
+//Returns false when there is other value from some place
+scan_notes :: (instructions: Array(*$Code), from: s64, to: s64, place: s64, reg: s64, by: *VariableNote) -> bool {
+	for i: from..to - 1 {
+		it := instructions[i];
+		if i != place {
+			replace_notes(it.before, reg, by);
+			if !it.is_removed {
+				is_end := false;
+				is_overwritten := false;
+				each_change(it) result: {
+					if *result == reg { is_end = true; }
+					if by.kind == NoteKind.REGISTER && *result == by.reg { is_overwritten = true; }
+				}
+				if is_end { return false; }
+				if is_overwritten { by.kind = NoteKind.LOST; }
+			}
+		}
+		replace_notes(it.behind, reg, by);
+	}
+	return true;
+}
+
+//Result of the removed instruction isn't needed, but variables can have value from where it was computed
+move_removed_notes :: (instructions: Array(*$Code), all: Array(*$CodePart), block: s64, place: s64) {
+	it := instructions[place];
+	if it.op == Op.MOVE {
+		if it.a != it.r { move_notes(instructions, all, block, place, it.r, NoteKind.REGISTER, it.a, 0); }
+		return;
+	}
+	is_number := it.op == Op.CONST && (it.b == CONSTANT_NUMBER || it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE);
+	move_notes(instructions, all, block, place, it.r, if is_number then NoteKind.NUMBER else NoteKind.LOST, -1, if is_number then it.imm else 0);
+}
+
+//The instruction doesn't write the register any more, so all notes which it reaches have the value elsewhere
+move_notes :: (instructions: Array(*$Code), all: Array(*$CodePart), block: s64, place: s64, reg: s64, kind: NoteKind, new_reg: s64, number: s64) {
+	if !has_note(reg) { return; }
+	visited: *bool = malloc(all.count);
+	waiting: Array(s64);
+	waiting_notes: Array(VariableNote);
+	defer { free(visited); waiting.free(); waiting_notes.free(); }
+
+	by := note_of(kind, new_reg, number);
+	index := block;
+	goes_on := scan_notes(instructions, place, all[block].end, place, reg, &by);
+	while true {
+		if goes_on {
+			for i: 0..all[index].next.count - 1 {
+				next := all[index].next[i];
+				if visited[next] { continue; }
+				visited[next] = true;
+				waiting.add(next);
+				come := by;
+				if next != index + 1 || !all[next].continues { come.kind = NoteKind.LOST; }
+				waiting_notes.add(come);
+			}
+		}
+		if waiting.count == 0 { break; }
+		index = waiting.pop();
+		by = waiting_notes.pop();
+		if index != block { goes_on = scan_notes(instructions, all[index].start, all[index].end, place, reg, &by); continue; }
+		if scan_notes(instructions, all[block].start, place, place, reg, &by) { replace_notes(instructions[place].before, reg, &by); }
+		goes_on = false;
+	}
+}

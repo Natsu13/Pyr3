@@ -1,5 +1,6 @@
 #pragma once
-#include "Bytecode.h"
+#include "VariableNotes.h"
+#include "NativeImage.h"
 
 //Bytecode of one procedure prepared for generating of machine code, it's same for all processors
 struct NativeInstruction : ByteCode {
@@ -11,6 +12,14 @@ struct NativeInstruction : ByteCode {
 	vector<int> arguments;		//registers for OP_CALL, OP_CALL_FOREIGN, OP_CALL_VALUE and OP_RETURN
 	vector<int> results;		//registers with results of OP_CALL
 	bool removed = false;
+	int before = -1, behind = -1;	//notes about variables
+};
+
+//Positions of machine code made from one instruction
+struct CodeRange {
+	size_t start;
+	size_t change;				//from here can be the old value of result overwritten, for OP_RETURN all of them
+	size_t end;
 };
 
 struct RegisterRange {
@@ -30,6 +39,8 @@ private:
 	};
 
 	vector<Block> blocks;
+	VariableNotes notes;
+	bool has_notes;
 	int shared_count;			//registers behind them have value only in one block
 
 	void find_blocks();
@@ -44,6 +55,7 @@ private:
 	void find_ranges();
 	void keep_registers();
 	Set live_before(const Block& block);
+	void move_notes(int block, int place, int reg, NoteKind kind = NOTE_LOST, int new_reg = -1, long long number = 0);
 public:
 	vector<NativeInstruction> code;		//imm of jumps is index here
 	vector<bool> is_target;				//something jumps here
@@ -53,4 +65,7 @@ public:
 
 	//results are counts of returned values for all procedures
 	NativeCode(const Program& program, int procedure, int end, const vector<int>& results);
+	//homes are numbers of places where are the registers, -1 for the ones without it. Kind of place is known only to the generator, so here it's NoteKind
+	struct Place { int variable, offset, size; NoteKind kind; long long value; size_t from, to; };
+	vector<Place> find_places(const vector<int>& homes, const vector<CodeRange>& ranges) const;
 };

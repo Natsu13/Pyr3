@@ -1,6 +1,7 @@
 //Bytecode of one procedure prepared for generating of machine code, it's same for all processors
 
 #import "bytecode";
+#import "notes";
 #import "arrays";
 #import "maps";
 
@@ -21,12 +22,15 @@ NativeInstruction :: struct {
 	results: Array(s64);		//registers with results of CALL
 	is_removed: bool;
 	is_target: bool;	//something jumps here
+	before: s64;		//notes about variables, see notes.pyr
+	behind: s64;
 }
 
 Block :: struct {
 	start: s64;
 	end: s64;
 	next: Array(s64);
+	continues: bool;	//nobody jumps here
 	live: *bool;		//registers which will be still read, at the end
 	live_before: *bool;	//and at the start
 }
@@ -87,6 +91,8 @@ each_result :: (it: *NativeInstruction, visit: #block (reg: *s64)) {
 	}
 }
 
+each_change :: (it: *NativeInstruction, visit: #block (reg: *s64)) { each_result(it) reg: { visit(reg); } }
+
 //Without result it does nothing
 is_pure :: (it: *NativeInstruction) -> bool {
 	switch it.op {
@@ -142,6 +148,14 @@ prepare_native :: (procedure: *ProcedureCode, end: s64, results: Array(s64)) {
 	last.is_removed = true;
 	last.index = native.count;
 	native.add(last);
+
+	clear_notes();
+	for i: 0..procedure.notes.count - 1 {
+		note := procedure.notes[i];
+		it := native[note.place - procedure.address];
+		row := new_note(note.note);
+		if note.is_behind { it.behind = join_notes(it.behind, row); } else { it.before = join_notes(it.before, row); }
+	}
 
 	find_blocks();
 	use_constants();
@@ -234,6 +248,7 @@ find_blocks :: () {
 		if starts[i] {
 			block: *Block = malloc(sizeof(Block));
 			block.start = i;
+			block.continues = !native[i].is_target;
 			blocks.add(block);
 		}
 		blocks[blocks.count - 1].end = i + 1;
@@ -266,7 +281,7 @@ remove_unreachable :: () {
 	}
 	for i: 0..blocks.count - 1 {
 		if reachable[i] { continue; }
-		for q: blocks[i].start..blocks[i].end - 1 { native[q].is_removed = true; }
+		for q: blocks[i].start..blocks[i].end - 1 { native[q].is_removed = true; native[q].before = 0; native[q].behind = 0; }
 		blocks[i].next.clear();
 	}
 }
@@ -331,7 +346,7 @@ use_constants :: (it: *NativeInstruction) {
 	}
 	else if it.op == Op.MOVE && is_known { change_to_constant(it, value); }
 	else if (it.op == Op.JUMP_IF || it.op == Op.JUMP_IF_NOT) && is_known {
-		if (value != 0) == (it.op == Op.JUMP_IF) { it.op = Op.JUMP; } else { it.is_removed = true; }
+		if (value != 0) == (it.op == Op.JUMP_IF) { it.op = Op.JUMP; it.behind = 0; } else { it.is_removed = true; }
 	}
 }
 
@@ -408,6 +423,7 @@ remove_useless :: () -> bool {
 			if is_pure(it) && (!live[it.r] || (it.op == Op.MOVE && it.a == it.r)) {
 				it.is_removed = true;
 				changed = true;
+				if follows_variables { move_removed_notes(native, blocks, q, i); }
 				continue;
 			}
 
@@ -416,6 +432,13 @@ remove_useless :: () -> bool {
 				previous := previous_instruction(block, i);
 				if previous != -1 && (is_pure(native[previous]) || is_typed(native[previous].op)) && native[previous].op != Op.STORE && native[previous].r == it.a {
 					native[previous].r = it.r;
+					if follows_variables {
+						for k: previous..i {
+							if k > previous { rename_notes(native[k].before, it.a, it.r); }
+							if k < i { rename_notes(native[k].behind, it.a, it.r); }
+						}
+						move_notes(native, blocks, q, i, it.a, NoteKind.REGISTER, it.r, 0);
+					}
 					it.is_removed = true;
 					changed = true;
 					continue;
@@ -483,6 +506,7 @@ split_registers :: () {
 			each_result(native[k]) reg: {
 				if is_local.pop() != 0 {
 					names.set(*reg, count);
+					if follows_variables { move_notes(native, blocks, q, k, *reg, NoteKind.REGISTER, count, 0); }
 					*reg = count;
 					count++;
 				}
@@ -507,6 +531,7 @@ fuse_jumps :: () {
 		it := native[previous];
 		if !is_comparison(it.op) || it.r != jump.a { continue; }
 		if is_float_kind(it.kind) && (it.op == Op.EQ || it.op == Op.NE) { continue; }	//these need two jumps because of NaN
+		if follows_variables { move_notes(native, blocks, i, previous, jump.a, NoteKind.LOST, -1, 0); }	//it will not be in any register
 		it.is_fused = true;
 		jump.is_fused = true;
 	}

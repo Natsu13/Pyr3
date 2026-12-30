@@ -284,7 +284,8 @@ Pyr3 --build --debug --no-optimize game.pyr
 Next to `game.exe` is created `game.pdb` with lines, procedures, variables and types. Open the exe as project in Visual Studio (`File > Open > Project/Solution`),
 open the `.pyr` file and add breakpoints. Local variables and constants are in `Locals`, global ones can be added to `Watch`. Visual Studio shows types by their names in C++ (`s64` is `__int64`)
 and expressions are written as in C++ too: `node->next->name`. `s64[]` is there `view<s64>` and enum with values has number of the used one in `tag`.
-Without `--no-optimize` are there only global variables and some lines can be joined or skipped. Code from library which is inlined to your procedure belongs to your line.
+It works also without `--no-optimize`, the program is then as fast as without `--debug`. Some lines can be joined or skipped there and variable is shown only when its value still exists:
+when nobody needs it any more, or when it's a number known already by the compiler, debugger says that it's optimized away. Constants are there only with `--no-optimize`. Code from library which is inlined to your procedure belongs to your line.
 The pdb has full paths to the source code.
 
 ### Debugging in gdb
@@ -295,7 +296,7 @@ gdb ./game
 It's the same with `--target=linux-arm64`, there run gdb on the computer with ARM64. Everything is in the program: `break game.pyr:10`, `break main`, `run`, `next`, `step`, `finish`, `bt`, `info locals`, `info args`, `print node->next`. Types have the same names as in Pyr (`s64`).
 String in variable is shown with its content, for string in struct use `print *node->name`. Elements of `s64[]` are shown by `print *a.data@a.count`.
 Paths to the source code are for WSL when the program is built on Windows (`/mnt/d/game.pyr` for `D:\game.pyr`), elsewhere use `set substitute-path /mnt/d /new/path`.
-Don't use `strip`, build the program without `--debug` instead. Without `--no-optimize` it's the same as in Visual Studio, only global variables are there.
+Don't use `strip`, build the program without `--debug` instead. Without `--no-optimize` it's the same as in Visual Studio, but numbers known by the compiler are shown too and other missing values are `<optimized out>`.
 
 How it's made and what is needed for next platform:
 - `BytecodeBuilder` makes bytecode from the tree
@@ -485,7 +486,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   Differences between processors are there too. These are different in every system, so use other modules when they can do it
 - `file` works with whole files: `read`, `write`, `append`, `exists`, `delete`
 - `maps` is dictionary for any types: `#import "maps"; ages: Map(string, s64); ages["Eva"] = 5;`. It has `set`, `get`, `find`, `contains`, `remove`, `each`, `clear`, `free`,
-  `ages["Eva"]` (error when the key isn't there), `ages["Eva"] = 5;` and `for key, value: ages { }`.
+  `ages["Eva"]` (error when the key isn't there), `ages["Eva"] = 5;`, `points["a"].x = 5;`, `bags["a"].items.add(5);` and `for key, value: ages { }`.
   Key can be string, number, char, bool, enum or pointer
 - `array` and `map` are the same with types given in the import, so they have own name: `Ages :: #import "map" (K = string, V = s64); ages: Ages.Map;`.
   `Ages.Map` and `Map(string, s64)` are the same type
@@ -658,7 +659,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `owners.pyr` calls `operator free` and `operator =`
 - `stored.pyr` prepares values of `#run` and `#embed`, `runner.pyr` runs the bytecode for them as `BytecodeRunner` in C++
 - `optimizer.pyr` makes them shorter, it's the same as `BytecodeOptimizer` in C++
-- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code (`arm64.pyr` for ARM64), `asm.pyr` and `arm64_asm.pyr` are for `#asm`, `files.pyr` writes the exe, `pdb.pyr` and `pdb_types.pyr` file for Visual Studio, `dwarf.pyr` informations for gdb, `debug.pyr` has what they need both and `run.pyr` runs it without file
+- `native.pyr` prepares them, `generator.pyr` and `assembler.pyr` make machine code (`arm64.pyr` for ARM64), `asm.pyr` and `arm64_asm.pyr` are for `#asm`, `files.pyr` writes the exe, `pdb.pyr` and `pdb_types.pyr` file for Visual Studio, `dwarf.pyr` informations for gdb, `debug.pyr` has what they need both, `notes.pyr` and `places.pyr` know where are variables in optimized program and `run.pyr` runs it without file
 - `.\tests\compiler.ps1` builds the compiler by itself and compares it with the one in C++ on all programs in tests, examples and `compiler/`
 - `.\tests\lexer.ps1` compares only lexers, tokens are printed by `compiler/tokens.pyr`
 
@@ -867,7 +868,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `operator []= :: (list: *List, index: s64, value: T) { }` is `list[0] = 5;`. With `operator []` it's also for `list[0] += 5;`, `list[0]++;`
   and `a[0], a[1] = a[1], a[0];`. The assigment has no value.
 - `operator [] * :: (list: *List, index: s64) -> *T { }` is address of the element. It's used for `list[0].x = 5;`, `&list[0]` and `list[0].items.add(5);`, because `operator []` gives only copy.
-  Without it is change of the copy error. `Array` has it, `Map` doesn't: read the value to variable, change it and write it back.
+  Without it `list[0].x = 5;` is error, but a procedure which changes the element, as `list[0].items.add(5);`, changes only the copy. `Array` and `Map` have it. The address in `Map` is valid until the next added or removed key.
 - `operator + :: (a: Vector, b: Vector) -> Vector { }` defines operator, at least one side must be struct, union, array or string.
   Exact types are used first. Strings can be joined with `+` from prelude. `a + b + c` is one `join` with one block of memory
   and texts written next to each other (`"a" + "b"`) are joined already in compilation. `free(text.data)` frees the result. `+=` can't be defined.
