@@ -189,6 +189,10 @@
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)web</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\library\web\gamepad.js">
+      <FileType>Document</FileType>
+      <DestinationFolders>$(OutDir)web</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\library\web\http.js">
       <FileType>Document</FileType>
       <DestinationFolders>$(OutDir)web</DestinationFolders>

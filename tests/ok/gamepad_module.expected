@@ -27,6 +27,7 @@ end: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
 rumble 2 0.30
 rumble 2 0.00
 rumble 2 0.30
+rumble 2 0.00
 disconnected: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
 false true
 quiet: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2

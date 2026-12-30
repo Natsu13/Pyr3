@@ -235,6 +235,7 @@
     <CopyFileToFolders Include="..\library\web\graphics.js" />
     <CopyFileToFolders Include="..\library\web\sound.js" />
     <CopyFileToFolders Include="..\library\web\clipboard.js" />
+    <CopyFileToFolders Include="..\library\web\gamepad.js" />
     <CopyFileToFolders Include="..\library\web\http.js" />
     <CopyFileToFolders Include="..\library\web\events.js" />
     <CopyFileToFolders Include="..\library\web\web.html" />

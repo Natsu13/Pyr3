@@ -1,0 +1,22 @@
+active false, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left -1.00 0.00, right 0.00 1.00, triggers 1.00 0.50, South pressed, Right pressed
+dual-rumble 5000 0.5 0.5
+active true, connected true, left -1.00 0.00, right 0.00 1.00, triggers 1.00 0.50, South, Right
+quiet
+quiet
+active false, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left -1.00 0.00, right 0.00 1.00, triggers 1.00 0.50, South, Right
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, South pressed
+dual-rumble 5000 0.5 0.5
+active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Start
+null
+active false, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active false, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00

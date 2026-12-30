@@ -1,5 +1,5 @@
 //Keyboard and mouse for module window. The compiler places it to the page made by --build=name.html and to the module made by --build=name.js
-const EVENT = { KeyDown: 1, KeyUp: 2, Text: 3, MouseMove: 4, MouseDown: 5, MouseUp: 6, Wheel: 7, FocusLost: 8, Close: 9 };	//the same is in window.pyr
+const EVENT = { KeyDown: 1, KeyUp: 2, Text: 3, MouseMove: 4, MouseDown: 5, MouseUp: 6, Wheel: 7, FocusLost: 8, Close: 9, Focus: 10 };	//the same is in window.pyr
 
 //Events are for web_next_event: number from EVENT and two others. size returns width and height which the program knows, the canvas can be shown in other size.
 //Returns procedure which ends it
@@ -34,5 +34,7 @@ function listen(canvas, size, send) {
 	});
 	on('keyup', (event) => send(EVENT.KeyUp, event.keyCode, 0));
 	on('blur', () => send(EVENT.FocusLost, 0, 0));
+	on('focus', () => send(EVENT.Focus, 0, 0));
+	if (canvas.ownerDocument.activeElement === canvas) send(EVENT.Focus, 0, 0);
 	return () => ending.abort();
 }

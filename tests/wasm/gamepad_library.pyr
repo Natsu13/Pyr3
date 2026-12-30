@@ -1,0 +1,14 @@
+//Library with gamepad, gamepad_library.mjs has only pretended ones
+Window :: #import "window";
+Gamepad :: #import "gamepad";
+
+start :: () #export { Window.open("Gamepad", 100, 100); Window.run(draw); }
+draw :: (seconds: f64) {
+	left := Gamepad.left();
+	right := Gamepad.right();
+	print("active %s, connected %s, left %.2f %.2f, right %.2f %.2f, triggers %.2f %.2f", Window.is_active, Gamepad.is_connected(), left.x, left.y, right.x, right.y, Gamepad.left_trigger(), Gamepad.right_trigger());
+	for button: Gamepad.Button { if Gamepad.is_down(button) { print(", %s%s", button, if Gamepad.is_pressed(button) then " pressed" else ""); } }
+	println();
+	if Gamepad.is_pressed(.South) { Gamepad.rumble(0.5, 60.0); }
+	if Gamepad.is_down(.Start) { Window.close(); }
+}

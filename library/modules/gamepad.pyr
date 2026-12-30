@@ -1,4 +1,4 @@
-//Gamepads for programs with window, module window must be opened. In Windows for Xbox controllers, in Linux for all which it knows:
+//Gamepads for programs with window, module window must be opened. In Windows for Xbox controllers, in Linux and the browser for all which they know:
 //  Gamepad :: #import "gamepad";
 //  move := Gamepad.left();  x += move.x * speed * seconds;		both sticks are from -1.0 to 1.0, y goes down as in the window
 //  if Gamepad.is_down(.Right) { x += speed * seconds; }		the button is held
@@ -120,7 +120,11 @@ update :: (time: f64, is_active_now: bool) {
 		if !pad.is_connected && was_active && !(is_searching && i == search_player) { continue; }
 		was_connected := pad.is_connected;
 		pad.is_connected = reader(i, &pad.now);
-		if !pad.is_connected { pad.now = empty; pad.is_rumbling = false; }
+		if !pad.is_connected {
+			pad.now = empty;
+			if pad.is_rumbling { shaker(i, 0.0); }		//it would go on after it's connected again
+			pad.is_rumbling = false;
+		}
 		else if !was_connected || !was_active { pad.last = pad.now; }		//what is already held wasn't pressed now
 	}
 }
@@ -137,6 +141,7 @@ trigger_of :: (value: f64, edge: f64) -> f64 { return clamp((value - edge) / (1.
 //In order of Button. Constant arrays are counted where the program is built, so they can't be only for one system
 BITS : s64[] : { 0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0x20, 0x10, 0x40, 0x80, 1, 2, 4, 8 };		//XInput
 KEYS : s64[] : { 0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13A, 0x13B, 0x13D, 0x13E, 0x220, 0x221, 0x222, 0x223 };		//Linux
+PLACES : s64[] : { 0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15 };		//browser, 6 and 7 are triggers
 AXES : s64[] : { 0, 1, 2, 3, 4, 5, 9, 10, 16, 17 };		//X, Y, Z, RX, RY, RZ, GAS, BRAKE and both of d-pad
 
 #if OS == Windows {
@@ -346,7 +351,24 @@ else #if OS == Linux {
 	}
 }
 else #if OS == Web {
-	#compile_error("Module gamepad works only in Windows and Linux now");
-	system_read :: (player: s64, state: *State) -> bool { return false; }
-	system_rumble :: (player: s64, power: f64) { }
+	web_gamepad_read :: (player: s32, to: *f64) -> s32 #foreign "web";		//16 buttons and both sticks, 0 when it isn't there
+	web_gamepad_rumble :: (player: s32, power: f64) #foreign "web";
+
+	system_read :: (player: s64, state: *State) -> bool {
+		raw: f64[20];
+		if web_gamepad_read(cast(s32) player, raw.data) == 0 { return false; }
+		convert(raw.data, state);
+		return true;
+	}
+
+	convert :: (raw: *f64, state: *State) {
+		for place, i: PLACES { state.buttons[i] = raw[place] > 0.0; }
+		state.left = stick_of(raw[16], raw[17], 0.24);
+		state.right = stick_of(raw[18], raw[19], 0.265);
+		state.left_trigger = trigger_of(raw[6], 0.12);
+		state.right_trigger = trigger_of(raw[7], 0.12);
+	}
+
+	system_rumble :: (player: s64, power: f64) { web_gamepad_rumble(cast(s32) player, power); }
 }
+else { #compile_error("Module gamepad doesn't work on this system"); }

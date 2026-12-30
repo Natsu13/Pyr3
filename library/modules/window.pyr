@@ -23,7 +23,7 @@ window_height := 0;
 picture: (seconds: f64);
 last_time: f64;
 after_picture: ();		//module draw finishes its work here
-is_active := false;		//it has the keyboard, not in the browser
+is_active := false;		//it has the keyboard
 before_picture: ();		//module gamepad reads everything here
 other_event: (event: *s64);		//only on Linux, module clipboard needs it
 
@@ -71,7 +71,7 @@ draw_picture :: () {
 	web_window_end :: () #foreign "web";				//only the library goes on without the window
 
 	//The same numbers are in events.js
-	Event :: enum { KeyDown :: 1; KeyUp :: 2; Text :: 3; MouseMove :: 4; MouseDown :: 5; MouseUp :: 6; Wheel :: 7; FocusLost :: 8; Close :: 9; }
+	Event :: enum { KeyDown :: 1; KeyUp :: 2; Text :: 3; MouseMove :: 4; MouseDown :: 5; MouseUp :: 6; Wheel :: 7; FocusLost :: 8; Close :: 9; Focus :: 10; }
 
 	system_open :: (title: string, width: s64, height: s64) -> bool { return web_window_open(title.data, title.count, cast(s32) width, cast(s32) height) != 0; }
 	system_title :: (title: string) { web_window_title(title.data, title.count); }
@@ -88,11 +88,17 @@ draw_picture :: () {
 				case .MouseDown { Mouse.change(cast(Mouse.Button) event[1], true); }
 				case .MouseUp { Mouse.change(cast(Mouse.Button) event[1], false); }
 				case .Wheel { Mouse.turn(cast(f64) event[1] / 120.0); }
-				case .FocusLost { Keyboard.release_all(); Mouse.release_all(); }
+				case .Focus { is_active = true; }
+				case .FocusLost {
+					Keyboard.release_all();
+					Mouse.release_all();
+					is_active = false;
+				}
 				case .Close { close(); }
 			}
 		}
 		draw_picture();
+		if !is_opened && cast(ptr) before_picture != 0 { before_picture(); }		//nothing rumbles behind the end
 		if !is_opened { #if IS_LIBRARY { web_window_end(); } else { runtime.finish(); } }
 	}
 }

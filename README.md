@@ -228,9 +228,9 @@ console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
 - Wrong type is `TypeError`. Runtime error is `Error` with its text, then the library can't be used anymore, but the page goes on.
 - Code outside of procedures runs when the module is imported. `print` writes to the console.
 - What can't be in [WebAssembly](#webassembly) can't be there either.
-- It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`, with downloading from `http.js` and with sounds from `sound.js`. Older `geometry.js` is replaced only when Pyr3 created it.
+- It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`, with downloading from `http.js` with sounds from `sound.js` and with gamepads from `gamepad.js`. Older `geometry.js` is replaced only when Pyr3 created it.
 
-Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse`, `draw`, `sound` and `clipboard` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
+Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse`, `draw`, `sound`, `clipboard` and `gamepad` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
 ```js
 import page, { play } from './coins.js';
 page.canvas = document.querySelector('canvas');
@@ -250,7 +250,7 @@ Pyr3 --build --target=wasm game.pyr
 node library\web\web.js game.wasm
 ```
 Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
-and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js`, `events.js`, `http.js` and `sound.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
+and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js`, `events.js`, `http.js`, `sound.js`, `clipboard.js` and `gamepad.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
 - `#asm`, threads, files, input from keyboard in the console and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
 - Modules which don't need the system work, also `math`, `random`, `time`, `console`, `sound` and downloading by `http`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
 - Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.
@@ -505,10 +505,10 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `window` opens window with OpenGL in Windows, in Linux and in the browser, the same program works in all of them. [Example](#window-with-opengl) is below
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
   and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
-- `gamepad` reads Xbox controllers in Windows and all which the system knows in Linux, it isn't in the browser yet: `Gamepad.left()` and `right()` are sticks with `x` and `y` from -1.0 to 1.0, `Gamepad.is_down(.South)`, `is_pressed` and `is_released`
+- `gamepad` reads Xbox controllers in Windows and all which the system or the browser knows in Linux and on the web: `Gamepad.left()` and `right()` are sticks with `x` and `y` from -1.0 to 1.0, `Gamepad.is_down(.South)`, `is_pressed` and `is_released`
   are for buttons, `left_trigger()`, `right_trigger()`, `is_connected()` and `Gamepad.rumble(0.8, 0.2);` with power and seconds. It works with up to four of them, `Gamepad.is_down(.Start, player = 1)`,
   without `player` it's the first connected one. It needs opened window and reads only when the window is active.
-  In Linux the user needs rights for `/dev/input/event*`, mostly from the desktop or group `input`
+  In Linux the user needs rights for `/dev/input/event*`, mostly from the desktop or group `input`. The browser shows a gamepad after the first press of its button
 - `clipboard` copies text between programs, it needs opened window. `Clipboard.write(text);` copies, `Clipboard.ask();` wants the text and in one of the next pictures
   `text, is_there := Clipboard.answer();` has it, because other program or the browser gives it. In the browser do it after key or click
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`

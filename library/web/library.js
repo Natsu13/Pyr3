@@ -52,6 +52,8 @@ const sound = typeof make_sound === 'function' && typeof AudioContext === 'funct
 const sound_calls = typeof make_sound_calls === 'function' ? make_sound_calls(bytes_of, (...command) => { if (sound) sound(...command); }) : {};
 const clipboard_calls = typeof make_clipboard_calls === 'function' ? make_clipboard_calls(bytes_of, (...command) => { if (clipboard) clipboard(...command); }) : {};
 const clipboard = typeof make_clipboard === 'function' && typeof document === 'object' ? make_clipboard(clipboard_calls.receive) : null;
+const gamepad = typeof make_gamepad === 'function' && typeof document === 'object' ? make_gamepad() : null;
+const gamepad_calls = typeof make_gamepad_calls === 'function' ? make_gamepad_calls(bytes_of, (...command) => { if (gamepad) gamepad(...command); }, read_gamepads) : {};
 const for_http = (name) => typeof make_http === 'function' && (http = http || make_http(bytes_of, threads))[name];
 const events = [];
 let canvas = null;
@@ -59,6 +61,7 @@ let stop_listening = null;		//when the window is opened
 function close_window() {
 	if (stop_listening) stop_listening();
 	if (sound) sound('silence');
+	if (gamepad) gamepad('close');
 	stop_listening = null;
 }
 
@@ -120,7 +123,7 @@ const web = {
 		return 1;
 	},
 };
-const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || sound_calls[name] || clipboard_calls[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
+const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || sound_calls[name] || clipboard_calls[name] || gamepad_calls[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
 
 //Runtime error is error of JavaScript, the program can't go on after it
 function run(action) {
