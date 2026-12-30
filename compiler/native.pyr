@@ -178,7 +178,44 @@ prepare_native :: (procedure: *ProcedureCode, end: s64, results: Array(s64)) {
 	fuse_jumps();
 	find_live();
 	find_ranges();
+	if variable_notes.count > 0 { keep_variables(procedure); }
 	keep_registers();
+}
+
+NotedPart :: struct { variable: s64; reg: s64; place: s64; }	//reg is -1 when the value isn't in register
+
+finish_part :: (it: NotedPart, procedure: *ProcedureCode, place: s64) {
+	if it.reg < 0 { return; }
+	extend_range(it.reg, it.place);
+	range := ranges + it.reg;
+	range.last = max(range.last, min(place, procedure.variables[it.variable].to - procedure.address));
+}
+
+//Register with variable isn't used for anything else until the variable ends or has other value, so debugger sees it also when the program doesn't need it.
+//It goes through the code only as it's written, places of variables are found exactly later
+keep_variables :: (procedure: *ProcedureCode) {
+	noted: Array(NotedPart);
+	indexes: Map(s64, s64);
+	defer { noted.free(); indexes.free(); }
+	for i: 0..native.count - 1 {
+		for k: 0..1 {
+			row := if k == 0 then native[i].before else native[i].behind;
+			while row != 0 {
+				it := note_at(row);
+				key := (it.variable << 32) + (it.offset << 4) + it.size;	//size is at most 8
+				is_parameter := k == 0 && i < blocks[0].end && it.reg < native_parameters;	//its value is from the caller
+				last: NotedPart = { it.variable, if it.kind == NoteKind.REGISTER then it.reg else -1, if is_parameter then -1 else i };
+				if indexes.contains(key) {
+					index := indexes.get(key);
+					finish_part(noted[index], procedure, i);
+					noted[index] = last;
+				}
+				else { indexes.set(key, noted.count); noted.add(last); }
+				row = it.next;
+			}
+		}
+	}
+	for it: noted { finish_part(it, procedure, native.count); }
 }
 
 //Debugger can read them any time

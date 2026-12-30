@@ -40,6 +40,7 @@ void DebugWriter::add_function(const NativeFunction& native, size_t& place) {
 		auto& info = program.procedures[index];
 		function.name = info.name.empty() ? "procedure" : info.name;
 		function.is_ours = info.procedure == NULL || !is_library(info.procedure->token);
+		if (function.is_ours) function.procedure = info.procedure;
 		auto& added = function.lines;
 		for (bool is_first = true; place < places.size() && places[place].position < native.end; place++, is_first = false) {
 			auto& it = places[place];

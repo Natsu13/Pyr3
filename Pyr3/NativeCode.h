@@ -54,6 +54,7 @@ private:
 	void fuse_jumps();
 	void find_ranges();
 	void keep_registers();
+	void keep_variables(const ProcedureCode& procedure);
 	Set live_before(const Block& block);
 	void move_notes(int block, int place, int reg, NoteKind kind = NOTE_LOST, int new_reg = -1, long long number = 0);
 public:

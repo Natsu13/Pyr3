@@ -94,16 +94,17 @@ add_record :: (content: *Array(u8), name: string) -> s64 {
 	return index;
 }
 
-//Without parameters
-add_procedure_type :: () -> s64 {
-	arguments: Array(u8);
-	add_number(&arguments, 0x1201, 2);
-	add_number(&arguments, 0, 4);
-	list := add_record(&arguments, "");
+add_procedure_type :: (result: s64, arguments: Array(s64)) -> s64 {
+	content: Array(u8);
+	add_number(&content, 0x1201, 2);
+	add_number(&content, arguments.count, 4);
+	for it: arguments { add_number(&content, it, 4); }
+	list := add_record(&content, "");
 	procedure: Array(u8);
 	add_number(&procedure, 0x1008, 2);
-	add_number(&procedure, PDB_VOID, 4);
-	add_number(&procedure, 0, 4);
+	add_number(&procedure, result, 4);
+	add_number(&procedure, 0, 2);
+	add_number(&procedure, arguments.count, 2);
 	add_number(&procedure, list, 4);
 	return add_record(&procedure, "");
 }
@@ -201,6 +202,28 @@ type_behind_pointer :: (type: *Node) -> s64 {
 	return index;
 }
 
+//Struct can have member with procedure which gets the same struct, so only its name is here. Array is pointer as in C++
+passed_type :: (type: *Node) -> s64 {
+	if type.type_kind == TypeKind.ARRAY && type.count >= 0 { return pointer_to(passed_type(type.element)); }
+	return type_behind_pointer(type);
+}
+
+procedure_type_index :: (procedure: *Node) -> s64 {
+	arguments: Array(s64);
+	defer arguments.free();
+	for it: parameters(procedure) { arguments.add(passed_type(type_of_declaration(it))); }
+	returned := return_types(procedure);
+	result := PDB_VOID;
+	if returned.count == 1 { result = passed_type(returned[0]); }
+	else if returned.count > 1 { //C++ has only one, so they are in the name
+		name := "(";
+		for it, i: returned { name = name + (if i > 0 then ", " else "") + debug_name(it); }
+		content := struct_record(STRUCT_RECORD, 0, 0x80, 0, 0, name + ")");
+		result = add_record(&content, "");
+	}
+	return add_procedure_type(result, arguments);
+}
+
 struct_index :: (type: *Node) -> s64 {
 	address := address_of_type(type);
 	if struct_indexes.contains(address) { return struct_indexes.get(address); }
@@ -261,7 +284,7 @@ type_index :: (type: *Node) -> s64 {
 	switch type.type_kind {
 		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT { return struct_index(type); }
 		case TypeKind.ENUM { return enum_index(type); }
-		case TypeKind.PROCEDURE { return pointer_to(PROCEDURE_TYPE); }
+		case TypeKind.PROCEDURE { return pointer_to(procedure_type_index(type.shape)); }
 		case TypeKind.POINTER {
 			if type.element == 0 { return PDB_POINTER | PDB_VOID; }
 			return pointer_to(type_behind_pointer(type.element));

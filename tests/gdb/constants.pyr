@@ -18,4 +18,14 @@ main :: () {
 	}
 	print("%d\n", y);
 	print("%d\n", pair.a);
+	holder: Holder;
+	holder.check = is_same;
+	by: s64[2] = { 1, 2 };
+	sum, text := bigger(pair, by, "abc");
+	println("%d %s %v", sum, text, holder.check(holder, 5));
 }
+
+//Types of procedures are in pdb too
+Holder :: struct { number: s64; check: (holder: Holder, number: s64) -> bool; }
+is_same :: (holder: Holder, number: s64) -> bool { return holder.number == number; }
+bigger :: (pair: Pair, by: s64[2], text: string) -> s64, string { print(text); return pair.a * by[1], text; }

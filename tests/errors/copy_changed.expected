@@ -1,0 +1,6 @@
+copy_changed.pyr:22,6 error: This value is only copy, so the change would be lost
+copy_changed.pyr:23,6 error: This value is only copy, so the change would be lost
+copy_changed.pyr:24,6 error: This value is only copy, so the change would be lost
+copy_changed.pyr:25,13 error: This value is only copy, so the change would be lost
+copy_changed.pyr:26,6 error: This value is only copy, so the change would be lost
+copy_changed.pyr:27,6 error: This value is only copy, so the change would be lost

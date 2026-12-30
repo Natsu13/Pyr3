@@ -83,7 +83,7 @@ void PdbWriter::add_function(const Function& function) {
 	add_number(content, native.end - native.start, 4);
 	add_number(content, function.body, 4);
 	add_number(content, native.end - native.start - 1, 4);
-	add_number(content, PROCEDURE_TYPE, 4);
+	add_number(content, function.procedure != NULL ? types.add_procedure(function.procedure) : PROCEDURE_TYPE, 4);
 	add_number(content, native.start, 4);
 	add_number(content, 1, 2);	//code is the first section
 	add_number(content, 0, 1);

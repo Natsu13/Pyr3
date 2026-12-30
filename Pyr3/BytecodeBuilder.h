@@ -181,6 +181,14 @@ private:
 	Place place_of_variable(AST_Declaration* declaration, Token* token);
 	Place place_of(AST_Expression* expression);
 	AST_Expression* with_place(AST_Expression* expression, bool is_changed);
+
+	//Address of value from operator [], nobody can change it because it's only copy
+	struct IndexCopy { int procedure, reg, position; Token* token; };
+	vector<IndexCopy> index_copies;
+	map<pair<int, int>, bool> changed_parameters;	//by procedure and index of parameter
+	Token* copied_index(AST_Expression* expression);
+	bool changes_memory(int procedure, int reg, int position);
+	void check_copied();
 	Place place_of_member(AST_Binary* binary);
 	Place place_of_index(AST_Array* index);
 	//Value of #run, it's made by the procedure when BytecodeRunner needs it for the first time. Uses are waiting for it

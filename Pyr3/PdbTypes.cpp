@@ -69,14 +69,16 @@ int PdbTypes::add(const string& content, const string& name) {
 	return index;
 }
 
-int PdbTypes::add_procedure() {
-	string arguments, procedure;
-	add_number(arguments, 0x1201, 2);
-	add_number(arguments, 0, 4);
-	int list = add(arguments);
+int PdbTypes::add_procedure(int result, const vector<int>& arguments) {
+	string content, procedure;
+	add_number(content, 0x1201, 2);
+	add_number(content, arguments.size(), 4);
+	for (int it : arguments) add_number(content, it, 4);
+	int list = add(content);
 	add_number(procedure, 0x1008, 2);
-	add_number(procedure, PDB_VOID, 4);
-	add_number(procedure, 0, 4);
+	add_number(procedure, result, 4);
+	add_number(procedure, 0, 2);
+	add_number(procedure, arguments.size(), 2);
 	add_number(procedure, list, 4);
 	return add(procedure);
 }
@@ -156,6 +158,26 @@ int PdbTypes::behind_pointer(AST_Type* type) {
 	return is_struct ? forward(type) : index_of(type);
 }
 
+//Struct can have member with procedure which gets the same struct, so only its name is here. Array is pointer as in C++
+int PdbTypes::passed(AST_Type* type) {
+	if (type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count >= 0) return pointer_to(passed(((AST_Array*)type)->element));
+	return behind_pointer(type);
+}
+
+int PdbTypes::add_procedure(AST_Procedure* procedure) {
+	vector<int> arguments;
+	for (auto it : types->parameters(procedure)) arguments.push_back(passed(types->type_of_declaration(it)));
+	auto returned = types->return_types(procedure);
+	int result = PDB_VOID;
+	if (returned.size() == 1) result = passed(returned[0]);
+	else if (returned.size() > 1) { //C++ has only one, so they are in the name
+		string name;
+		for (auto it : returned) name += (name.empty() ? "(" : ", ") + names.text_of(it);
+		result = add(struct_record(0x1505, 0, 0x80, 0, 0, name + ")"));
+	}
+	return add_procedure(result, arguments);
+}
+
 int PdbTypes::add_struct(AST_Type* type) {
 	auto found = structs.find(type);
 	if (found != structs.end()) return found->second;
@@ -216,7 +238,7 @@ int PdbTypes::index_of(AST_Type* type) {
 	switch (type->kind) {
 	case AST_TYPE_STRUCT: case AST_TYPE_UNION: case AST_TYPE_VARIANT:	return add_struct(type);
 	case AST_TYPE_ENUM:			return add_enum((AST_Enum*)type);
-	case AST_TYPE_PROCEDURE:	return pointer_to(PROCEDURE_TYPE);
+	case AST_TYPE_PROCEDURE:	return pointer_to(add_procedure(((AST_ProcedureType*)type)->shape));
 	case AST_TYPE_POINTER: {
 		auto target = ((AST_Pointer*)type)->point_type;
 		return pointer_to(target == NULL ? PDB_VOID : behind_pointer(target));

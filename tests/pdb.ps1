@@ -18,11 +18,12 @@ try {
     if ($LASTEXITCODE -ne 0) { Write-Host "FAIL constants can't be built"; $output; exit 1 }
     Copy-Item "$PSScriptRoot\pdb.cpp" $folder
     $commands = foreach ($line in 11, 14, 16, 19) { "`"bp ``constants.pyr:$line```" go `"dv`" `"?? pair.a`" `"?? pair.b`" `"bc *`"" }
+    $commands = @($commands) + "`"dx &constants!bigger`"" + "`"dt constants!Holder`""
     $script = "@echo off`r`ncall `"$studio\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>nul`r`ncd /d `"$folder`"`r`ncl /nologo /W4 /WX /EHsc pdb.cpp dbgeng.lib >build.txt`r`nif errorlevel 1 (type build.txt & exit /b 1)`r`n.\pdb.exe constants.exe $commands`r`n"
     [IO.File]::WriteAllText("$folder\test.bat", $script)
     $output = & "$env:SystemRoot\System32\cmd.exe" /c "$folder\test.bat"
     $code = $LASTEXITCODE
-    $text = (@($output) -match '^ *[a-z]\w* = |^(int|int64) ' | ForEach-Object { $_.Trim() }) -join "`n"
+    $text = (@($output) -match '^ *[a-z]\w* = |^(int|int64) |Type:.*cdecl\*|\+0x' -replace '0x[0-9a-f]{8,}', 'address' | ForEach-Object { $_.Trim() }) -join "`n"
     $expected = [IO.File]::ReadAllText("$PSScriptRoot\gdb\constants.pdb.expected").Replace("`r", '').Trim()
     if ($code -eq 0 -and $text -ceq $expected) { Write-Host 'ok   constants' }
     else { Write-Host "FAIL constants`n$text"; if ($code -ne 0) { $output }; $failed++ }

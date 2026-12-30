@@ -126,6 +126,7 @@ NativeCode::NativeCode(const Program& program, int index, int end, const vector<
 	fuse_jumps();
 	find_live();
 	find_ranges();
+	if (has_notes) keep_variables(procedure);
 	keep_registers();
 }
 
@@ -137,6 +138,33 @@ void NativeCode::keep_registers() {
 		ranges[i].last = (int)code.size();
 	}
 	kept.resize(ranges.size(), false);
+}
+
+//Register with variable isn't used for anything else until the variable ends or has other value, so debugger sees it also when the program doesn't need it.
+//It goes through the code only as it's written, places of variables are found exactly later
+void NativeCode::keep_variables(const ProcedureCode& procedure) {
+	struct Noted { int reg, place; };
+	map<tuple<int, int, int>, Noted> noted;	//by part of variable
+	auto finish = [&](int variable, const Noted& it, int place) {
+		if (it.reg < 0) return;
+		auto& range = ranges[it.reg];
+		range.first = min(range.first, it.place);
+		range.last = max(range.last, min(place, procedure.variables[variable].to - procedure.address));
+	};
+	auto visit = [&](int row, int place, bool is_first) {
+		for (int i = row; i >= 0; i = notes[i].next) {
+			auto& it = notes[i];
+			auto& last = noted.insert({ make_tuple(it.variable, it.offset, it.size), { -1, 0 } }).first->second;
+			finish(it.variable, last, place);
+			bool is_parameter = is_first && it.reg < parameter_count;	//its value is from the caller
+			last = { it.kind == NOTE_REGISTER ? it.reg : -1, is_parameter ? -1 : place };
+		}
+	};
+	for (int i = 0; i < (int)code.size(); i++) {
+		visit(code[i].before, i, i < blocks[0].end);
+		visit(code[i].behind, i, false);
+	}
+	for (auto& it : noted) finish(get<0>(it.first), it.second, (int)code.size());
 }
 
 //The instruction doesn't write the register any more

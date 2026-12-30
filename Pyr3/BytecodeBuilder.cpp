@@ -345,6 +345,7 @@ Program& BytecodeBuilder::build(const vector<AST_Block*>& modules) {
 		build_procedures();
 	}
 
+	if (interpret->get_error_count() == 0) check_copied();
 	find_text_procedures();
 	for (int line : memory_lines)
 		if (!used_lines.count(line) && !interpret->isError()) interpret->report_warning(NULL, "Memory can't be printed, there is no code on line %d\n", line);
@@ -2275,6 +2276,59 @@ AST_Expression* BytecodeBuilder::with_place(AST_Expression* expression, bool is_
 	return expression;
 }
 
+//Token of own index when the expression is its value or part of it
+Token* BytecodeBuilder::copied_index(AST_Expression* expression) {
+	bool is_member = expression->type == AST_BINARY && ((AST_Binary*)expression)->operation == BINOP_DOT;
+	bool is_index = expression->type == AST_TYPE && (expression->flags & ARRAY_IDENT) && ((AST_Array*)expression)->size->type != AST_RANGE;
+	if (!is_member && !is_index) return NULL;
+	AST_Expression* inside = is_member ? ((AST_Binary*)expression)->left : ((AST_Array*)expression)->point_to;
+	AST_Expression* first = inside; //names of modules have no type
+	while (first->type == AST_BINARY && ((AST_Binary*)first)->operation == BINOP_DOT) first = ((AST_Binary*)first)->left;
+	if (is_member && first->type == AST_IDENT) return NULL;
+	AST_Type* type = types->type_of(inside);
+	if (is_index && type->kind == AST_TYPE_STRUCT) return expression->token;
+	if (types->is_pointer(type) || !types->is_aggregate(type) || types->is_view(type)) return NULL;
+	return copied_index(inside);
+}
+
+//Says if the procedure writes to the address in the register, also through other procedures. It goes only through the code as it's written,
+//so when the address is saved somewhere it isn't known
+bool BytecodeBuilder::changes_memory(int procedure, int reg, int position) {
+	int end = procedure + 1 < (int)program.procedures.size() ? program.procedures[procedure + 1].address : (int)program.code.size();
+	set<int> addresses = { reg };
+	for (int i = position; i < end && !addresses.empty(); i++) {
+		auto it = program.code[i];
+		int typed = it.instruction < OP_ADD_S8 ? -1 : (it.instruction - OP_ADD_S8) % TYPED_COUNT;
+		if (typed == TYPED_STORE || it.instruction == OP_COPY || it.instruction == OP_ZERO) {
+			if (addresses.count(it.r)) return true;
+			continue;
+		}
+		if (it.instruction == OP_CALL) {
+			for (int q = 0; q < it.b; q++) {
+				if (!addresses.count(it.a + q)) continue;
+				int called = (int)it.imm._s64;
+				auto known = changed_parameters.insert({ { called, q }, false }); //false is also for recursion
+				if (known.second && changes_memory(called, q, program.procedures[called].address)) changed_parameters[{ called, q }] = true;
+				if (changed_parameters[{ called, q }]) return true;
+			}
+		}
+		if (it.instruction == OP_CALL || it.instruction == OP_CALL_VALUE || it.instruction == OP_CALL_FOREIGN || it.instruction == OP_ASM) { //results and arguments are behind used registers
+			addresses.erase(addresses.lower_bound(it.r), addresses.end());
+			continue;
+		}
+		if ((it.instruction == OP_MOVE || it.instruction == OP_OFFSET) && addresses.count(it.a)) addresses.insert(it.r);
+		else addresses.erase(it.r);
+	}
+	return false;
+}
+
+void BytecodeBuilder::check_copied() {
+	set<Token*> reported; //generic procedures are here more times
+	for (auto& it : index_copies)
+		if (changes_memory(it.procedure, it.reg, it.position) && reported.insert(it.token).second)
+			interpret->report_error(it.token, "This value is only copy, so the change would be lost");
+}
+
 BytecodeBuilder::Place BytecodeBuilder::place_of_member(AST_Binary* binary) {
 	Place place;
 	place.type = types->type_of(binary);
@@ -3179,7 +3233,10 @@ int BytecodeBuilder::build_unary(AST_Unary* unary) {
 	case UNOP_VARIANT: return build_variant(type, types->find_variant(unary->left), unary->arguments->expressions[0]);
 	case UNOP_DEF:	return load(place_of(unary));
 	case UNOP_REF: {
-		auto place = place_of(with_place(unary->left, false));
+		auto object = with_place(unary->left, false);
+		Token* index = copied_index(object);
+		auto place = place_of(object);
+		if (index != NULL) index_copies.push_back({ current, place.address, (int)program.code.size(), index });
 		if (place.offset == 0) return place.address;
 		int result = new_register();
 		emit(OP_OFFSET, result, place.address, constant(1), place.offset);

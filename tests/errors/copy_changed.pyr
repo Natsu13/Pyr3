@@ -1,0 +1,28 @@
+//Procedure can only read value from operator [], because it's copy
+#import "arrays";
+Point :: struct { x: s64; }
+Bag :: struct { items: Array(s64); point: Point; next: *Point; }
+Bags :: struct { first: Bag; }
+operator [] :: (bags: Bags, name: string) -> Bag { return bags.first; }
+move :: (point: *Point) { point.x += 1; }
+twice :: (point: *Point) { move(point); }
+sum :: (point: *Point) -> s64 { return point.x + 1; }
+grow :: (point: *Point) #inline { point.x += 1; }
+follow_all :: (point: *Point) { list: *Point = point; println(list.x); }
+again :: (point: *Point, count: s64) { if count > 0 { again(point, count - 1); } else { point.x = 2; } }
+main :: () {
+	bags: Bags;
+	bags.first.next = &bags.first.point;
+	println(bags["a"].point.sum());
+	println(bags["a"].items.count);
+	follow_all(&bags["a"].point);
+	bags["a"].next.move();
+	for it: bags["a"].items { println(it); }
+	println(bags.first.point.x);
+	bags["a"].items.add(5);
+	bags["a"].point.move();
+	bags["a"].point.twice();
+	twice(&bags["a"].point);
+	bags["a"].point.grow();
+	bags["a"].point.again(3);
+}

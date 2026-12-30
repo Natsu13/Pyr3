@@ -15,6 +15,7 @@ protected:
 		string name;
 		bool is_ours;		//not from library
 		int body;			//first statement, parameters are ready
+		AST_Procedure* procedure = NULL;	//only for ours
 		vector<Line> lines;
 		vector<NativeVariable> parameters;
 		vector<NativeVariable> variables;	//sorted by position, the longest first

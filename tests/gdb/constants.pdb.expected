@@ -1,36 +1,39 @@
-x = 0n20
-pair = struct Pair
 half = 0.5
 small = 1.5
 is_big = true
+pair = struct Pair
+x = 0n20
 y = 0n10
 int 0n3
 int64 0n4
-x = 0n20
-pair = struct Pair
 half = 0.5
 small = 1.5
 is_big = true
 z = 0n7
 i = 0n1
+pair = struct Pair
+x = 0n20
 y = 0n10
 int 0n3
 int64 0n4
-x = 0n20
-pair = struct Pair
 half = 0.5
 small = 1.5
 is_big = true
 z = 0n1
 i = 0n1
+pair = struct Pair
+x = 0n20
 y = 0n10
 int 0n3
 int64 0n4
-x = 0n20
-pair = struct Pair
 half = 0.5
 small = 1.5
 is_big = true
+pair = struct Pair
+x = 0n20
 y = 0n16
 int 0n3
 int64 0n4
+&constants!bigger : address [Type: (s64, string) (__cdecl*)(Pair,__int64 *,string *)]
++0x000 number           : Int8B
++0x008 check            : Ptr64     bool

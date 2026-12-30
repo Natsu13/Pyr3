@@ -79,7 +79,8 @@ add_symbol :: (symbols: *Array(u8), kind: s64, content: Array(u8)) {
 prepare_pdb :: () {
 	pdb_names.add(0);
 	add_ended_text(&pdb_names, VIEWS_NAME);
-	add_procedure_type();
+	nothing: Array(s64);
+	add_procedure_type(PDB_VOID, nothing);		//it's PROCEDURE_TYPE
 	add_number(&pdb_symbols, 4, 4);		//version
 	object: Array(u8);
 	add_number(&object, 0, 4);
@@ -115,7 +116,7 @@ add_pdb_function :: (function: *DebugFunction) {
 	add_number(&content, size, 4);
 	add_number(&content, function.body, 4);
 	add_number(&content, size - 1, 4);
-	add_number(&content, PROCEDURE_TYPE, 4);
+	add_number(&content, if function.procedure != 0 then procedure_type_index(function.procedure) else PROCEDURE_TYPE, 4);
 	add_number(&content, native.start, 4);
 	add_number(&content, 1, 2);		//code is the first section
 	add_number(&content, 0, 1);

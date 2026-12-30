@@ -284,8 +284,8 @@ Pyr3 --build --debug --no-optimize game.pyr
 Next to `game.exe` is created `game.pdb` with lines, procedures, variables and types. Open the exe as project in Visual Studio (`File > Open > Project/Solution`),
 open the `.pyr` file and add breakpoints. Local variables and constants are in `Locals`, global ones can be added to `Watch`. Visual Studio shows types by their names in C++ (`s64` is `__int64`)
 and expressions are written as in C++ too: `node->next->name`. `s64[]` is there `view<s64>` and enum with values has number of the used one in `tag`.
-It works also without `--no-optimize`, the program is then as fast as without `--debug`. Some lines can be joined or skipped there and variable is shown only when its value still exists:
-when nobody needs it any more, debugger says that it's optimized away. Numbers known already by the compiler are there too, but they can't be changed in the debugger. Constants are there only with `--no-optimize`. Code from library which is inlined to your procedure belongs to your line.
+It works also without `--no-optimize`, the program is then almost as fast as without `--debug` and it's better for big programs or games. Variables keep their values to the end of the block,
+but some lines can be joined or skipped there and value which was never computed because nobody needs it is optimized away. Numbers known already by the compiler are there too, but they can't be changed in the debugger. Constants are there only with `--no-optimize`. Code from library which is inlined to your procedure belongs to your line.
 The pdb has full paths to the source code.
 
 ### Debugging in gdb
@@ -868,7 +868,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
 - `operator []= :: (list: *List, index: s64, value: T) { }` is `list[0] = 5;`. With `operator []` it's also for `list[0] += 5;`, `list[0]++;`
   and `a[0], a[1] = a[1], a[0];`. The assigment has no value.
 - `operator [] * :: (list: *List, index: s64) -> *T { }` is address of the element. It's used for `list[0].x = 5;`, `&list[0]` and `list[0].items.add(5);`, because `operator []` gives only copy.
-  Without it `list[0].x = 5;` is error, but a procedure which changes the element, as `list[0].items.add(5);`, changes only the copy. `Array` and `Map` have it. The address in `Map` is valid until the next added or removed key.
+  Without it `list[0].x = 5;` and `list[0].items.add(5);` are errors, because only the copy would be changed. Procedure which only reads can be called. `Array` and `Map` have it. The address in `Map` is valid until the next added or removed key.
 - `operator + :: (a: Vector, b: Vector) -> Vector { }` defines operator, at least one side must be struct, union, array or string.
   Exact types are used first. Strings can be joined with `+` from prelude. `a + b + c` is one `join` with one block of memory
   and texts written next to each other (`"a" + "b"`) are joined already in compilation. `free(text.data)` frees the result. `+=` can't be defined.

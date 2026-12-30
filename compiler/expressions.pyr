@@ -3,6 +3,7 @@
 #import "types";
 #import "bytecode";
 #import "arrays";
+#import "maps";
 
 // ---------------------------------------- variables and memory
 in_register :: (type: *Node, reg: s64) -> Place {
@@ -132,6 +133,80 @@ with_place :: (node: *Node, is_changed: bool) -> *Node {
 	}
 	if is_changed && (is_index || is_unary(node, CALL)) { fail(node.token, "This value is only copy, so the change would be lost"); }
 	return node;
+}
+
+//Address of value from operator [], nobody can change it because it's only copy
+IndexCopy :: struct { procedure: s64; reg: s64; position: s64; token: *Token; }
+index_copies: Array(IndexCopy);
+changed_parameters: Map(s64, bool);	//by procedure and index of parameter
+
+//Token of own index when the expression is its value or part of it
+copied_index :: (node: *Node) -> *Token {
+	if is_failed { return 0; }
+	is_member := node.kind == NodeKind.BINARY && node.operation == MEMBER;
+	is_index := node.kind == NodeKind.TYPE && has(node, IS_INDEX) && node.count_value.kind != NodeKind.RANGE;
+	if !is_member && !is_index { return 0; }
+	inside := if is_member then node.left else node.type;
+	first := inside;	//names of modules have no type
+	while first.kind == NodeKind.BINARY && first.operation == MEMBER { first = first.left; }
+	if is_member && first.kind == NodeKind.IDENT { return 0; }
+	type := type_of(inside);
+	if is_failed { return 0; }
+	if is_index && type.type_kind == TypeKind.STRUCT { return node.token; }
+	if is_pointer(type) || !is_aggregate(type) || is_view(type) { return 0; }
+	return copied_index(inside);
+}
+
+is_in :: (list: Array($T), value: T) -> bool {
+	for it: list { if it == value { return true; } }
+	return false;
+}
+
+//Says if the procedure writes to the address in the register, also through other procedures. It goes only through the code as it's written,
+//so when the address is saved somewhere it isn't known
+changes_memory :: (procedure: s64, reg: s64, position: s64) -> bool {
+	end := if procedure + 1 < procedures.count then procedures[procedure + 1].address else code.count;
+	addresses: Array(s64);
+	defer addresses.free();
+	addresses.add(reg);
+	for i: position..end - 1 {
+		if addresses.count == 0 { return false; }
+		it := code[i];
+		if it.op == Op.STORE || it.op == Op.COPY || it.op == Op.ZERO {
+			if is_in(addresses, it.r) { return true; }
+			continue;
+		}
+		if it.op == Op.CALL {
+			for q: 0..it.b - 1 {
+				if !is_in(addresses, it.a + q) { continue; }
+				key := (it.imm << 16) + q;
+				if !changed_parameters.contains(key) {
+					changed_parameters.set(key, false);	//also for recursion
+					if changes_memory(it.imm, q, procedures[it.imm].address) { changed_parameters.set(key, true); }
+				}
+				if changed_parameters[key] { return true; }
+			}
+		}
+		is_call := it.op == Op.CALL || it.op == Op.CALL_VALUE || it.op == Op.CALL_FOREIGN || it.op == Op.ASM;	//results and arguments are behind used registers
+		is_same := (it.op == Op.MOVE || it.op == Op.OFFSET) && is_in(addresses, it.a);
+		k := 0;
+		while k < addresses.count {
+			if addresses[k] == it.r || (is_call && addresses[k] > it.r) { addresses[k] = addresses[addresses.count - 1]; addresses.count--; }
+			else { k++; }
+		}
+		if is_same && !is_call { addresses.add(it.r); }
+	}
+	return false;
+}
+
+check_copies :: () {
+	reported: Array(*Token);	//generic procedures are here more times
+	defer reported.free();
+	for it: index_copies {
+		if is_in(reported, it.token) || !changes_memory(it.procedure, it.reg, it.position) { continue; }
+		reported.add(it.token);
+		report_error(it.token, "This value is only copy, so the change would be lost");
+	}
 }
 
 place_of_member :: (binary: *Node) -> Place {
@@ -1271,7 +1346,10 @@ build_unary :: (unary: *Node) -> s64 {
 			return load(&place);
 		}
 		case REFERENCE {
-			place := place_of(with_place(unary.left, false));
+			object := with_place(unary.left, false);
+			index := copied_index(object);
+			place := place_of(object);
+			if index != 0 && !is_failed { copy: IndexCopy = { current, place.address, code.count, index }; index_copies.add(copy); }
 			if place.offset == 0 { return place.address; }
 			result := new_register();
 			emit(Op.OFFSET, result, place.address, constant(1), place.offset);

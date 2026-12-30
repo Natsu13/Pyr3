@@ -36,6 +36,8 @@ private:
 	int forward(AST_Type* type);
 	int behind_pointer(AST_Type* type);
 	int add_enum(AST_Enum* type);
+	int add_procedure(int result, const vector<int>& arguments);
+	int passed(AST_Type* type);
 public:
 	string records;
 	string hashes;
@@ -43,7 +45,8 @@ public:
 	int count = 0;
 
 	PdbTypes(TypeResolver* types) : types(types), names(types) {}
-	int add_procedure();	//without parameters
+	int add_procedure() { return add_procedure(0x03, {}); }	//without parameters and result, it's PROCEDURE_TYPE
+	int add_procedure(AST_Procedure* procedure);
 	int index_of(AST_Type* type);
 	void finish();
 };
