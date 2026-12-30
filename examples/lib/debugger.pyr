@@ -16,13 +16,15 @@ Folder :: #import "folder";
 Time :: #import "time";
 #import "math";
 
-#if OS == Windows { IS_SUPPORTED :: true; } else #if OS == Linux { IS_SUPPORTED :: ARCH == X64; }
+#if OS == Windows || OS == Linux { IS_SUPPORTED :: true; }
+//Instruction which stops the program. On ARM64 it stands on it, elsewhere already behind it
+#if ARCH == ARM64 { STOP :: 0xD4200000; STOP_SIZE :: 4; BEHIND_STOP :: 0; } else #if ARCH == X64 { STOP :: 0xCC; STOP_SIZE :: 1; BEHIND_STOP :: 1; }
 
 State :: enum { Nothing; Running; Stopped; }
 Step :: enum { Continue; Over; Into; Out; }
 
 Line :: struct { position: s64; file: s64; row: s64; is_error: bool; }		//position is from the start of the procedure
-Frame :: struct { position: s64; size: s64; }		//with the address of return
+Frame :: struct { position: s64; size: s64; }		//with the address of return, on ARM64 it can be 0 and then the address is only in register
 Variable :: struct { name: string; type: s64; place: s64; from: s64; to: s64; }
 Procedure :: struct {
 	name: string;
@@ -213,7 +215,7 @@ scope_of :: (it: *Procedure, line: *Line, position: s64) -> s64 {
 	return result;
 }
 frame_of :: (it: *Procedure, position: s64) -> s64 {
-	size := 8;
+	size := if ARCH == ARM64 then 0 else 8;
 	for *frame: it.frames { if frame.position > position { break; } size = frame.size; }
 	return size;
 }
@@ -481,7 +483,7 @@ is_ready := false;			//the system prepared the program
 stopped_thread := 0;
 is_reported := false;		//the program already knows about its error
 
-Change :: struct { address: s64; old: u8; }
+Change :: struct { address: s64; old: u32; }
 changes: Array(Change);
 user_places: Array(s64);
 //Where the step ends, stack says in which call. Address can be there more times
@@ -517,7 +519,7 @@ hit :: (thread: s64, address: s64) {
 		if goal.address != place { continue; }
 		switch goal.kind {
 			case .Line { if thread == stopped_thread && stack == goal.stack { is_wanted = true; } }
-			case .Call { if thread == stopped_thread && (stack < goal.stack || goal.stack == 0) { is_wanted = true; } }
+			case .Call { if thread == stopped_thread && stack <= goal.stack { is_wanted = true; } }
 			case .Return { if thread == stopped_thread && stack > goal.stack { is_wanted = true; } }
 			case .Error { is_error = true; }
 			case .Main { print_at_once(true); }
@@ -571,10 +573,10 @@ print_at_once :: (is_on: bool) {
 add_change :: (place: s64) {
 	address := base + place;
 	for *it: changes { if it.address == address { return; } }
-	old: u8 = 0;
-	if !read_memory(address, cast(ptr) &old, 1) { return; }
-	stop: u8 = 0xCC;
-	write_memory(address, cast(ptr) &stop, 1);
+	old: u32 = 0;
+	if !read_memory(address, cast(ptr) &old, STOP_SIZE) { return; }
+	stop: u32 = STOP;
+	write_memory(address, cast(ptr) &stop, STOP_SIZE);
 	changes.add({ address, old });
 }
 write_changes :: () {
@@ -595,7 +597,7 @@ add_own_goal :: (it: *Procedure, kind: Goal_Kind) {
 	add_change(place);
 }
 remove_changes :: () {
-	for *it: changes { write_memory(it.address, cast(ptr) &it.old, 1); }
+	for *it: changes { write_memory(it.address, cast(ptr) &it.old, STOP_SIZE); }
 	changes.clear();
 	code_changed();
 }
@@ -619,6 +621,7 @@ find_calls :: () {
 	it := read_registers(stopped_thread);
 	address := it[PLACE] - base;
 	stack := it[STACK];
+	link := if ARCH == ARM64 then it[30] else 0;
 	for i: 0..MOST_CALLS {
 		procedure := find_procedure(address);
 		if procedure == 0 { break; }
@@ -631,9 +634,10 @@ find_calls :: () {
 		if line != 0 { call.file = files[line.file]; call.line = line.row; }
 		call.scope = scope_of(procedure, line, position);
 		calls.add(call);
-		stack += frame_of(procedure, position);
-		back := 0;
-		if !read_memory(stack - 8, cast(ptr) &back, 8) { break; }
+		size := frame_of(procedure, position);
+		stack += size;
+		back := if size == 0 && i == 0 then link else 0;
+		if size > 0 && !read_memory(stack - 8, cast(ptr) &back, 8) { break; }
 		address = back - base - 1;		//the call is before it
 	}
 	selected = 0;
@@ -799,8 +803,8 @@ add_goals :: (step: Step) {
 			}
 			for *change: changes { if change.address == address { hit(thread, address); if state == .Running { pass(thread); } return CONTINUE; } }
 			if find_procedure(address - base) == 0 { return CONTINUE; }
-			now: u8 = 0;
-			if !read_memory(address, cast(ptr) &now, 1) || now == 0xCC { return NOT_HANDLED; }		//it's written in the program
+			now: u32 = 0;
+			if !read_memory(address, cast(ptr) &now, STOP_SIZE) || now == STOP { return NOT_HANDLED; }		//it's written in the program
 			it := read_registers(thread);		//other thread was here before the change was removed
 			it[PLACE] = address;
 			write_registers(thread);
@@ -906,8 +910,8 @@ else #if OS == Linux {
 	values: s64[64];		//of registers
 	ENDED :: -1;
 
-	STACK :: 19;			//their places in it
-	PLACE :: 16;
+	#if ARCH == ARM64 { STACK :: 31; PLACE :: 32; REGISTERS_SIZE :: 272; }		//their places in it
+	else #if ARCH == X64 { STACK :: 19; PLACE :: 16; REGISTERS_SIZE :: 216; }
 	Part_Of_Memory :: struct { data: ptr; size: s64; }
 	read_registers :: (thread: s64) -> *s64 {
 		part: Part_Of_Memory = { values.data, sizeof(values) };
@@ -918,7 +922,6 @@ else #if OS == Linux {
 		part: Part_Of_Memory = { values.data, REGISTERS_SIZE };
 		sys_ptrace(PTRACE_SETREGSET, thread, 1, cast(s64) cast(ptr) &part);
 	}
-	REGISTERS_SIZE :: 216;
 
 	read_memory :: (address: s64, to: ptr, size: s64) -> bool { return memory >= 0 && sys_pread(memory, to, size, address) == size; }
 	write_memory :: (address: s64, from: ptr, size: s64) { if memory >= 0 { sys_pwrite(memory, from, size, address); } }		//also where the program can't write
@@ -1028,7 +1031,7 @@ else #if OS == Linux {
 			write_changes();
 		}
 		else if event == 0 && signal == SIGTRAP {
-			address := read_registers(id)[PLACE] - 1;
+			address := read_registers(id)[PLACE] - BEHIND_STOP;
 			is_ours := false;
 			for *change: changes { if change.address == address { is_ours = true; } }
 			if is_ours {
@@ -1070,8 +1073,8 @@ else #if OS == Linux {
 
 	//Breakpoint was removed before the thread told about it
 	return_back :: (id: s64, address: s64) -> bool {
-		now: u8 = 0;
-		if !read_memory(address, cast(ptr) &now, 1) || now == 0xCC { return false; }
+		now: u32 = 0;
+		if !read_memory(address, cast(ptr) &now, STOP_SIZE) || now == STOP { return false; }
 		it := read_registers(id);
 		it[PLACE] = address;
 		write_registers(id);
@@ -1094,7 +1097,7 @@ else #if OS == Linux {
 			}
 			if status >> 8 == EVENT_STOP { continue; }
 			if status == SIGTRAP {
-				address := read_registers(it.id)[PLACE] - 1;
+				address := read_registers(it.id)[PLACE] - BEHIND_STOP;
 				is_ours := false;
 				for *change: changes { if change.address == address { is_ours = true; } }
 				if is_ours { values[PLACE] = address; write_registers(it.id); continue; }
@@ -1111,7 +1114,7 @@ else #if OS == Linux {
 		address := read_registers(id)[PLACE];
 		for *change: changes {
 			if change.address != address { continue; }
-			write_memory(address, cast(ptr) &change.old, 1);
+			write_memory(address, cast(ptr) &change.old, STOP_SIZE);
 			for 1..10 {
 				sys_ptrace(PTRACE_SINGLESTEP, id, 0, 0);
 				status := wait_for(id, 0);
@@ -1119,8 +1122,8 @@ else #if OS == Linux {
 				if status != SIGTRAP { it.waiting = status; }
 				break;
 			}
-			stop: u8 = 0xCC;
-			write_memory(address, cast(ptr) &stop, 1);
+			stop: u32 = STOP;
+			write_memory(address, cast(ptr) &stop, STOP_SIZE);
 			return;
 		}
 	}

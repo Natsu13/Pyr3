@@ -70,7 +70,7 @@ if ($Full) {
     Add-Task 'Visual Studio' 'msvc.ps1' ''
     Add-Task 'gdb' 'gdb.ps1' ''
     Add-Task 'pdb' 'pdb.ps1' ''
-    Add-Task 'debugger' 'debugger.ps1' ''
+    Add-Task 'debugger' 'debugger.ps1' $(if ($Remote) { "-Remote $Remote" })
     if ($Remote) { Add-Task "gdb $Remote" 'gdb.ps1' "-Remote $Remote" }
     Wait-Tasks
     foreach ($part in 0..3) { Add-Task "compilers $($part + 1)/4" 'compiler.ps1' "-Part $part -Parts 4" }

@@ -20,12 +20,13 @@ long long DebugText::use_type(AST_Type* type) {
 	return (long long)found->second;
 }
 
-//Size of the frame is with the address of return, so it says from every place where the procedure was called
+//Size of the frame is with the address of return, so it says from every place where the procedure was called. On ARM64 it's 0 when the address is only in register
 void DebugText::add_function(const Function& function, size_t address) {
 	auto& native = *function.native;
 	add("function", { (long long)(address + native.start), (long long)(address + native.end), function.body, function.is_ours }, function.name);
 	if (image.is_arm) {
-		if (native.open_offset > 0) add("frame", { native.open_offset, native.stack_size + 8 * (long long)native.pushes.size() + 8 });
+		if (native.open_offset > 0) add("frame", { native.link_offset, 16 });
+		if (native.open_offset > native.link_offset) add("frame", { native.open_offset, native.stack_size + 8 * (long long)native.pushes.size() + 8 });
 	}
 	else {
 		int size = 8;

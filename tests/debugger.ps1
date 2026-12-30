@@ -1,6 +1,7 @@
-# Goes through program line by line by examples\lib\debugger.pyr: .\tests\debugger.ps1 [-Exe Pyr3.exe]
+# Goes through program line by line by examples\lib\debugger.pyr: .\tests\debugger.ps1 [-Exe Pyr3.exe] [-Remote name@address]
+#   -Remote   also on the other computer with ARM64
 # In Windows and also in Linux when there is WSL. Text for it (--debug-text) must be the same from both compilers and for all platforms, the second one is pyr-ex.exe next to the first
-param([string]$Exe)
+param([string]$Exe, [string]$Remote)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -8,7 +9,8 @@ if (-not $Exe) { $Exe = "$root\Release\Pyr3.exe" }
 $Exe = (Resolve-Path $Exe).Path
 $other = Join-Path (Split-Path $Exe) 'pyr-ex.exe'
 
-$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-debugger-$PID-$(Get-Random)"
+$name = "pyr3-debugger-$PID-$(Get-Random)"
+$folder = Join-Path ([IO.Path]::GetTempPath()) $name
 $null = New-Item -ItemType Directory $folder
 $failed = 0
 $source = "$PSScriptRoot\debugger\stepped.pyr"
@@ -28,12 +30,18 @@ try {
     if ($text.Replace("`r", '').Trim() -ceq $expected) { Write-Host 'ok   stepping' }
     else { Write-Host "FAIL stepping`n$text"; $failed++ }
 
-    if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
-        $output = & $Exe "--build=$folder\linux" --target=linux-x64 --debug --no-optimize "--debug-text=$folder\linux.txt" $source
-        $output += & $Exe "--build=$folder\stepping" --target=linux-x64 "$PSScriptRoot\debugger\stepping.pyr"
-        $text = (wsl.exe --cd $folder -e ./stepping ./linux linux.txt $source.Replace('\', '/')) -join "`n"
-        if ($text.Replace("`r", '').Trim() -ceq $expected) { Write-Host 'ok   stepping in Linux' }
-        else { Write-Host "FAIL stepping in Linux`n$output`n$text"; $failed++ }
+    $targets = @(if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { 'linux-x64' }) + @(if ($Remote) { 'linux-arm64' })
+    foreach ($target in $targets) {
+        $output = & $Exe "--build=$folder\linux" "--target=$target" --debug --no-optimize "--debug-text=$folder\linux.txt" $source
+        $output += & $Exe "--build=$folder\stepping" "--target=$target" "$PSScriptRoot\debugger\stepping.pyr"
+        $path = $source.Replace('\', '/')
+        if ($target -eq 'linux-arm64') {
+            scp -q -r $folder "${Remote}:/tmp/$name"
+            $text = (ssh -o BatchMode=yes $Remote "cd /tmp/$name; chmod +x linux stepping; ./stepping ./linux linux.txt '$path'; rm -r /tmp/$name") -join "`n"
+        }
+        else { $text = (wsl.exe --cd $folder -e ./stepping ./linux linux.txt $path) -join "`n" }
+        if ($text.Replace("`r", '').Trim() -ceq $expected) { Write-Host "ok   stepping, $target" }
+        else { Write-Host "FAIL stepping, $target`n$output`n$text"; $failed++ }
     }
 }
 finally { Remove-Item -Recurse $folder }

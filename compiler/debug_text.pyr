@@ -27,12 +27,13 @@ debug_type_index :: (written: *Node) -> s64 {
 	return index;
 }
 
-//Size of the frame is with the address of return, so it says from every place where the procedure was called
+//Size of the frame is with the address of return, so it says from every place where the procedure was called. On ARM64 it's 0 when the address is only in register
 add_function_text :: (function: *DebugFunction, address: s64) {
 	native := function.native;
 	add_record("function", { address + native.start, address + native.end, function.body, if function.is_ours then 1 else 0 }, function.name);
 	if is_arm {
-		if native.open_offset > 0 { add_record("frame", { native.open_offset, native.stack_size + 8 * native.push_offsets.count + 8 }); }
+		if native.open_offset > 0 { add_record("frame", { native.link_offset, 16 }); }
+		if native.open_offset > native.link_offset { add_record("frame", { native.open_offset, native.stack_size + 8 * native.push_offsets.count + 8 }); }
 	}
 	else {
 		size := 8;
