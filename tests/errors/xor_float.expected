@@ -1,2 +1,2 @@
 xor_float.pyr:7
-This operator can't be used with 'float' and 's64'
+This operator can't be used with 'f64' and 's64'

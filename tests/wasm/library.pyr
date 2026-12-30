@@ -25,7 +25,7 @@ numbers :: (count: s64) -> s64[] #export {
 }
 halves :: (count: s64) -> float[] #export {
 	result: *float = malloc(count * 4);
-	for i: 0..count - 1 { result[i] = i * 0.5; }
+	for i: 0..count - 1 { result[i] = cast(float) i * 0.5; }
 	return result[0..count - 1];
 }
 flip :: (values: bool[], letters: char[]) -> char[] #export {
@@ -40,6 +40,7 @@ many :: (a: s8, b: float, c: u16, d: f64, e: s32, f: float, g: bool, h: Color, i
 biggest :: () -> u64 #export { return 18446744073709551615; }
 smallest :: () -> s8 #export { return -128; }
 next_color :: (color: Color) -> Color #export { return if color == .Red then Color.Green else .Blue; }
+next_sign :: (letter: rune) -> rune #export { return cast(rune) (cast(s64) letter + 1); }
 next_letter :: (letter: char) -> char #export { return cast(char) (cast(u8) letter + 1); }
 move :: (point: *Point, x: f64) -> *Point #export { if point == 0 { return 0; } point.x += x; point.class[2] = -7; point.is_on = !point.is_on; return point; }
 swap :: (lines: Line[]) #export { for *it: lines { from := it.from; it.from = it.to; it.to = from; it.id++; } }

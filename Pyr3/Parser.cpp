@@ -719,6 +719,7 @@ static AST_Type* get_basic_type(Interpret* interpret, int token_type) {
 	switch (token_type) {
 	case TOKEN_KEYWORD_BOOL:	return interpret->type_bool;
 	case TOKEN_KEYWORD_CHAR:	return interpret->type_char;
+	case TOKEN_KEYWORD_RUNE:	return interpret->type_rune;
 	case TOKEN_KEYWORD_FLOAT:	return interpret->type_float;
 	case TOKEN_KEYWORD_F64:		return interpret->type_f64;
 	case TOKEN_KEYWORD_STRING:	return interpret->type_string;

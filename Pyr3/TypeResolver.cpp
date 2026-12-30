@@ -1,5 +1,7 @@
+#include <cfloat>
 #include "TypeResolver.h"
 #include "ModuleResolver.h"
+#include "Utils.h"
 
 TypeResolver::TypeResolver(Interpret* interpret) : copier(interpret) {
 	this->interpret = interpret;
@@ -238,6 +240,7 @@ string TypeResolver::type_to_string(AST_Type* type) {
 	case AST_Type_u32:		return "u32";
 	case AST_Type_u64:		return "u64";
 	case AST_Type_char:		return "char";
+	case AST_Type_rune:		return "rune";
 	case AST_Type_bool:		return "bool";
 	case AST_Type_float:	return "float";
 	case AST_Type_f64:		return "f64";
@@ -544,7 +547,7 @@ bool TypeResolver::is_type_question(AST_Binary* binary, long long* answer) {
 	else if (name == "is_struct") *answer = type->kind == AST_TYPE_STRUCT;
 	else if (name == "is_array") *answer = type->kind == AST_TYPE_ARRAY;
 	else if (name == "is_view") *answer = is_view(type);
-	else if (name == "is_integer") *answer = is_integer(type) && !is_enum && !is_basic(type, AST_Type_char) && !is_basic(type, AST_Type_bool);
+	else if (name == "is_integer") *answer = is_integer(type) && !is_enum && !is_letter(type) && !is_basic(type, AST_Type_bool);
 	else if (name == "is_signed") *answer = is_signed(type);
 	else *answer = is_basic(type, AST_Type_definition);
 	return true;
@@ -1000,6 +1003,11 @@ bool TypeResolver::const_int(AST_Expression* expression, long long* result, int 
 		if (binary->operation == BINOP_DOT) {
 			if (is_known_count(binary, result) || is_type_question(binary, result)) return true;
 			auto member = find_enum_member(binary);
+			long long letter;
+			if (member == NULL && binary->right->type == AST_IDENT && const_int(binary->left, &letter, depth + 1) && is_letter_count(binary)) {
+				*result = is_basic(type_of(binary->left), AST_Type_char) ? 1 : (long long)Utils::letter((unsigned int)letter).size();
+				return true;
+			}
 			if (member == NULL || find_variant(binary) != NULL) return false;
 			*result = member->enum_value;
 			return true;
@@ -1122,6 +1130,7 @@ string TypeResolver::error_text(AST_Stored* error) {
 		if (is_text || (letter != 'd' && enum_name(value, &part))) result += part;
 		else if (is_basic(type, AST_Type_bool)) result += number != 0 ? "true" : "false";
 		else if (letter != 'd' && is_basic(type, AST_Type_char)) result += (char)number;
+		else if (letter != 'd' && is_basic(type, AST_Type_rune)) result += Utils::letter((unsigned int)number);
 		else result += is_signed(type) ? to_string(number) : to_string((unsigned long long)number);
 	}
 	if (used < error->arguments.size()) interpret->fail(error->arguments[used]->token, "There are more values than places with %% in the text");
@@ -1170,6 +1179,24 @@ bool TypeResolver::const_float(AST_Expression* expression, double* result) {
 		case BINOP_DIV:		*result = left / right; return true;
 		}
 	}
+	}
+	return false;
+}
+
+bool TypeResolver::is_free_float(AST_Expression* expression, int depth) {
+	double number;
+	if (depth == 0 && (!is_basic(type_of(expression), AST_Type_f64) || !const_float(expression, &number))) return false;
+	if (depth > 200) return false;
+	if (is_integer(type_of(expression))) return true;
+	switch (expression->type) {
+	case AST_LITERAL:	return true;
+	case AST_IDENT: {
+		auto declaration = find_declaration(((AST_Ident*)expression)->name->value, expression->scope);
+		return declaration->assigmet_type == NULL && declaration->value != NULL && is_free_float(declaration->value, depth + 1);
+	}
+	case AST_UNARYOP:	return is_free_float(((AST_Unary*)expression)->left, depth + 1);
+	case AST_CONDITION:	return is_free_float(((AST_Condition*)expression)->body_pass, depth + 1) && is_free_float(((AST_Condition*)expression)->body_fail, depth + 1);
+	case AST_BINARY:	return is_free_float(((AST_Binary*)expression)->left, depth + 1) && is_free_float(((AST_Binary*)expression)->right, depth + 1);
 	}
 	return false;
 }
@@ -1305,9 +1332,9 @@ AST_Type* TypeResolver::resolve_type_of(AST_Expression* expression) {
 	case AST_LITERAL:
 		switch (((AST_Literal*)expression)->value_type) {
 		case LITERAL_STRING:	return interpret->type_string;
-		case LITERAL_FLOAT:		return interpret->type_float;
+		case LITERAL_FLOAT:		return interpret->type_f64;
 		case LITERAL_BOOL:		return interpret->type_bool;
-		case LITERAL_CHAR:		return interpret->type_char;
+		case LITERAL_CHAR:		return ((AST_Literal*)expression)->integer_value < 128 ? interpret->type_char : interpret->type_rune;
 		}
 		return interpret->type_s64;
 	case AST_IDENT: {
@@ -1521,6 +1548,7 @@ AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
 		if (name->value == "data") return make_pointer(interpret->type_char);
 		if (name->value == "count" || name->value == "size") return interpret->type_s64;
 	}
+	if (is_letter_count(binary)) return interpret->type_s64;
 	if (type->kind == AST_TYPE_ARRAY) {
 		if (name->value == "data" && (is_read_only_view(type) || (type == type_of(binary->left) && is_read_only(binary->left))))
 			interpret->fail(name, "This array is only for reading, its address can be only from cast");
@@ -1619,7 +1647,7 @@ AST_Type* TypeResolver::resolve_binary(AST_Binary* binary) {
 		if (is_float(common) && !is_bitwise && binary->operation != BINOP_MOD) return common;
 		if (!is_integer(common)) break;
 		if (is_basic(common, AST_Type_bool) && !is_bitwise) return interpret->type_s64;
-		if (binary->operation == BINOP_MINUS && is_basic(type_of(binary->left), AST_Type_char) && is_basic(type_of(binary->right), AST_Type_char)) return interpret->type_s64; //'9' - '0' is number
+		if (binary->operation == BINOP_MINUS && is_letter(type_of(binary->left)) && is_letter(type_of(binary->right))) return interpret->type_s64; //'9' - '0' is number
 		return common;
 	}
 	}
@@ -1664,14 +1692,23 @@ void TypeResolver::check_comparable(AST_Struct* type, Token* token) {
 	}
 }
 
+static bool is_choice(AST_Expression* value) { return value->type == AST_CONDITION && (value->flags & AST_CONDITION_FLAG_VALUE); }
+
+//Also if a then 1 else 2
+bool TypeResolver::is_constant_number(AST_Expression* value) {
+	long long number;
+	if (const_int(value, &number)) return true;
+	if (!is_choice(value)) return false;
+	return is_constant_number(((AST_Condition*)value)->body_pass) && is_constant_number(((AST_Condition*)value)->body_fail);
+}
+
 AST_Type* TypeResolver::common_type(AST_Expression* left_value, AST_Expression* right_value, Token* token) {
 	AST_Type* left = type_of(left_value);
 	AST_Type* right = type_of(right_value);
 	if (!is_aggregate(left) && !is_basic(left, AST_Type_void) && same_type(left, right)) return left;
 
-	long long number;
-	bool left_const = const_int(left_value, &number);
-	bool right_const = const_int(right_value, &number);
+	bool left_const = is_constant_number(left_value);
+	bool right_const = is_constant_number(right_value);
 
 	if (is_procedure(left) && can_convert_alone(right, left, right_value) != CONVERSION_NONE) return left;
 	if (is_procedure(right) && can_convert_alone(left, right, left_value) != CONVERSION_NONE) return right;
@@ -1680,6 +1717,9 @@ AST_Type* TypeResolver::common_type(AST_Expression* left_value, AST_Expression* 
 
 	bool left_float = is_float(left);
 	bool right_float = is_float(right);
+	//0.5 takes type from the other side
+	if (is_basic(left, AST_Type_float) && right_float && can_convert_alone(right, left, right_value) != CONVERSION_NONE) return left;
+	if (is_basic(right, AST_Type_float) && left_float && can_convert_alone(left, right, left_value) != CONVERSION_NONE) return right;
 	if ((left_float && (right_float || is_integer(right))) || (right_float && is_integer(left)))
 		return is_basic(left, AST_Type_f64) || is_basic(right, AST_Type_f64) ? interpret->type_f64 : interpret->type_float;
 
@@ -1768,7 +1808,7 @@ const vector<AST_Operator*>& TypeResolver::all_operators() {
 
 AST_Operator* TypeResolver::find_conversion(AST_Type* from, AST_Type* to, bool is_cast) {
 	auto is_number = [&](AST_Type* type) {
-		return is_float(type) || (is_integer(type) && type->kind != AST_TYPE_ENUM && !is_basic(type, AST_Type_bool) && !is_basic(type, AST_Type_char));
+		return is_float(type) || (is_integer(type) && type->kind != AST_TYPE_ENUM && !is_basic(type, AST_Type_bool) && !is_letter(type));
 	};
 	if (can_cast_alone(from, to)) return NULL;
 
@@ -1827,8 +1867,17 @@ Conversion TypeResolver::can_convert_alone(AST_Type* from, AST_Type* to, AST_Exp
 
 	long long number = 0;
 	bool is_const = value != NULL && is_integer(from) && const_int(value, &number);
+	if (!is_const && value != NULL && (is_integer(from) || is_float(from)) && is_choice(value)) { //numbers in both branches must fit
+		auto pass = ((AST_Condition*)value)->body_pass, fail = ((AST_Condition*)value)->body_fail;
+		return min(can_convert_alone(type_of(pass), to, pass, is_foreign), can_convert_alone(type_of(fail), to, fail, is_foreign));
+	}
 
 	if (is_basic(from, AST_Type_float) && is_basic(to, AST_Type_f64)) return CONVERSION_IMPLICIT;
+	if (is_basic(from, AST_Type_f64) && is_basic(to, AST_Type_float)) {
+		double real;
+		if (value == NULL || !is_free_float(value) || !const_float(value, &real)) return CONVERSION_NONE;
+		return real <= FLT_MAX && real >= -FLT_MAX ? CONVERSION_IMPLICIT : CONVERSION_NONE;
+	}
 	if (is_integer(from)) {
 		if (is_float(to)) return CONVERSION_IMPLICIT;
 		if (is_pointer(to) || is_procedure(to)) return is_const && number == 0 ? CONVERSION_IMPLICIT : CONVERSION_NONE;
@@ -1838,6 +1887,7 @@ Conversion TypeResolver::can_convert_alone(AST_Type* from, AST_Type* to, AST_Exp
 
 		int from_size = size_of(from);
 		int to_size = size_of(to);
+		if (is_basic(to, AST_Type_rune) && !is_letter(from) && !is_basic(from, AST_Type_u8)) return CONVERSION_NONE; //only byte can be letter alone
 		bool fits = is_signed(from) == is_signed(to) ? from_size <= to_size : (!is_signed(from) && from_size < to_size);
 		return fits ? CONVERSION_IMPLICIT : CONVERSION_NONE;
 	}

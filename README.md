@@ -222,7 +222,7 @@ import { area, greet, sum_all } from './geometry.js';
 console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
 ```
 - Page needs `<script type="module">` and it must be from a web server, browsers don't import from files on the disk. Node needs `"type": "module"` in `package.json`.
-- `string`, `bool` and numbers are the same in JavaScript, enum is number and `char` is text with one letter. Whole number of 64 bits is `number`, only when it doesn't fit there exactly, it's `BigInt`. Both can be given.
+- `string`, `bool` and numbers are the same in JavaScript, enum is number, `char` and `rune` are text with one letter. Whole number of 64 bits is `number`, only when it doesn't fit there exactly, it's `BigInt`. Both can be given.
 - Array can be `[1, 2]` or `Float64Array` and others. What the program writes to `T[]` is changed in the array too. Returned one is new `Float64Array`, `Int32Array` and so on, for 64 bit whole numbers, `bool`, `char` and structs it's normal array.
 - `#c_struct` is object `{ x: 1, y: 2 }`, also in arrays. Pointer to it takes object and writes changes back. Returned pointers are only numbers, which can be given back to the library.
 - Wrong type is `TypeError`. Runtime error is `Error` with its text, then the library can't be used anymore, but the page goes on.
@@ -340,7 +340,7 @@ println("%-10s|%05d|%x", name, number, 255);
 | `%x` `%X` `%b` | hexadecimal and binary, negative number as bits of its type |
 | `%f` | `float` and `f64`, `%.2f` has two decimals, without it 6. Rounding is the same as in C |
 | `%s` | anything: string, bool, name of enum or type, number as `%d`, the rest as `%v`. `%.3s` is at most 3 characters |
-| `%c` `%p` | character, address |
+| `%c` `%p` | character (also `rune`), address |
 | `%v` | anything, the same as `print(value)`, struct is `{ x = 1, y = 2 }` and array `[1, 2, 3]` |
 | `%%` | % itself |
 
@@ -694,7 +694,10 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - Procedure without `...` is always used first. `last :: (head: $T, rest: $R...) { last(rest...); }` can go through them one by one.
 - `if a > 3 then 1 else 2` is value: `b := if a > 3 then 1 else 2;`, more of them can be in a row, `if x < 0 then -1 else if x > 0 then 1 else 0`.
   Only the right side which is needed runs. With constants it's also constant. Everything behind `else` belongs to it, `(if a then 1 else 2) + 1` needs parentheses.
-- `'a'` is `char`, also `'\n'`, `'\t'`, `'\r'`, `'\0'`, `'\''` and `'\\'`. It's one byte, so not for letters like `č`. `text[0] - '0'` is number.
+  Numbers there have the type which is needed, as when they are alone, so `small(if a then 1 else 0)` works for `s32` and a number which doesn't fit is an error.
+- `'a'` is `char`, also `'\n'`, `'\t'`, `'\r'`, `'\0'`, `'\''` and `'\\'`. It's one byte. `text[0] - '0'` is number.
+- `'č'` is `rune`, one letter in Unicode with 32 bits. `char` changes to it alone, so `letter == 'a'` works with both. `print` and `%c` write it as letter, `%d` as its number,
+  `add` of `Builder` in module `string` adds it to text. `letter.count` is count of its bytes in UTF-8, `'ž'.count` is 2, and `for byte, index: letter { }` goes through them, `byte` is `u8`
 - Members of struct can have default values: `Window :: struct { title := "window"; width: s64 = 640; }`. They are set in every variable without value
   and for members which are missing in the list. They are computed every time again. Memory from `malloc` doesn't have them.
 - List of values can have names, `p: Point = { y = 2, x = 1 };`, the ones without name are first. It can be also in assigment, `return` and arguments:
@@ -753,6 +756,9 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - `T.is_enum` is false for it, it isn't number, so it also can't be in `cast` and `for`. `T.is_variant` is true and `Shape.count` is count of the values.
   - `for it, name: membersof(Shape) { }` goes through all its values, `it` is type of the data: `#if it == void { }` is for value without them.
 - `for << it: list { }` goes from the end, also `for << it, index: list`, `for << *it: list` and `for << i: 0..5`, which is 5, 4, 3, 2, 1, 0. Index is always the real one.
+- `for letter, index: text { }` goes through a string, also `for <<`. `letter` is `rune`, so `ž` is one step, and `index` is place of its first byte in `text`.
+  Bytes are in `text[i]` for `i: 0..text.count - 1`. One letter is read by `letter, next := next_rune(text, place);` and `letter, start := last_rune(text, end);`,
+  a wrong byte is alone as `0xFFFD`
 - `Point :: struct #compare { x: s64; y: s64; }` allows `p == q` and `p != q`, all members must be the same. Struct inside must have it too, or own `operator ==`,
   which is always used first. Members can't be unions and `s64[]`.
 - Procedure is also value: `f: (s64) -> s64 = double;` and `f(5)`. The type can have name, `Action :: (s64) -> s64;`, and names of parameters are only for reading,
@@ -831,8 +837,9 @@ pyr --build=pyr2 compiler/pyr3.pyr
   Nothing is copied, so change is visible in the original. Part of string is new string: `"hello"[1..3]` is `ell`. Pointer needs the end, `pointer[0..9]`.
 - `for *it: list { it.x = 1; }` gives pointer to the element, so it can be changed. Number is `*it += 1;`.
 - Index of array and string is checked, wrong one ends the program with error. Pointers (`*s64`) don't know their size, so they are not checked.
-- `float` has 32 bits and `f64` has 64 bits. Number like `0.1` is `float`, but when it's used together with `f64` it has full precision.
-  `float` changes to `f64` alone, back it needs `cast(float)`.
+- `float` has 32 bits and `f64` has 64 bits. Number like `0.1` is `f64`, but it's `float` when `float` is needed: `x: float = 0.1;`, `x * 0.1` or in call.
+  It's the same for constant without written type, `HALF :: 0.5;`
+  `float` changes to `f64` alone, variable of `f64` back needs `cast(float)`.
 - `cast` belongs only to the nearest value as in C, `cast(f64) a / b` is `(cast(f64) a) / b`. For the whole expression use `cast(f64) (a / b)`.
 - `print` of enum prints name of the value, or number when the value has no name. `color.name` is the name as string, empty when there is none.
 - `for color: Color { }` goes through all values of enum in the order as they are written, `for color, index: Color` has also index.
@@ -982,6 +989,10 @@ open :: (name: string) -> s64, bool #must { ... }
 
 file := open("a.txt");      //error, value 2 must be used
 file, ok := open("a.txt");
+```
+All values of other procedure can be returned at once, every one is converted as in `file, ok := open("a.txt");`
+```
+open_text :: (name: string) -> s64, bool { return open(name); }
 ```
 
 Example of typeof, sizeof

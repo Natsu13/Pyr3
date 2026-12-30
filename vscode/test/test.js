@@ -87,7 +87,7 @@ function signature(code, label, argument) {
 
 if (part === 0) {
 // ---------------------------------------- names
-complete('main :: () { a := 10; b: s32 = 5; | later := 1; }', 'a: s64', 'b: s32', '!later', 'main: ()', 'print', 'if', 's64', 'PI: float', 'OS', 'ARCH', 'ARM64');
+complete('main :: () { a := 10; b: s32 = 5; | later := 1; }', 'a: s64', 'b: s32', '!later', 'main: ()', 'print', 'if', 's64', 'PI: f64', 'OS', 'ARCH', 'ARM64');
 complete('main :: () { if true { inner := 1; } | }', '!inner');
 complete('twice :: (a: s64) -> s64 #method { return a * 2; }\nother :: (a: s64) -> s64 { return a; }\nmain :: () { | }', '!twice', 'other');
 complete('twice :: (a: s64) -> s64 #method { return a * 2; }\nmain :: () { a := 5; a.| }', 'twice');
@@ -97,7 +97,9 @@ complete('f :: (first: s64, second: *$T) { | }', 'first: s64', 'second: *T', 'T'
 complete('main :: () { for i: 0..5 { | } }', 'i: s64');
 complete('main :: () { for i: 0..5 { } | }', '!i');
 complete('#if OS == Windows { A :: 1; } else #if true { B :: 2; } else { C :: 3; }\nmain :: () { | }', 'A', 'B', 'C');
-complete('main :: () { x := a == 5 && true; y := 1.5 * 2; z := 2 * 1.5; | }', 'x: bool', 'y: float', 'z: float');
+complete('main :: () { x := a == 5 && true; y := 1.5 * 2; z := 2 * 1.5; | }', 'x: bool', 'y: f64', 'z: f64');
+complete("main :: () { a := 'a'; b := 'ž'; for letter, i: \"text\" { | } }", 'a: char', 'b: rune', 'letter: rune', 'i: s64');
+complete("main :: () { for letter: \"text\" { for byte: letter { a := letter.count; | } } }", 'letter: rune', 'byte: u8', 'a: s64');
 complete('main :: () { // comm|\n }', '!main');
 complete('main :: () { print("ma|"); }', '!main');
 check('no completion in number', complete('main :: () { a := 12| }').length === 0, 'something');
@@ -112,7 +114,7 @@ complete(TYPES + 'main :: () { list: Point[5]; list.| }', 'count: s64', 'data: *
 complete(TYPES + 'main :: () { p := cast(*Node) 5; p.| }', 'value');
 complete(TYPES + 'LIST :: { Point { 1 }, Point { 2 } };\nmain :: () { LIST[0].| }', 'x: s64');
 complete('NAMES :: { "a", "b", };\nmain :: () { | }', 'NAMES: string[2]');
-complete('main :: () { INSIDE :: { 1.5, 2.5 }; first := INSIDE[0]; | }', 'first: float', 'INSIDE: float[2]');
+complete('main :: () { INSIDE :: { 1.5, 2.5 }; first := INSIDE[0]; | }', 'first: f64', 'INSIDE: f64[2]');
 complete(TYPES + 'main :: () { p := make(1).value; p.| }\nmake :: (a: s64) -> Node { }', 'x');
 complete(TYPES + 'main :: () { Color.| }', 'RED: Color', 'GREEN: Color', 'count: s64');
 complete(TYPES + 'main :: () { c := Color.RED; c.| }', 'name: string', '!RED');
@@ -268,7 +270,7 @@ complete('all :: (type: typeof($T)) { list := membersof(T); it := list[0]; | }',
 complete(TYPES + 'main :: () { p: Point; for it, name: membersof(p) { | } }', 'it', 'name: string');
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { }\nmain :: () { p := make(Point); | }', 'p: *Point');
 complete(TYPES + 'main :: () { list: Point[5]; for it: list[1..2] { it.| } }', 'x: s64');
-complete(TYPES + 'main :: () { list: Point[5]; a := list[1..]; b := "text"[1..2]; c := \'}\'; d := if c == \'"\' then 1.5 else 2; e := 0b101; f := ~e; | }', 'a: Point[]', 'b: string', 'c: char', 'd: float', 'e: s64', 'f: s64');
+complete(TYPES + 'main :: () { list: Point[5]; a := list[1..]; b := "text"[1..2]; c := \'}\'; d := if c == \'"\' then 1.5 else 2; e := 0b101; f := ~e; | }', 'a: Point[]', 'b: string', 'c: char', 'd: f64', 'e: s64', 'f: s64');
 complete(TYPES + 'main :: () { a := 1; a <<= 2; a ^= 1; p: Point = { | } }', 'x =: s64', 'y =: float');
 complete(TYPES + 'show :: (count: s64, p: Point) { }\nmain :: () { show(1, { x = 1, | }) }', 'y =: float');
 complete(TYPES + 'main :: () { list: Point[] = { { 1 }, { | } } }', 'x =: s64');
@@ -411,7 +413,7 @@ for (const [code, wanted] of [
 	const found = completer.hover(main, open(code));
 	check(code, found && found.parts[0].code.startsWith(wanted) && !/SECOND ::.*FIRST|count/s.test(found.parts[0].code) && (code.startsWith('FIR|') ? !found.parts[0].code.includes('SECOND') : true), `found ${found && found.parts[0].code}`);
 }
-complete('S :: #text { a }\nprogram := 0;\nmain :: () { a := #text { x }\n\tb := 1.5;\n\t| }', 'program: s64', 'a: string', 'b: float', 'S: string');
+complete('S :: #text { a }\nprogram := 0;\nmain :: () { a := #text { x }\n\tb := 1.5;\n\t| }', 'program: s64', 'a: string', 'b: f64', 'S: string');
 check('variable behind #text', completer.hover(main, open('S :: #text { a }\nprog|ram := 0;')).parts[0].code === 'program: s64', 'other hover');
 check('#text glsl', (completer.hover(main, open('S :: #text gl|sl { }')) || { parts: [{}] }).parts[0].doc === 'Shader for OpenGL', 'no hover');
 definition(REPEAT + 'main :: () { repeat(5) row: { r|ow; } }', '_test.pyr:3:24');

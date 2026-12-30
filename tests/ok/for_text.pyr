@@ -1,0 +1,42 @@
+//Loop through letters of the text
+NAME :: "Pyr3";
+
+make :: () -> string { print("once "); return "xyz"; }
+count_of :: (text: string, wanted: char) -> s64 {
+	result := 0;
+	for letter: text { if letter == wanted { result++; } }
+	return result;
+}
+//return inside of the loop ends this procedure
+position :: (text: string, wanted: char) -> s64 {
+	defer print("[end]");
+	for letter, i: text { if letter == wanted { return i; } }
+	return -1;
+}
+
+main :: () {
+	for letter: "abc" { print("%c.", letter); }
+	for letter, i: NAME { print("%d%c ", i, letter); }
+	for << letter, i: NAME { print("%d%c ", i, letter); }
+	println();
+	for make() { print("*"); }
+	for letter: make() { print(letter); }
+	println();
+	for letter: "" { println("nothing"); }
+	for << letter: "" { println("nothing"); }
+
+	text := "first";
+	for letter: text { text = "second"; print(letter); }		//the text from the start
+	println(" %s", text);
+	for a: "ab" { for b: "xyz" { if b == 'y' { continue; } if a == 'b' { break; } print("%c%c ", a, b); } }
+	println();
+	println("%d %d %d", count_of("banana", 'a'), position("banana", 'n'), position("banana", 'x'));
+
+	sum := 0;
+	for letter: "ž" { sum += letter; }		//whole letter, not bytes
+	println(sum);
+	for letter: text { letter = '-'; print(letter); }			//only copy
+	println(" %s", text);
+	COUNT :: #run count_of("Mississippi", 's');
+	println(COUNT);
+}

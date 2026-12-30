@@ -47,6 +47,10 @@ show_value :: (format: string, position: s64, value: $T) -> s64 {
 		if is_text { show_char(&place, value); return next; }
 		if show_number(&place, cast(u64) value, false, 1) { return next; }
 	}
+	else #if T == rune {
+		if letter == 99 || is_text { show_rune(&place, value); return next; }
+		if show_number(&place, cast(u64) value, false, 4) { return next; }
+	}
 	else #if T.is_type { if letter == 115 { show_text(&place, value.name); return next; } }
 	else #if T.is_enum {
 		if is_text && value.name.count > 0 { show_text(&place, value.name); return next; }
@@ -157,6 +161,12 @@ show_text :: (place: *Place, text: string) {
 }
 
 show_char :: (place: *Place, letter: char) {
+	if !place.is_left { spaces(place.width - 1); }
+	runtime.print(letter);
+	if place.is_left { spaces(place.width - 1); }
+}
+
+show_rune :: (place: *Place, letter: rune) {
 	if !place.is_left { spaces(place.width - 1); }
 	runtime.print(letter);
 	if place.is_left { spaces(place.width - 1); }

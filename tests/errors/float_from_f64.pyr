@@ -1,0 +1,11 @@
+TYPED: f64 : 0.5;
+small :: (x: float) { }
+main :: () {
+	x := 0.5;
+	a: float = x;
+	b: float = 1000000000000000000000000000000000000000.0;
+	c: float = TYPED;
+	d: float = cast(f64) 0.5;
+	small(x);
+	small(if x > 1 then 0.5 else x);
+}

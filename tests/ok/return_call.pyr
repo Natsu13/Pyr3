@@ -1,0 +1,44 @@
+//return f(); gives all values of the other procedure
+#import "owners";
+
+Point :: struct { x: s64; y: s64; }
+Name :: struct { text: string; }
+operator cast :: (it: s64) -> Name #implicit { return { if it > 5 then "more" else "less" }; }
+
+pair :: (a: s64) -> s64, string { return a * 2, "pair"; }
+same :: (a: s64) -> s64, string { return pair(a); }
+again :: (a: s64) -> s64, string { if a > 3 { return same(a); } return -1, "small"; }
+
+named :: () -> s64, Name { return numbers(); }
+numbers :: () -> s64, s64 { return 8, 9; }
+
+three :: () -> s32, float, Point { return 7, 1.5, { 3, 4 }; }
+bigger :: () -> s64, f64, Point { return three(); }		//numbers are converted as in a, b = f();
+with_defer :: () -> s64, f64, Point { defer print("defer "); return bigger(); }
+inlined :: () -> s64, f64, Point #inline { return three(); }
+
+changed: Point;
+global :: () -> Point, s64 { return changed, 1; }
+defer_changes :: () -> Point, s64 { defer { changed.x = 100; } return global(); }
+
+both :: (a: $T, b: T) -> T, T { return b, a; }
+twice :: (a: $T, b: T) -> T, T { return both(b, a); }
+
+
+lists :: () -> List(s64), s64 { list: List(s64); list.add(1); list.add(2); return list, 2; }
+moved :: () -> List(s64), s64 { other: List(s64); other.add(5); return lists(); }
+
+main :: () {
+	a, b := same(4); println("%d %s", a, b);
+	a, b = again(1); println("%d %s", a, b);
+	a, b = again(5); println("%d %s", a, b);
+	c, d, e := with_defer(); println("%d %.1f %d %d", c, d, e.x, e.y);
+	c, d, e = inlined(); println("%d %.1f %d %d", c, d, e.x, e.y);
+	changed = { 1, 2 };
+	point, one := defer_changes(); println("%d %d %d, %d", point.x, point.y, one, changed.x);
+	f, g := twice("f", "g"); println("%s %s", f, g);
+	number, name := named(); println("%d %s", number, name.text);
+	list, count := moved(); println("%d %d", list.count, count);
+	NUMBER :: #run again(6);
+	println(NUMBER);
+}

@@ -1,2 +1,2 @@
 not_float.pyr:7
-This operator can't be used with 'float'
+This operator can't be used with 'f64'

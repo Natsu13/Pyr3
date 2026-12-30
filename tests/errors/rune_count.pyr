@@ -1,0 +1,6 @@
+main :: () {
+	letter := cast(rune) 382;
+	letter.count = 1;
+	println(letter.size);
+	for *byte: letter { }
+}

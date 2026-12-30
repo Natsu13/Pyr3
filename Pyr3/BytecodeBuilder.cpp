@@ -272,6 +272,7 @@ ValueKind BytecodeBuilder::kind_of(AST_Type* type) {
 		case AST_Type_char:
 		case AST_Type_bool:		return KIND_U8;
 		case AST_Type_u16:		return KIND_U16;
+		case AST_Type_rune:
 		case AST_Type_u32:		return KIND_U32;
 		case AST_Type_u64:		return KIND_U64;
 		case AST_Type_float:	return KIND_F32;
@@ -1669,17 +1670,31 @@ void BytecodeBuilder::build_return(AST_Return* ast_return) {
 	if (ast_return->value != NULL && ast_return->value->type == AST_PARAMLIST) values = ((AST_ParamList*)ast_return->value)->expressions;
 	else if (ast_return->value != NULL) values.push_back(ast_return->value);
 
-	if (values.size() != wanted.size())
-		interpret->fail(ast_return->token, "Procedure returns %d values but return has %d", (int)wanted.size(), (int)values.size());
+	//return f(); gives all values of the other procedure
+	vector<AST_Type*> returned;
+	if (wanted.size() > 1 && values.size() == 1 && values[0]->type == AST_UNARYOP && ((AST_Unary*)values[0])->operation == UNOP_CALL) {
+		types->type_of(values[0]); //value of enum with data isn't call anymore
+		if (((AST_Unary*)values[0])->operation == UNOP_CALL) returned = types->return_types(types->resolve_call((AST_Unary*)values[0]));
+	}
+	size_t count = returned.empty() ? values.size() : returned.size();
+	if (count != wanted.size())
+		interpret->fail(ast_return->token, "Procedure returns %d values but return has %d", (int)wanted.size(), (int)count);
 
-	int first = is_inlined ? expansion->results : new_register((int)values.size());
+	int given = -1;
+	if (!returned.empty()) {
+		((AST_Unary*)values[0])->used_values = (int)count;
+		stored_value = values[0];
+		given = build_expression(values[0]);
+	}
+	int first = is_inlined ? expansion->results : new_register((int)count);
 	bool has_defers = any_of(scopes.begin() + first_scope, scopes.end(), [](auto& it) { return !it.empty(); });
 	vector<AST_Declaration*> moved;
-	for (size_t i = 0; i < values.size(); i++) {
-		check_view(values[i], wanted[i], true);
+	for (size_t i = 0; i < count; i++) {
 		int value;
-		auto variable = owned_variable(values[i], first_scope);
-		if (variable != NULL && types->same_type(types->type_of(values[i]), wanted[i]) && find(moved.begin(), moved.end(), variable) == moved.end()) { //the caller will own it
+		auto variable = returned.empty() ? owned_variable(values[i], first_scope) : NULL;
+		if (returned.empty()) check_view(values[i], wanted[i], true);
+		if (!returned.empty()) value = convert_returned(given + (int)i, returned[i], wanted[i], values[0]->token);
+		else if (variable != NULL && types->same_type(types->type_of(values[i]), wanted[i]) && find(moved.begin(), moved.end(), variable) == moved.end()) { //the caller will own it
 			moved.push_back(variable);
 			value = build_expression(values[i]);
 		}
@@ -1703,7 +1718,7 @@ void BytecodeBuilder::build_return(AST_Return* ast_return) {
 	}
 	where = ast_return->token;
 	if (memory_at_end && current == program.main_procedure) emit(OP_MEMORY, -1);
-	emit(OP_RETURN, -1, first, (int)values.size());
+	emit(OP_RETURN, -1, first, (int)count);
 }
 
 // ---------------------------------------------------------------- operator free and =
@@ -2453,6 +2468,10 @@ int BytecodeBuilder::build_value(AST_Expression* expression, AST_Type* type, boo
 	if (types->is_basic(type, AST_Type_f64) && types->const_float(expression, &constant_number)) return constant_float(constant_number, type);
 
 	AST_Type* from = types->type_of(expression);
+	if (types->is_basic(type, AST_Type_float) && types->is_basic(from, AST_Type_f64) && types->can_convert_alone(from, type, expression) != CONVERSION_NONE) {
+		types->const_float(expression, &constant_number);
+		return constant_float(constant_number, type);
+	}
 	if (types->can_convert_alone(from, type, expression, is_foreign) == CONVERSION_NONE) {
 		auto conversion = types->find_conversion(from, type, false);
 		if (conversion != NULL) {
@@ -2487,6 +2506,20 @@ int BytecodeBuilder::build_value(AST_Expression* expression, AST_Type* type, boo
 	}
 
 	return convert(value, from, type, false);
+}
+
+//One of more values from the call
+int BytecodeBuilder::convert_returned(int reg, AST_Type* from, AST_Type* to, Token* token) {
+	if (types->can_convert(from, to, NULL) == CONVERSION_NONE)
+		interpret->fail(token, "Type '%s' can't be converted to '%s'", types->type_to_string(from).c_str(), types->type_to_string(to).c_str());
+	if (types->is_view(to) && types->is_fixed_array(from))
+		interpret->fail(token, "This array is only temporary, save it to variable before it's used as '%s'", types->type_to_string(to).c_str());
+	auto conversion = types->can_convert_alone(from, to, NULL) == CONVERSION_NONE ? types->find_conversion(from, to, false) : NULL;
+	if (conversion == NULL) return convert(reg, from, to, false);
+	int value = convert(reg, from, types->type_of_declaration(types->parameters(conversion->procedure).front()), false);
+	int converted = new_register();
+	emit(OP_MOVE, converted, value);
+	return build_call(conversion->procedure, converted, 1);
 }
 
 int BytecodeBuilder::convert(int reg, AST_Type* from, AST_Type* to, bool is_cast) {
@@ -2680,6 +2713,20 @@ int BytecodeBuilder::build_join(AST_Binary* binary, AST_Operator* op) {
 	return result;
 }
 
+//Bytes in UTF-8, wrong number is written as 0xFFFD, which has 3
+int BytecodeBuilder::build_letter_count(int letter) {
+	int count = constant(4);
+	auto subtract = [&](int smaller, int bigger) {
+		int is_less = new_register(), result = new_register();
+		emit_typed(TYPED_LE, KIND_S64, is_less, smaller, bigger);
+		emit_typed(TYPED_SUB, KIND_S64, result, count, is_less);
+		count = result;
+	};
+	for (long long last : { 0x7F, 0x7FF, 0xFFFF }) subtract(letter, constant(last));
+	subtract(constant(0x110000), letter);
+	return count;
+}
+
 int BytecodeBuilder::build_binary(AST_Binary* binary) {
 	if (binary->operation == BINOP_ASIGN || assigned_operation(binary->operation) != 0) return build_assigment(binary);
 	switch (binary->operation) {
@@ -2697,6 +2744,12 @@ int BytecodeBuilder::build_binary(AST_Binary* binary) {
 
 		AST_Type* type = types->type_of(binary->left);
 		auto& name = ((AST_Ident*)binary->right)->name->value;
+		if (types->is_letter(type)) {
+			long long count;
+			if (types->const_int(binary, &count)) return constant(count);
+			int letter = build_expression(binary->left);
+			return types->is_basic(type, AST_Type_char) ? constant(1) : build_letter_count(convert(letter, type, interpret->type_s64, true));
+		}
 		if (type->kind == AST_TYPE_ENUM) {
 			long long number;
 			if (types->const_int(binary->left, &number)) {
@@ -2790,7 +2843,7 @@ int BytecodeBuilder::build_binary(AST_Binary* binary) {
 		return result;
 	}
 
-	if ((types->is_basic(common, AST_Type_bool) || types->is_basic(common, AST_Type_char)) && types->is_basic(types->type_of(binary), AST_Type_s64)) common = interpret->type_s64;
+	if ((types->is_basic(common, AST_Type_bool) || types->is_letter(common)) && types->is_basic(types->type_of(binary), AST_Type_s64)) common = interpret->type_s64;
 	left = convert(left, left_type, common, true);
 	right = convert(right, right_type, common, true);
 	return build_operation(binary->operation, left, right, common);
@@ -2979,21 +3032,7 @@ int BytecodeBuilder::build_assigment(AST_Binary* binary) {
 			first = build_expression(binary->right);
 			for (size_t i = 0; i < targets.size(); i++) {
 				AST_Type* type = types->type_of(targets[i]);
-				if (types->can_convert(returned[i], type, NULL) == CONVERSION_NONE)
-					interpret->fail(targets[i]->token, "Type '%s' can't be converted to '%s'",
-						types->type_to_string(returned[i]).c_str(), types->type_to_string(type).c_str());
-				if (types->is_view(type) && types->is_fixed_array(returned[i]))
-					interpret->fail(targets[i]->token, "This array is only temporary, save it to variable before it's used as '%s'", types->type_to_string(type).c_str());
-				int converted;
-				auto conversion = types->can_convert_alone(returned[i], type, NULL) == CONVERSION_NONE ? types->find_conversion(returned[i], type, false) : NULL;
-				if (conversion != NULL) {
-					AST_Type* need = types->type_of_declaration(types->parameters(conversion->procedure).front());
-					int value = convert(first + (int)i, returned[i], need, false);
-					converted = new_register();
-					emit(OP_MOVE, converted, value);
-					converted = build_call(conversion->procedure, converted, 1);
-				}
-				else converted = convert(first + (int)i, returned[i], type, false);
+				int converted = convert_returned(first + (int)i, returned[i], type, targets[i]->token);
 				if (converted != first + (int)i) emit(OP_MOVE, first + (int)i, converted);
 			}
 		}
@@ -3495,6 +3534,7 @@ void BytecodeBuilder::print_basic(int value, AST_Type* type) {
 		if (is_text) call_runtime("print_string", { value });
 		else if (types->is_basic(type, AST_Type_bool)) call_runtime("print_bool", { value });
 		else if (types->is_basic(type, AST_Type_char)) call_runtime("print_char", { value });
+		else if (types->is_basic(type, AST_Type_rune)) call_runtime("print_rune", { value });
 		else if (types->is_basic(type, AST_Type_float)) call_runtime("print_float", { value });
 		else if (types->is_basic(type, AST_Type_f64)) call_runtime("print_f64", { value });
 		else if (!types->is_integer(type)) call_runtime("print_pointer", { value });
@@ -3503,7 +3543,7 @@ void BytecodeBuilder::print_basic(int value, AST_Type* type) {
 	}
 	else if (is_text) emit(OP_PRINT_STRING, -1, value);
 	else if (types->is_basic(type, AST_Type_bool)) emit(OP_PRINT_BOOL, -1, value);
-	else if (types->is_basic(type, AST_Type_char)) emit(OP_PRINT_CHAR, -1, value);
+	else if (types->is_letter(type)) emit(OP_PRINT_CHAR, -1, value, -1, types->is_basic(type, AST_Type_rune));
 	else if (types->is_integer(type) || types->is_float(type)) emit_typed(TYPED_PRINT, kind_of(type), -1, value);
 	else emit(OP_PRINT_POINTER, -1, value);
 }

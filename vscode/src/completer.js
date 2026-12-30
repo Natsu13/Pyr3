@@ -360,8 +360,8 @@ class Completer {
 		const doc = ctx.doc, token = doc.tokens[i], v = doc.v(i);
 		if (!token || i >= end) return null;
 		if (v === '@') return this.primary(i + 1, end, ctx, result);
-		if (token.kind === 'num') return { value: basic(token.v.includes('.') ? 'float' : 's64'), next: i + 1 };
-		if (token.kind === 'char') return { value: basic('char'), next: i + 1 };
+		if (token.kind === 'num') return { value: basic(token.v.includes('.') ? 'f64' : 's64'), next: i + 1 };
+		if (token.kind === 'char') return { value: basic(v.length > 2 && v.charCodeAt(1) > 127 ? 'rune' : 'char'), next: i + 1 };
 		if (token.kind === 'str') return this.postfix(basic('string'), i + 1, end, ctx, result);
 		if (v === '#' && doc.v(i + 1) === 'run') {
 			const found = this.value_of({ value: this.evaluate(i + 2, end, ctx, result) });	// s64[] is only for reading then
@@ -524,6 +524,9 @@ class Completer {
 			if (own) return own;
 			if (symbol.loop_index > 0) return basic('s64');
 			const element = array && this.element(array);
+			const each = array && this.resolve(array.type, array.ctx);
+			if (each && each.type.k === 'name' && each.type.name === 'string') return basic('rune');	// loop goes through whole letters
+			if (each && each.type.k === 'name' && (each.type.name === 'rune' || each.type.name === 'char')) return basic('u8');
 			return element && symbol.is_address ? { is: 'value', type: { k: 'pointer', to: element.type }, ctx: element.ctx } : element;
 		}
 		if (symbol.payload !== undefined) {	// case .Circle radius { }
@@ -727,6 +730,7 @@ class Completer {
 		if (type.k === 'enum') return [field('name', name_type('string'))];
 		if (type.k === 'array' && type.size === '..') return [field('count', name_type('s64'))];
 		if (type.k === 'array') return [field('count', name_type('s64')), { symbol: { kind: 'member', name: 'data', type: { k: 'pointer', to: type.of } }, ctx }];
+		if (type.k === 'name' && (type.name === 'rune' || type.name === 'char')) return [field('count', name_type('s64'))];
 		if (type.k === 'name' && type.name === 'string') return [field('count', name_type('s64')), field('data', { k: 'pointer', to: name_type('char') })];
 		return [];
 	}

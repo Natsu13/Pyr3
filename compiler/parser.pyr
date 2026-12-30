@@ -753,6 +753,7 @@ basic_type :: (type: TokenType) -> *Node {
 	switch type {
 		case TokenType.KEYWORD_BOOL { return type_bool; }
 		case TokenType.KEYWORD_CHAR { return type_char; }
+		case TokenType.KEYWORD_RUNE { return type_rune; }
 		case TokenType.KEYWORD_FLOAT { return type_float; }
 		case TokenType.KEYWORD_F64 { return type_f64; }
 		case TokenType.KEYWORD_STRING { return type_string; }

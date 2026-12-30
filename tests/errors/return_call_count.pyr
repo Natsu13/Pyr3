@@ -1,0 +1,3 @@
+two :: () -> s64, string { return 1, "a"; }
+three :: () -> s64, string, bool { return two(); }
+main :: () { a, b, c := three(); }

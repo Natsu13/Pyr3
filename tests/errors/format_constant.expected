@@ -1,2 +1,2 @@
 format_constant.pyr:7
-Value for '%5d' is 'float'
+Value for '%5d' is 'f64'

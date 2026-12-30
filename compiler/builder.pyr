@@ -161,7 +161,7 @@ kind_of :: (value_type: *Node) -> Kind {
 		case Basic.S64 { return Kind.S64; }
 		case Basic.U8, Basic.CHAR, Basic.BOOL { return Kind.U8; }
 		case Basic.U16 { return Kind.U16; }
-		case Basic.U32 { return Kind.U32; }
+		case Basic.U32, Basic.RUNE { return Kind.U32; }
 		case Basic.FLOAT { return Kind.F32; }
 		case Basic.F64 { return Kind.F64; }
 	}
@@ -1657,21 +1657,36 @@ build_return :: (node: *Node) {
 	if node.value != 0 {
 		if node.value.kind == NodeKind.LIST { values = node.value.items; } else { values.add(node.value); }
 	}
-	if values.count != wanted.count {
-		fail(node.token, "Procedure returns % values but return has %", to_string(wanted.count), to_string(values.count));
+	//return f(); gives all values of the other procedure
+	returned: Array(*Node);
+	if wanted.count > 1 && values.count == 1 && is_unary(values[0], CALL) {
+		type_of(values[0]);		//value of enum with data isn't call anymore
+		if is_failed { return; }
+		if is_unary(values[0], CALL) { returned = return_types(resolve_call(values[0])); }
+	}
+	count := if returned.count == 0 then values.count else returned.count;
+	if count != wanted.count {
+		fail(node.token, "Procedure returns % values but return has %", to_string(wanted.count), to_string(count));
 		return;
 	}
 
+	given := -1;
+	if returned.count > 0 {
+		values[0].used_values = count;
+		stored_value = values[0];
+		given = build_expression(values[0]);
+	}
 	first := 0;
-	if is_inlined { first = expansion.results; } else { first = new_registers(values.count); }
+	if is_inlined { first = expansion.results; } else { first = new_registers(count); }
 	has_defers := false;
 	for i: first_scope..scopes.count - 1 { if scopes[i].defers.count > 0 { has_defers = true; } }
 	moved: Array(*Node);
-	for i: 0..values.count - 1 {
-		check_view(values[i], wanted[i], true);
+	for i: 0..count - 1 {
 		value := 0;
-		variable := owned_variable(values[i], first_scope);
-		if variable != 0 && same_type(type_of(values[i]), wanted[i]) && !is_in_nodes(&moved, variable) {	//the caller will own it
+		variable := if returned.count == 0 then owned_variable(values[i], first_scope) else cast(*Node) 0;
+		if returned.count == 0 { check_view(values[i], wanted[i], true); }
+		if returned.count > 0 { value = convert_returned(given + i, returned[i], wanted[i], values[0].token); }
+		else if variable != 0 && same_type(type_of(values[i]), wanted[i]) && !is_in_nodes(&moved, variable) {	//the caller will own it
 			moved.add(variable);
 			value = build_expression(values[i]);
 		}
@@ -1697,5 +1712,5 @@ build_return :: (node: *Node) {
 		return;
 	}
 	where = node.token;
-	emit(Op.RETURN, -1, first, values.count, 0);
+	emit(Op.RETURN, -1, first, count, 0);
 }

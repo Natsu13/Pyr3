@@ -1,2 +1,2 @@
 shift_float.pyr:2
-This operator can't be used with 'float' and 's64'
+This operator can't be used with 'f64' and 's64'

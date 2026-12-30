@@ -1,0 +1,57 @@
+//Letter in Unicode, one step in for through text is the whole letter
+String :: #import "string";
+Json :: #import "json";
+
+TEXT :: "Žluť €😀!";
+CARON :: 'č';
+Letter :: struct { name: rune; count: s64; }
+kind :: (letter: rune) -> string {
+	switch letter {
+		case 'a', 'á' { return "a"; }
+		case '€' { return "euro"; }
+	}
+	return if letter < 128 then "ascii" else "other";
+}
+which :: (letter: char) { println("char"); }
+which :: (letter: rune) { println("rune"); }
+reversed :: (text: string) -> string {
+	result: String.Builder;
+	for << letter: text { result.add(letter); }
+	return result.to_string();
+}
+
+main :: () {
+	for letter, i: TEXT { print("%d%c ", i, letter); }
+	println();
+	for << letter, i: TEXT { print("%d%c ", i, letter); }
+	println();
+	count := 0;
+	for TEXT { count++; }
+	println("%d letters, %d bytes", count, TEXT.count);
+
+	letter := 'ž';
+	println("%s %s %d", typeof(letter).name, typeof('z').name, sizeof(rune));
+	println(letter); println("%v %d [%3c] [%-3c]", letter, letter, letter, 'x');
+	print("%s %s %s %s\n", kind('á'), kind('a'), kind('€'), kind(CARON));
+	println(letter == 'ž'); println('a' == 'á'); println('ž' > 'z');
+	which('a'); which('á'); which(TEXT[0]);
+	for it: "5č" { println("%v %v", is_digit(it), it - '0'); }
+	println(cast(rune) 128512); println(cast(s64) 'č');
+	println(typeof(letter + 1).name);
+	println(reversed(TEXT));
+
+	//wrong bytes are alone
+	for it, i: TEXT[1..3] { print("%d:%d ", i, it); }
+	println();
+	for << it, i: TEXT[0..2] { print("%d:%d ", i, it); }
+	println();
+
+	value: Letter = { 'ř', 2 };
+	println(value);
+	text := Json.write(value); println(text);
+	back, ok := Json.parse(Letter, text);
+	println("%v %c", ok, back.name);
+	#assert(CARON == 'č', "%v", CARON);
+	NEXT :: #run cast(rune) (CARON + 1);
+	println(NEXT);
+}

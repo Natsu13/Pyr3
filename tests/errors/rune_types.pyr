@@ -1,0 +1,7 @@
+take :: (letter: rune) { }
+main :: () {
+	a: char = 'č';
+	code := 382;
+	take(code);
+	#compile_error("%v", 'č');
+}

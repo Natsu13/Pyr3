@@ -101,6 +101,7 @@ enum AST_Internal_Types {
 	AST_Type_u32,
 	AST_Type_u64,
 	AST_Type_char,
+	AST_Type_rune,			//letter in Unicode
 	AST_Type_bool,
 	AST_Type_float,
 	AST_Type_f64,
@@ -616,7 +617,7 @@ public:
 	AST_Type_Definition* type_string;
 	AST_Type_Definition* type_definition;
 	AST_Type_Definition* type_float, *type_f64;
-	AST_Type_Definition* type_char;
+	AST_Type_Definition* type_char, *type_rune;
 
 	AST_Type_Definition* type_s8;
 	AST_Type_Definition* type_s16;

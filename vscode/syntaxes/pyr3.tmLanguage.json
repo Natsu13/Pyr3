@@ -413,7 +413,7 @@
     },
     "builtin-types": {
       "name": "storage.type.pyr3",
-      "match": "\\b(?:s8|u8|s16|u16|s32|u32|s64|u64|int|long|float|f64|char|bool|void|string|ptr)\\b"
+      "match": "\\b(?:s8|u8|s16|u16|s32|u32|s64|u64|int|long|float|f64|char|rune|bool|void|string|ptr)\\b"
     },
     "type-names": {
       "patterns": [

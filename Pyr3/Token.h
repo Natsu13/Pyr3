@@ -45,6 +45,7 @@ const int TOKEN_KEYWORD_F64			= 10041;
 const int TOKEN_KEYWORD_SWITCH		= 10042;
 const int TOKEN_KEYWORD_CASE		= 10043;
 const int TOKEN_KEYWORD_MEMBERSOF	= 10044;
+const int TOKEN_KEYWORD_RUNE		= 10045;
 
 const int TOKEN_DIRECTIVE			= '#';
 const int TOKEN_PLUS				= '+';

@@ -98,7 +98,7 @@ draw_picture :: () {
 	system_open :: (title: string, width: s64, height: s64) -> bool { return web_window_open(title.data, title.count, cast(s32) width, cast(s32) height) != 0; }
 	system_title :: (title: string) { web_window_title(title.data, title.count); }
 	system_run :: () { web_window_run(step); }
-	system_fullscreen :: (is_on: bool) { web_window_fullscreen(cast(s32) (if is_on then 1 else 0)); }		//answer is in events
+	system_fullscreen :: (is_on: bool) { web_window_fullscreen(if is_on then 1 else 0); }		//answer is in events
 
 	step :: () {
 		event: s64[3];
@@ -167,6 +167,7 @@ else #if OS == Windows {
 	SetWindowPos :: (window: ptr, behind: ptr, x: s32, y: s32, width: s32, height: s32, flags: u32) -> s32 #foreign "user32.dll";
 	MonitorFromWindow :: (window: ptr, flags: u32) -> ptr #foreign "user32.dll";
 	GetMonitorInfoW :: (monitor: ptr, to: ptr) -> s32 #foreign "user32.dll";
+	GetClientRect :: (window: ptr, to: *s32) -> s32 #foreign "user32.dll";
 
 	STYLE :: 0xCF0000;		//title, border and all buttons
 	window: ptr;
@@ -247,6 +248,14 @@ else #if OS == Windows {
 			SetWindowPlacement(window, old_place.data);
 			SetWindowPos(window, 0, 0, 0, 0, 0, 0x227);
 		}
+		size: s32[4];		//sometimes Windows doesn't send message about the new size
+		if GetClientRect(window, size.data) != 0 { change_size(size[2], size[3]); }
+	}
+
+	change_size :: (width: s64, height: s64) {
+		window_width = width;
+		window_height = height;
+		if surface != 0 { GL.viewport(0, 0, window_width, window_height); }
 	}
 
 	show_picture :: () {
@@ -309,11 +318,7 @@ else #if OS == Windows {
 				if cast(ptr) before_picture != 0 { before_picture(); }		//hidden window has no pictures
 			}
 			case 0x05 {
-				if code != 1 {	//not to the bar
-					window_width = place & 0xFFFF;
-					window_height = place >> 16 & 0xFFFF;
-					if surface != 0 { GL.viewport(0, 0, window_width, window_height); }
-				}
+				if code != 1 { change_size(place & 0xFFFF, place >> 16 & 0xFFFF); }	//not to the bar
 			}
 			case 0x10 {		//without run nobody else would close it
 				is_opened = false;

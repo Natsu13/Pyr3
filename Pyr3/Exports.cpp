@@ -93,6 +93,7 @@ public:
 		case AST_Type_u32:		return "uint32_t";
 		case AST_Type_u64:		return "uint64_t";
 		case AST_Type_char:		return "char";
+		case AST_Type_rune:		return "uint32_t";
 		case AST_Type_bool:		return "bool";
 		case AST_Type_float:	return "float";
 		case AST_Type_f64:		return "double";
@@ -132,6 +133,7 @@ private:
 		case AST_Type_u32:		return "u32";
 		case AST_Type_u64:		return "u64";
 		case AST_Type_char:		return "char";
+		case AST_Type_rune:		return "rune";
 		case AST_Type_bool:		return "bool";
 		case AST_Type_float:	return "f32";
 		case AST_Type_f64:		return "f64";
@@ -170,7 +172,7 @@ private:
 		}
 		string name = number_type(type);
 		if (name == "bool") return "boolean";
-		if (name == "char") return is_parameter ? "string | number" : "string";
+		if (name == "char" || name == "rune") return is_parameter ? "string | number" : "string";
 		if (name == "ptr") return is_parameter ? "number | bigint | null" : "number | bigint";
 		return name == "s64" || name == "u64" ? "number | bigint" : "number";
 	}

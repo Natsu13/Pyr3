@@ -152,6 +152,7 @@ print :: (value: $T) #caller {
 	#if T == string { print_string(value); }
 	else #if T == bool { print_bool(value); }
 	else #if T == char { print_char(cast(u8) value); }
+	else #if T == rune { print_rune(cast(u32) value); }
 	else #if T == float { print_float(value); }
 	else #if T == f64 { print_f64(value); }
 	else #if T.is_type { print_string(value.name); }
@@ -174,6 +175,24 @@ print_address :: (value: $T) #caller {		//struct and array
 print_content :: (value: $T) #compiler;							//{ x = 1, y = 2 } or [1, 2, 3], compiler knows the members
 
 print_string :: (text: string) { if length(text) > 0 { write(text.data, text.count); } }
+print_rune :: (letter: u32) {
+	bytes: char[4];
+	size := write_rune(bytes, letter);
+	write(bytes, size);
+}
+//In UTF-8, returns count of bytes. The same is in prelude.pyr, because --memory has no runtime
+write_rune :: (to: *char, letter: u32) -> s64 {
+	code := cast(s64) letter;
+	if code < 0x80 { to[0] = cast(char) code; return 1; }
+	if code > 0x10FFFF { code = 0xFFFD; }
+	size := 2;
+	first := 0xC0;
+	if code >= 0x10000 { size = 4; first = 0xF0; }
+	else if code >= 0x800 { size = 3; first = 0xE0; }
+	for << i: 1..size - 1 { to[i] = cast(char) (0x80 | (code & 63)); code = code >> 6; }
+	to[0] = cast(char) (first | code);
+	return size;
+}
 print_char :: (letter: u8) {
 	if is_threaded { enter(); }
 	if used == BUFFER_SIZE { flush(); }

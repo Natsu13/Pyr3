@@ -10,7 +10,7 @@ main :: () {
 	p: Point; r: Range; l: Loop; n: Numbers.Array; a: Ages.Map;
 	for it: p { }
 	for it: 5 { }
-	for it: "text" { }
+	for it: true { }
 	for *it: r { }
 	for << it: a { }
 	for it, i: r { }

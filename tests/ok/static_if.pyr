@@ -40,6 +40,6 @@ main :: () {
     println(q.x + counter);
     print(size("ahoj")); print(size(7)); print(size(p)); println(size(1.5));
     describe("a"); describe(5); describe(1.5); describe(p);
-    x := 1.5;
+    x: float = 1.5;
     #if typeof(x) == float { println("float"); } else { x.nothing(); }
 }

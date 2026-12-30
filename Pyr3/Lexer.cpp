@@ -14,7 +14,7 @@ static const unordered_map<string, int> keywords = {
 	{ "s64", TOKEN_KEYWORD_S64 },			{ "u64", TOKEN_KEYWORD_U64 },
 	{ "int", TOKEN_KEYWORD_INT },			{ "long", TOKEN_KEYWORD_LONG },
 	{ "float", TOKEN_KEYWORD_FLOAT },		{ "char", TOKEN_KEYWORD_CHAR },
-	{ "f64", TOKEN_KEYWORD_F64 },
+	{ "f64", TOKEN_KEYWORD_F64 },			{ "rune", TOKEN_KEYWORD_RUNE },
 	{ "bool", TOKEN_KEYWORD_BOOL },			{ "void", TOKEN_KEYWORD_VOID },
 	{ "string", TOKEN_KEYWORD_STRING },		{ "ptr", TOKEN_KEYWORD_POINTER },
 	{ "enum", TOKEN_KEYWORD_ENUM },			{ "struct", TOKEN_KEYWORD_STRUCT },
@@ -240,14 +240,23 @@ void Lexer::lex_text_block(Token* token) {
 	}
 }
 
-//'a', it's only one byte
+//'a' is one byte, 'ž' is number in Unicode
 void Lexer::lex_char(Token* token) {
 	token->type = TOKEN_CHAR;
 	eat_character(); //eat '
 	char c = peek();
 	if (c == '\'' || c == '\n' || c == '\r' || pos >= code.size()) interpret->fail(token, "Expected character between ' and '");
 	eat_character();
-	token->number_value_i = (unsigned char)(c == '\\' ? lex_escape(token) : c);
+	unsigned char first = c == '\\' ? lex_escape(token) : c;
+	token->number_value_i = first;
+	if (first >= 0xC0 && c != '\\') {
+		int size = first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+		token->number_value_i = first & (0x7F >> size);
+		for (int i = 1; i < size && (peek() & 0xC0) == 0x80; i++) {
+			token->number_value_i = token->number_value_i << 6 | (peek() & 63);
+			eat_character();
+		}
+	}
 	if (!eat_if('\'')) interpret->fail(token, "Only one character can be between ' and ', use \"text\" for more");
 }
 

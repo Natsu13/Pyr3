@@ -6,7 +6,7 @@ const size_t MAX_RECORD = 0xF000;
 //Types known by every debugger, pointer to some of them has own number
 enum PdbBasic {
 	PDB_VOID = 0x03, PDB_S8 = 0x68, PDB_S16 = 0x11, PDB_S32 = 0x74, PDB_S64 = 0x13, PDB_U8 = 0x69, PDB_U16 = 0x21, PDB_U32 = 0x75, PDB_U64 = 0x23,
-	PDB_CHAR = 0x70, PDB_BOOL = 0x30, PDB_F32 = 0x40, PDB_F64 = 0x41, PDB_POINTER = 0x600
+	PDB_CHAR = 0x70, PDB_RUNE = 0x7B, PDB_BOOL = 0x30, PDB_F32 = 0x40, PDB_F64 = 0x41, PDB_POINTER = 0x600
 };
 
 uint32_t Pdb::checksum(const string& text) {
@@ -247,6 +247,7 @@ int PdbTypes::index_of(AST_Type* type) {
 	case AST_Type_u32:		return PDB_U32;
 	case AST_Type_u64:		return PDB_U64;
 	case AST_Type_char:		return PDB_CHAR;
+	case AST_Type_rune:		return PDB_RUNE;
 	case AST_Type_bool:		return PDB_BOOL;
 	case AST_Type_float:	return PDB_F32;
 	case AST_Type_f64:		return PDB_F64;

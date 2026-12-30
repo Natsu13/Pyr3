@@ -6,6 +6,7 @@ loaded
 -128 1.50 65535 2.25 -5 3.00 true Blue 'text' 3 0.125 x 7
 4.5
 1 b 7 prepared true 4
+ſ 😁 Ď
 [2,-4] Int32Array 10 12 ["z","b"] [false,true] ["z","b"]
 number {"name":1,"x":1.1,"y":0.1,"class":[1,2,-7],"next":null,"is_on":true,"letter":"q","other":"mine"} true 0
 [[2,1,1.1,[0,0,1],[1,0,0]],[3,2,1.1,[0,0,2],[2,0,0]]]
@@ -21,8 +22,9 @@ RangeError: double_all: values[1] is too big or too small for s32
 TypeError: move: point.y must be number
 TypeError: move: point.class must be array with 3 elements
 TypeError: next_letter: letter must be one letter with code to 255
+TypeError: next_sign: letter must be one letter
 true
 one line, ěšč
-before the errorError: library.pyr:65,96 runtime error: Index 7 is out of array with 3 elements
+before the errorError: library.pyr:66,96 runtime error: Index 7 is out of array with 3 elements
   in 0x?
 Error: The library already ended by an error

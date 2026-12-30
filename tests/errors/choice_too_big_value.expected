@@ -1,0 +1,2 @@
+choice_too_big_value.pyr:1,50
+Number 256 can't be converted to 'u8'

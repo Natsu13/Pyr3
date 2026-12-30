@@ -127,7 +127,7 @@ NodeKind :: enum {
 	RETURN; TYPE; CAST; WHILE; OPERATOR; FOR; RANGE; SIZEOF; JUMP; BLOCK_CALL; DEFER; ASM; STORED; SHORT;
 }
 TypeKind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }	//VARIANT is enum with values: enum { Circle: float; Empty; }
-Basic :: enum { S8; S16; S32; S64; U8; U16; U32; U64; CHAR; BOOL; FLOAT; F64; VOID; STRING; POINTER; TYPE; }
+Basic :: enum { S8; S16; S32; S64; U8; U16; U32; U64; CHAR; RUNE; BOOL; FLOAT; F64; VOID; STRING; POINTER; TYPE; }
 Literal :: enum { NONE; NUMBER; TEXT; REAL :: 4; BOOL :: 8; CHAR :: 16; }
 StoredKind :: enum { RUN; FILE; TEXT; ERROR; ASSERT; }	// #run expression, #embed "file", #embed_text "file", #compile_error("text %s", T.name)
 								//and #assert with #run, value is the condition as #run and the first item is the error
@@ -342,6 +342,7 @@ type_type := create_basic(Basic.TYPE, 8);
 type_float := create_basic(Basic.FLOAT, 4);
 type_f64 := create_basic(Basic.F64, 8);
 type_char := create_basic(Basic.CHAR, 1);
+type_rune := create_basic(Basic.RUNE, 4);	//letter in Unicode
 type_s8 := create_basic(Basic.S8, 1);
 type_s16 := create_basic(Basic.S16, 2);
 type_s32 := create_basic(Basic.S32, 4);

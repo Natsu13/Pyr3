@@ -165,7 +165,7 @@ const KINDS = {
 	s8: { size: 1, bits: 8, is_signed: true, List: Int8Array }, s16: { size: 2, bits: 16, is_signed: true, List: Int16Array }, s32: { size: 4, bits: 32, is_signed: true, List: Int32Array },
 	u8: { size: 1, bits: 8, List: Uint8Array }, u16: { size: 2, bits: 16, List: Uint16Array }, u32: { size: 4, bits: 32, List: Uint32Array },
 	s64: { size: 8, bits: 64, is_signed: true }, u64: { size: 8, bits: 64 }, ptr: { size: 8, bits: 64 },
-	f32: { size: 4, List: Float32Array }, f64: { size: 8, List: Float64Array }, bool: { size: 1 }, char: { size: 1 },
+	f32: { size: 4, List: Float32Array }, f64: { size: 8, List: Float64Array }, bool: { size: 1 }, char: { size: 1 }, rune: { size: 4 },
 };
 const size_of = (type) => type.members ? type.size : type.of ? type.count * size_of(type.of) : KINDS[type].size;
 const number = new DataView(new ArrayBuffer(8));	//for bits of floats
@@ -187,6 +187,11 @@ function to_bits(type, value, place) {
 		if (!Number.isInteger(code) || code < 0 || code > 255) throw new TypeError(`${place} must be one letter with code to 255`);
 		return BigInt(code);
 	}
+	if (type === 'rune') {
+		const code = typeof value === 'string' && [...value].length === 1 ? value.codePointAt(0) : value;
+		if (!Number.isInteger(code) || code < 0 || code > 0x10FFFF) throw new TypeError(`${place} must be one letter`);
+		return BigInt(code);
+	}
 	if (type === 'ptr' && (value === null || value === undefined)) return 0n;
 	if (typeof value !== 'bigint' && !Number.isInteger(value)) throw new TypeError(`${place} must be whole number`);
 	const { bits, is_signed } = KINDS[type];
@@ -201,6 +206,7 @@ function from_bits(type, value) {
 	if (type === 'f32') { number.setUint32(0, Number(BigInt.asUintN(32, value))); return number.getFloat32(0); }
 	if (type === 'bool') return (value & 255n) !== 0n;
 	if (type === 'char') return String.fromCharCode(Number(value & 255n));
+	if (type === 'rune') return String.fromCodePoint(Math.min(Number(value & 0xFFFFFFFFn), 0x10FFFF));
 	const { bits, is_signed } = KINDS[type];
 	const right = is_signed ? BigInt.asIntN(bits, value) : BigInt.asUintN(bits, value);
 	const result = Number(right);

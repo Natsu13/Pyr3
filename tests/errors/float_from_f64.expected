@@ -1,0 +1,6 @@
+float_from_f64.pyr:5,13 error: Type 'f64' can't be converted to 'float'
+float_from_f64.pyr:6,13 error: Type 'f64' can't be converted to 'float'
+float_from_f64.pyr:7,13 error: Type 'f64' can't be converted to 'float'
+float_from_f64.pyr:8,13 error: Type 'f64' can't be converted to 'float'
+float_from_f64.pyr:9,2 error: No procedure 'small' matches arguments (f64)
+float_from_f64.pyr:10,2 error: No procedure 'small' matches arguments (f64)

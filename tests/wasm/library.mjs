@@ -10,6 +10,7 @@ show(library.sum_all([1, 2n, 3]), library.sum_all(new BigInt64Array([5n, 6n])), 
 show(library.numbers(5), library.numbers(0), library.halves(4), library.biggest(), library.smallest());
 show(library.many(-128, 1.5, 65535, 2.25, -5, 3, true, 2, 'text', new Uint8Array(3), 0.125, 'x', 7));
 show(library.next_color(0), library.next_letter('a'), library.count_calls(), library.prepared_text(), library.is_library(), library.words('hello'));
+show(library.next_sign('ž'), library.next_sign('😀'), library.next_sign(269));
 
 //Arrays and structs are changed as in the program
 const list = [1, -2], typed = new Int32Array([5, 6]), flags = [true, false], letters = ['a', 'b'];
@@ -37,6 +38,7 @@ wrong(() => library.double_all([1, 2 ** 31], 2));
 wrong(() => library.move({ name: 1, x: 1 }, 1));
 wrong(() => library.move({ ...point, class: [1] }, 1));
 wrong(() => library.next_letter('ab'));
+wrong(() => library.next_sign('žž'));
 
 //Everything is freed after the call
 const values = new Float64Array(1000), text = 'text'.repeat(1000);

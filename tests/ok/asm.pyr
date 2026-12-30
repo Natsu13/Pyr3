@@ -99,7 +99,7 @@ main :: () {
 	}
 	println(b + c * 10 + d * 100 + e * 1000 + f * 10000 + g * 100000 + h * 1000000);
 
-	x := 1.5; y: f64 = 0.25; whole := 7; biggest: float = 0.0;
+	x: float = 1.5; y: f64 = 0.25; whole := 7; biggest: float = 0.0;
 	#asm {
 		cvtss2sd xmm0, x
 		addsd xmm0, y

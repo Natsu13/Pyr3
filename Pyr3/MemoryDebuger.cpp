@@ -110,6 +110,10 @@ string MemoryDebuger::value_to_string(AST_Type* type, const char* address, int d
 		char letter = (char)value._u64;
 		return to_string(value._u64) + " " + Utils::quote(&letter, letter != 0, 1);
 	}
+	if (types->is_basic(type, AST_Type_rune)) {
+		string letter = Utils::letter((unsigned int)value._u64);
+		return to_string(value._u64) + " " + Utils::quote(letter.c_str(), value._u64 != 0 ? letter.size() : 0, letter.size());
+	}
 	if (types->is_basic(type, AST_Type_definition)) {
 		if (value._u64 == 0) return "void";
 		const char* text;

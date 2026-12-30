@@ -1,0 +1,32 @@
+//Bytes of one letter in UTF-8
+COUNT :: '€'.count;
+Place :: struct { letter: rune; }
+
+main :: () {
+	for letter: "ažě€😀" {
+		print("%c %d:", letter, letter.count);
+		for byte, i: letter { print(" %d=%x", i, byte); }
+		println();
+	}
+	for << byte, i: '😀' { print("%d=%x ", i, byte); }
+	println();
+
+	list: s64[COUNT];
+	println("%d %d %d", list.count, 'ž'.count, 'a'.count);
+	#assert('ž'.count == 2 && COUNT == 3);
+	letter := 'a';
+	for byte: letter { println("%s %d %d", typeof(byte).name, byte, letter.count); }
+	place: Place = { 'ř' };
+	println(place.letter.count + 1);
+	numbers: s64[] = { 0x7F, 0x80, 0x7FF, 0x800, 0xFFFF, 0x10000, 0x10FFFF, 0x110000 };
+	for number: numbers { print("%d ", (cast(rune) number).count); }
+	println();
+
+	sum := 0;
+	for byte: 'ž' { if byte == 0xC5 { continue; } sum += byte; }
+	println(sum);
+	total := 0;
+	text := "Žluť €😀!";
+	for it: text { total += it.count; }
+	println(total == text.count);
+}

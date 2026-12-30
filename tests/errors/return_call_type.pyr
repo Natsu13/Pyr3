@@ -1,0 +1,3 @@
+two :: () -> s64, string { return 1, "a"; }
+other :: () -> s64, bool { return two(); }
+main :: () { a, b := other(); }

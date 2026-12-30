@@ -147,7 +147,7 @@ copy_memory :: (to: ptr, from: ptr, size: s64) {
 }
 
 // ---------------------------------------- strings
-is_digit :: (letter: char) -> bool #inline { return letter >= 48 && letter <= 57; }
+is_digit :: (letter: rune) -> bool #inline { return letter >= 48 && letter <= 57; }
 
 //Position of the part or -1
 find :: (text: string, part: string) -> s64 {
@@ -232,6 +232,73 @@ to_string :: (data: *char, count: s64) -> string {
 	return *place;
 }
 Text :: struct #c_struct { data: *char; count: s64; }	//string is pointer to this
+
+//for letter, index: text { }   index is the first byte of the letter. The text can't be changed, so there is no for *
+operator for :: (text: string, body: #block (letter: rune, index: s64)) {
+	next := 0;
+	while next < text.count {
+		place := next;
+		letter: rune;
+		letter, next = next_rune(text, place);
+		body(letter, place);
+	}
+}
+operator for << :: (text: string, body: #block (letter: rune, index: s64)) {
+	end := text.count;
+	while end > 0 {
+		letter: rune;
+		letter, end = last_rune(text, end);
+		body(letter, end);
+	}
+}
+
+//for byte, index: letter { }   bytes of the letter in UTF-8, letter.count is count of them
+operator for :: (letter: rune, body: #block (byte: u8, index: s64)) {
+	bytes: char[4];
+	for i: 0..write_rune(bytes, letter) - 1 { body(bytes[i], i); }
+}
+operator for << :: (letter: rune, body: #block (byte: u8, index: s64)) {
+	bytes: char[4];
+	for << i: 0..write_rune(bytes, letter) - 1 { body(bytes[i], i); }
+}
+operator for :: (letter: char, body: #block (byte: u8, index: s64)) { body(letter, 0); }
+operator for << :: (letter: char, body: #block (byte: u8, index: s64)) { body(letter, 0); }
+
+//Letter in UTF-8 and place of the next one. Every wrong byte is alone and gives 0xFFFD
+next_rune :: (text: string, place: s64) -> rune, s64 {
+	first := cast(s64) text.data[place];
+	if first < 0x80 { return cast(rune) first, place + 1; }
+	size := if first < 0xE0 then 2 else if first < 0xF0 then 3 else 4;
+	if first < 0xC2 || first > 0xF4 || place + size > text.count { return cast(rune) 0xFFFD, place + 1; }
+	code := first & (0x7F >> size);
+	for i: 1..size - 1 {
+		byte := cast(s64) text.data[place + i];
+		if (byte & 0xC0) != 0x80 { return cast(rune) 0xFFFD, place + 1; }
+		code = code << 6 | (byte & 63);
+	}
+	return cast(rune) code, place + size;
+}
+//The letter which ends before this place and where it starts
+last_rune :: (text: string, end: s64) -> rune, s64 {
+	start := end - 1;
+	while start > 0 && end - start < 4 && (cast(s64) text.data[start] & 0xC0) == 0x80 { start--; }
+	letter, next := next_rune(text, start);
+	if next == end { return letter, start; }
+	return cast(rune) 0xFFFD, end - 1;
+}
+//To memory for 4 bytes, returns how many of them are used
+write_rune :: (to: *char, letter: rune) -> s64 {
+	code := cast(s64) letter;
+	if code < 0x80 { to[0] = cast(char) code; return 1; }
+	if code > 0x10FFFF { code = 0xFFFD; }
+	size := 2;
+	first := 0xC0;
+	if code >= 0x10000 { size = 4; first = 0xF0; }
+	else if code >= 0x800 { size = 3; first = 0xE0; }
+	for << i: 1..size - 1 { to[i] = cast(char) (0x80 | (code & 63)); code = code >> 6; }
+	to[0] = cast(char) (first | code);
+	return size;
+}
 
 to_string :: (value: bool) -> string { if value { return "true"; } return "false"; }
 

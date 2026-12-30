@@ -279,6 +279,8 @@ private:
 	void print_basic(int value, AST_Type* type);
 	vector<AST_Type*> printed_types;				//structs around the printed value, it can contain itself through s64[]
 	int convert(int reg, AST_Type* from, AST_Type* to, bool is_cast);
+	int build_letter_count(int letter);
+	int convert_returned(int reg, AST_Type* from, AST_Type* to, Token* token);
 public:
 	BytecodeBuilder(Interpret* interpret, TypeResolver* types);
 	void show_variables() { program.with_variables = true; }	//for debugger

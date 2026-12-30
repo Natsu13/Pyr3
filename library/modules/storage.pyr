@@ -25,8 +25,7 @@ read :: (name: string) -> string, bool {
 	check(name);
 	path := place + name;
 	defer free(path.data);
-	text, is_there := system_read(path);
-	return text, is_there;
+	return system_read(path);
 }
 
 //The old text stays when the program or the computer ends in the middle of it
@@ -56,8 +55,7 @@ check :: (name: string) {
 
 check_name :: (name: string) {
 	is_right := name.count > 0 && name.count <= 64;
-	for i: 0..name.count - 1 {
-		it := name[i];
+	for it: name {
 		if !((it >= 'a' && it <= 'z') || (it >= '0' && it <= '9') || it == '-' || it == '_') { is_right = false; }
 	}
 	if !is_right { runtime.fail_here("Name in storage can have only small letters, digits, - and _ and at most 64 of them"); }
@@ -83,7 +81,7 @@ DEVICES: string[22] = { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com
 	system_remove :: (path: string) -> bool { return web_storage_remove(path.data, path.count) != 0; }
 }
 else {
-	system_read :: (path: string) -> string, bool { text, ok := Files.read(path); return text, ok; }
+	system_read :: (path: string) -> string, bool { return Files.read(path); }
 
 	system_write :: (path: string, text: string) -> bool {
 		if !Folder.create(to_string(place.data, place.count - 1)) { return false; }

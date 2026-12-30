@@ -499,6 +499,9 @@ build_value :: (node: *Node, type: *Node, is_foreign: bool) -> s64 {
 
 	from := type_of(node);
 	if is_failed { return 0; }
+	if is_basic(type, Basic.FLOAT) && is_basic(from, Basic.F64) && can_convert_alone(from, type, node, false) != NO_CONVERSION {
+		return constant_float(const_float(node), type);
+	}
 	if can_convert_alone(from, type, node, is_foreign) == NO_CONVERSION {
 		conversion := find_conversion(from, type, false);
 		if conversion != 0 {
@@ -646,6 +649,22 @@ build_callback :: (procedure: *Node, token: *Token) -> s64 {
 	return result;
 }
 
+//Bytes in UTF-8, wrong number is written as 0xFFFD, which has 3
+build_letter_count :: (letter: s64) -> s64 {
+	count := constant(4);
+	count = subtract_when_less(count, letter, constant(0x7F));
+	count = subtract_when_less(count, letter, constant(0x7FF));
+	count = subtract_when_less(count, letter, constant(0xFFFF));
+	return subtract_when_less(count, constant(0x110000), letter);
+}
+subtract_when_less :: (count: s64, smaller: s64, bigger: s64) -> s64 {
+	is_less := new_register();
+	result := new_register();
+	emit(Op.LE, Kind.S64, is_less, smaller, bigger);
+	emit(Op.SUB, Kind.S64, result, count, is_less);
+	return result;
+}
+
 build_member :: (binary: *Node) -> s64 {
 	count, is_count := known_count(binary);
 	if is_count { return constant(count); }
@@ -659,6 +678,12 @@ build_member :: (binary: *Node) -> s64 {
 
 	type := type_of(binary.left);
 	name := binary.right.name.value;
+	if is_letter(type) {
+		count, is_known := const_int(binary);
+		if is_known { return constant(count); }
+		letter := build_expression(binary.left);
+		return if is_basic(type, Basic.CHAR) then constant(1) else build_letter_count(convert(letter, type, type_s64, true));
+	}
 	if type.type_kind == TypeKind.ENUM {
 		number, ok := const_int(binary.left);
 		if ok {
@@ -864,7 +889,7 @@ build_binary :: (binary: *Node) -> s64 {
 		return move_pointer(left, right, left_type, operation);
 	}
 
-	if (is_basic(common, Basic.BOOL) || is_basic(common, Basic.CHAR)) && is_basic(type_of(binary), Basic.S64) { common = type_s64; }
+	if (is_basic(common, Basic.BOOL) || is_letter(common)) && is_basic(type_of(binary), Basic.S64) { common = type_s64; }
 	left = convert(left, left_type, common, true);
 	right = convert(right, right_type, common, true);
 	return build_operation(operation, left, right, common);
@@ -966,6 +991,21 @@ build_operation :: (operation: s64, left: s64, right: s64, type: *Node) -> s64 {
 	return result;
 }
 
+//One of more values from the call
+convert_returned :: (reg: s64, from: *Node, to: *Node, token: *Token) -> s64 {
+	if can_convert(from, to, 0, false) == NO_CONVERSION { fail_conversion(token, from, to); }
+	if is_view(to) && is_fixed_array(from) {
+		fail(token, "This array is only temporary, save it to variable before it's used as '%'", type_to_string(to));
+	}
+	conversion: *Node = 0;
+	if can_convert_alone(from, to, 0, false) == NO_CONVERSION { conversion = find_conversion(from, to, false); }
+	if conversion == 0 { return convert(reg, from, to, false); }
+	value := convert(reg, from, type_of_declaration(parameters(conversion.procedure)[0]), false);
+	converted := new_register();
+	emit(Op.MOVE, converted, value);
+	return build_call(conversion.procedure, converted, 1);
+}
+
 // a, b = b, a;
 build_list_assigment :: (binary: *Node) -> s64 {
 	targets := binary.left.items;
@@ -998,20 +1038,7 @@ build_list_assigment :: (binary: *Node) -> s64 {
 		first = build_expression(value);
 		for i: 0..targets.count - 1 {
 			type := type_of(targets[i]);
-			if can_convert(returned[i], type, 0, false) == NO_CONVERSION { fail_conversion(targets[i].token, returned[i], type); }
-			if is_view(type) && is_fixed_array(returned[i]) {
-				fail(targets[i].token, "This array is only temporary, save it to variable before it's used as '%'", type_to_string(type));
-			}
-			converted := 0;
-			conversion: *Node = 0;
-			if can_convert_alone(returned[i], type, 0, false) == NO_CONVERSION { conversion = find_conversion(returned[i], type, false); }
-			if conversion != 0 {
-				value_reg := convert(first + i, returned[i], type_of_declaration(parameters(conversion.procedure)[0]), false);
-				converted = new_register();
-				emit(Op.MOVE, converted, value_reg);
-				converted = build_call(conversion.procedure, converted, 1);
-			}
-			else { converted = convert(first + i, returned[i], type, false); }
+			converted := convert_returned(first + i, returned[i], type, targets[i].token);
 			if converted != first + i { emit(Op.MOVE, first + i, converted); }
 		}
 	}
@@ -1409,6 +1436,7 @@ print_basic :: (value: s64, type: *Node) {
 	if is_basic(type, Basic.STRING) { call_runtime("print_string", value); }
 	else if is_basic(type, Basic.BOOL) { call_runtime("print_bool", value); }
 	else if is_basic(type, Basic.CHAR) { call_runtime("print_char", value); }
+	else if is_basic(type, Basic.RUNE) { call_runtime("print_rune", value); }
 	else if is_basic(type, Basic.FLOAT) { call_runtime("print_float", value); }
 	else if is_basic(type, Basic.F64) { call_runtime("print_f64", value); }
 	else if !is_integer(type) { call_runtime("print_pointer", value); }

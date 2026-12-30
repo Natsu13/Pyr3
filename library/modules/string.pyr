@@ -28,6 +28,12 @@ add :: (builder: *Builder, letter: char) {
 	builder.count++;
 }
 
+//In UTF-8
+add :: (builder: *Builder, letter: rune) {
+	grow(builder, 4);
+	builder.count += write_rune(builder.data + builder.count, letter);
+}
+
 add :: (builder: *Builder, value: bool) { add(builder, if value then "true" else "false"); }
 
 //Without this one u8 could be letter and also number
@@ -189,7 +195,7 @@ repeat :: (text: string, count: s64) -> string {
 }
 
 //Space, tab and ends of line
-is_space :: (letter: char) -> bool #inline { return letter == 32 || (letter >= 9 && letter <= 13); }
+is_space :: (letter: rune) -> bool #inline { return letter == 32 || (letter >= 9 && letter <= 13); }
 
 trim :: (text: string) -> string { return trim(text, true, true); }
 trim_start :: (text: string) -> string { return trim(text, true, false); }

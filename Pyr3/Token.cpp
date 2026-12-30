@@ -14,6 +14,7 @@ string token_to_string(int type) {
 	case TOKEN_KEYWORD_FLOAT:		return "float";
 	case TOKEN_KEYWORD_F64:			return "f64";
 	case TOKEN_KEYWORD_CHAR:		return "char";
+	case TOKEN_KEYWORD_RUNE:		return "rune";
 	case TOKEN_KEYWORD_BOOL:		return "bool";
 	case TOKEN_KEYWORD_VOID:		return "void";
 	case TOKEN_KEYWORD_LONG:		return "long";

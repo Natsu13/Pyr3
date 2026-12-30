@@ -1,0 +1,34 @@
+//Numbers in if a then 1 else 2 take the type which is needed, the same as number alone
+small :: (x: s32) { println("s32 %d", x); }
+byte :: (x: u8) { println("u8 %d", x); }
+real :: (x: f64) { println("f64 %.17f", x); }
+which :: (x: s32) { println("which s32"); }
+which :: (x: s64) { println("which s64"); }
+truth :: (x: bool) { println(x); }
+address :: (x: ptr) { println(x == 0); }
+
+Size :: enum { Small :: 1; Big :: 200; }
+
+main :: () {
+	yes := true;
+	small(if yes then 1 else 0);
+	small(if !yes then 1 else -5);
+	small(if yes then if !yes then 1 else 2 else 3);
+	byte(if yes then 255 else 0);
+	real(if yes then 0.1 else 2);
+	which(if yes then 1 else 2);		//s64 is still the exact one
+	truth(if yes then 1 else 0);
+	address(if yes then 0 else 0);
+
+	x: s32 = 5;
+	y := x + (if yes then 1 else 2);
+	println("%s %d", typeof(y).name, y);
+	z := x + (if yes then 5000000000 else 2);		//it doesn't fit there
+	println("%s %d", typeof(z).name, z);
+	w := x + (if yes then x else 2);
+	println("%s %d", typeof(w).name, w);
+	b: u8 = if yes then 200 else 100;
+	println(b == (if yes then 200 else 1));
+	list: s16[2] = { if yes then 1 else 2, if yes then -300 else 2 };
+	println("%d %d", list[0], list[1]);
+}

@@ -126,6 +126,7 @@ TokenType :: enum s32 {
 	KEYWORD_SWITCH :: 10042;
 	KEYWORD_CASE :: 10043;
 	KEYWORD_MEMBERSOF :: 10044;
+	KEYWORD_RUNE :: 10045;
 }
 
 //Text of the token for errors
@@ -143,6 +144,7 @@ token_to_string :: (type: TokenType) -> string {
 		case TokenType.KEYWORD_FLOAT { return "float"; }
 		case TokenType.KEYWORD_F64 { return "f64"; }
 		case TokenType.KEYWORD_CHAR { return "char"; }
+		case TokenType.KEYWORD_RUNE { return "rune"; }
 		case TokenType.KEYWORD_BOOL { return "bool"; }
 		case TokenType.KEYWORD_VOID { return "void"; }
 		case TokenType.KEYWORD_LONG { return "long"; }

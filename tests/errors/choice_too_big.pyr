@@ -1,0 +1,2 @@
+small :: (x: s32) { }
+main :: () { a := true; small(if a then 1 else 5000000000); }

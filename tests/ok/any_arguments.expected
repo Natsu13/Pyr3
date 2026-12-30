@@ -1,6 +1,6 @@
 none: 0
 one: 1 0=5s64
-more: 4 0=5s64 1=textstring 2=1.5float 3=truebool
+more: 4 0=5s64 1=textstring 2=1.5f64 3=truebool
 0
 6
 passed: 4 0=1s64 1=astring 2=2s64 3=truebool

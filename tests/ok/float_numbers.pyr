@@ -1,0 +1,42 @@
+//Number like 0.5 is f64, but it changes to float alone where float is needed
+HALF :: 0.5;
+TYPED: f64 : 0.5;
+SMALL: float : 0.1;
+small :: (x: float) { println("float %v", x); }
+big :: (x: f64) { println("f64 %v", x); }
+which :: (x: float) { println("which float"); }
+which :: (x: f64) { println("which f64"); }
+one :: (step := 0.1) -> f64 { return step; }
+less :: () -> float { return 0.1; }
+both :: () -> float, f64 { return 0.1, 0.1; }
+bigger :: (a: $T, b: T) -> T { return if a > b then a else b; }
+Point :: struct { x: float; y: f64; }
+
+main :: () {
+	x := 0.1;
+	println("%s %v", typeof(x).name, x + 0.2);
+	big(x); big(0.1); small(0.1); small(-HALF); small(HALF * 3 + 1); small(1 / 4.0);
+	which(0.5); which(less());
+	println(one()); println(less());
+
+	a: float = 0.1;
+	b := a * 0.1;		println("%s %v", typeof(b).name, b);
+	c := 2.0 - a;		println("%s %v", typeof(c).name, c);
+	d := a * HALF;		println("%s %v", typeof(d).name, d);
+	e := a * TYPED;		println(typeof(e).name);
+	f := a + x;			println(typeof(f).name);
+	g := 1 / 3.0;		println("%s %v", typeof(g).name, g);
+	h := SMALL * 0.5;	println(typeof(h).name);
+	println(a == 0.1); println(x == 0.1); println(a == x);
+	a += 0.5; a *= 2.0; println(a);
+
+	yes := true;
+	small(if yes then 0.5 else 1);
+	small(if yes then 1 else 0.5);
+	i := a + (if yes then 0.5 else 0.25);	println("%s %v", typeof(i).name, i);
+	j := bigger(a, 0.5);	println(typeof(j).name);
+	p: Point = { 0.1, 0.1 };	println("%v %v", p.x, p.y);
+	list: float[2] = { 0.1, 1 };	println(list[0]);
+	k, l := both(); println("%s %s", typeof(k).name, typeof(l).name);
+	small(340000000000000000000000000000000000000.0);
+}

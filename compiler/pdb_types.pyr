@@ -291,6 +291,7 @@ type_index :: (type: *Node) -> s64 {
 		case Basic.U32 { return 0x75; }
 		case Basic.U64 { return PDB_U64; }
 		case Basic.CHAR { return PDB_CHAR; }
+		case Basic.RUNE { return 0x7B; }
 		case Basic.BOOL { return 0x30; }
 		case Basic.FLOAT { return 0x40; }
 		case Basic.F64 { return 0x41; }

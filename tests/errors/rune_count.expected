@@ -1,0 +1,3 @@
+rune_count.pyr:3,8 error: Member 'count' can't be changed
+rune_count.pyr:4,17 error: Type 'rune' has no member 'size'
+rune_count.pyr:5,13 error: Can't iterate through 'rune' by 'for *'

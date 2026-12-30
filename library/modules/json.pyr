@@ -199,6 +199,12 @@ from :: (value: $T) -> Value {
 		result: Value;
 		#if T == string { result.kind = Kind.TEXT; result.text = if has_text(&value) then substring(value, 0, value.count) else new_text(0); }
 		else #if T == char { result.kind = Kind.TEXT; result.text = new_text(1); result.text.data[0] = value; }
+		else #if T == rune {
+			letter: char[4];
+			result.kind = Kind.TEXT;
+			result.text = new_text(write_rune(letter, value));
+			copy_memory(result.text.data, letter, result.text.count);
+		}
 		else #if T == bool { result.kind = Kind.BOOL; result.is_true = value; }
 		else #if T.is_enum { return from(value.name); }
 		else #if T == float { set_number(&result, from_float(value)); }
@@ -287,6 +293,13 @@ fill :: (reader: *Reader, value: *Value, to: *$T) -> bool {
 		else #if T == char {
 			if value.kind != Kind.TEXT || value.text.count != 1 { return fail(reader, "Text with one letter is needed"); }
 			*to = value.text[0];
+		}
+		else #if T == rune {
+			next := 0;
+			letter: rune;
+			if value.kind == Kind.TEXT && value.text.count > 0 { letter, next = next_rune(value.text, 0); }
+			if next == 0 || next != value.text.count { return fail(reader, "Text with one letter is needed"); }
+			*to = letter;
 		}
 		else #if T == bool {
 			if value.kind != Kind.BOOL { return fail(reader, "true or false is needed"); }
@@ -794,6 +807,10 @@ write_member :: (text: *String.Builder, value: *$T, indent: string, depth: s64) 
 	}
 	else {	//numbers and char, it has no memory to free
 		#if T == char { write_letters(text, value, 1); }
+		else #if T == rune {
+			letter: char[4];
+			write_letters(text, letter, write_rune(letter, *value));
+		}
 		else { made := from(*value); write_value(text, made, indent, depth); }
 	}
 }

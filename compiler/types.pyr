@@ -49,6 +49,7 @@ base_type :: (type: *Node) -> *Node {
 is_integer :: (type: *Node) -> bool {
 	return type.type_kind == TypeKind.ENUM || (type.type_kind == TypeKind.BASIC && cast(s64) type.basic <= cast(s64) Basic.BOOL);
 }
+is_letter :: (type: *Node) -> bool { return is_basic(type, Basic.CHAR) || is_basic(type, Basic.RUNE); }
 is_float :: (type: *Node) -> bool { return is_basic(type, Basic.FLOAT) || is_basic(type, Basic.F64); }
 is_signed :: (type: *Node) -> bool {
 	base := base_type(type);
@@ -256,6 +257,7 @@ type_to_string :: (type: *Node) -> string {
 		case Basic.U32 { return "u32"; }
 		case Basic.U64 { return "u64"; }
 		case Basic.CHAR { return "char"; }
+		case Basic.RUNE { return "rune"; }
 		case Basic.BOOL { return "bool"; }
 		case Basic.FLOAT { return "float"; }
 		case Basic.F64 { return "f64"; }
@@ -588,7 +590,7 @@ type_question :: (binary: *Node) -> bool, bool {
 	if name == "is_struct" { return type.type_kind == TypeKind.STRUCT, true; }
 	if name == "is_array" { return type.type_kind == TypeKind.ARRAY, true; }
 	if name == "is_view" { return is_view(type), true; }
-	if name == "is_integer" { return is_integer(type) && !is_enum && !is_basic(type, Basic.CHAR) && !is_basic(type, Basic.BOOL), true; }
+	if name == "is_integer" { return is_integer(type) && !is_enum && !is_letter(type) && !is_basic(type, Basic.BOOL), true; }
 	if name == "is_signed" { return is_signed(type), true; }
 	return is_basic(type, Basic.TYPE), true;
 }
@@ -1041,6 +1043,9 @@ const_int :: (node: *Node, depth: s64) -> s64, bool {
 	return 0, false;
 }
 
+//Bytes of the letter in UTF-8
+is_letter_count :: (binary: *Node) -> bool { return binary.right.name.value == "count" && is_letter(type_of(binary.left)); }
+
 const_binary :: (node: *Node, depth: s64) -> s64, bool {
 	if node.operation == MEMBER {
 		count, is_count := known_count(node);
@@ -1048,6 +1053,14 @@ const_binary :: (node: *Node, depth: s64) -> s64, bool {
 		answer, is_question := type_question(node);
 		if is_question { return cast(s64) answer, true; }
 		member := find_enum_member(node);
+		if member == 0 && node.right.kind == NodeKind.IDENT {
+			letter, is_known := const_int(node.left, depth + 1);
+			if is_known && is_letter_count(node) {
+				if is_basic(type_of(node.left), Basic.CHAR) { return 1, true; }
+				bytes: char[4];
+				return write_rune(bytes, cast(rune) letter), true;
+			}
+		}
 		if member == 0 || find_variant(node) != 0 { return 0, false; }
 		return member.enum_value, true;
 	}
@@ -1191,6 +1204,7 @@ error_value :: (node: *Node, is_number: bool, name: string) -> string {
 		if ok { return name; }
 		if is_basic(type, Basic.BOOL) { return if number != 0 then "true" else "false"; }
 		if is_basic(type, Basic.CHAR) { letter := new_text(1); letter.data[0] = cast(char) number; return letter; }
+		if is_basic(type, Basic.RUNE) { return format("%c", cast(rune) number); }
 	}
 	if number >= 0 || is_signed(type) { return to_string(number); }
 	tens := cast(s64) (cast(u64) number / 10);	//big u64
@@ -1248,6 +1262,28 @@ const_float :: (node: *Node) -> f64, bool {
 		}
 	}
 	return 0, false;
+}
+
+//Number like 0.5 without written type, it can be also float
+is_free_float :: (node: *Node) -> bool {
+	if !is_basic(type_of(node), Basic.F64) { return false; }
+	number, is_const := const_float(node);
+	return is_const && has_free_type(node, 0);
+}
+has_free_type :: (node: *Node, depth: s64) -> bool {
+	if is_failed || depth > 200 { return false; }
+	if is_integer(type_of(node)) { return true; }
+	switch node.kind {
+		case NodeKind.LITERAL { return true; }
+		case NodeKind.IDENT {
+			declaration := find_declaration(node.name.value, node.scope);
+			return declaration.type == 0 && declaration.value != 0 && has_free_type(declaration.value, depth + 1);
+		}
+		case NodeKind.UNARY { return has_free_type(node.left, depth + 1); }
+		case NodeKind.CONDITION { return has_free_type(node.pass, depth + 1) && has_free_type(node.failed, depth + 1); }
+		case NodeKind.BINARY { return has_free_type(node.left, depth + 1) && has_free_type(node.right, depth + 1); }
+	}
+	return false;
 }
 
 //0 only in the program, 1 in compilation, 2 after #run
@@ -1371,9 +1407,9 @@ resolve_type_of :: (node: *Node) -> *Node {
 		case NodeKind.LITERAL {
 			switch node.literal {
 				case Literal.TEXT { return type_string; }
-				case Literal.REAL { return type_float; }
+				case Literal.REAL { return type_f64; }
 				case Literal.BOOL { return type_bool; }
-				case Literal.CHAR { return type_char; }
+				case Literal.CHAR { return if node.integer < 128 then type_char else type_rune; }
 			}
 			return type_s64;
 		}
@@ -1604,6 +1640,7 @@ resolve_member :: (binary: *Node) -> *Node {
 		if name.value == "data" { return make_pointer(type_char); }
 		if name.value == "count" || name.value == "size" { return type_s64; }
 	}
+	if is_letter_count(binary) { return type_s64; }
 	if type.type_kind == TypeKind.ARRAY {
 		left: *Node = 0;
 		if type == type_of(binary.left) { left = binary.left; }
@@ -1692,7 +1729,7 @@ resolve_binary :: (binary: *Node) -> *Node {
 	if is_float(common) && !is_bitwise && operation != MODULO { return common; }
 	if !is_integer(common) { fail_operator(binary); }
 	if is_basic(common, Basic.BOOL) && !is_bitwise { return type_s64; }
-	if operation == SUBTRACT && is_basic(type_of(binary.left), Basic.CHAR) && is_basic(type_of(binary.right), Basic.CHAR) { return type_s64; }	//'9' - '0' is number
+	if operation == SUBTRACT && is_letter(type_of(binary.left)) && is_letter(type_of(binary.right)) { return type_s64; }	//'9' - '0' is number
 	return common;
 }
 
@@ -1879,19 +1916,31 @@ check_comparable :: (type: *Node, token: *Token) {
 }
 
 //Type in which are both sides compared or counted
+is_choice :: (value: *Node) -> bool { return value.kind == NodeKind.CONDITION && has(value, IS_CHOICE); }
+
+//Also if a then 1 else 2
+is_constant_number :: (value: *Node) -> bool {
+	number, is_const := const_int(value);
+	if is_const { return true; }
+	return is_choice(value) && is_constant_number(value.pass) && is_constant_number(value.failed);
+}
+
 common_type :: (left_value: *Node, right_value: *Node, token: *Token) -> *Node {
 	left := type_of(left_value);
 	right := type_of(right_value);
 	if !is_aggregate(left) && !is_basic(left, Basic.VOID) && same_type(left, right) { return left; }
 
-	number, left_const := const_int(left_value);
-	other, right_const := const_int(right_value);
+	left_const := is_constant_number(left_value);
+	right_const := is_constant_number(right_value);
 
 	if is_procedure(left) && can_convert_alone(right, left, right_value, false) != NO_CONVERSION { return left; }
 	if is_procedure(right) && can_convert_alone(left, right, left_value, false) != NO_CONVERSION { return right; }
 	if is_pointer(left) && (is_pointer(right) || is_integer(right)) { return left; }
 	if is_pointer(right) && is_integer(left) { return right; }
 
+	//0.5 takes type from the other side
+	if is_basic(left, Basic.FLOAT) && is_float(right) && can_convert_alone(right, left, right_value, false) != NO_CONVERSION { return left; }
+	if is_basic(right, Basic.FLOAT) && is_float(left) && can_convert_alone(left, right, left_value, false) != NO_CONVERSION { return right; }
 	if (is_float(left) && (is_float(right) || is_integer(right))) || (is_float(right) && is_integer(left)) {
 		if is_basic(left, Basic.F64) || is_basic(right, Basic.F64) { return type_f64; }
 		return type_float;
@@ -1975,7 +2024,7 @@ can_cast_alone :: (from: *Node, to: *Node) -> bool {
 }
 
 is_number :: (type: *Node) -> bool {
-	return is_float(type) || (is_integer(type) && type.type_kind != TypeKind.ENUM && !is_basic(type, Basic.BOOL) && !is_basic(type, Basic.CHAR));
+	return is_float(type) || (is_integer(type) && type.type_kind != TypeKind.ENUM && !is_basic(type, Basic.BOOL) && !is_letter(type));
 }
 
 //Prepares operators from all modules in the same order, there is only a few of them
@@ -2055,6 +2104,7 @@ check_conversion :: (module: *Node, conversion: *Node) {
 	}
 }
 
+MAX_FLOAT :: 340282346638528859811704183484516925440.0;
 //Without operators of the program
 can_convert_alone :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) -> s64 {
 	if is_procedure(to) && value != 0 {
@@ -2072,8 +2122,16 @@ can_convert_alone :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) ->
 	number := 0;
 	is_const := false;
 	if value != 0 && is_integer(from) { number, is_const = const_int(value); }
+	if !is_const && value != 0 && (is_integer(from) || is_float(from)) && is_choice(value) {	//numbers in both branches must fit
+		return min(can_convert_alone(type_of(value.pass), to, value.pass, is_foreign), can_convert_alone(type_of(value.failed), to, value.failed, is_foreign));
+	}
 
 	if is_basic(from, Basic.FLOAT) && is_basic(to, Basic.F64) { return IMPLICIT; }
+	if is_basic(from, Basic.F64) && is_basic(to, Basic.FLOAT) {
+		if value == 0 || !is_free_float(value) { return NO_CONVERSION; }
+		real := const_float(value);
+		return implicit_when(real <= MAX_FLOAT && real >= -MAX_FLOAT);
+	}
 	if is_integer(from) {
 		if is_float(to) { return IMPLICIT; }
 		if is_pointer(to) || is_procedure(to) { return implicit_when(is_const && number == 0); }
@@ -2083,6 +2141,7 @@ can_convert_alone :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) ->
 
 		from_size := size_of(from);
 		to_size := size_of(to);
+		if is_basic(to, Basic.RUNE) && !is_letter(from) && !is_basic(from, Basic.U8) { return NO_CONVERSION; }	//only byte can be letter alone
 		if is_signed(from) == is_signed(to) { return implicit_when(from_size <= to_size); }
 		return implicit_when(!is_signed(from) && from_size < to_size);
 	}

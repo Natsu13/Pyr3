@@ -1,6 +1,6 @@
 own_for.pyr:11,10 error: Can't iterate through 'struct<Point>'
 own_for.pyr:12,10 error: Can't iterate through 's64'
-own_for.pyr:13,10 error: Can't iterate through 'string'
+own_for.pyr:13,10 error: Can't iterate through 'bool'
 own_for.pyr:14,11 error: Can't iterate through 'struct<Range>' by 'for *'
 own_for.pyr:15,13 error: Can't iterate through 'struct<Map(string, s64)>' by 'for <<'
 own_for.pyr:16,10 error: Operator for of 'struct<Range>' has only 1 values

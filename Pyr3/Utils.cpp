@@ -56,6 +56,14 @@ bool Utils::load_file(const fs::path& path, string& content) {
 	return !file.bad();
 }
 
+string Utils::letter(unsigned int code) {
+	if (code < 0x80) return string(1, (char)code);
+	if (code < 0x800) return { (char)(0xC0 | code >> 6), (char)(0x80 | (code & 63)) };
+	if (code < 0x10000) return { (char)(0xE0 | code >> 12), (char)(0x80 | (code >> 6 & 63)), (char)(0x80 | (code & 63)) };
+	if (code > 0x10FFFF) return letter(0xFFFD);
+	return { (char)(0xF0 | code >> 18), (char)(0x80 | (code >> 12 & 63)), (char)(0x80 | (code >> 6 & 63)), (char)(0x80 | (code & 63)) };
+}
+
 string Utils::quote(const char* text, size_t count, size_t limit) {
 	string output = "\"";
 	for (size_t i = 0; i < count && i < limit; i++) {

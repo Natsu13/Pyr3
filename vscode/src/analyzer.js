@@ -1,7 +1,7 @@
 // Finds declarations in one Pyr3 file. It never fails, because the code is usually not finished while it's being written.
 'use strict';
 
-const BASIC_TYPES = ['s8', 'u8', 's16', 'u16', 's32', 'u32', 's64', 'u64', 'int', 'long', 'float', 'f64', 'char', 'bool', 'void', 'string', 'ptr'];
+const BASIC_TYPES = ['s8', 'u8', 's16', 'u16', 's32', 'u32', 's64', 'u64', 'int', 'long', 'float', 'f64', 'char', 'rune', 'bool', 'void', 'string', 'ptr'];
 const KEYWORDS = ['if', 'else', 'for', 'while', 'switch', 'case', 'return', 'defer', 'break', 'continue', 'true', 'false', 'enum', 'struct',
 	'union', 'cast', 'operator', 'typeof', 'sizeof', 'membersof', 'then'];
 const RESERVED = new Set([...BASIC_TYPES, ...KEYWORDS, 'new', 'static', 'no_check', 'constructor', 'destructor']);

@@ -9,6 +9,7 @@ Interpret::Interpret(const Target* target, bool is_direct_run) : target(target),
 	type_definition = create_type(AST_Type_definition, pointer_size);
 	type_bool = create_type(AST_Type_bool, 1);
 	type_char = create_type(AST_Type_char, 1);
+	type_rune = create_type(AST_Type_rune, 4);
 	type_float = create_type(AST_Type_float, 4);
 	type_f64 = create_type(AST_Type_f64, 8);
 

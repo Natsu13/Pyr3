@@ -90,6 +90,9 @@ public:
 	const char* stored_name(AST_Stored* stored) { return is_stored_list(stored) ? "constant" : "#run"; }
 	string error_text(AST_Stored* error);	//of #compile_error
 	static AST_Procedure* procedure_around(AST_Block* scope);
+	static bool is_letter(AST_Type* type) { return is_basic(type, AST_Type_char) || is_basic(type, AST_Type_rune); }
+	bool is_letter_count(AST_Binary* binary) { return ((AST_Ident*)binary->right)->name->value == "count" && is_letter(type_of(binary->left)); }	//bytes of the letter in UTF-8
+	bool is_free_float(AST_Expression* expression, int depth = 0);	//number like 0.5 without written type, it can be also float
 	bool const_float(AST_Expression* expression, double* result);	//in the full precision for f64
 	bool is_constant(AST_Expression* expression);
 	void expand_conditions(AST_Block* block);					//changes every #if to content of its branch
@@ -164,6 +167,7 @@ public:
 	void check_comparable(AST_Struct* type, Token* token);	//p == q
 	AST_Procedure* find_own_compare(AST_Type* type);	//operator == for two values of this type
 	bool is_compared_struct(AST_Binary* binary);
+	bool is_constant_number(AST_Expression* value);
 	AST_Type* common_type(AST_Expression* left, AST_Expression* right, Token* token);
 
 	static bool is_basic(AST_Type* type, int internal_type);

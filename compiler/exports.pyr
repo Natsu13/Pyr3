@@ -86,6 +86,7 @@ c_type :: (declared: *Node) -> string {
 		case Basic.U32 { return "uint32_t"; }
 		case Basic.U64 { return "uint64_t"; }
 		case Basic.CHAR { return "char"; }
+		case Basic.RUNE { return "uint32_t"; }
 		case Basic.BOOL { return "bool"; }
 		case Basic.FLOAT { return "float"; }
 		case Basic.F64 { return "double"; }
@@ -111,6 +112,7 @@ number_type :: (type: *Node) -> string {
 		case Basic.U32 { return "u32"; }
 		case Basic.U64 { return "u64"; }
 		case Basic.CHAR { return "char"; }
+		case Basic.RUNE { return "rune"; }
 		case Basic.BOOL { return "bool"; }
 		case Basic.FLOAT { return "f32"; }
 		case Basic.F64 { return "f64"; }
@@ -148,7 +150,7 @@ script_hint :: (declared: *Node, is_parameter: bool) -> string {
 	}
 	switch number_type(type) {
 		case "bool" { return "boolean"; }
-		case "char" { return if is_parameter then "string | number" else "string"; }
+		case "char", "rune" { return if is_parameter then "string | number" else "string"; }
 		case "ptr" { return if is_parameter then "number | bigint | null" else "number | bigint"; }
 		case "s64" { return "number | bigint"; }
 		case "u64" { return "number | bigint"; }

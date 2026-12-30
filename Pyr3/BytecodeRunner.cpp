@@ -1,4 +1,5 @@
 #include "BytecodeRunner.h"
+#include "Utils.h"
 #include <intrin.h>
 #include <type_traits>
 #include <utility>
@@ -493,7 +494,10 @@ void BytecodeRunner::execute(size_t until) {
 		}
 		case OP_FAIL:			error("%s", ((const StringValue*)to_address(A))->data); break;
 		case OP_PRINT_BOOL:		write(A._u64 != 0 ? "true" : "false"); break;
-		case OP_PRINT_CHAR:		write("%c", (int)A._u64); break;
+		case OP_PRINT_CHAR: //one byte or letter in Unicode
+			if (IMM) write("%s", Utils::letter((unsigned int)A._u64).c_str());
+			else write("%c", (int)A._u64);
+			break;
 		case OP_PRINT_POINTER:	write("%p", to_address(A)); break;
 		case OP_PRINT_STRING: {
 			auto text = (const StringValue*)to_address(A);

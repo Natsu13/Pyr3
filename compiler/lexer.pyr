@@ -307,15 +307,26 @@ text_start :: (line: string) -> s64 {
 	return start;
 }
 
-//'a', it's only one byte
+//'a' is one byte, 'ž' is number in Unicode
 lex_char :: (lexer: *Lexer, token: *Token) {
 	token.type = TokenType.CHAR;
 	eat(lexer);
 	letter := peek(lexer, 0);
 	if letter == LETTER_APOSTROPHE || letter == LETTER_NEW_LINE || letter == LETTER_RETURN || lexer.position >= lexer.code.count { fail(token, "Expected character between ' and '"); }
 	eat(lexer);
-	if letter == LETTER_BACKSLASH { letter = lex_escape(lexer, token); }
+	is_escape := letter == LETTER_BACKSLASH;
+	if is_escape { letter = lex_escape(lexer, token); }
 	token.integer = letter;
+	first := token.integer;
+	if first >= 0xC0 && !is_escape {
+		size := if first < 0xE0 then 2 else if first < 0xF0 then 3 else 4;
+		token.integer = first & (0x7F >> size);
+		for i: 1..size - 1 {
+			if (peek(lexer, 0) & 0xC0) != 0x80 { break; }
+			token.integer = token.integer << 6 | (cast(s64) peek(lexer, 0) & 63);
+			eat(lexer);
+		}
+	}
 	if !eat_if(lexer, LETTER_APOSTROPHE) { fail(token, "Only one character can be between ' and ', use \"text\" for more"); }
 }
 
@@ -421,6 +432,7 @@ create_keywords :: () -> Map(string, TokenType) {
 	add(&map, "float", TokenType.KEYWORD_FLOAT);
 	add(&map, "char", TokenType.KEYWORD_CHAR);
 	add(&map, "f64", TokenType.KEYWORD_F64);
+	add(&map, "rune", TokenType.KEYWORD_RUNE);
 	add(&map, "bool", TokenType.KEYWORD_BOOL);
 	add(&map, "void", TokenType.KEYWORD_VOID);
 	add(&map, "string", TokenType.KEYWORD_STRING);

@@ -1,0 +1,30 @@
+f64 0.3
+f64 0.1
+f64 0.1
+float 0.1
+float -0.5
+float 2.5
+float 0.25
+which f64
+which float
+0.1
+0.1
+float 0.01
+float 1.9
+float 0.05
+f64
+f64
+f64 0.333333333333333
+float
+true
+true
+false
+1.2
+float 0.5
+float 1
+float 1.7
+float
+0.1 0.1
+0.1
+float f64
+float 3.4e+38

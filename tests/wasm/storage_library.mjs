@@ -22,4 +22,4 @@ console.log(read('best'), JSON.stringify([...values]));
 //The user can forbid it
 Object.defineProperty(globalThis, 'localStorage', { get() { throw new Error('forbidden'); } });
 console.log(read('best'), write('best', '5'), remove('best'));
-try { read('A'); } catch (error) { console.log(error.message.split('\n')[0]); }
+try { read('A'); } catch (error) { console.log(error.message.split('\n')[0].replace(/^.*runtime error: /, '')); }
