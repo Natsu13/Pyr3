@@ -18,5 +18,23 @@ active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.0
 active true, connected false, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
 active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Start
 null
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, South pressed
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+user is asked 2
+true
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, South pressed
+message 2 47 3 0 127 127 0 0 sum 0 0 0 0
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, South pressed
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, South pressed
+message 49 77 0 16 3 0 127 127 sum 237 210 211 213
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+message 49 77 0 16 3 0 0 0 sum 204 100 46 150
+active true, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
 active false, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
 active false, connected true, left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00

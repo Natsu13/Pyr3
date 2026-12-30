@@ -1,0 +1,47 @@
+//Messages of DualSense, without the gamepad
+Gamepad :: #import "gamepad";
+
+show :: (name: string, data: *u8, is_bluetooth: bool) {
+	it: Gamepad.State;
+	Gamepad.convert_sony(data, is_bluetooth, &it);
+	print("%s: left %.2f %.2f, right %.2f %.2f, triggers %.2f %.2f", name, it.left.x, it.left.y, it.right.x, it.right.y, it.left_trigger, it.right_trigger);
+	for is_on, i: it.buttons { if is_on { print(", %s", cast(Gamepad.Button) i); } }
+	println();
+}
+
+is_sony :: (text: string) -> bool {
+	name: u16[100];
+	for i: 0..text.count - 1 { name[i] = cast(u16) text[i]; }
+	return Gamepad.is_sony(name.data, text.count);
+}
+
+main :: () {
+	data: u8[64];
+	data[0] = 1; data[1] = 255; data[2] = 128; data[3] = 128; data[4] = 0; data[5] = 0; data[6] = 255; data[8] = 0x28;		//cable
+	show("cross", data.data, false);
+	for bit: 4..7 { data[8] = cast(u8) (8 | 1 << bit); show("first byte", data.data, false); }
+	data[8] = 8;
+	for bit: 0..7 { data[9] = cast(u8) (1 << bit); show("second byte", data.data, false); }
+	data[9] = 0;
+	for cross: 0..8 { data[8] = cast(u8) cross; show("cross", data.data, false); }
+
+	air: u8[78];
+	air[0] = 0x31; air[2] = 128; air[3] = 255; air[4] = 128; air[5] = 128; air[6] = 255; air[9] = 0x18;
+	show("Bluetooth", air.data, true);
+	short: u8[78];
+	short[0] = 1; short[1] = 0; short[2] = 128; short[3] = 128; short[4] = 128; short[5] = 0x48; short[6] = 1; short[9] = 255;
+	show("short Bluetooth", short.data, true);
+
+	output: u8[78];
+	Gamepad.fill_rumble(output.data, 48, false, 0.5);
+	for i: 0..5 { print("%x ", cast(s64) output[i]); }
+	println();
+	Gamepad.fill_rumble(output.data, 78, true, 1.0);
+	for i: 0..7 { print("%x ", cast(s64) output[i]); }
+	print("sum");
+	for i: 74..77 { print(" %x", cast(s64) output[i]); }
+	println();
+	println("%x", Gamepad.check_sum(air.data, 0));
+
+	println("%s %s %s %s", is_sony("\\\\?\\HID#VID_054C&PID_0CE6&MI_03#9"), is_sony("\\\\?\\hid#{00001124}_vid&0002054c_pid&0df2#8"), is_sony("\\\\?\\HID#VID_054C&PID_05C4#1"), is_sony("\\\\?\\HID#VID_28DE&PID_1102"));
+}

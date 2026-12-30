@@ -1,4 +1,4 @@
-//Gamepads for programs with window, module window must be opened. In Windows for Xbox controllers, in Linux and the browser for all which they know:
+//Gamepads for programs with window, module window must be opened. In Windows for Xbox controllers and DualSense, in Linux and the browser for all which they know:
 //  Gamepad :: #import "gamepad";
 //  move := Gamepad.left();  x += move.x * speed * seconds;		both sticks are from -1.0 to 1.0, y goes down as in the window
 //  if Gamepad.is_down(.Right) { x += speed * seconds; }		the button is held
@@ -140,6 +140,7 @@ trigger_of :: (value: f64, edge: f64) -> f64 { return clamp((value - edge) / (1.
 
 //In order of Button. Constant arrays are counted where the program is built, so they can't be only for one system
 BITS : s64[] : { 0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0x20, 0x10, 0x40, 0x80, 1, 2, 4, 8 };		//XInput
+SONY_BITS : s64[] : { 0x20, 0x40, 0x10, 0x80, 0x100, 0x200, 0x1000, 0x2000, 0x4000, 0x8000, 0, 0, 0, 0 };		//DualSense, the cross is a number
 KEYS : s64[] : { 0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13A, 0x13B, 0x13D, 0x13E, 0x220, 0x221, 0x222, 0x223 };		//Linux
 PLACES : s64[] : { 0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15 };		//browser, 6 and 7 are triggers
 AXES : s64[] : { 0, 1, 2, 3, 4, 5, 9, 10, 16, 17 };		//X, Y, Z, RX, RY, RZ, GAS, BRAKE and both of d-pad
@@ -150,9 +151,47 @@ AXES : s64[] : { 0, 1, 2, 3, 4, 5, 9, 10, 16, 17 };		//X, Y, Z, RX, RY, RZ, GAS,
 	XInputGetState :: (player: u32, state: *XInputState) -> u32 #foreign "xinput1_4.dll";
 	XInputSetState :: (player: u32, vibration: *XInputVibration) -> u32 #foreign "xinput1_4.dll";
 
+	//Player can have other number than XInput, when a DualSense was there first
+	Device :: struct {
+		xinput: s64;		//its number + 1, 0 is none
+		is_open: bool;		//DualSense
+		file: ptr;
+		path_hash: s64;
+		is_bluetooth: bool;
+		input_size: s64;
+		output_size: s64;
+		event: ptr;			//for writing
+		reading: Status;	//PENDING until a message comes
+		writing: Status;
+		input: u8[128];		//the system writes there between pictures
+		output: u8[1024];
+		last_state: State;
+	}
+	devices: Device[4];
+
 	system_read :: (player: s64, state: *State) -> bool {
+		device := &devices[player];
+		if device.is_open { return read_sony(device, state); }
+		if device.xinput != 0 {
+			if read_xinput(device.xinput - 1, state) { return true; }
+			device.xinput = 0;
+			return false;
+		}
+		//Asking for number which isn't there is slow, so others only when their player has a DualSense
+		for i: 0..PLAYERS - 1 {
+			if i != player && !devices[i].is_open { continue; }
+			is_used := false;
+			for it: devices { if it.xinput == i + 1 { is_used = true; } }
+			if is_used || !read_xinput(i, state) { continue; }
+			device.xinput = i + 1;
+			return true;
+		}
+		return open_sony(device) && read_sony(device, state);
+	}
+
+	read_xinput :: (index: s64, state: *State) -> bool {
 		raw: XInputState;
-		if XInputGetState(cast(u32) player, &raw) != 0 { return false; }
+		if XInputGetState(cast(u32) index, &raw) != 0 { return false; }
 		convert(&raw, state);
 		return true;
 	}
@@ -167,10 +206,167 @@ AXES : s64[] : { 0, 1, 2, 3, 4, 5, 9, 10, 16, 17 };		//X, Y, Z, RX, RY, RZ, GAS,
 	}
 
 	system_rumble :: (player: s64, power: f64) {
+		device := &devices[player];
+		if device.is_open { rumble_sony(device, power); return; }
+		if device.xinput == 0 { return; }
 		vibration: XInputVibration;
 		vibration.left = cast(u16) (power * 65535.0);
 		vibration.right = vibration.left;
-		XInputSetState(cast(u32) player, &vibration);
+		XInputSetState(cast(u32) (device.xinput - 1), &vibration);
+	}
+
+	// ---------------------------------------- DualSense, XInput doesn't know it
+	Status :: struct #c_struct { result: s32; other: s32; size: s64; }
+	HidCaps :: struct #c_struct { usage: u16; page: u16; input: u16; output: u16; other: u16[28]; }
+	CM_Get_Device_Interface_List_SizeW :: (size: *u32, kind: *s64, device: ptr, flags: u32) -> u32 #foreign "cfgmgr32.dll";
+	CM_Get_Device_Interface_ListW :: (kind: *s64, device: ptr, list: ptr, size: u32, flags: u32) -> u32 #foreign "cfgmgr32.dll";
+	HidD_GetPreparsedData :: (file: ptr, data: *ptr) -> u8 #foreign "hid.dll";
+	HidD_FreePreparsedData :: (data: ptr) -> u8 #foreign "hid.dll";
+	HidP_GetCaps :: (data: ptr, caps: *HidCaps) -> s32 #foreign "hid.dll";
+	SetEvent :: (event: ptr) -> s32 #foreign "kernel32.dll";
+	PENDING :: 0x103;
+
+	//The name of the device has its maker and type, so nothing else is opened
+	open_sony :: (device: *Device) -> bool {
+		kind: s64[2];		//all HID devices
+		kind[0] = 0x11CFF16F4D1E55B2;
+		kind[1] = 0x300000111100CB88;
+		size: u32;
+		if CM_Get_Device_Interface_List_SizeW(&size, kind.data, 0, 0) != 0 || size < 2 { return false; }
+		list: *u16 = malloc(cast(s64) size * 2);
+		defer { free(list); }
+		if CM_Get_Device_Interface_ListW(kind.data, 0, list, size, 0) != 0 { return false; }
+		place := 0;
+		while place < cast(s64) size && list[place] != 0 {
+			start := place;
+			hash := 7;
+			while list[place] != 0 { hash = (hash * 31 + list[place]) & 0xFFFFFFFFFFFF; place++; }
+			count := place - start;
+			place++;
+			if !is_sony(&list[start], count) { continue; }
+			is_used := false;
+			for *it: devices { if it.is_open && it.path_hash == hash { is_used = true; } }
+			if is_used || !open_file(device, &list[start]) { continue; }
+			device.path_hash = hash;
+			return true;
+		}
+		return false;
+	}
+	is_sony :: (name: *u16, count: s64) -> bool { return has_text(name, count, "054c") && (has_text(name, count, "pid_0ce6") || has_text(name, count, "pid&0ce6") || has_text(name, count, "pid_0df2") || has_text(name, count, "pid&0df2")); }
+
+	//Without difference between small and big letters, text has small ones
+	has_text :: (name: *u16, count: s64, text: string) -> bool {
+		for start: 0..count - text.count {
+			same := 0;
+			while same < text.count {
+				letter := cast(s64) name[start + same];
+				if letter >= 65 && letter <= 90 { letter += 32; }
+				if letter != cast(s64) text[same] { break; }
+				same++;
+			}
+			if same == text.count { return true; }
+		}
+		return false;
+	}
+
+	open_file :: (device: *Device, name: *u16) -> bool {
+		file := CreateFileW(name, 0xC0000000, 3, 0, 3, 0x40000000, 0);		//reading and writing without waiting, others can use it too
+		if cast(s64) file == -1 { return false; }
+		data: ptr;
+		caps: HidCaps;
+		if HidD_GetPreparsedData(file, &data) != 0 {
+			HidP_GetCaps(data, &caps);
+			HidD_FreePreparsedData(data);
+		}
+		if caps.input < 10 || caps.input > 128 || caps.output > 1024 { CloseHandle(file); return false; }
+		empty: State;
+		device.file = file;
+		device.input_size = cast(s64) caps.input;
+		device.output_size = cast(s64) caps.output;
+		device.is_bluetooth = device.input_size > 64;
+		device.last_state = empty;
+		if device.event == 0 { device.event = CreateEventW(0, 1, 1, 0); }
+		device.is_open = true;
+		return start_reading(device);
+	}
+	close_sony :: (device: *Device) -> bool {
+		CloseHandle(device.file);
+		device.is_open = false;
+		return false;
+	}
+	//ReadFile says only by GetLastError whether it's still working
+	start_reading :: (device: *Device) -> bool {
+		device.reading.result = PENDING;
+		offset := 0;
+		if NtReadFile(device.file, 0, 0, 0, &device.reading, device.input.data, cast(u32) device.input_size, &offset, 0) < 0 { return close_sony(device); }
+		return true;
+	}
+
+	//It sends hundreds of messages in a second, the last one is used
+	read_sony :: (device: *Device, state: *State) -> bool {
+		for 1..64 {
+			if device.reading.result == PENDING { break; }
+			if device.reading.result < 0 { return close_sony(device); }		//disconnected
+			convert_sony(device.input.data, device.is_bluetooth, &device.last_state);
+			if !start_reading(device) { return false; }
+		}
+		*state = device.last_state;
+		return true;
+	}
+
+	//Three kinds of messages: by cable, by Bluetooth and the short one, which it sends by Bluetooth before the first rumbling
+	convert_sony :: (data: *u8, is_bluetooth: bool, state: *State) {
+		kind := cast(s64) data[0];
+		if kind != 1 && kind != 0x31 { return; }
+		is_short := is_bluetooth && kind == 1;
+		first := if kind == 0x31 then 2 else 1;
+		buttons := first + (if is_short then 4 else 7);
+		triggers := first + (if is_short then 7 else 4);
+		empty: State;
+		*state = empty;
+		state.left = stick_of(data[first] / 127.5 - 1.0, data[first + 1] / 127.5 - 1.0, 0.24);
+		state.right = stick_of(data[first + 2] / 127.5 - 1.0, data[first + 3] / 127.5 - 1.0, 0.265);
+		state.left_trigger = trigger_of(data[triggers] / 255.0, 0.12);
+		state.right_trigger = trigger_of(data[triggers + 1] / 255.0, 0.12);
+		bits := cast(s64) data[buttons] | cast(s64) data[buttons + 1] << 8;
+		for bit, i: SONY_BITS { if bit != 0 { state.buttons[i] = (bits & bit) != 0; } }
+		cross := bits & 15;		//from the top to the right, 8 is nothing
+		state.buttons[cast(s64) Button.Up] = cross == 7 || cross == 0 || cross == 1;
+		state.buttons[cast(s64) Button.Right] = cross >= 1 && cross <= 3;
+		state.buttons[cast(s64) Button.Down] = cross >= 3 && cross <= 5;
+		state.buttons[cast(s64) Button.Left] = cross >= 5 && cross <= 7;
+	}
+
+	rumble_sony :: (device: *Device, power: f64) {
+		if device.output_size < 48 || WaitForSingleObject(device.event, 100) != 0 { return; }		//the last one is still sent
+		fill_rumble(device.output.data, device.output_size, device.is_bluetooth, power);
+		offset := 0;
+		if NtWriteFile(device.file, device.event, 0, 0, &device.writing, device.output.data, cast(u32) device.output_size, &offset, 0) < 0 {
+			SetEvent(device.event);
+			return;
+		}
+		if power == 0.0 { WaitForSingleObject(device.event, 100); }		//the program can end now
+	}
+	fill_rumble :: (data: *u8, size: s64, is_bluetooth: bool, power: f64) {
+		for i: 0..size - 1 { data[i] = 0; }
+		data[0] = cast(u8) (if is_bluetooth then 0x31 else 2);
+		first := if is_bluetooth then 3 else 1;
+		if is_bluetooth { data[2] = 0x10; }
+		data[first] = 3;		//only the motors are changed, not lights
+		data[first + 2] = cast(u8) (power * 255.0);
+		data[first + 3] = data[first + 2];
+		if !is_bluetooth { return; }
+		sum := check_sum(data, 74);
+		for i: 0..3 { data[74 + i] = cast(u8) (sum >> (i * 8) & 255); }
+	}
+	//CRC32, there is one more byte before the message
+	check_sum :: (data: *u8, count: s64) -> s64 {
+		sum := 0xFFFFFFFF;
+		for i: -1..count - 1 {
+			sum = sum ^ (if i < 0 then 0xA2 else cast(s64) data[i]);
+			for 1..8 { sum = if (sum & 1) != 0 then sum >> 1 ^ 0xEDB88320 else sum >> 1; }
+		}
+		return sum ^ 0xFFFFFFFF;
 	}
 }
 else #if OS == Linux {

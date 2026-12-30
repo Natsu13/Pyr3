@@ -45,6 +45,32 @@ picture();
 gamepads[1] = make('standard', { 9: 1 }, [0, 0, 0, 0]);
 for (let i = 0; i < 4 && next; i++) picture(300);
 console.log(next);
+//DualSense has no motors for the browser, the messages go by WebHID after the user allows it
+const make_device = (report) => ({
+	vendorId: 0x054c, productId: 0x0df2, opened: false, collections: [{ outputReports: [{ reportId: report }] }],
+	async open() { this.opened = true; }, async sendReport(id, data) { console.log('message', id, data.length, ...data.slice(0, 6), 'sum', ...data.slice(-4)); },
+});
+let allowed = [];
+navigator.hid = { getDevices: async () => allowed, requestDevice: async ({ filters }) => { console.log('user is asked', filters.length); return allowed = [device]; } };
+const wait = () => new Promise((done) => setTimeout(done, 5));
+const sony = (buttons) => Object.assign(make('standard', buttons, [0, 0, 0, 0]), { id: 'DualSense Edge (STANDARD GAMEPAD Vendor: 054c Product: 0df2)', vibrationActuator: null });
+let device = make_device(2);
+gamepads = [sony({})];
+start();
+canvas.dispatchEvent(new Event('focus'));
+for (let i = 0; i < 4; i++) picture(300);
+const press = async () => { gamepads = [sony({ 0: 1 })]; picture(); await wait(); gamepads = [sony({})]; picture(); await wait(); };
+await press();		//nothing, it isn't allowed
+console.log(await page.allow_rumble());
+await press();
+device.sendReport = async () => { throw new Error('disconnected'); };
+await press();
+allowed = [make_device(0x31)];
+await press();
+page.stop();
+picture();
+await wait();
+
 navigator.getGamepads = () => { throw new Error('forbidden'); };
 start();
 picture();

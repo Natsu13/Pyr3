@@ -267,7 +267,7 @@ $tests = @(foreach ($test in Get-ChildItem $folders) {
     if ($isWasm -and $library) { continue }
     if (($isLinux -or $isWasm) -and (Select-String -Quiet '#foreign ".*\.dll"' $test.FullName) -and -not (Select-String -Quiet '#if OS == Linux' $test.FullName)) { continue }
     if ($isLinux -and -not $hasScreen -and $test.BaseName -in 'window_module', 'draw_module', 'window_focus', 'clipboard_module') { continue }
-    if (($isLinux -or $isWasm) -and $test.BaseName -eq 'gamepad_xinput') { continue }
+    if (($isLinux -or $isWasm) -and $test.BaseName -in 'gamepad_xinput', 'gamepad_sony') { continue }
     if (-not $hasOpenssl -and $test.BaseName -eq 'https_module') { continue }
     if ($isWasm -and ($test.BaseName -in $not_in_wasm -or $name -in $not_in_wasm)) { continue }
 

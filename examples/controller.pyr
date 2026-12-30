@@ -1,0 +1,191 @@
+//Draws a gamepad and lights up everything what is pressed on it, so a new gamepad can be tried here. South vibrates shortly and East strongly.
+//With more gamepads it shows the one where something was pressed last. Ends by Escape. In Windows, in Linux and in the browser:
+//  Pyr3.exe --build=controller.exe examples/controller.pyr
+//  Pyr3.exe --build=controller.html examples/controller.pyr
+Window :: #import "window";
+Draw :: #import "draw";
+Keyboard :: #import "keyboard";
+Gamepad :: #import "gamepad";
+#import "string";
+#import "memory";
+
+Color :: struct { red: s64; green: s64; blue: s64; }
+BACKGROUND : Color : { 20, 23, 31 };
+BODY : Color : { 52, 58, 74 };
+HOLE : Color : { 30, 34, 45 };		//what isn't pressed
+LIGHT : Color : { 255, 176, 58 };
+QUIET : Color : { 138, 146, 166 };	//texts
+WHITE : Color : { 240, 243, 250 };
+
+//Everything is placed in this size and enlarged to the size of the window
+WIDTH :: 800.0;
+HEIGHT :: 540.0;
+scale: f64 = 1.0;
+left_side: f64;
+top_side: f64;
+shown := 0;		//player
+
+main :: () {
+	Window.open("Ovladač", 800, 540);
+	Window.run(draw);
+}
+
+draw :: (seconds: f64) {
+	if Keyboard.is_pressed(.Escape) { Window.close(); }
+	choose_player();
+	if Gamepad.is_pressed(.South, shown) { Gamepad.rumble(0.3, 0.15, shown); }
+	if Gamepad.is_pressed(.East, shown) { Gamepad.rumble(1.0, 0.5, shown); }
+
+	scale = min(Window.width() / WIDTH, Window.height() / HEIGHT);
+	left_side = (Window.width() - WIDTH * scale) / 2.0;
+	top_side = (Window.height() - HEIGHT * scale) / 2.0;
+	Draw.clear(BACKGROUND.red, BACKGROUND.green, BACKGROUND.blue);
+	draw_players();
+	draw_triggers();
+	draw_body();
+	draw_buttons();
+	draw_stick(255, 235, Gamepad.left(shown), .LeftStick);
+	draw_stick(475, 325, Gamepad.right(shown), .RightStick);
+	draw_texts();
+}
+
+choose_player :: () {
+	for player: 0..Gamepad.PLAYERS - 1 {
+		for button: Gamepad.Button { if Gamepad.is_pressed(button, player) { shown = player; } }
+	}
+	if Gamepad.is_connected(shown) { return; }
+	for player: 0..Gamepad.PLAYERS - 1 { if Gamepad.is_connected(player) { shown = player; return; } }
+}
+
+// ---------------------------------------- parts of the gamepad
+draw_players :: () {
+	for player: 0..Gamepad.PLAYERS - 1 {
+		x := 340.0 + player * 40.0;
+		is_connected := Gamepad.is_connected(player);
+		use(if is_connected && player == shown then LIGHT else if is_connected then BODY else HOLE);
+		circle(x, 40, 14);
+		use(if is_connected && player == shown then BACKGROUND else if is_connected then WHITE else QUIET);
+		write_once(format("%d", player + 1), x, 40, 16);
+	}
+}
+
+//They fill from the bottom
+draw_triggers :: () {
+	for side: 0..1 {
+		x := if side == 0 then 205.0 else 525.0;
+		value := if side == 0 then Gamepad.left_trigger(shown) else Gamepad.right_trigger(shown);
+		use(HOLE);
+		box(x, 60, 70, 60, 10);
+		use(LIGHT);
+		if value > 0.0 { rectangle(x + 6.0, 114.0 - 48.0 * value, 58, 48.0 * value); }
+		use(if value > 0.6 then BACKGROUND else if value > 0.0 then WHITE else QUIET);
+		write(if side == 0 then "LT" else "RT", x + 35.0, 90, 18);
+
+		is_down := Gamepad.is_down(if side == 0 then .LeftBumper else .RightBumper, shown);
+		use(if is_down then LIGHT else HOLE);
+		box(x - 25.0, 128, 120, 26, 13);
+		use(if is_down then BACKGROUND else QUIET);
+		write(if side == 0 then "LB" else "RB", x + 35.0, 141, 14);
+	}
+}
+
+draw_body :: () {
+	use(BODY);
+	box(160, 160, 480, 230, 70);
+	//Handles are circles from the body to their ends
+	for i: 0..60 {
+		part := i / 60.0;
+		x := 228.0 - 60.0 * part;
+		y := 240.0 + 175.0 * part;
+		radius := 78.0 - 26.0 * part;
+		circle(x, y, radius);
+		circle(WIDTH - x, y, radius);
+	}
+}
+
+draw_buttons :: () {
+	draw_letter(.South, "A", 545, 273, { 96, 200, 110 });
+	draw_letter(.East, "B", 583, 235, { 235, 84, 84 });
+	draw_letter(.West, "X", 507, 235, { 82, 148, 245 });
+	draw_letter(.North, "Y", 545, 197, { 245, 200, 70 });
+
+	draw_small(.Back, "Back", 365);
+	draw_small(.Start, "Start", 435);
+
+	//Cross
+	use(HOLE);
+	box(280, 310, 90, 30, 6);
+	box(310, 280, 30, 90, 6);
+	use(LIGHT);
+	if Gamepad.is_down(.Up, shown) { box(310, 280, 30, 32, 6); }
+	if Gamepad.is_down(.Down, shown) { box(310, 338, 30, 32, 6); }
+	if Gamepad.is_down(.Left, shown) { box(280, 310, 32, 30, 6); }
+	if Gamepad.is_down(.Right, shown) { box(338, 310, 32, 30, 6); }
+}
+
+//Letters are as on Xbox, DualSense has there cross (A), circle (B), square (X) and triangle (Y)
+draw_letter :: (button: Gamepad.Button, letter: string, x: f64, y: f64, color: Color) {
+	is_down := Gamepad.is_down(button, shown);
+	use(if is_down then color else HOLE);
+	circle(x, y, 20);
+	use(if is_down then BACKGROUND else color);
+	write(letter, x, y, 20);
+}
+
+draw_small :: (button: Gamepad.Button, name: string, x: f64) {
+	use(if Gamepad.is_down(button, shown) then LIGHT else HOLE);
+	circle(x, 235, 12);
+	use(QUIET);
+	write(name, x, 208, 13);
+}
+
+draw_stick :: (x: f64, y: f64, move: Gamepad.Stick, button: Gamepad.Button) {
+	is_moved := move.x != 0.0 || move.y != 0.0;
+	use(if is_moved then LIGHT else HOLE);
+	circle(x, y, 46);
+	use(HOLE);
+	circle(x, y, 43);
+	use(if Gamepad.is_down(button, shown) then LIGHT else QUIET);
+	circle(x + move.x * 16.0, y + move.y * 16.0, 27);
+	use(BODY);
+	circle(x + move.x * 16.0, y + move.y * 16.0, 20);
+}
+
+draw_texts :: () {
+	use(WHITE);
+	if !Window.is_active { write("Klikni sem, ovladač se čte jen v aktivním okně", 400, 425, 14); }
+	else if !Gamepad.is_connected() { write("Připoj ovladač a stiskni na něm tlačítko", 400, 425, 14); }
+	left := Gamepad.left(shown);
+	right := Gamepad.right(shown);
+	use(QUIET);
+	write_once(format("Levá páčka  %.2f  %.2f", left.x, left.y), 250, 505, 15);
+	write_once(format("Pravá páčka  %.2f  %.2f", right.x, right.y), 550, 505, 15);
+}
+
+// ---------------------------------------- drawing in the size of the window
+use :: (it: Color) { Draw.color(it.red, it.green, it.blue); }
+
+circle :: (x: f64, y: f64, radius: f64) { Draw.circle(left_side + x * scale, top_side + y * scale, radius * scale); }
+rectangle :: (x: f64, y: f64, width: f64, height: f64) { Draw.rectangle(left_side + x * scale, top_side + y * scale, width * scale, height * scale); }
+
+//With round corners
+box :: (x: f64, y: f64, width: f64, height: f64, radius: f64) {
+	rectangle(x + radius, y, width - radius * 2.0, height);
+	rectangle(x, y + radius, width, height - radius * 2.0);
+	circle(x + radius, y + radius, radius);
+	circle(x + width - radius, y + radius, radius);
+	circle(x + radius, y + height - radius, radius);
+	circle(x + width - radius, y + height - radius, radius);
+}
+
+//Around the point
+write :: (text: string, x: f64, y: f64, size: f64) {
+	real_size := size * scale;
+	Draw.text(text, left_side + x * scale - Draw.text_width(text, real_size) / 2.0, top_side + y * scale - Draw.line_height(real_size) / 2.0, real_size);
+}
+
+//The text is new in every picture, so it must be freed
+write_once :: (text: string, x: f64, y: f64, size: f64) {
+	write(text, x, y, size);
+	free(text.data);
+}

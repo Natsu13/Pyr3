@@ -52,7 +52,7 @@ const sound = typeof make_sound === 'function' && typeof AudioContext === 'funct
 const sound_calls = typeof make_sound_calls === 'function' ? make_sound_calls(bytes_of, (...command) => { if (sound) sound(...command); }) : {};
 const clipboard_calls = typeof make_clipboard_calls === 'function' ? make_clipboard_calls(bytes_of, (...command) => { if (clipboard) clipboard(...command); }) : {};
 const clipboard = typeof make_clipboard === 'function' && typeof document === 'object' ? make_clipboard(clipboard_calls.receive) : null;
-const gamepad = typeof make_gamepad === 'function' && typeof document === 'object' ? make_gamepad() : null;
+const gamepad = typeof make_gamepad === 'function' && typeof document === 'object' ? make_gamepad(() => { }, () => { }) : null;
 const gamepad_calls = typeof make_gamepad_calls === 'function' ? make_gamepad_calls(bytes_of, (...command) => { if (gamepad) gamepad(...command); }, read_gamepads) : {};
 const for_http = (name) => typeof make_http === 'function' && (http = http || make_http(bytes_of, threads))[name];
 const events = [];
@@ -74,6 +74,8 @@ const page = {
 		if (value !== null && typeof (value && value.getContext) !== 'function') throw new TypeError('canvas must be element <canvas>');
 		canvas = value;
 	},
+	/** Asks the user for vibrations of DualSense, browsers don't know them. Call it from a click, others work without it @returns {Promise<boolean>} */
+	allow_rumble() { return gamepad ? gamepad('allow') : Promise.resolve(false); },
 	/** Closes the window as Window.close, it can be opened again */
 	stop() { if (stop_listening) events.push([EVENT.Close, 0, 0]); },
 };

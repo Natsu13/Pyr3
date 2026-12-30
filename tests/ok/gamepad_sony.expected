@@ -1,0 +1,28 @@
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, South
+first byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, West
+first byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, South
+first byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, East
+first byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, North
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, LeftBumper
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, RightBumper
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Back
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Start
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, LeftStick
+second byte: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, RightStick
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Up
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Up, Right
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Right
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Down, Right
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Down
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Down, Left
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Left
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, Up, Left
+cross: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00
+Bluetooth: left 0.00 1.00, right 0.00 0.00, triggers 1.00 0.00, West
+short Bluetooth: left -1.00 0.00, right 0.00 0.00, triggers 0.00 1.00, East, LeftBumper
+2 3 0 7f 7f 0 
+31 0 10 3 0 ff ff 0 sum d0 ec ed a1
+eada2d49
+true true false false

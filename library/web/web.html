@@ -31,6 +31,7 @@
 <header>
 	<h1 id="title">{{title}}</h1>
 	<span id="status" role="status"></span>
+	<button id="allow" type="button" hidden>Allow vibrations</button>
 	<button id="button" type="button"></button>
 </header>
 <div id="window"></div>
@@ -212,7 +213,14 @@ let worker = null;
 {{sound}}
 const sound = make_sound();
 const clipboard = make_clipboard((pasted) => { if (worker) worker.postMessage({ pasted }); });
-const gamepad = make_gamepad((gamepads) => { if (worker) worker.postMessage({ gamepads }); });
+const gamepad = make_gamepad((gamepads) => { if (worker) worker.postMessage({ gamepads }); }, (ask) => {
+	const allow = document.getElementById('allow');
+	allow.hidden = false;
+	allow.onclick = () => {
+		ask().then((is_allowed) => { allow.hidden = is_allowed; }, () => { });
+		if (place.firstChild) place.firstChild.focus();
+	};
+});
 //Program draws to canvas directly from its worker, that's why every start needs a new one
 function make_window() {
 	const canvas = document.createElement('canvas');
