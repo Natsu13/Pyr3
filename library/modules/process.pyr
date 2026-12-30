@@ -737,6 +737,7 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 	}
 
 	//The new process gets only these handles, otherwise it could keep pipes of other one started at the same time
+	creation_flags: u32 = 0;		//added for the next programs, for example debugger needs there 2
 	start :: (command: string, files: ptr[]) -> ptr {
 		size := 0;
 		InitializeProcThreadAttributeList(0, 1, 0, &size);
@@ -750,7 +751,7 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 		info[7] = 0x100 << 32;		//STARTF_USESTDHANDLES
 		for i: 0..2 { info[10 + i] = cast(s64) files[i]; }
 		info[13] = cast(s64) list;
-		flags := 0x80000 | console_flags();
+		flags := 0x80000 | console_flags() | creation_flags;
 
 		wide := Files.wide_name(command);
 		process: ptr[3];

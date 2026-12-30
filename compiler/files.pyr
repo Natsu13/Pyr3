@@ -4,6 +4,7 @@
 #import "paths";
 #import "pdb";
 #import "dwarf";
+#import "debug_text";
 #import "arrays";
 
 FILE_PAGE :: 0x1000;

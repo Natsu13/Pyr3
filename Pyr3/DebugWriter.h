@@ -27,9 +27,9 @@ protected:
 	vector<Function> functions;
 
 	DebugWriter(const Program& program, const NativeImage& image);
+	bool is_library(Token* token) const;
 private:
 	map<string, int> file_indexes;		//by name in token
-	bool is_library(Token* token) const;
 	int file_index(Token* token);
 	void add_function(const NativeFunction& native, size_t& place);
 };

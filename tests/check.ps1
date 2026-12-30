@@ -70,6 +70,7 @@ if ($Full) {
     Add-Task 'Visual Studio' 'msvc.ps1' ''
     Add-Task 'gdb' 'gdb.ps1' ''
     Add-Task 'pdb' 'pdb.ps1' ''
+    Add-Task 'debugger' 'debugger.ps1' ''
     if ($Remote) { Add-Task "gdb $Remote" 'gdb.ps1' "-Remote $Remote" }
     Wait-Tasks
     foreach ($part in 0..3) { Add-Task "compilers $($part + 1)/4" 'compiler.ps1' "-Part $part -Parts 4" }
@@ -92,6 +93,8 @@ else {
         Wait-Tasks
     }
 
+    if ($changed -match '^((Pyr3|compiler)/.*(debug|PeWriter|ElfWriter|files|pdb_types|PdbTypes)|examples/lib/debugger\.|library/modules/process\.|tests/debugger)') { Add-Task 'debugger' 'debugger.ps1' ''; Wait-Tasks }
+
     # Other targets only for their own files, or for tests of the changed modules
     $modules = @{}
     foreach ($it in $changed) { if ($it -match '^(?:library/modules|examples/lib)/(.*)\.pyr$') { $modules[$Matches[1]] = $true } }
@@ -112,10 +115,10 @@ else {
     foreach ($file in $imports.Keys) {
         $path = $file.Substring("$root\".Length).Replace('\', '/')
         $folder, $name = (Split-Path (Split-Path $file) -Leaf), [IO.Path]::GetFileNameWithoutExtension($file)
-        if ($path -like 'library/*' -or $path -like 'examples/lib/*' -or $path -like 'tests/gdb/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
+        if ($path -like 'library/*' -or $path -like 'examples/lib/*' -or $path -like 'tests/gdb/*' -or $path -like 'tests/debugger/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
         if ($path -like 'examples/*') { $examples += $file } else { $names["$folder\$name"] = $true }
     }
-    foreach ($it in $changed) { if ($it -match '^tests/(?!gdb/)([^/]+)/([^/]+)\.(expected|input|mjs|c|addresses)$') { $names["$($Matches[1])\$($Matches[2])"] = $true } }
+    foreach ($it in $changed) { if ($it -match '^tests/(?!gdb/|debugger/)([^/]+)/([^/]+)\.(expected|input|mjs|c|addresses)$') { $names["$($Matches[1])\$($Matches[2])"] = $true } }
 
     $only = ($names.Keys | Sort-Object) -join ','
     if ($only) {

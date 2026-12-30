@@ -265,6 +265,8 @@ bool PeWriter::write(const NativeImage& image, const fs::path& file, bool withou
 	sections[SECTION_CODE] = add_part(".text", IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE, image.code, image.code.size()).address;
 	sections[SECTION_DATA] = add_part(".data", READ | IMAGE_SCN_MEM_WRITE, image.data, image.data.size()).address;
 	sections[SECTION_ZERO] = add_part(".bss", IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_CNT_UNINITIALIZED_DATA, "", image.zero_size).address;
+	code_address = sections[SECTION_CODE];
+	zero_address = sections[SECTION_ZERO];
 
 	vector<size_t> functions;
 	string imported = imports(image, next_address(), functions);

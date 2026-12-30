@@ -1,0 +1,30 @@
+//Program for stepping.pyr, numbers of lines are used there
+#import "arrays";
+Color :: enum { Red; Green; Blue; }
+Point :: struct { x: s64; y: f64; }
+Shape :: struct { name: string; color: Color; center: Point; }
+counter := 7;
+double :: (value: s64) -> s64 {
+	counter++;
+	return value * 2;
+}
+factorial :: (n: s64) -> s64 {
+	if n <= 1 { return 1; }
+	rest := factorial(n - 1);
+	return n * rest;
+}
+main :: () {
+	text := "hello";
+	shape: Shape = { "circle", .Green, { 3, 1.5 } };
+	list: Array(s64);
+	for i: 0..2 {
+		list.add(double(i));
+	}
+	view: s64[] = list.list();
+	small: float = 0.1;
+	letter := 'a';
+	big := factorial(4);
+	println("%s %d", text, big);
+	numbers: s64[2];
+	for i: 0..5 { numbers[i] = -i; }
+}

@@ -1,0 +1,73 @@
+//Goes through stepped.pyr by examples/lib/debugger.pyr, arguments are the program, its text for debugger and its source
+Debugger :: #import "../../examples/lib/debugger";
+Process :: #import "process";
+String :: #import "string";
+Time :: #import "time";
+Arguments :: #import "arguments";
+#import "arrays";
+running: Process.Running;
+printed: String.Builder;
+
+wait :: (what: string) {
+	start := Time.clock();
+	while Debugger.state == .Running && Time.clock() - start < 20.0 { Debugger.poll(); running.read(&printed); }
+	print("%s: ", what);
+	if Debugger.state != .Stopped { println("%s", Debugger.state); return; }
+	if Debugger.problem != "" { print("%s, ", Debugger.problem); }
+	for *it, i: Debugger.calls { if i >= Debugger.selected && it.procedure.is_ours && it.line > 0 { print("%s:%d ", it.procedure.name, it.line); } }
+	println();
+}
+go :: (step: Debugger.Step) { Debugger.go(step); wait(if step == .Continue then "continue" else if step == .Over then "over" else if step == .Into then "into" else "out"); }
+
+show :: () {
+	parts: Array(Debugger.Part);
+	Debugger.add_variables(&parts);
+	Debugger.add_globals(&parts);
+	for *it: parts {
+		text: String.Builder;
+		Debugger.add_value(&text, it.type, it.address, 0);
+		println("  %s: %s = %s", it.name, Debugger.type_name(it.type), String.to_string(&text));
+	}
+}
+
+main :: () {
+	if !Debugger.read_info(Arguments.get(1)) { println("Text can't be read"); return; }
+	source := Arguments.get(2);
+	Debugger.breakpoints.add({ source, 26 });
+	running = Debugger.start(Arguments.get(0), true);
+	wait("start");
+	go(.Over);
+	go(.Over);
+	go(.Over);
+	go(.Into);
+	go(.Into);
+	show();
+	go(.Out);
+	go(.Continue);
+	show();
+	go(.Into);
+	go(.Over);
+	go(.Into);
+	go(.Out);
+	go(.Out);
+	go(.Over);
+	go(.Over);
+	start := Time.clock();
+	while printed.count == 0 && Time.clock() - start < 5.0 { running.read(&printed); }
+	println("printed when it stands: %s", String.to_string(&printed));
+	go(.Continue);
+	show();
+	go(.Continue);
+	while running.read(&printed) { }
+	println("code %d, %s", running.code, String.to_string(&printed));
+
+	Debugger.breakpoints.clear();
+	Debugger.breakpoints.add({ source, 8 });
+	running = Debugger.start(Arguments.get(0), false);
+	wait("other start");
+	go(.Continue);
+	Debugger.breakpoints.clear();
+	Debugger.stop();
+	running.stop();
+	println("%s", Debugger.state);
+}

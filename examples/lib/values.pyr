@@ -1,0 +1,239 @@
+//Panel with variables and calls of the stopped program for examples/editor.pyr, they are from lib/debugger.pyr
+//Click on the row with arrow shows what is inside of the value, click on call shows variables from there
+#import "arrays";
+#import "math";
+Debugger :: #import "debugger";
+Draw :: #import "draw";
+String :: #import "string";
+Folder :: #import "folder";
+
+ROW :: 22.0;
+SPACE :: 10.0;
+LETTERS :: 16.0;		//size of them
+BUTTONS :: 34.0;		//height of the place for them above the rows
+BUTTON :: 40.0;
+
+Button :: enum { Continue; Over; Into; Out; Stop; None; }
+
+Kind :: enum { Title; Value; Call; }
+Row :: struct {
+	kind: Kind;
+	depth: s64;
+	name: string;
+	value: string;
+	key: string;			//the same in every picture, so opened ones stay opened
+	index: s64;				//type or call
+	address: s64;
+	has_parts: bool;
+	is_changed: bool;		//from the last stop
+}
+rows: Array(Row);
+Known :: struct { key: string; value: string; }
+known: Array(Known);		//values from the last stop
+opened: Array(string);
+moved := 0.0;				//how many pixels are above the panel
+draw_short: (data: *char, count: s64, x: f64, y: f64, width: f64) = 0;		//only what fits into the width
+
+copy :: (value: string) -> string { return value.substring(0, value.count); }
+
+clear :: () {
+	for *it: rows { free(it.name.data); free(it.value.data); free(it.key.data); }
+	rows.clear();
+}
+forget :: () {
+	clear();
+	for *it: known { free(it.key.data); free(it.value.data); }
+	known.clear();
+	moved = 0.0;
+}
+
+//The program stopped somewhere else
+stopped :: () {
+	for *it: known { free(it.key.data); free(it.value.data); }
+	known.clear();
+	for *it: rows { if it.kind == .Value { known.add({ copy(it.key), copy(it.value) }); } }
+	read();
+}
+
+is_opened :: (key: string) -> bool { for it: opened { if it == key { return true; } } return false; }
+
+add_title :: (title: string, key: string = "") { rows.add({ .Title, 0, copy(title), copy(""), copy(key), 0, 0, key != "", false }); }
+
+//Address is there only for looking inside, it can be other every time
+add_part :: (part: Debugger.Part, before: string, depth: s64) {
+	text: String.Builder;
+	Debugger.add_value(&text, part.type, part.address, 0);
+	row: Row;
+	row.kind = .Value;
+	row.depth = depth;
+	row.name = part.name;
+	row.value = String.to_string(&text);
+	row.key = before + "/" + part.name;
+	row.index = part.type;
+	row.address = part.address;
+	row.has_parts = Debugger.has_parts(part.type);
+	String.free(&text);
+	for *it: known { if it.key == row.key { row.is_changed = it.value != row.value; break; } }
+	rows.add(row);
+	if row.has_parts && depth < MOST_DEPTH && is_opened(row.key) {
+		parts: Array(Debugger.Part);
+		Debugger.add_parts(part.type, part.address, &parts);
+		for it: parts { add_part(it, row.key, depth + 1); }
+		parts.free();
+	}
+}
+MOST_DEPTH :: 20;
+GLOBALS :: "globals";
+
+read :: () {
+	clear();
+	if Debugger.selected >= Debugger.calls.count { return; }
+	call := Debugger.calls.data + Debugger.selected;
+	add_title("Variables");
+	parts: Array(Debugger.Part);
+	Debugger.add_variables(&parts);
+	for it: parts { add_part(it, call.procedure.name, 0); }
+	if Debugger.globals.count > 0 {
+		add_title("Global variables", GLOBALS);
+		if is_opened(GLOBALS) {
+			parts.clear();
+			Debugger.add_globals(&parts);
+			for it: parts { add_part(it, GLOBALS, 0); }
+		}
+	}
+	parts.free();
+	add_title("Calls");
+	for *it, i: Debugger.calls {
+		if !it.procedure.is_ours || it.line == 0 { continue; }
+		rows.add({ .Call, 0, copy(it.procedure.name), Folder.name_of(it.file) + ":" + to_string(it.line), copy(""), i, 0, false, false });
+	}
+}
+
+//Returns if other call was selected
+click :: (y: f64) -> bool {
+	index := cast(s64) ((y - BUTTONS + moved) / ROW);
+	if y < BUTTONS || index >= rows.count { return false; }
+	it := rows.data + index;
+	if it.kind == .Call { Debugger.selected = it.index; read(); return true; }
+	if !it.has_parts { return false; }
+	for i: 0..opened.count - 1 {
+		if opened[i] == it.key { free(opened[i].data); opened.remove(i); read(); return false; }
+	}
+	opened.add(copy(it.key));
+	read();
+	return false;
+}
+
+//Long values are cut before they are measured
+draw_text :: (value: string, x: f64, y: f64, width: f64) {
+	count := min(value.count, cast(s64) max(width / 4.0, 0.0));
+	while count > 0 && count < value.count && (cast(s64) value[count] & 0xC0) == 0x80 { count--; }
+	if count > 0 { draw_short(value.data, count, x, y, width); }
+}
+
+draw_arrow :: (x: f64, middle: f64, is_down: bool) {
+	if is_down { Draw.line(x, middle - 2.0, x + 4.0, middle + 2.0, 1.5); Draw.line(x + 4.0, middle + 2.0, x + 8.0, middle - 2.0, 1.5); }
+	else { Draw.line(x + 2.0, middle - 4.0, x + 6.0, middle, 1.5); Draw.line(x + 6.0, middle, x + 2.0, middle + 4.0, 1.5); }
+}
+
+button_at :: (x: f64, y: f64) -> Button {
+	index := cast(s64) ((x - SPACE / 2.0) / BUTTON);
+	return if x < SPACE / 2.0 || y < 0.0 || y >= BUTTONS || index > cast(s64) Button.Stop then .None else cast(Button) index;
+}
+
+//Mouse is from the left side of the panel. Only stopping works when the program runs
+draw_buttons :: (left: f64, width: f64, is_stopped: bool, mouse_x: f64, mouse_y: f64) {
+	Draw.color(32, 35, 42);
+	Draw.rectangle(left, 0.0, width, BUTTONS);
+	hovered := button_at(mouse_x, mouse_y);
+	for i: 0..cast(s64) Button.Stop {
+		it := cast(Button) i;
+		is_enabled := is_stopped || it == .Stop;
+		x := left + SPACE / 2.0 + cast(f64) i * BUTTON;
+		if it == hovered && is_enabled { Draw.color(56, 62, 75); Draw.rectangle(x, 3.0, BUTTON, BUTTONS - 6.0); }
+		if !is_enabled { Draw.color(84, 90, 104); }
+		else if it == .Continue { Draw.color(120, 205, 120); }
+		else if it == .Stop { Draw.color(255, 105, 97); }
+		else { Draw.color(130, 180, 240); }
+		draw_picture(it, x + BUTTON / 2.0, BUTTONS / 2.0);
+	}
+	if hovered == .None { return; }
+	names: string[5] = { "Continue  F5", "Next line  F10", "Into procedure  F11", "Out of procedure  Shift+F11", "Stop  Shift+F5" };
+	name := names[cast(s64) hovered];
+	size := Draw.text_width(name, LETTERS) + 2.0 * SPACE;
+	Draw.color(60, 66, 80);
+	Draw.rectangle(left + SPACE / 2.0, BUTTONS, size, ROW + 4.0);
+	Draw.color(24, 26, 31);
+	Draw.rectangle(left + SPACE / 2.0 + 1.0, BUTTONS + 1.0, size - 2.0, ROW + 2.0);
+	Draw.color(220, 224, 232);
+	Draw.text(name, left + 1.5 * SPACE, BUTTONS + 2.0, LETTERS);
+}
+
+//The dot is the procedure
+draw_picture :: (it: Button, x: f64, y: f64) {
+	switch it {
+		case .Continue { for i: 0..11 { Draw.rectangle(x - 5.0 + cast(f64) i, y - 7.0 + cast(f64) i * 0.6, 1.0, 14.0 - cast(f64) i * 1.2); } }
+		case .Stop { Draw.rectangle(x - 6.0, y - 6.0, 12.0, 12.0); }
+		case .Over {
+			Draw.circle(x, y + 6.0, 2.5);
+			Draw.line(x - 9.0, y + 3.0, x - 5.0, y - 4.0, 2.0);
+			Draw.line(x - 5.0, y - 4.0, x + 4.0, y - 4.0, 2.0);
+			Draw.line(x + 4.0, y - 4.0, x + 9.0, y + 3.0, 2.0);
+			Draw.line(x + 9.0, y + 3.0, x + 9.0, y - 3.0, 2.0);
+			Draw.line(x + 9.0, y + 3.0, x + 3.0, y + 2.0, 2.0);
+		}
+		case .Into, .Out {
+			Draw.circle(x, y + 7.0, 2.5);
+			Draw.line(x, y - 9.0, x, y + 2.0, 2.0);
+			end := if it == .Into then y + 2.0 else y - 9.0;
+			back := if it == .Into then end - 5.0 else end + 5.0;
+			Draw.line(x - 5.0, back, x, end, 2.0);
+			Draw.line(x + 5.0, back, x, end, 2.0);
+		}
+	}
+}
+
+//Value which doesn't fit is whole next to the panel when the mouse is there
+draw :: (left: f64, width: f64, height: f64, mouse_x: f64, mouse_y: f64) {
+	moved = round(max(min(moved, cast(f64) rows.count * ROW - (height - BUTTONS)), 0.0));
+	Draw.color(18, 20, 24);
+	Draw.rectangle(left, 0.0, width, height);
+	hovered := if mouse_x >= left && mouse_y >= BUTTONS && mouse_y < height then cast(s64) ((mouse_y - BUTTONS + moved) / ROW) else -1;
+	first := cast(s64) (moved / ROW);
+	for i: first..min(cast(s64) ((moved + height - BUTTONS) / ROW), rows.count - 1) {
+		it := rows.data + i;
+		y := BUTTONS + cast(f64) i * ROW - moved;
+		x := left + SPACE + cast(f64) it.depth * 14.0;
+		if it.kind == .Title {
+			Draw.color(32, 35, 42);
+			Draw.rectangle(left, y, width, ROW);
+			Draw.color(150, 157, 172);
+			if it.has_parts { draw_arrow(x, y + ROW / 2.0, is_opened(it.key)); x += 14.0; }
+			draw_text(it.name, x, y + 1.0, left + width - x);
+			continue;
+		}
+		if it.kind == .Call && it.index == Debugger.selected { Draw.color(44, 72, 110); Draw.rectangle(left, y, width, ROW); }
+		if it.has_parts { Draw.color(150, 157, 172); draw_arrow(x, y + ROW / 2.0, is_opened(it.key)); }
+		x += 14.0;
+		if it.kind == .Call { Draw.color(220, 224, 232); } else { Draw.color(130, 180, 240); }
+		draw_text(it.name, x, y + 1.0, left + width - x - SPACE);
+		start := x + Draw.text_width(it.name, LETTERS) + SPACE;
+		if it.kind == .Call { Draw.color(130, 137, 152); } else if it.is_changed { Draw.color(255, 170, 90); } else { Draw.color(220, 224, 232); }
+		space := left + width - start - SPACE;
+		if space > 0.0 { draw_text(it.value, start, y + 1.0, space); }
+	}
+	Draw.color(60, 66, 80);
+	Draw.rectangle(left, 0.0, 1.0, height);
+	if hovered < 0 || hovered >= rows.count { return; }
+	it := rows.data + hovered;
+	needed := SPACE * 3.0 + 14.0 * cast(f64) (it.depth + 1) + Draw.text_width(it.name, LETTERS) + Draw.text_width(it.value, LETTERS);
+	if it.kind != .Value || needed <= width { return; }
+	size := min(Draw.text_width(it.value, LETTERS) + 2.0 * SPACE, left);
+	y := BUTTONS + cast(f64) hovered * ROW - moved;
+	Draw.color(60, 66, 80);
+	Draw.rectangle(left - size, y - 1.0, size, ROW + 2.0);
+	Draw.color(32, 35, 42);
+	Draw.rectangle(left - size + 1.0, y, size - 2.0, ROW);
+	Draw.color(220, 224, 232);
+	draw_text(it.value, left - size + SPACE, y + 1.0, size - 1.5 * SPACE);
+}

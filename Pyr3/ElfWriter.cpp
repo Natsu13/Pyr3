@@ -193,6 +193,8 @@ bool ElfWriter::write(NativeImage image, const fs::path& file, DwarfWriter* dwar
 	sections[SECTION_CODE] = BASE + code_offset;
 	sections[SECTION_DATA] = data_address;
 	sections[SECTION_ZERO] = zero_address;
+	this->code_address = sections[SECTION_CODE];
+	this->zero_address = zero_address;
 	size_t next_absolute = relocations;
 	for (auto& it : image.relocations) {
 		auto& content = it.section == SECTION_CODE ? image.code : data;

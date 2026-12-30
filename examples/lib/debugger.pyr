@@ -1,0 +1,851 @@
+//Runs program line by line and reads its variables, used by examples/editor.pyr. The program is built with
+//  --build=game.exe --debug --no-optimize --debug-text=game.txt
+//  Debugger.read_info("game.txt");  Debugger.breakpoints.add({ "game.pyr", 12 });
+//  program := Debugger.start("game.exe", false);
+//  Debugger.poll();				in every picture, then is state .Stopped with line and calls
+//  Debugger.go(.Over);
+//Everything what was changed in the code of the program is returned when it stops, so memory is always as it should be
+#import "arrays";
+#import "maps";
+String :: #import "string";
+File :: #import "file";
+Json :: #import "json";
+Process :: #import "process";
+#import "math";
+
+#if OS == Windows { IS_SUPPORTED :: true; } else #if OS == Linux { IS_SUPPORTED :: false; }
+
+State :: enum { Nothing; Running; Stopped; }
+Step :: enum { Continue; Over; Into; Out; }
+
+Line :: struct { position: s64; file: s64; row: s64; is_error: bool; }		//position is from the start of the procedure
+Frame :: struct { position: s64; size: s64; }		//with the address of return
+Variable :: struct { name: string; type: s64; place: s64; from: s64; to: s64; }
+Procedure :: struct {
+	name: string;
+	start: s64;
+	end: s64;
+	body: s64;
+	is_ours: bool;			//not from library
+	lines: Array(Line);
+	frames: Array(Frame);
+	variables: Array(Variable);
+}
+Kind :: enum { Signed; Unsigned; Float; Bool; Text; Address; Pointer; Array; View; Struct; Enum; }
+Member :: struct { name: string; type: s64; offset: s64; }		//for enum is offset its value
+Type :: struct {
+	kind: Kind;
+	name: string;
+	size: s64;
+	inside: s64;
+	count: s64;
+	members: Array(Member);
+}
+files: Array(string);
+procedures: Array(Procedure);		//sorted by start
+globals: Array(Variable);			//only ours
+types: Array(Type);
+info := "";							//names are parts of it
+memory_buffer := 0;					//what the program printed and isn't shown yet
+memory_used := 0;
+memory_console := 0;				//true there means that nothing waits in the memory
+views: Array(*Text);
+
+Breakpoint :: struct { file: string; line: s64; }		//from 1
+breakpoints: Array(Breakpoint);
+
+//One called procedure, the first one is where the program stands
+Call :: struct {
+	procedure: *Procedure;
+	position: s64;
+	stack: s64;				//variables are from here
+	scope: s64;				//their position, error is reported from other place than its line
+	file: string;
+	line: s64;
+}
+calls: Array(Call);
+selected := 0;				//whose variables are shown
+state := State.Nothing;
+problem := "";				//why it stopped, empty for breakpoint and step
+
+// ---------------------------------------- informations
+free_info :: () {
+	for *it: procedures { it.lines.free(); it.frames.free(); it.variables.free(); }
+	for *it: types { it.members.free(); }
+	for it: views { free(it); }
+	views.clear();
+	for it: files { free(it.data); }
+	files.clear();
+	procedures.clear();
+	globals.clear();
+	types.clear();
+	calls.clear();
+	if info != "" { free(info.data); info = ""; }
+	memory_buffer = 0;
+	memory_used = 0;
+	memory_console = 0;
+}
+
+//Part of info, it isn't copied
+part_of :: (from: s64, to: s64) -> string {
+	it: *Text = malloc(sizeof(Text));
+	it.data = info.data + from;
+	it.count = to - from;
+	views.add(it);
+	result: *string = cast(ptr) &it;
+	return *result;
+}
+
+read_info :: (path: string) -> bool {
+	free_info();
+	text, is_read := File.read(path);
+	if !is_read { return false; }
+	info = text;
+	at := 0;
+	while at < text.count {
+		end := at;
+		while end < text.count && text[end] != '\n' { end++; }
+		read_record(at, end);
+		at = end + 1;
+	}
+	return procedures.count > 0;
+}
+
+//Numbers behind the kind, name is the rest
+read_record :: (start: s64, end: s64) {
+	at := start;
+	while at < end && info[at] != ' ' { at++; }
+	first := info[start];
+	second := info[start + 1];
+	if first == 'f' && second == 'i' { files.add(info.substring(at + 1, end - at - 1)); return; }		//the system needs zero at the end of it
+	kind_at := at + 1;
+	if first == 't' { at++; while at < end && info[at] != ' ' { at++; } }
+	numbers: s64[5];
+	wanted := 0;
+	switch first {
+		case 'f' { wanted = if second == 'r' then 2 else 4; }
+		case 'l' { wanted = 4; }
+		case 'v' { wanted = if start + 5 < end && info[start + 5] == 'b' then 5 else 1; }		//variable or value
+		case 'g', 't' { wanted = 3; }
+		case 'm' { wanted = 2; }
+	}
+	for i: 0..wanted - 1 {
+		at++;
+		is_negative := at < end && info[at] == '-';
+		if is_negative { at++; }
+		number := 0;
+		while at < end && info[at] >= '0' && info[at] <= '9' { number = number * 10 + info[at] - '0'; at++; }
+		numbers[i] = if is_negative then -number else number;
+	}
+	name := if at + 1 < end then part_of(at + 1, end) else "";
+	last := procedures.data + procedures.count - 1;
+	switch first {
+		case 'f' {
+			if second == 'r' { last.frames.add({ numbers[0], numbers[1] }); return; }
+			it: Procedure;
+			it.name = name;
+			it.start = numbers[0];
+			it.end = numbers[1];
+			it.body = numbers[2];
+			it.is_ours = numbers[3] != 0;
+			procedures.add(it);
+		}
+		case 'l' { last.lines.add({ numbers[0], numbers[1], numbers[2], numbers[3] != 0 }); }
+		case 'v' {
+			if wanted == 5 { last.variables.add({ name, numbers[3], numbers[0], numbers[1], numbers[2] }); }
+			else { types.data[types.count - 1].members.add({ name, 0, numbers[0] }); }
+		}
+		case 'g' {
+			if numbers[2] != 0 { globals.add({ name, numbers[1], numbers[0], 0, 0 }); }
+			else if name == "buffer" && memory_buffer == 0 { memory_buffer = numbers[0]; }
+			else if name == "used" && memory_used == 0 { memory_used = numbers[0]; }
+			else if name == "is_console" && memory_console == 0 { memory_console = numbers[0]; }
+		}
+		case 'm' { types.data[types.count - 1].members.add({ name, numbers[1], numbers[0] }); }
+		case 't' {
+			it: Type;
+			it.name = name;
+			it.size = numbers[0];
+			it.inside = numbers[1];
+			it.count = numbers[2];
+			switch info[kind_at] {
+				case 's' { it.kind = if info[kind_at + 1] == 'i' then .Signed else .Struct; }
+				case 'u' { it.kind = if info[kind_at + 2] == 's' then .Unsigned else .Struct; }
+				case 'f' { it.kind = .Float; }
+				case 'b' { it.kind = .Bool; }
+				case 't' { it.kind = .Text; }
+				case 'p' { it.kind = .Pointer; }
+				case 'e' { it.kind = .Enum; }
+				case 'v' { it.kind = if info[kind_at + 1] == 'i' then .View else .Struct; }
+				case 'a' { it.kind = if info[kind_at + 1] == 'r' then .Array else .Address; }
+			}
+			types.add(it);
+		}
+	}
+}
+
+//Address is from the start of the exe, 0 when it's in other program
+find_procedure :: (address: s64) -> *Procedure {
+	from := 0;
+	to := procedures.count;
+	while from < to {
+		middle := (from + to) / 2;
+		it := procedures.data + middle;
+		if address < it.start { to = middle; }
+		else if address >= it.end { from = middle + 1; }
+		else { return it; }
+	}
+	return 0;
+}
+
+line_of :: (it: *Procedure, position: s64) -> *Line {
+	found: *Line = 0;
+	for *line: it.lines { if line.position > position { break; } found = line; }
+	return found;
+}
+scope_of :: (it: *Procedure, line: *Line, position: s64) -> s64 {
+	if line == 0 || !line.is_error { return position; }
+	result := position;
+	for *one: it.lines { if !one.is_error && one.row == line.row && one.file == line.file { result = one.position; } }
+	return result;
+}
+frame_of :: (it: *Procedure, position: s64) -> s64 {
+	size := 8;
+	for *frame: it.frames { if frame.position > position { break; } size = frame.size; }
+	return size;
+}
+
+is_same_name :: (a: string, b: string) -> bool {
+	if a.count != b.count { return false; }
+	for i: 0..a.count - 1 {
+		x := if a[i] == '\\' then '/' else a[i];
+		y := if b[i] == '\\' then '/' else b[i];
+		#if OS == Windows {
+			if x >= 'A' && x <= 'Z' { x += 32; }
+			if y >= 'A' && y <= 'Z' { y += 32; }
+		}
+		if x != y { return false; }
+	}
+	return true;
+}
+
+//Line without any code belongs to the first one below it. Generic procedure can be there more times
+add_line_places :: (file: string, line: s64, places: *Array(s64)) {
+	for name, index: files {
+		if !is_same_name(name, file) { continue; }
+		row := 0;
+		for *it: procedures {
+			first := 0;
+			last := 0;
+			for *one: it.lines {
+				if one.file != index || one.is_error { continue; }
+				if first == 0 { first = one.row; }
+				last = max(last, one.row);
+			}
+			if first == 0 || line < first || line > last { continue; }
+			for *one: it.lines { if one.file == index && !one.is_error && one.row >= line && (row == 0 || one.row < row) { row = one.row; } }
+		}
+		if row == 0 { return; }
+		for *it: procedures {
+			for *one: it.lines {
+				if one.file != index || one.is_error || one.row != row { continue; }
+				places.add(it.start + max(one.position, it.body));		//parameters are ready there
+				break;
+			}
+		}
+		return;
+	}
+}
+
+// ---------------------------------------- values
+//The type as it's written in Pyr
+type_name :: (index: s64) -> string {
+	it := types.data + index;
+	if it.kind == .Pointer { return "*" + type_name(it.inside); }
+	if it.kind == .View { return type_name(it.inside) + "[]"; }
+	if it.kind == .Array { return type_name(it.inside) + "[" + to_string(it.count) + "]"; }
+	return it.name.substring(0, it.name.count);
+}
+
+//Array and other structs with data and count, returns -1 when it isn't so
+list_member :: (it: *Type) -> s64 {
+	if it.kind != .Struct { return -1; }
+	data := -1;
+	has_count := false;
+	for *member, i: it.members {
+		if member.name == "data" && types.data[member.type].kind == .Pointer { data = i; }
+		if member.name == "count" && types.data[member.type].size == 8 { has_count = true; }
+	}
+	return if has_count then data else -1;
+}
+count_member :: (it: *Type) -> s64 { for *member: it.members { if member.name == "count" { return member.offset; } } return 0; }
+
+read_number :: (address: s64, size: s64) -> s64, bool {
+	value := 0;
+	if size < 1 || size > 8 { return 0, false; }
+	is_read := read_memory(address, cast(ptr) &value, size);
+	return value, is_read;
+}
+
+is_letter_type :: (it: *Type) -> bool { return it.name == "char" || it.name == "rune"; }
+
+add_letters :: (to: *String.Builder, address: s64, count: s64) {
+	data: char[MOST_LETTERS];
+	size := min(count, MOST_LETTERS);
+	if size > 0 && !read_memory(address, cast(ptr) data.data, size) { String.add(to, "?"); return; }
+	String.add(to, "\"");
+	for i: 0..size - 1 {
+		letter := data[i];
+		switch letter {
+			case '\n' { String.add(to, "\\n"); }
+			case '\t' { String.add(to, "\\t"); }
+			case '\r' { String.add(to, "\\r"); }
+			case '\0' { String.add(to, "\\0"); }
+			case '"' { String.add(to, "\\\""); }
+			else { String.add(to, letter); }
+		}
+	}
+	String.add(to, if count > size then "\"..." else "\"");
+}
+MOST_LETTERS :: 200;
+
+add_hexadecimal :: (to: *String.Builder, value: s64) {
+	DIGITS :: "0123456789ABCDEF";
+	String.add(to, "0x");
+	is_started := false;
+	for << i: 0..15 {
+		digit := value >> (i * 4) & 15;
+		if digit != 0 || i == 0 { is_started = true; }
+		if is_started { String.add(to, DIGITS[digit]); }
+	}
+}
+
+add_unsigned :: (to: *String.Builder, value: s64) {
+	if value >= 0 { String.add(to, value); return; }
+	tenth := cast(s64) (cast(u64) value / 10);
+	String.add(to, tenth);
+	String.add(to, value - tenth * 10);
+}
+//Numbers which aren't numbers have no digits
+add_real :: (to: *String.Builder, value: f64) {
+	if value != value { String.add(to, "not a number"); return; }
+	if value - value != value - value { String.add(to, if value > 0 then "infinity" else "-infinity"); return; }
+	Json.write_real(to, value);
+}
+
+//Short text, what is inside of struct is there too when there is place for it
+add_value :: (to: *String.Builder, index: s64, address: s64, depth: s64) {
+	it := types.data + index;
+	switch it.kind {
+		case .Struct {
+			data := list_member(it);
+			if data != -1 {
+				start, is_right := read_number(address + it.members[data].offset, 8);
+				count, is_known := read_number(address + count_member(it), 8);
+				if !is_right || !is_known { String.add(to, "?"); return; }
+				add_list(to, types.data[it.members[data].type].inside, start, count, depth);
+				return;
+			}
+			if depth > 2 { String.add(to, "{...}"); return; }
+			String.add(to, "{ ");
+			for *member, i: it.members {
+				if i > 0 { String.add(to, ", "); }
+				if to.count > MOST_TEXT { String.add(to, "..."); break; }
+				String.add(to, member.name);
+				String.add(to, " = ");
+				add_value(to, member.type, address + member.offset, depth + 1);
+			}
+			String.add(to, " }");
+			return;
+		}
+		case .Array { add_list(to, it.inside, address, it.count, depth); return; }
+		case .View {
+			start, is_right := read_number(address, 8);
+			count, is_known := read_number(address + 8, 8);
+			if !is_right || !is_known { String.add(to, "?"); return; }
+			add_list(to, it.inside, start, count, depth);
+			return;
+		}
+	}
+	value, is_read := read_number(address, it.size);
+	if !is_read { String.add(to, "?"); return; }
+	switch it.kind {
+		case .Signed {
+			shift := 64 - it.size * 8;
+			String.add(to, value << shift >> shift);
+		}
+		case .Unsigned {
+			if is_letter_type(it) {
+				if value >= 32 { String.add(to, "'"); String.add(to, cast(rune) value); String.add(to, "' "); }
+				String.add(to, value);
+			}
+			else { add_unsigned(to, value); }
+		}
+		case .Float {
+			if it.size == 4 { small: *float = cast(ptr) &value; add_real(to, Json.from_float(*small)); }
+			else { big: *f64 = cast(ptr) &value; add_real(to, *big); }
+		}
+		case .Bool { String.add(to, value & 255 != 0); }
+		case .Text {
+			if value == 0 { String.add(to, "\"\""); return; }
+			data, is_right := read_number(value, 8);
+			count, is_known := read_number(value + 8, 8);
+			if is_right && is_known && count >= 0 { add_letters(to, data, count); } else { String.add(to, "?"); }
+		}
+		case .Enum {
+			signed := value << (64 - it.size * 8) >> (64 - it.size * 8);
+			for *member: it.members { if member.offset == signed || member.offset == value { String.add(to, "."); String.add(to, member.name); return; } }
+			String.add(to, signed);
+		}
+		case .Pointer {
+			add_hexadecimal(to, value);
+			if value != 0 && depth == 0 && types.data[it.inside].kind != .Pointer { String.add(to, " "); add_value(to, it.inside, value, 1); }
+		}
+		else { add_hexadecimal(to, value); }
+	}
+}
+MOST_TEXT :: 100;
+
+add_list :: (to: *String.Builder, inside: s64, start: s64, count: s64, depth: s64) {
+	it := types.data + inside;
+	if it.name == "char" && count >= 0 { add_letters(to, start, count); return; }
+	String.add(to, count);
+	String.add(to, ": {");
+	if depth > 2 { String.add(to, "...}"); return; }
+	for i: 0..min(count, 20) - 1 {
+		String.add(to, if i > 0 then ", " else " ");
+		if to.count > MOST_TEXT { String.add(to, "..."); break; }
+		add_value(to, inside, start + i * it.size, depth + 1);
+	}
+	String.add(to, " }");
+}
+
+//What can be shown below the value, each of them has name, type and address
+Part :: struct { name: string; type: s64; address: s64; }		//the name has to be freed
+add_parts :: (index: s64, address: s64, parts: *Array(Part)) {
+	it := types.data + index;
+	switch it.kind {
+		case .Struct {
+			data := list_member(it);
+			if data == -1 { for *member: it.members { parts.add({ member.name.substring(0, member.name.count), member.type, address + member.offset }); } return; }
+			start, is_right := read_number(address + it.members[data].offset, 8);
+			count, is_known := read_number(address + count_member(it), 8);
+			if is_right && is_known { add_items(types.data[it.members[data].type].inside, start, count, parts); }
+		}
+		case .Array { add_items(it.inside, address, it.count, parts); }
+		case .View {
+			start, is_right := read_number(address, 8);
+			count, is_known := read_number(address + 8, 8);
+			if is_right && is_known { add_items(it.inside, start, count, parts); }
+		}
+		case .Pointer {
+			value, is_read := read_number(address, 8);
+			if !is_read || value == 0 { return; }
+			if types.data[it.inside].kind == .Struct { add_parts(it.inside, value, parts); return; }
+			parts.add({ "*".substring(0, 1), it.inside, value });
+		}
+	}
+}
+add_items :: (inside: s64, start: s64, count: s64, parts: *Array(Part)) {
+	for i: 0..min(count, MOST_ITEMS) - 1 { parts.add({ "[" + to_string(i) + "]", inside, start + i * types.data[inside].size }); }
+}
+MOST_ITEMS :: 200;
+has_parts :: (index: s64) -> bool {
+	kind := types.data[index].kind;
+	return kind == .Struct || kind == .Array || kind == .View || kind == .Pointer;
+}
+
+//Variables which have their value in the selected call
+add_variables :: (parts: *Array(Part)) {
+	if selected >= calls.count { return; }
+	call := calls.data + selected;
+	for *it, i: call.procedure.variables {
+		if call.scope < it.from || call.scope >= it.to { continue; }
+		is_hidden := false;		//other one with the same name is inside of its block
+		for q: i + 1..call.procedure.variables.count - 1 {
+			other := call.procedure.variables.data + q;
+			if other.name == it.name && call.scope >= other.from && call.scope < other.to { is_hidden = true; }
+		}
+		if !is_hidden { parts.add({ it.name.substring(0, it.name.count), it.type, call.stack + it.place }); }
+	}
+}
+add_globals :: (parts: *Array(Part)) { for *it: globals { parts.add({ it.name.substring(0, it.name.count), it.type, base + it.place }); } }
+
+base := 0;			//where is the exe in memory
+
+#if OS == Windows {
+	WaitForDebugEvent :: (event: ptr, time: u32) -> s32 #foreign "kernel32.dll";
+	ContinueDebugEvent :: (process: u32, thread: u32, status: u32) -> s32 #foreign "kernel32.dll";
+	ReadProcessMemory :: (process: ptr, from: s64, to: ptr, size: s64, count: *s64) -> s32 #foreign "kernel32.dll";
+	WriteProcessMemory :: (process: ptr, to: s64, from: ptr, size: s64, count: *s64) -> s32 #foreign "kernel32.dll";
+	FlushInstructionCache :: (process: ptr, from: s64, size: s64) -> s32 #foreign "kernel32.dll";
+	GetThreadContext :: (thread: ptr, context: ptr) -> s32 #foreign "kernel32.dll";
+	SetThreadContext :: (thread: ptr, context: ptr) -> s32 #foreign "kernel32.dll";
+	SuspendThread :: (thread: ptr) -> u32 #foreign "kernel32.dll";
+	ResumeThread :: (thread: ptr) -> u32 #foreign "kernel32.dll";
+	TerminateProcess :: (process: ptr, code: u32) -> s32 #foreign "kernel32.dll";
+	CloseHandle :: (handle: ptr) -> s32 #foreign "kernel32.dll";
+
+	CONTINUE :: 0x10002;
+	NOT_HANDLED :: 0x80010001;
+	Thread :: struct { id: s64; handle: ptr; }
+	threads: Array(Thread);
+	process: ptr = 0;
+	event: s64[24];				//DEBUG_EVENT
+	context: s64[160];			//CONTEXT, it has to be on address which can be divided by 16
+	is_ready := false;			//the system prepared the program
+	is_passing := false;		//one instruction runs without breakpoints
+	passing_thread := 0;
+	stopped_thread := 0;
+	is_reported := false;		//the program already knows about its error
+	is_exception := false;		//it has to be given to the program
+
+	Change :: struct { address: s64; old: u8; }
+	changes: Array(Change);
+	user_places: Array(s64);
+	//Where the step ends, stack says in which call. Address can be there more times
+	//Main and Message are only for output: it's printed at once, but text of error is read from the memory
+	Goal_Kind :: enum { Line; Call; Return; Error; Main; Message; }
+	Goal :: struct { address: s64; kind: Goal_Kind; stack: s64; }
+	goals: Array(Goal);
+	is_entering := false;		//stops on the first line of main
+
+	registers :: () -> *s64 {
+		address := cast(s64) context.data;
+		return cast(ptr) ((address + 15) / 16 * 16);
+	}
+	read_registers :: (thread: s64) -> *s64 {
+		it := registers();
+		flags: *u32 = cast(ptr) it;
+		flags[12] = 0x10000B;
+		GetThreadContext(handle_of(thread), it);
+		return it;
+	}
+	STACK :: 19;		//their places in it
+	PLACE :: 31;
+	write_registers :: (thread: s64) { SetThreadContext(handle_of(thread), registers()); }
+	set_trap :: (it: *s64) { flags: *u32 = cast(ptr) it; flags[17] = flags[17] | 0x100; }
+	handle_of :: (thread: s64) -> ptr {
+		for it: threads { if it.id == thread { return it.handle; } }
+		return 0;
+	}
+
+	read_memory :: (address: s64, to: ptr, size: s64) -> bool {
+		count := 0;
+		return process != 0 && ReadProcessMemory(process, address, to, size, &count) != 0 && count == size;
+	}
+
+	//Everything else has to be called from the same thread. Output is read as from any other program
+	start :: (program: string, is_from_main: bool) -> Process.Running {
+		is_ready = false;
+		is_passing = false;
+		is_reported = false;
+		is_exception = false;
+		is_entering = is_from_main;
+		changes.clear();
+		goals.clear();
+		threads.clear();
+		calls.clear();
+		problem = "";
+		process = 0;
+		Process.creation_flags = 2;		//DEBUG_ONLY_THIS_PROCESS
+		nothing: string[];
+		result := Process.launch(program, nothing, has_input = true);
+		Process.creation_flags = 0;
+		if result.is_started { state = .Running; }
+		return result;
+	}
+
+	number_at :: (data: ptr, place: s64) -> s64 { numbers: *u32 = data; return numbers[place / 4]; }
+
+	//Reads what happened, the program goes on until it has to stop
+	poll :: () {
+		for 1..MOST_EVENTS {
+			if state != .Running { return; }
+			if WaitForDebugEvent(event.data, if goals.count > 0 || is_passing then 1 else 0) == 0 { return; }
+			thread := number_at(event.data, 8);
+			status := CONTINUE;
+			switch number_at(event.data, 0) {
+				case 1 {
+					status = read_exception(thread);
+					if state == .Stopped { return; }		//the event is continued by go
+				}
+				case 2 { threads.add({ thread, cast(ptr) event[2] }); }
+				case 3 {
+					if event[2] != 0 { CloseHandle(cast(ptr) event[2]); }
+					process = cast(ptr) event[3];
+					threads.add({ thread, cast(ptr) event[4] });
+					base = event[5];
+				}
+				case 4 { for i: 0..threads.count - 1 { if threads[i].id == thread { threads.remove(i); break; } } }
+				case 5 {
+					state = .Nothing;
+					process = 0;
+					calls.clear();
+				}
+				case 6 { if event[2] != 0 { CloseHandle(cast(ptr) event[2]); } }
+			}
+			continue_event(status);
+		}
+	}
+	MOST_EVENTS :: 500;		//in one picture
+
+	continue_event :: (status: s64) { ContinueDebugEvent(cast(u32) number_at(event.data, 4), cast(u32) number_at(event.data, 8), cast(u32) status); }
+
+	read_exception :: (thread: s64) -> s64 {
+		BREAKPOINT :: 0x80000003;
+		SINGLE_STEP :: 0x80000004;
+		code := number_at(event.data, 16);
+		address := event[4];
+		if code == BREAKPOINT {
+			if !is_ready { //the first one is from the system
+				is_ready = true;
+				find_places();
+				write_changes();
+				return CONTINUE;
+			}
+			for *change: changes { if change.address == address { return hit(thread, address); } }
+			if find_procedure(address - base) == 0 { return CONTINUE; }
+			now: u8 = 0;
+			if !read_memory(address, cast(ptr) &now, 1) || now == 0xCC { return NOT_HANDLED; }		//it's written in the program
+			it := read_registers(thread);		//other thread was here before the change was removed
+			it[PLACE] = address;
+			write_registers(thread);
+			return CONTINUE;
+		}
+		if code == SINGLE_STEP && is_passing && thread == passing_thread {
+			end_passing();
+			write_changes();
+			return CONTINUE;
+		}
+		if is_reported || find_procedure(address - base) == 0 { return NOT_HANDLED; }		//libraries can use them for their own work
+		is_exception = true;
+		is_reported = true;
+		end_passing();
+		text := "The processor reported an error";
+		switch code {
+			case 0xC0000005 { text = "Access to invalid memory"; }
+			case 0xC0000094 { text = "Division by zero"; }
+			case 0xC00000FD { text = "Stack overflow"; }
+		}
+		stop_here(thread, text);
+		return NOT_HANDLED;
+	}
+
+	//Breakpoint was reached, returns status when the program goes on
+	hit :: (thread: s64, address: s64) -> s64 {
+		it := read_registers(thread);
+		it[PLACE] = address;		//it was already behind the instruction
+		write_registers(thread);
+		stack := it[STACK];
+		place := address - base;
+		is_wanted := false;
+		for one: user_places { if one == place { is_wanted = true; } }
+		is_error := false;
+		for *goal: goals {
+			if goal.address != place { continue; }
+			switch goal.kind {
+				case .Line { if thread == stopped_thread && stack == goal.stack { is_wanted = true; } }
+				case .Call { if thread == stopped_thread && (stack < goal.stack || goal.stack == 0) { is_wanted = true; } }
+				case .Return { if thread == stopped_thread && stack > goal.stack { is_wanted = true; } }
+				case .Error { is_error = true; }
+				case .Main { print_at_once(true); }
+				case .Message { print_at_once(false); }
+			}
+		}
+		if is_error && !is_reported {
+			is_reported = true;
+			stop_here(thread, last_error());
+			return CONTINUE;
+		}
+		if is_wanted { stop_here(thread, ""); return CONTINUE; }
+		pass(thread);
+		return CONTINUE;
+	}
+
+	//The next instruction is the original one and breakpoints are returned behind it
+	pass :: (thread: s64) {
+		remove_changes();
+		it := read_registers(thread);
+		set_trap(it);
+		write_registers(thread);
+		is_passing = true;
+		passing_thread = thread;
+		for it: threads { if it.id != thread { SuspendThread(it.handle); } }		//they would run through places without breakpoints
+	}
+	end_passing :: () {
+		if !is_passing { return; }
+		is_passing = false;
+		for it: threads { if it.id != passing_thread { ResumeThread(it.handle); } }
+	}
+
+	stop_here :: (thread: s64, text: string) {
+		remove_changes();
+		problem = text;
+		stopped_thread = thread;
+		state = .Stopped;
+		goals.clear();
+		is_entering = false;
+		find_calls();
+	}
+
+	//Text of the error is ready to be printed
+	last_error :: () -> string {
+		size := 0;
+		if memory_buffer == 0 || !read_memory(base + memory_used, cast(ptr) &size, 8) || size <= 0 { return "Runtime error"; }
+		size = min(size, 65536);
+		data: *char = malloc(size);
+		defer free(data);
+		if !read_memory(base + memory_buffer, data, size) { return "Runtime error"; }
+		START :: "runtime error: ";
+		for << i: 0..size - START.count {
+			q := 0;
+			while q < START.count && data[i + q] == START[q] { q++; }
+			if q < START.count { continue; }
+			end := i + q;
+			while end < size && data[end] != '\n' && data[end] != '\r' { end++; }
+			return to_string(data + i + q, end - i - q).substring(0, end - i - q);
+		}
+		return "Runtime error";
+	}
+
+	print_at_once :: (is_on: bool) {
+		value: u8 = if is_on then 1 else 0;
+		count := 0;
+		if memory_console != 0 { WriteProcessMemory(process, base + memory_console, cast(ptr) &value, 1, &count); }
+	}
+
+	add_change :: (place: s64) {
+		address := base + place;
+		for *it: changes { if it.address == address { return; } }
+		old: u8 = 0;
+		if !read_memory(address, cast(ptr) &old, 1) { return; }
+		stop: u8 = 0xCC;
+		count := 0;
+		WriteProcessMemory(process, address, cast(ptr) &stop, 1, &count);
+		changes.add({ address, old });
+	}
+	write_changes :: () {
+		for it: user_places { add_change(it); }
+		for *it: goals { add_change(it.address); }
+		for *it: procedures {
+			if it.is_ours { if it.name == "main" { add_own_goal(it, .Main); } }
+			else if it.name == "start_error" { add_own_goal(it, .Message); }
+			else if it.name == "end_error" { add_own_goal(it, .Error); }
+		}
+		FlushInstructionCache(process, 0, 0);
+	}
+	add_own_goal :: (it: *Procedure, kind: Goal_Kind) {
+		place := it.start + it.body;
+		is_there := false;
+		for *goal: goals { if goal.address == place && goal.kind == kind { is_there = true; } }
+		if !is_there { goals.add({ place, kind, 0 }); }
+		add_change(place);
+	}
+	remove_changes :: () {
+		count := 0;
+		for *it: changes { WriteProcessMemory(process, it.address, cast(ptr) &it.old, 1, &count); }
+		changes.clear();
+		FlushInstructionCache(process, 0, 0);
+	}
+
+	//They can be changed also when the program runs
+	find_places :: () {
+		user_places.clear();
+		for *it: breakpoints { add_line_places(it.file, it.line, &user_places); }
+		if is_entering { for *it: procedures { if it.is_ours && it.name == "main" { user_places.add(it.start + it.body); } } }
+	}
+	breakpoints_changed :: () {
+		if state != .Running || !is_ready || is_passing { if state == .Stopped { find_places(); } return; }
+		remove_changes();
+		find_places();
+		write_changes();
+	}
+
+	find_calls :: () {
+		calls.clear();
+		it := read_registers(stopped_thread);
+		address := it[PLACE] - base;
+		stack := it[STACK];
+		for i: 0..MOST_CALLS {
+			procedure := find_procedure(address);
+			if procedure == 0 { break; }
+			position := address - procedure.start;
+			call: Call;
+			call.procedure = procedure;
+			call.position = position;
+			call.stack = stack;
+			line := line_of(procedure, position);
+			if line != 0 { call.file = files[line.file]; call.line = line.row; }
+			call.scope = scope_of(procedure, line, position);
+			calls.add(call);
+			stack += frame_of(procedure, position);
+			back := 0;
+			if !read_memory(stack - 8, cast(ptr) &back, 8) { break; }
+			address = back - base - 1;		//the call is before it
+		}
+		selected = 0;
+		for *one, i: calls { if one.procedure.is_ours && one.line > 0 { selected = i; break; } }
+	}
+	MOST_CALLS :: 200;
+
+	go :: (step: Step) {
+		if state != .Stopped { return; }
+		find_places();
+		goals.clear();
+		if step != .Continue && calls.count > 0 && !is_reported { add_goals(step); }
+		calls.clear();
+		problem = "";
+		state = .Running;
+		if is_exception { is_exception = false; write_changes(); continue_event(NOT_HANDLED); return; }
+		pass(stopped_thread);
+		continue_event(CONTINUE);
+	}
+
+	add_goals :: (step: Step) {
+		here := calls.data;
+		it := here.procedure;
+		if step != .Out {
+			line := line_of(it, here.position);
+			for *one: it.lines {
+				if one.is_error || one.position < it.body || (line != 0 && one.row == line.row && one.file == line.file) { continue; }
+				goals.add({ it.start + one.position, .Line, here.stack });
+			}
+		}
+		if step == .Into {
+			for *one: procedures { if one.is_ours && one.lines.count > 0 { goals.add({ one.start + one.body, .Call, here.stack }); } }
+		}
+		for i: 1..calls.count - 1 { //the first our procedure which called it
+			call := calls.data + i;
+			if !call.procedure.is_ours || call.line == 0 { continue; }
+			goals.add({ call.procedure.start + call.position + 1, .Return, call.stack - 1 });
+			break;
+		}
+	}
+
+	//The program ends, module process can wait for it then
+	stop :: () {
+		if state == .Nothing { return; }
+		if process != 0 { TerminateProcess(process, 1); }
+		if state == .Stopped { remove_changes(); continue_event(CONTINUE); }
+		for 1..1000 {
+			if WaitForDebugEvent(event.data, 1000) == 0 { break; }
+			kind := number_at(event.data, 0);
+			if (kind == 3 || kind == 6) && event[2] != 0 { CloseHandle(cast(ptr) event[2]); }
+			if kind == 3 { TerminateProcess(cast(ptr) event[3], 1); }
+			continue_event(if kind == 1 then NOT_HANDLED else CONTINUE);
+			if kind == 5 { break; }
+		}
+		state = .Nothing;
+		process = 0;
+		calls.clear();
+	}
+}
+else #if OS == Linux {
+	read_memory :: (address: s64, to: ptr, size: s64) -> bool { return false; }
+	start :: (program: string, is_from_main: bool) -> Process.Running { nothing: Process.Running; return nothing; }
+	poll :: () { }
+	go :: (step: Step) { }
+	stop :: () { }
+	breakpoints_changed :: () { }
+}

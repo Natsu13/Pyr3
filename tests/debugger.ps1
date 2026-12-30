@@ -1,0 +1,32 @@
+# Goes through program line by line by examples\lib\debugger.pyr: .\tests\debugger.ps1 [-Exe Pyr3.exe]
+# Text for it (--debug-text) must be the same from both compilers and for all platforms, the second one is pyr-ex.exe next to the first
+param([string]$Exe)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+if (-not $Exe) { $Exe = "$root\Release\Pyr3.exe" }
+$Exe = (Resolve-Path $Exe).Path
+$other = Join-Path (Split-Path $Exe) 'pyr-ex.exe'
+
+$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-debugger-$PID-$(Get-Random)"
+$null = New-Item -ItemType Directory $folder
+$failed = 0
+$source = "$PSScriptRoot\debugger\stepped.pyr"
+try {
+    foreach ($target in 'linux-x64', 'linux-arm64', 'windows-x64') {
+        $compilers = @($Exe) + @($other | Where-Object { Test-Path $_ })
+        foreach ($i in 0..($compilers.Count - 1)) {
+            $output = & $compilers[$i] "--build=$folder\stepped.exe" "--target=$target" --debug --no-optimize "--debug-text=$folder\$i.txt" $source
+            if ($LASTEXITCODE -ne 0) { Write-Host "FAIL stepped can't be built for $target"; $output; exit 1 }
+        }
+        if ($compilers.Count -eq 1) { continue }
+        if ((Get-FileHash "$folder\0.txt").Hash -eq (Get-FileHash "$folder\1.txt").Hash) { Write-Host "ok   $target" }
+        else { Write-Host "FAIL $target, texts for debugger are different"; $failed++ }
+    }
+    $text = (& $Exe "$PSScriptRoot\debugger\stepping.pyr" "$folder\stepped.exe" "$folder\0.txt" $source) -join "`n"
+    $expected = [IO.File]::ReadAllText("$PSScriptRoot\debugger\stepping.expected").Replace("`r", '').Trim()
+    if ($text.Replace("`r", '').Trim() -ceq $expected) { Write-Host 'ok   stepping' }
+    else { Write-Host "FAIL stepping`n$text"; $failed++ }
+}
+finally { Remove-Item -Recurse $folder }
+if ($failed) { exit 1 }

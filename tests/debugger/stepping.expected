@@ -1,0 +1,45 @@
+start: main:17 
+over: main:18 
+over: main:19 
+over: main:20 
+into: main:21 
+into: double:8 main:21 
+  value: s64 = 0
+  counter: s64 = 7
+out: main:21 
+continue: main:26 
+  text: string = "hello"
+  shape: Shape = { name = "circle", color = .Green, center = { x = 3, y = 1.5 } }
+  list: Array(s64) = 3: { 0, 2, 4 }
+  view: s64[] = 3: { 0, 2, 4 }
+  small: float = 0.1
+  letter: char = 'a' 97
+  counter: s64 = 10
+into: factorial:12 main:26 
+over: factorial:13 main:26 
+into: factorial:12 factorial:13 main:26 
+out: factorial:13 main:26 
+out: main:26 
+over: main:27 
+over: main:28 
+printed when it stands: hello 24
+
+continue: Index 2 is out of array with 2 elements, main:29 
+  text: string = "hello"
+  shape: Shape = { name = "circle", color = .Green, center = { x = 3, y = 1.5 } }
+  list: Array(s64) = 3: { 0, 2, 4 }
+  view: s64[] = 3: { 0, 2, 4 }
+  small: float = 0.1
+  letter: char = 'a' 97
+  big: s64 = 24
+  numbers: s64[2] = 2: { 0, -1 }
+  i: s64 = 2
+  counter: s64 = 10
+continue: Nothing
+code 1, hello 24
+
+stepped.pyr:29,24 runtime error: Index 2 is out of array with 2 elements
+
+other start: double:8 main:21 
+continue: double:8 main:21 
+Nothing

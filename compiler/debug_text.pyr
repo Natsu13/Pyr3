@@ -1,0 +1,110 @@
+//Writes lines, procedures, variables and types as text, so also simple program can be debugger. Used by examples/lib/debugger.pyr
+//Every line is one record: its kind, numbers and the name at the end. The same is in Pyr3/DebugText.cpp
+
+#import "debug";
+#import "pdb_types";
+
+debug_text: Array(u8);
+debug_type_names: Array(string);	//written at the end
+debug_type_nodes: Array(*Node);
+debug_type_indexes: Map(string, s64);
+
+add_record :: (kind: string, numbers: s64[..], name: string = "") {
+	add_text(&debug_text, kind);
+	for it: numbers { add_text(&debug_text, " "); add_text(&debug_text, to_string(it)); }
+	if name != "" { add_text(&debug_text, " "); add_text(&debug_text, name); }
+	add_text(&debug_text, "\n");
+}
+
+debug_type_index :: (written: *Node) -> s64 {
+	type := if is_basic(written, Basic.TYPE) then make_pointer(description()) else written;
+	name := debug_name(type);
+	if debug_type_indexes.contains(name) { return debug_type_indexes.get(name); }
+	index := debug_type_names.count;
+	debug_type_indexes.set(name, index);
+	debug_type_names.add(name);
+	debug_type_nodes.add(type);
+	return index;
+}
+
+//Size of the frame is with the address of return, so it says from every place where the procedure was called
+add_function_text :: (function: *DebugFunction, address: s64) {
+	native := function.native;
+	add_record("function", { address + native.start, address + native.end, function.body, if function.is_ours then 1 else 0 }, function.name);
+	if is_arm {
+		if native.open_offset > 0 { add_record("frame", { native.open_offset, native.stack_size + 8 * native.push_offsets.count + 8 }); }
+	}
+	else {
+		size := 8;
+		for i: 0..native.push_offsets.count - 1 { size += 8; add_record("frame", { native.push_offsets[i], size }); }
+		if native.stack_size > 0 { add_record("frame", { native.prologue_size, size + native.stack_size }); }
+	}
+	for i: 0..native.change_offsets.count - 1 { add_record("frame", { native.change_offsets[i], native.change_sizes[i] }); }
+	for i: 0..function.lines.count - 1 {
+		it := function.lines[i];
+		add_record("line", { it.position, it.file, it.row, if it.is_error then 1 else 0 });
+	}
+	for i: 0..function.parameters.count - 1 { add_variable_text(function.parameters[i], 1); }
+	for i: 0..function.variables.count - 1 { add_variable_text(function.variables[i], 0); }
+}
+add_variable_text :: (it: NativeVariable, is_parameter: s64) {
+	add_record("variable", { it.offset, it.from, it.to, debug_type_index(type_of_declaration(it.info.declaration)), is_parameter }, it.info.name);
+}
+
+add_type_text :: (kind: string, size: s64, inside: s64, count: s64, name: string) { add_record("type " + kind, { size, inside, count }, name); }
+
+//Kind, size and what is inside: type and count
+add_type_text :: (name: string, type: *Node) {
+	size := size_of(type);
+	switch type.type_kind {
+		case TypeKind.STRUCT, TypeKind.UNION, TypeKind.VARIANT {
+			if type.type_kind == TypeKind.VARIANT { add_type_text("variant", size, debug_type_index(type.tag), 0, name); }
+			else { add_type_text(if type.type_kind == TypeKind.UNION then "union" else "struct", size, -1, 0, name); }
+			for i: 0..type.members.items.count - 1 {
+				member := type.members.items[i];
+				if has_value(member, type) { add_record("member", { member.offset, debug_type_index(type_of_declaration(member)) }, member.name.value); }
+			}
+			return;
+		}
+		case TypeKind.ENUM {
+			add_type_text("enum", size, debug_type_index(base_type(type)), 0, name);
+			for i: 0..type.members.items.count - 1 { add_record("value", { type.members.items[i].enum_value }, type.members.items[i].name.value); }
+			return;
+		}
+		case TypeKind.POINTER {
+			if type.element != 0 { add_type_text("pointer", size, debug_type_index(type.element), 0, name); return; }
+		}
+		case TypeKind.ARRAY {
+			if type.count >= 0 { add_type_text("array", size, debug_type_index(type.element), type.count, name); }
+			else { add_type_text("view", size, debug_type_index(type.element), 0, name); }
+			return;
+		}
+	}
+	kind := "address";
+	if type.type_kind == TypeKind.BASIC && type.basic != Basic.POINTER {
+		if is_basic(type, Basic.STRING) { kind = "text"; }
+		else if is_basic(type, Basic.BOOL) { kind = "bool"; }
+		else if is_float(type) { kind = "float"; }
+		else if is_signed(type) { kind = "signed"; }
+		else { kind = "unsigned"; }
+	}
+	add_type_text(kind, size, -1, 0, name);
+}
+
+//Addresses of the code and of the global variables, on Windows from the start of the exe. Everything is prepared by the file for the other debugger
+write_debug_text :: (file: string, code: s64, zero: s64) -> bool {
+	none: s64[];
+	names: Map(s64, string);		//as if there was no other file for debugger
+	counts: Map(string, s64);
+	struct_names = names;
+	used_struct_names = counts;
+	for i: 0..debug_files.count - 1 { add_record("file", none, debug_files[i]); }
+	for i: 0..debug_functions.count - 1 { add_function_text(debug_functions[i], code); }
+	for i: 0..globals.count - 1 {
+		it := globals[i];
+		if it.name[0] != ' ' { add_record("global", { zero + globals_place + it.index, debug_type_index(type_of_declaration(it.declaration)), if is_in_library(it.declaration.name) then 0 else 1 }, it.name); }
+	}
+	i := 0;
+	while i < debug_type_names.count { add_type_text(debug_type_names[i], debug_type_nodes[i]); i++; }
+	return File.write(file, to_string(cast(ptr) debug_text.data, debug_text.count));
+}

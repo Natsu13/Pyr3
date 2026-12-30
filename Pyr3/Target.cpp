@@ -2,6 +2,7 @@
 #include "NativeGenerator.h"
 #include "PeWriter.h"
 #include "ElfWriter.h"
+#include "DebugText.h"
 #include "WasmGenerator.h"
 #include "Utils.h"
 
@@ -9,17 +10,23 @@ static NativeImage generate_windows_x64(const Program& program, bool is_direct_r
 static NativeImage generate_linux_x64(const Program& program, bool is_direct_run) { return NativeGenerator(program, X64_LINUX, is_direct_run).generate(); }
 static NativeImage generate_linux_arm64(const Program& program, bool is_direct_run) { return NativeGenerator(program, ARM64_LINUX, is_direct_run).generate(); }
 
+static bool write_debug_text(const Program& program, const NativeImage& image, size_t code, size_t zero) {
+	return program.debug_text.empty() || DebugText(program, image).write(fs::u8path(program.debug_text), code, zero);
+}
+
 static bool build_windows_x64(const Program& program, const fs::path& file, bool without_console) {
 	auto image = generate_windows_x64(program, false);
 	if (!program.is_debug || program.is_testing) return PeWriter().write(image, file, without_console, NULL);
 	PdbWriter pdb(program, image);
-	return PeWriter().write(image, file, without_console, &pdb);
+	PeWriter writer;
+	return writer.write(image, file, without_console, &pdb) && write_debug_text(program, image, writer.code_address, writer.zero_address);
 }
 
 static bool build_linux(const Program& program, const NativeImage& image, const fs::path& file) {
 	if (!program.is_debug || program.is_testing) return ElfWriter().write(image, file, NULL);
 	DwarfWriter dwarf(program, image);
-	return ElfWriter().write(image, file, &dwarf);
+	ElfWriter writer;
+	return writer.write(image, file, &dwarf) && write_debug_text(program, image, writer.code_address, writer.zero_address);
 }
 
 static bool build_linux_x64(const Program& program, const fs::path& file, bool) { return build_linux(program, generate_linux_x64(program, false), file); }

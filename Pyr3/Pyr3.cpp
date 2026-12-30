@@ -28,6 +28,7 @@ static void print_help() {
 		"  --unsaved=lib.pyr=other.txt  with --check, the same for imported file. It can be there more times\n"
 		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm. --build=name.html is page with it\n"
 		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
+		"  --debug-text=file   with --debug --no-optimize, the same as text for own debugger\n"
 		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
 		"  --no-console        built exe is without console window\n"
 		"  --prelude=file.pyr  start with this file, it runs the program, default is prelude.pyr next to the exe\n"
@@ -238,6 +239,7 @@ int main(int argc, char* argv[])
 	bool without_console = false;
 	string build_name;
 	bool is_debug = false;
+	fs::path debug_text;
 	vector<size_t> addresses;
 	const Target* target = NULL;
 	string prelude_name;
@@ -280,6 +282,7 @@ int main(int argc, char* argv[])
 			}
 		}
 		else if (argument == "--debug") is_debug = true;
+		else if (argument.compare(0, 13, "--debug-text=") == 0) debug_text = fs::path(arguments[i].substr(13));
 		else if (argument.compare(0, 10, "--address=") == 0) {
 			char* end;
 			addresses.push_back((size_t)strtoull(argument.c_str() + 10, &end, 16));
@@ -324,6 +327,10 @@ int main(int argc, char* argv[])
 	}
 	if (check && (build || test || !addresses.empty() || print_memory || !memory_lines.empty())) {
 		printf("--check can't be used with --build, --test, --address and --memory\n");
+		return 2;
+	}
+	if (!debug_text.empty() && (!build || !is_debug || optimize || test || is_wasm(target))) {
+		printf("--debug-text can be used only with --build, --debug and --no-optimize for Windows and Linux\n");
 		return 2;
 	}
 	if (!unsaved.empty() && !check) {
@@ -469,6 +476,7 @@ int main(int argc, char* argv[])
 	if (optimize && !with_memory) BytecodeOptimizer(*program, interpret.pointer_size, interpret.target != NULL).optimize();
 
 	program->types = &type_resolver;
+	program->debug_text = debug_text.u8string();
 
 	double compile_time = miliseconds_since(start);
 	if (print_bytecode) BytecodeDebuger(*program, &type_resolver).debug();

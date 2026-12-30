@@ -70,6 +70,7 @@ print_help :: () {
 	println("  --unsaved=lib.pyr=other.txt  with --check, the same for imported file. It can be there more times");
 	println("  --target=name       platform for --build, windows-x64, linux-x64, linux-arm64 or wasm. --build=name.html is page with it");
 	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
+	println("  --debug-text=file   with --debug --no-optimize, the same as text for own debugger");
 	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
 	println("  --no-console        built exe is without console window");
 	println("  --prelude=file.pyr  start with this file, it runs the program, default is prelude.pyr next to the exe");
@@ -137,6 +138,7 @@ run_tests :: (names: Array(string), only_failed: bool) {
 main :: () {
 	source := "";
 	build_name := "";
+	debug_file := "";
 	prelude_file := join(folder_of(exe_file()), "prelude.pyr");
 	with_bytecode := false;
 	with_optimizer := true;
@@ -164,6 +166,7 @@ main :: () {
 		else if starts_with(argument, "--unsaved=") { unsaved_names.add(option_value(argument, "--unsaved=")); }
 		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); is_target_set = true; }
 		else if argument == "--debug" { is_debug = true; }
+		else if starts_with(argument, "--debug-text=") { debug_file = option_value(argument, "--debug-text="); }
 		else if starts_with(argument, "--address=") { addresses.add(to_address(option_value(argument, "--address="))); }
 		else if argument == "--no-console" { without_console = true; }
 		else if starts_with(argument, "--prelude=") { prelude_file = find_file(option_value(argument, "--prelude=")); }
@@ -195,6 +198,7 @@ main :: () {
 		println("--check can't be used with --build, --test, --address and --memory");
 		exit(2);
 	}
+	if debug_file != "" && (!is_build || !is_debug || with_optimizer || is_testing || target_system == "Web") { println("--debug-text can be used only with --build, --debug and --no-optimize for Windows and Linux"); exit(2); }
 	if unsaved_names.count > 0 && !is_checking { println("--unsaved can be used only with --check"); exit(2); }
 	if is_testing && source.count > 0 && (is_build || is_run) { run_tests_first(first_argument - 2, is_build); is_testing = false; }
 	if addresses.count > 0 {
@@ -302,6 +306,7 @@ main :: () {
 		if is_library { check_old_header(header_name(exe)); check_old_lib(exe); }
 		written = full_path(exe) != full_path(exe_file()) && write_exe(exe, without_console);
 	}
+	if written && debug_file != "" { written = write_debug_text(debug_file, section_addresses[IN_CODE], section_addresses[IN_ZERO]); }
 	if !written { print("File '"); print(exe); println("' can't be written"); exit(2); }
 	print(exe); println(" created");
 	if is_library && !is_module {

@@ -1,0 +1,194 @@
+//Menu on the top of the window and the one for the right button, used by examples/editor.pyr
+//  Menu.add_title("File");  Menu.add("Save", "Ctrl+S", .S);  Menu.add_line();
+//  chosen, is_ours := Menu.press_button(x, y);		on the left button, is_ours is false when the click is for the rest of the window
+//  Menu.start_context();  Menu.add(...);  Menu.open_context(x, y);
+//Every item is only shortcut, so the menu does the same as the keyboard
+Draw :: #import "draw";
+Window :: #import "window";
+Keyboard :: #import "keyboard";
+#import "arrays";
+#import "math";
+
+Item :: struct {
+	title: string;			//empty for line between them
+	shortcut: string;
+	key: Keyboard.Key;
+	is_enabled: bool;
+}
+Title :: struct { title: string; items: Array(Item); }
+
+HEIGHT :: 26.0;		//of the line with titles
+ROW :: 24.0;
+LINE :: 9.0;
+SIZE :: 16.0;		//of letters
+SPACE :: 12.0;
+NOTHING :: -1;
+
+titles: Array(Title);
+context: Title;
+opened := NOTHING;			//index of the title, titles.count is for context menu
+chosen := NOTHING;
+place_x := 0.0;
+place_y := 0.0;
+is_context := false;		//items are added there
+is_enabled: (item: *Item) -> bool;		//asked when the menu is opened
+
+is_opened :: () -> bool { return opened != NOTHING; }
+close :: () { opened = NOTHING; chosen = NOTHING; }
+has :: (item: *Item, part: string) -> bool { return find(item.shortcut, part) >= 0; }
+
+add_title :: (title: string) {
+	it: Title;
+	it.title = title;
+	titles.add(it);
+	is_context = false;
+}
+start_context :: () { context.items.clear(); is_context = true; }
+
+add :: (title: string, shortcut: string, key: Keyboard.Key) { add_item({ title, shortcut, key, true }); }
+add_line :: () { add_item({ "", "", .Escape, false }); }
+add_item :: (item: Item) {
+	if is_context { context.items.add(item); } else { titles.data[titles.count - 1].items.add(item); }
+}
+
+shown :: () -> *Title { return if opened == titles.count then &context else titles.data + opened; }
+
+open :: (index: s64) {
+	opened = index;
+	chosen = NOTHING;
+	if index < titles.count {
+		place_x = 0.0;
+		for i: 0..index - 1 { place_x += title_width(i); }
+		place_y = HEIGHT;
+	}
+	for *it: shown().items { it.is_enabled = it.title != "" && (cast(ptr) is_enabled == 0 || is_enabled(it)); }
+	place_x = max(min(place_x, cast(f64) Window.width() - width() - 1.0), 0.0);
+	place_y = max(min(place_y, cast(f64) Window.height() - height() - 1.0), 0.0);
+}
+open_context :: (x: f64, y: f64) {
+	place_x = x;
+	place_y = y;
+	open(titles.count);
+}
+
+title_width :: (index: s64) -> f64 { return round(Draw.text_width(titles.data[index].title, SIZE)) + 2.0 * SPACE; }
+width :: () -> f64 {
+	names := 0.0;
+	shortcuts := 0.0;
+	for *it: shown().items {
+		names = max(names, Draw.text_width(it.title, SIZE));
+		shortcuts = max(shortcuts, Draw.text_width(it.shortcut, SIZE));
+	}
+	return round(names + shortcuts) + 4.0 * SPACE;
+}
+height :: () -> f64 {
+	all := 8.0;
+	for *it: shown().items { all += row_height(it); }
+	return all;
+}
+row_height :: (item: *Item) -> f64 { return if item.title == "" then LINE else ROW; }
+
+title_at :: (x: f64, y: f64) -> s64 {
+	if y < 0.0 || y >= HEIGHT || x < 0.0 { return NOTHING; }
+	left := 0.0;
+	for i: 0..titles.count - 1 {
+		left += title_width(i);
+		if x < left { return i; }
+	}
+	return NOTHING;
+}
+is_inside :: (x: f64, y: f64) -> bool { return is_opened() && x >= place_x && x < place_x + width() && y >= place_y && y < place_y + height(); }
+item_at :: (x: f64, y: f64) -> s64 {
+	if !is_inside(x, y) { return NOTHING; }
+	top := place_y + 4.0;
+	for *it, i: shown().items {
+		if y >= top && y < top + row_height(it) { return if it.is_enabled then i else NOTHING; }
+		top += row_height(it);
+	}
+	return NOTHING;
+}
+
+move :: (x: f64, y: f64) {
+	if !is_opened() { return; }
+	title := title_at(x, y);
+	if title != NOTHING && title != opened && opened < titles.count { open(title); return; }
+	if is_inside(x, y) { chosen = item_at(x, y); }
+}
+
+//The second value is false when the button is for something else
+press_button :: (x: f64, y: f64) -> *Item, bool {
+	nothing: *Item = 0;
+	title := title_at(x, y);
+	if title != NOTHING { if title == opened { close(); } else { open(title); } return nothing, true; }
+	if !is_opened() { return nothing, y < HEIGHT; }
+	if is_inside(x, y) {
+		chosen = item_at(x, y);
+		return take(), true;
+	}
+	close();
+	return nothing, true;
+}
+
+//Returns chosen item, the menu is closed
+take :: () -> *Item {
+	if chosen == NOTHING { return 0; }
+	item := shown().items.data + chosen;
+	close();
+	return item;
+}
+
+press_key :: (key: Keyboard.Key) -> *Item {
+	switch key {
+		case .Escape { close(); }
+		case .Enter, .Space { return take(); }
+		case .Down { step(1); }
+		case .Up { step(-1); }
+		case .Left { if opened < titles.count { open((opened + titles.count - 1) % titles.count); step(1); } }
+		case .Right { if opened < titles.count { open((opened + 1) % titles.count); step(1); } }
+	}
+	return 0;
+}
+step :: (direction: s64) {
+	items := shown().items;
+	place := if chosen == NOTHING && direction < 0 then 0 else chosen;
+	for 1..items.count {
+		place = (place + direction + items.count) % items.count;
+		if items.data[place].is_enabled { chosen = place; return; }
+	}
+}
+
+draw :: () {
+	Draw.color(32, 35, 42);
+	Draw.rectangle(0.0, 0.0, cast(f64) Window.width(), HEIGHT);
+	left := 0.0;
+	for i: 0..titles.count - 1 {
+		size := title_width(i);
+		if i == opened { Draw.color(44, 72, 110); Draw.rectangle(left, 0.0, size, HEIGHT); }
+		Draw.color(200, 205, 216);
+		Draw.text(titles.data[i].title, left + SPACE, 3.0, SIZE);
+		left += size;
+	}
+	if !is_opened() { return; }
+	wide := width();
+	high := height();
+	Draw.color(70, 77, 92);
+	Draw.rectangle(place_x - 1.0, place_y - 1.0, wide + 2.0, high + 2.0);
+	Draw.color(32, 35, 42);
+	Draw.rectangle(place_x, place_y, wide, high);
+	y := place_y + 4.0;
+	for *it, i: shown().items {
+		size := row_height(it);
+		if it.title == "" {
+			Draw.color(60, 66, 80);
+			Draw.rectangle(place_x + SPACE, y + 4.0, wide - 2.0 * SPACE, 1.0);
+			y += size;
+			continue;
+		}
+		if i == chosen { Draw.color(44, 72, 110); Draw.rectangle(place_x, y, wide, size); }
+		if it.is_enabled { Draw.color(220, 224, 232); } else { Draw.color(98, 105, 121); }
+		Draw.text(it.title, place_x + SPACE, y + 2.0, SIZE);
+		if it.is_enabled { Draw.color(130, 137, 152); }
+		Draw.text(it.shortcut, place_x + wide - SPACE - Draw.text_width(it.shortcut, SIZE), y + 2.0, SIZE);
+		y += size;
+	}
+}

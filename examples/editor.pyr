@@ -1,4 +1,5 @@
 //Editor of code, start it with name of the file: Pyr3 examples/editor.pyr file.pyr
+//Everything below is also in the menu on the top or it's offered by the right button
 //Ctrl+S saves, Ctrl+Shift+S saves to other file, Ctrl+O opens other file, Ctrl+N starts new one, Ctrl+arrows go by words
 //Shift with arrows or mouse selects, double click selects word and triple one line, Ctrl+C, X, V and A work as everywhere
 //Ctrl+Z takes changes back, Ctrl+Y does them again, Tab and Shift+Tab move selected lines
@@ -9,6 +10,8 @@
 //Ctrl+B shows files of the folder, its name on the top goes one folder up. The folder can be also behind the editor instead of file
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
+//F9 or click on the number of line makes breakpoint, F5 then stops there. F10 goes to the next line, F11 into procedure, Shift+F11 out of it and F5 continues
+//Variables and calls are on the right when it stands, those from the last step which changed are orange. Buttons above them do the same as the keys. Without breakpoints starts F10 on the first line of main
 //Names are offered while writing or by Ctrl+Space: Tab writes the first one, arrows choose other and then also Enter writes it
 //Behind #import " are offered modules and files next to this one
 //F1 shows also file and line where they are declared
@@ -33,6 +36,9 @@ String :: #import "string";
 Document :: #import "lib/document";
 Colors :: #import "lib/colors";
 Places :: #import "lib/places";
+Menu :: #import "lib/menu";
+Debugger :: #import "lib/debugger";
+Values :: #import "lib/values";
 Names :: #import "lib/uses";		//with everything from lib/names.pyr
 Process :: #import "process";
 System :: #import "system";
@@ -41,9 +47,11 @@ System :: #import "system";
 
 USUAL_SIZE :: 20.0;	//of letters
 BAR :: 28.0;		//height of the line on the bottom
-TABS :: 30.0;		//height of names of files, everything else has y from there
+TABS :: 30.0;		//height of names of files, the menu is above them
+HEAD :: TABS + Menu.HEIGHT;	//everything else has y from there
 SPACE :: 10.0;
 MAP_WIDTH :: 120.0;
+VALUES_WIDTH :: 340.0;	//instead of the map when the program is debugged
 MAP_LINE :: 3.0;		//height of one line there, letter is one pixel wide
 
 //What is the line on the bottom for
@@ -111,6 +119,23 @@ Mark :: struct {
 }
 marks: Array(Mark);
 marks_version := -1;
+
+Breakpoint :: struct {
+	file: string;				//whole path
+	line: s64;
+	content: String.Builder;	//of the line, so it's found when lines above it are changed
+	is_known: bool;
+	is_shown: bool;				//it's in the shown file
+}
+breakpoints: Array(Breakpoint);
+breakpoints_version := -1;
+//The last one stops on the first line of main
+Run :: enum { Usual; Debug; First_Line; }
+wanted_run: Run;
+builder: Process.Running;		//makes the program for debugging
+is_debugging := false;
+continue_time := 0.0;
+debug_name := "";				//of files for debugging, without extension
 
 //Names which can be written at the cursor
 items: Array(Names.Item);
@@ -481,6 +506,7 @@ forget_known :: () {
 	text.first_changed = 0;
 	brackets_version = -1;
 	marks_version = -1;
+	breakpoints_version = -1;
 	is_offered = false;
 	is_calling = false;
 	Names.forget();
@@ -529,7 +555,7 @@ can_close_tabs :: () -> bool {
 		next = .Close;
 		return false;
 	}
-	program.stop();
+	stop_program();
 	checker.stop();
 	checked_version = text.version;		//no other check
 	File.delete(checker_file);
@@ -544,13 +570,20 @@ run_or_ask :: () {
 	save_or_ask();
 }
 
+stop_program :: () {
+	builder.stop();
+	if is_debugging { Debugger.stop(); }
+	program.stop();
+	end_debugging();
+}
+
 run :: () {
 	//Other files can be imported by this one
 	for i: 0..tabs.count - 1 {
 		it := tabs.data + i;
 		if i != active && it.name != "" && it.text.is_changed && !write_file(&it.text, it.name) { return; }
 	}
-	program.stop();
+	stop_program();
 	output.load("");
 	are_uses_shown = false;
 	output_top = 0.0;
@@ -562,17 +595,180 @@ run :: () {
 	program_file = name;
 	program_start = Time.clock();
 	typed.load("");
+	if wanted_run != .Usual { build(); return; }
 	program = Process.launch(compiler, { name }, has_input = true);
 	if program.is_started { say("Running, Shift+F5 stops it, click into the output to write there"); } else { say("The compiler wasn't found, use --compiler=path", true); }
 }
 
 stop :: () {
-	if !program.is_running { return; }
-	program.stop();
+	if !program.is_running && !builder.is_running { return; }
+	stop_program();
 	say("Stopped");
 }
 
+// ---------------------------------------- debugging
+build :: () {
+	builder = Process.launch(compiler, { "--build=" + debug_name + ".exe", "--debug", "--no-optimize", "--debug-text=" + debug_name + ".txt", name });
+	if builder.is_started { say("Preparing the program for debugging..."); } else { say("The compiler wasn't found, use --compiler=path", true); }
+}
+
+read_builder :: () {
+	if !builder.is_running { return; }
+	read_printed(&builder, &output);
+	if builder.is_running { return; }
+	if builder.code != 0 {
+		read_marks(&output, "");
+		say("The program has errors", true);
+		return;
+	}
+	output.load("");
+	if !Debugger.read_info(debug_name + ".txt") { say("The compiler doesn't know how to prepare debugging, it's too old", true); return; }
+	send_breakpoints();
+	program = Debugger.start(debug_name + ".exe", wanted_run == .First_Line);
+	program_start = Time.clock();
+	if !program.is_started { say("The program can't be started", true); return; }
+	is_debugging = true;
+	continue_time = Time.clock();
+	say("Running, Shift+F5 stops it, click into the output to write there");
+}
+
+end_debugging :: () {
+	if !is_debugging { return; }
+	is_debugging = false;
+	Values.forget();
+	delete_debug_files();
+}
+delete_debug_files :: () {
+	extensions: string[3] = { ".exe", ".pdb", ".txt" };
+	for it: extensions {
+		path := debug_name + it;
+		File.delete(path);
+		free(path.data);
+	}
+}
+
+read_debugger :: () {
+	if !is_debugging { return; }
+	was_running := Debugger.state == .Running;
+	Debugger.poll();
+	if was_running && Debugger.state == .Stopped {
+		Values.stopped();
+		is_output_active = false;
+		show_call();
+		if Debugger.problem != "" { say(Debugger.problem, true); } else { say("F10 next line, F11 into procedure, Shift+F11 out of it, F5 continues"); }
+	}
+	if !program.is_running { end_debugging(); }
+}
+
+//Where the selected call stands
+show_call :: () {
+	if Debugger.selected >= Debugger.calls.count { return; }
+	call := Debugger.calls.data + Debugger.selected;
+	if call.line > 0 && File.exists(call.file) { show_place(call.file, { call.line - 1, 0 }); }
+}
+
+//Line of it in the shown file or -1
+standing_line :: () -> s64 {
+	if !is_debugging || Debugger.state != .Stopped || name == "" || Debugger.selected >= Debugger.calls.count { return -1; }
+	call := Debugger.calls.data + Debugger.selected;
+	path := Places.full_path(name);
+	defer free(path.data);
+	return if call.line > 0 && Debugger.is_same_name(path, call.file) then call.line - 1 else -1;
+}
+
+step :: (wanted: Debugger.Step) {
+	if Debugger.state == .Stopped {
+		continue_time = Time.clock();
+		Debugger.go(wanted);
+		if wanted == .Continue { say("Running, Shift+F5 stops it, click into the output to write there"); }
+		return;
+	}
+	if is_debugging || builder.is_running { say("The program runs, breakpoint stops it"); return; }
+	if wanted == .Out { return; }
+	if !Debugger.IS_SUPPORTED { say("Debugging doesn't work on this system yet", true); return; }
+	wanted_run = .First_Line;
+	run_or_ask();
+}
+
+//In the panel with variables
+press_button :: (it: Values.Button) {
+	if it == .Stop { stop(); return; }
+	if Debugger.state != .Stopped { return; }
+	switch it {
+		case .Continue { step(.Continue); }
+		case .Over { step(.Over); }
+		case .Into { step(.Into); }
+		case .Out { step(.Out); }
+	}
+}
+
+run_or_continue :: () {
+	if is_debugging || builder.is_running { step(.Continue); return; }
+	wanted_run = if breakpoints.count > 0 then .Debug else .Usual;
+	run_or_ask();
+}
+
+toggle_breakpoint :: (line: s64) {
+	if !Debugger.IS_SUPPORTED { say("Debugging doesn't work on this system yet", true); return; }
+	if name == "" { say("Save the file first, breakpoint needs its name", true); return; }
+	if !is_code_file(name) { return; }
+	place_breakpoints();
+	for i: 0..breakpoints.count - 1 {
+		it := breakpoints.data + i;
+		if !it.is_shown || it.line != line { continue; }
+		String.free(&it.content);
+		free(it.file.data);
+		breakpoints.remove(i);
+		send_breakpoints();
+		return;
+	}
+	it: Breakpoint;
+	it.file = Places.full_path(name);
+	it.line = line;
+	breakpoints.add(it);
+	breakpoints_version = -1;
+	send_breakpoints();
+}
+
+remove_breakpoints :: () {
+	for *it: breakpoints { String.free(&it.content); free(it.file.data); }
+	breakpoints.clear();
+	send_breakpoints();
+}
+
+send_breakpoints :: () {
+	Debugger.breakpoints.clear();
+	for *it: breakpoints { Debugger.breakpoints.add({ it.file, it.line + 1 }); }
+	Debugger.breakpoints_changed();
+}
+
+//Where they are after changes of the text. When the line itself was changed, it stays on the same number
+place_breakpoints :: () {
+	if breakpoints_version == text.version { return; }
+	breakpoints_version = text.version;
+	if breakpoints.count == 0 { return; }
+	path := Places.full_path(name);
+	defer free(path.data);
+	for *it: breakpoints {
+		it.is_shown = name != "" && Debugger.is_same_name(it.file, path);
+		if !it.is_shown { continue; }
+		is_found := !it.is_known;
+		for distance: 0..500 {
+			if is_found { break; }
+			if is_same_line(&it.content, it.line + distance) { it.line += distance; is_found = true; }
+			else if is_same_line(&it.content, it.line - distance) { it.line -= distance; is_found = true; }
+		}
+		it.line = min(it.line, text.lines.count - 1);
+		String.clear(&it.content);
+		line := text.lines.data + it.line;
+		Document.add_bytes(&it.content, line.data, line.count);
+		it.is_known = true;
+	}
+}
+
 read_program :: () {
+	read_builder();
+	read_debugger();
 	if !program.is_running { return; }
 	is_at_end := output_top >= largest_output_top() - 1.0;
 	if read_printed(&program, &output) {
@@ -580,6 +776,7 @@ read_program :: () {
 		if is_at_end { output_top = largest_output_top(); }
 	}
 	if program.is_running { return; }
+	if is_debugging { Debugger.poll(); end_debugging(); }
 	if is_output_active { input_end = Time.clock(); is_output_active = false; }
 	typed.load("");
 	if program.code != 0 { read_marks(&output, ""); }
@@ -621,7 +818,7 @@ press_in_input :: (key: Keyboard.Key, is_shortcut: bool) -> bool {
 		switch key {
 			case .Escape { is_output_active = false; return true; }
 			case .Enter { send_typed(); }
-			case .F5, .F3 { return false; }
+			case .F5, .F3, .F9, .F10, .F11 { return false; }
 		}
 	}
 	typed.is_extending = is_shift;
@@ -1078,7 +1275,7 @@ check :: () {
 		seen_version = text.version;
 		seen_time = Time.clock();
 	}
-	if text.version == checked_version || Time.clock() - seen_time < BEFORE_CHECK || program.is_running { return; }
+	if text.version == checked_version || Time.clock() - seen_time < BEFORE_CHECK || program.is_running || builder.is_running { return; }
 	if name != "" && !is_code_file(name) { return; }
 	if name == "" && !has_main() { return; }
 	content := text.content();
@@ -1189,17 +1386,17 @@ place_marks :: () {
 			it.is_known = true;
 		}
 		for distance: 0..500 {
-			if is_same_line(it, it.line + distance) { it.line += distance; it.is_shown = true; break; }
-			if is_same_line(it, it.line - distance) { it.line -= distance; it.is_shown = true; break; }
+			if is_same_line(&it.content, it.line + distance) { it.line += distance; it.is_shown = true; break; }
+			if is_same_line(&it.content, it.line - distance) { it.line -= distance; it.is_shown = true; break; }
 		}
 	}
 }
 
-is_same_line :: (it: *Mark, number: s64) -> bool {
+is_same_line :: (wanted: *String.Builder, number: s64) -> bool {
 	if number < 0 || number >= text.lines.count { return false; }
 	line := text.lines.data + number;
-	if line.count != it.content.count { return false; }
-	for i: 0..line.count - 1 { if line.data[i] != it.content.data[i] { return false; } }
+	if line.count != wanted.count { return false; }
+	for i: 0..line.count - 1 { if line.data[i] != wanted.data[i] { return false; } }
 	return true;
 }
 
@@ -1289,14 +1486,18 @@ read_keys :: () {
 			case .Control { is_control = event.is_down; }
 			case .Shift { is_shift = event.is_down; }
 			case .Alt { is_alt = event.is_down; }
-			else { if event.is_down { is_answered = false; press(event.key); } }
+			else {
+				if !event.is_down { continue; }
+				is_answered = Menu.is_opened();		//Space chooses there and isn't written
+				if Menu.is_opened() { do_item(Menu.press_key(event.key)); } else { press(event.key); }
+			}
 		}
 	}
 	write_letters(letters, done, letters.count);
 }
 
 write_letters :: (letters: string, from: s64, to: s64) {
-	if from == to || is_answered || is_late() { return; }
+	if from == to || is_answered || is_late() || Menu.is_opened() { return; }
 	part := letters.substring(from, to - from);
 	defer free(part.data);
 	if is_writing() { typed.type(part); show_typed(); return; }
@@ -1329,6 +1530,17 @@ press :: (key: Keyboard.Key) {
 		return;
 	}
 	if key == .F12 && mode == .Edit && !is_shortcut { is_offered = false; if is_shift { show_uses(); } else { go_to_declaration(); } return; }
+	if key == .F10 && is_shift && mode == .Edit { //as the right button at the cursor
+		is_offered = false;
+		open_context(text_left() - from_left + width_to(text.lines.data + text.cursor.line, text.cursor.at), cast(f64) (text.cursor.line + 1) * height - top - 1.0);
+		return;
+	}
+	if mode == .Edit && !is_alt && (key == .F9 || key == .F10 || key == .F11) {
+		is_offered = false;
+		if key == .F9 { if is_control { if is_shift { remove_breakpoints(); } } else { toggle_breakpoint(text.cursor.line); } }
+		else if !is_control { step(if key == .F10 then .Over else if is_shift then .Out else .Into); }
+		return;
+	}
 	if key == .F2 && mode == .Edit && !is_shortcut { is_offered = false; start_renaming(); return; }
 	if is_shortcut && key == .Space { if is_shift { is_calling = true; calls_version = -1; } else { offer(true); } return; }
 	if is_calling && !is_offered && key == .Escape { is_calling = false; return; }
@@ -1357,6 +1569,7 @@ press :: (key: Keyboard.Key) {
 			case .O { ask_path(.Open, Folder.folder_of(name)); }
 			case .N { new_tab(); }
 			case .W { start(.Tab); }
+			case .F5 { wanted_run = .Usual; run_or_ask(); }
 			case .Tab { switch_to((active + (if is_shift then tabs.count - 1 else 1)) % tabs.count); }
 			case .F { has_replacement = false; start_finding(); }
 			case .H { has_replacement = true; start_finding(); }
@@ -1377,7 +1590,7 @@ press :: (key: Keyboard.Key) {
 	}
 	switch key {
 		case .Escape { say(""); if !program.is_running { is_output_shown = false; } return; }
-		case .F5 { if is_shift { stop(); } else { run_or_ask(); } return; }
+		case .F5 { if is_shift { stop(); } else { run_or_continue(); } return; }
 		case .Enter { text.new_line(); }
 		case .Tab { if is_shift { text.unindent(); } else { text.indent(); } }
 		case .Up { text.down(-1); }
@@ -1388,6 +1601,167 @@ press :: (key: Keyboard.Key) {
 		else { if !move(&text, key, false) { return; } }
 	}
 	follow();
+}
+
+// ---------------------------------------- menu
+prepare_menu :: () {
+	Menu.is_enabled = is_enabled;
+	Menu.add_title("File");
+	Menu.add("New", "Ctrl+N", .N);
+	Menu.add("Open...", "Ctrl+O", .O);
+	Menu.add("Files of the folder", "Ctrl+B", .B);
+	Menu.add_line();
+	Menu.add("Save", "Ctrl+S", .S);
+	Menu.add("Save as...", "Ctrl+Shift+S", .S);
+	Menu.add("Close", "Ctrl+W", .W);
+
+	Menu.add_title("Edit");
+	Menu.add("Undo", "Ctrl+Z", .Z);
+	Menu.add("Redo", "Ctrl+Y", .Y);
+	Menu.add_line();
+	add_clipboard();
+	Menu.add_line();
+	Menu.add("Find...", "Ctrl+F", .F);
+	Menu.add("Find next", "F3", .F3);
+	Menu.add("Find previous", "Shift+F3", .F3);
+	Menu.add("Replace...", "Ctrl+H", .H);
+	Menu.add_line();
+	Menu.add("Move lines right", "Tab", .Tab);
+	Menu.add("Move lines left", "Shift+Tab", .Tab);
+
+	Menu.add_title("Code");
+	Menu.add("Go to declaration", "F12", .F12);
+	Menu.add("Show uses", "Shift+F12", .F12);
+	Menu.add("Rename...", "F2", .F2);
+	Menu.add_line();
+	Menu.add("Go back", "Alt+Left", .Left);
+	Menu.add("Go forward", "Alt+Right", .Right);
+	Menu.add("Go to line...", "Ctrl+G", .G);
+	Menu.add_line();
+	Menu.add("Offer names", "Ctrl+Space", .Space);
+	Menu.add("Show arguments", "Ctrl+Shift+Space", .Space);
+	Menu.add("Show where offered names are", "F1", .F1);
+
+	Menu.add_title("View");
+	Menu.add("Bigger text", "Ctrl++", .Plus);
+	Menu.add("Smaller text", "Ctrl+-", .Minus);
+	Menu.add("Usual size", "Ctrl+0", .N0);
+	Menu.add_line();
+	Menu.add("Next tab", "Ctrl+Tab", .Tab);
+	Menu.add("Previous tab", "Ctrl+Shift+Tab", .Tab);
+	Menu.add_line();
+	Menu.add("Hide output", "Escape", .Escape);
+
+	Menu.add_title("Run");
+	Menu.add("Run or continue", "F5", .F5);
+	Menu.add("Run without breakpoints", "Ctrl+F5", .F5);
+	Menu.add("Stop", "Shift+F5", .F5);
+	Menu.add_line();
+	Menu.add("Breakpoint on this line", "F9", .F9);
+	Menu.add("Remove all breakpoints", "Ctrl+Shift+F9", .F9);
+	Menu.add_line();
+	Menu.add("Next line", "F10", .F10);
+	Menu.add("Into procedure", "F11", .F11);
+	Menu.add("Out of procedure", "Shift+F11", .F11);
+}
+add_clipboard :: () {
+	Menu.add("Cut", "Ctrl+X", .X);
+	Menu.add("Copy", "Ctrl+C", .C);
+	Menu.add("Paste", "Ctrl+V", .V);
+	Menu.add("Select all", "Ctrl+A", .A);
+}
+
+is_enabled :: (it: *Menu.Item) -> bool {
+	is_code := has_colors() && !is_output_active;
+	target := if is_output_active then &output else &text;
+	is_shifted := Menu.has(it, "Shift+");
+	if Menu.has(it, "Ctrl+") {
+		switch it.key {
+			case .Z { return text.position > 0; }
+			case .Y { return text.position < text.changes.count; }
+			case .X { return text.has_selection(); }
+			case .C { return target.has_selection(); }
+			case .Space { return is_code; }
+			case .Tab { return tabs.count > 1; }
+			case .F9 { return breakpoints.count > 0; }
+		}
+		return true;
+	}
+	switch it.key {
+		case .F12, .F2 { return is_code; }
+		case .Left { return past.count > 0; }
+		case .Right { return future.count > 0; }
+		case .F3 { return wanted.count > 0; }
+		case .Escape { return is_output_shown && !program.is_running; }
+		case .F5 { return if is_shifted then program.is_running || builder.is_running else !is_debugging || Debugger.state == .Stopped; }
+		case .F9 { return is_code && Debugger.IS_SUPPORTED; }
+		case .F10, .F11 { return if is_shifted || is_debugging then Debugger.state == .Stopped else is_code && Debugger.IS_SUPPORTED && !builder.is_running; }
+	}
+	return true;
+}
+
+//The same as if somebody pressed its keys
+do_item :: (it: *Menu.Item) {
+	if it == 0 || mode == .Ask { return; }
+	was_control := is_control;
+	was_shift := is_shift;
+	was_alt := is_alt;
+	is_control = Menu.has(it, "Ctrl+");
+	is_shift = Menu.has(it, "Shift+");
+	is_alt = Menu.has(it, "Alt+");
+	is_find := it.key == .F3 && is_finding();
+	if !is_find { mode = .Edit; next = .Nothing; }
+	if it.key != .C && it.key != .A { is_output_active = false; }
+	input_end = -1.0;
+	is_offered = false;
+	press(it.key);
+	is_control = was_control;
+	is_shift = was_shift;
+	is_alt = was_alt;
+}
+
+//Behind the right button is what makes sense at that place
+open_context :: (x: f64, y: f64) {
+	if mode == .Ask { return; }
+	mode = .Edit;
+	next = .Nothing;
+	is_offered = false;
+	is_calling = false;
+	Menu.start_context();
+	if y < 0.0 {
+		index := tab_at(x);
+		if index == -1 { return; }
+		switch_to(index);
+		Menu.add("Save", "Ctrl+S", .S);
+		Menu.add("Save as...", "Ctrl+Shift+S", .S);
+		Menu.add_line();
+		Menu.add("Close", "Ctrl+W", .W);
+	}
+	else if y >= text_height() {
+		if y >= text_height() + output_height() { return; }
+		is_output_active = true;
+		Menu.add("Copy", "Ctrl+C", .C);
+		Menu.add("Select all", "Ctrl+A", .A);
+		Menu.add_line();
+		Menu.add("Stop", "Shift+F5", .F5);
+		Menu.add("Hide output", "Escape", .Escape);
+	}
+	else if x < panel_width() { Menu.add("Hide files", "Ctrl+B", .B); }
+	else {
+		is_output_active = false;
+		place := place_at(x, y);
+		is_selected := text.has_selection() && !Document.is_before(place, text.first_place()) && Document.is_before(place, text.last_place());
+		if !is_selected && x < map_left() { text.move_to(place); follow(); }
+		Menu.add("Go to declaration", "F12", .F12);
+		Menu.add("Show uses", "Shift+F12", .F12);
+		Menu.add("Rename...", "F2", .F2);
+		Menu.add_line();
+		add_clipboard();
+		Menu.add_line();
+		Menu.add("Breakpoint on this line", "F9", .F9);
+		Menu.add("Run or continue", "F5", .F5);
+	}
+	Menu.open_context(x, y + HEAD);
 }
 
 //Keys which are the same in the text and in the bar, false when it isn't such key
@@ -1582,7 +1956,7 @@ answer :: (key: Keyboard.Key) {
 // ---------------------------------------- mouse
 read_mouse :: () {
 	place := Mouse.position();
-	place.y -= cast(s64) TABS;
+	place.y -= cast(s64) HEAD;
 	y := cast(f64) place.y;
 	is_in_output := y >= text_height() && y < text_height() + output_height();
 	is_in_text := y >= 0.0 && y < text_height() && place.x >= cast(s64) text_left() - 5 && cast(f64) place.x < map_left() && !is_map_dragged;
@@ -1593,18 +1967,29 @@ read_mouse :: () {
 		if line < output.lines.count { link, found_line := place_in_output(line); is_link = found_line != -1; }
 	}
 	Window.cursor(if is_link && !is_output_selecting then .Hand else if (is_in_text || is_in_output) && !is_in_panel then .Text else .Arrow);
-	if held_bar != .None || bar_at(cast(f64) place.x, y) != .None { Window.cursor(.Arrow); }
+	if held_bar != .None || bar_at(cast(f64) place.x, y) != .None || Menu.is_opened() { Window.cursor(.Arrow); }
 	wheel := Mouse.wheel();
 	if wheel != 0.0 {
+		Menu.close();
 		if is_control && !is_alt { resize(size + wheel * 2.0, y); }
 		else if is_in_output { if is_shift { output_left -= wheel * height * 3.0; } else { output_top -= wheel * height * 3.0; } }
 		else if is_in_panel { panel_top -= wheel * ROW * 3.0; }
+		else if are_values_shown() && cast(f64) place.x >= map_left() { Values.moved -= wheel * ROW * 3.0; }
 		else if is_shift { from_left -= wheel * height * 3.0; } else { top -= wheel * height * 3.0; }
 	}
 	if mode != .Edit { is_selecting = false; }
 	for it: Mouse.events() {
 		event := it;
-		event.y -= cast(s64) TABS;
+		event.y -= cast(s64) HEAD;
+		screen_y := cast(f64) event.y + HEAD;
+		if event.kind == .Move && Menu.is_opened() { Menu.move(cast(f64) event.x, screen_y); continue; }
+		if event.kind == .Down && event.button == .Left && mode != .Ask {
+			item, is_ours := Menu.press_button(cast(f64) event.x, screen_y);
+			do_item(item);
+			if is_ours { continue; }
+		}
+		if event.kind == .Down && event.button == .Right { Menu.close(); if screen_y >= Menu.HEIGHT { open_context(cast(f64) event.x, cast(f64) event.y); } continue; }
+		if event.kind == .Down && Menu.is_opened() { Menu.close(); continue; }
 		if event.kind == .Down && event.y < 0 && mode != .Ask { click_tab(cast(f64) event.x, event.button == .Middle); continue; }
 		if held_bar != .None {
 			if event.kind == .Move { drag_bar(cast(f64) event.x, cast(f64) event.y); }
@@ -1638,7 +2023,15 @@ read_mouse :: () {
 		}
 		if event.kind == .Down && event.button == .Left {
 			if cast(f64) event.x < panel_width() { if mode != .Ask { mode = .Edit; is_offered = false; is_output_active = false; click_panel(cast(f64) event.y); } }
-			else if cast(f64) event.x >= map_left() { take_map(cast(f64) event.y); }
+			else if cast(f64) event.x >= map_left() {
+				if !are_values_shown() { take_map(cast(f64) event.y); }
+				else if cast(f64) event.y < Values.BUTTONS { press_button(Values.button_at(cast(f64) event.x - map_left(), cast(f64) event.y)); }
+				else if Debugger.state == .Stopped && Values.click(cast(f64) event.y) { show_call(); }
+			}
+			else if mode == .Edit && Debugger.IS_SUPPORTED && is_code_file(name) && cast(f64) event.x < text_left() - SPACE {
+				line := cast(s64) ((cast(f64) event.y + top) / height);
+				if line < text.lines.count { toggle_breakpoint(line); }
+			}
 			else if mode == .Edit { click(event.x, event.y); }
 		}
 		if event.kind == .Move && is_map_dragged { drag_map(cast(f64) event.y); }
@@ -1661,17 +2054,21 @@ select_output :: (x: s64, y: s64) {
 }
 
 click_tab :: (x: f64, is_middle: bool) {
-	left := -tabs_moved;
+	index := tab_at(x);
+	if index == -1 { return; }
+	mode = .Edit;
+	switch_to(index);
+	end := -tabs_moved;
+	for i: 0..index { end += tab_width(i); }
+	if is_middle || x > end - CROSS { start(.Tab); }
+}
+tab_at :: (x: f64) -> s64 {
+	end := -tabs_moved;
 	for i: 0..tabs.count - 1 {
-		width := tab_width(i);
-		if x >= left && x < left + width {
-			mode = .Edit;
-			switch_to(i);
-			if is_middle || x > left + width - CROSS { start(.Tab); }
-			return;
-		}
-		left += width;
+		end += tab_width(i);
+		if x < end { return i; }
 	}
+	return -1;
 }
 
 //Only click out of the visible part goes to that place
@@ -1736,7 +2133,7 @@ hovered_word :: () -> Hovered {
 	hovered: Hovered = { -1, 0, 0 };
 	if !is_control || is_alt || mode != .Edit || !has_colors() { return hovered; }
 	mouse := Mouse.position();
-	y := cast(f64) mouse.y - TABS;
+	y := cast(f64) mouse.y - HEAD;
 	x := cast(f64) mouse.x;
 	if y < 0.0 || y >= text_height() || x < text_left() || x >= map_left() || y + top >= cast(f64) text.lines.count * height { return hovered; }
 	place := place_at(x, y);
@@ -1767,8 +2164,8 @@ place_in :: (it: *Document.Document, x: f64, y: f64) -> Document.Place {
 }
 
 // ---------------------------------------- drawing
-output_height :: () -> f64 { return if is_output_shown then round((cast(f64) Window.height() - BAR - TABS) * 0.35) else 0.0; }
-text_height :: () -> f64 { return max(cast(f64) Window.height() - BAR - TABS - output_height(), 1.0); }
+output_height :: () -> f64 { return if is_output_shown then round((cast(f64) Window.height() - BAR - HEAD) * 0.35) else 0.0; }
+text_height :: () -> f64 { return max(cast(f64) Window.height() - BAR - HEAD - output_height(), 1.0); }
 output_start :: () -> f64 { return text_height() + LINE - output_top; }		//of its first line, also above the window
 output_line :: (y: f64) -> s64 { return max(cast(s64) ((y - output_start()) / height), 0); }
 limit_output :: () {
@@ -1900,8 +2297,10 @@ largest_top :: () -> f64 { return cast(f64) (text.lines.count - 1) * height; }		
 
 map_left :: () -> f64 {
 	width := cast(f64) Window.width();
+	if are_values_shown() { return width - VALUES_WIDTH; }
 	return if width < 500.0 then width else width - MAP_WIDTH;		//small window is only for the text
 }
+are_values_shown :: () -> bool { return is_debugging && Window.width() >= 700; }
 //With the empty place which can be seen behind the last line
 map_height :: () -> f64 { return (largest_top() + text_height()) / height * MAP_LINE; }
 //Long file moves in the map too, at the end of the file is also end of the map visible
@@ -2089,9 +2488,11 @@ draw_text :: () {
 	first := cast(s64) (top / height);
 	last := min(cast(s64) ((top + text_height()) / height), text.lines.count - 1);
 	line_y := cast(f64) text.cursor.line * height - top;
+	standing := standing_line();
+	if standing >= first && standing <= last { Draw.color(84, 72, 28); Draw.rectangle(0.0, cast(f64) standing * height - top, right, height); }
 	if is_finding() { for i: first..last { draw_found(i, left - from_left); } }
 	if text.has_selection() { draw_selected(&text, first, last, left - from_left, -top); }
-	else {
+	else if standing != text.cursor.line {
 		Draw.color(33, 36, 43);
 		Draw.rectangle(0.0, line_y, right, height);
 	}
@@ -2123,8 +2524,17 @@ draw_text :: () {
 	//Numbers are above the text which is moved to the left
 	Draw.color(24, 26, 31);
 	Draw.rectangle(0.0, 0.0, left - SPACE, text_height());
+	place_breakpoints();
+	Draw.color(150, 44, 44);
+	for *it: breakpoints { if it.is_shown && it.line >= first && it.line <= last { Draw.rectangle(panel_width(), cast(f64) it.line * height - top, left - SPACE - panel_width(), height); } }
+	if standing >= first && standing <= last { //both can be there
+		Draw.color(235, 200, 80);
+		Draw.rectangle(left - SPACE - 4.0, cast(f64) standing * height - top, 4.0, height);
+	}
 	for i: first..last {
-		if i == text.cursor.line { Draw.color(190, 196, 208); } else { Draw.color(94, 101, 116); }
+		has_breakpoint := false;
+		for *it: breakpoints { if it.is_shown && it.line == i { has_breakpoint = true; } }
+		if i == text.cursor.line || has_breakpoint { Draw.color(190, 196, 208); } else { Draw.color(94, 101, 116); }
 		number: String.Builder;
 		String.add(&number, i + 1);
 		shown := Document.view(&number);
@@ -2160,6 +2570,23 @@ draw_map :: () {
 	Draw.color(255, 105, 97);
 	for *it: marks { if it.is_shown && it.line >= first && it.line <= last { Draw.rectangle(left, cast(f64) it.line * MAP_LINE - hidden, MAP_WIDTH, 2.0); } }
 	if !text.has_selection() { Draw.color(120, 190, 255); Draw.rectangle(left, cast(f64) text.cursor.line * MAP_LINE - hidden, 3.0, MAP_LINE); }
+}
+
+draw_values :: () {
+	left := map_left();
+	place := Mouse.position();
+	x := cast(f64) place.x;
+	y := cast(f64) place.y - HEAD;
+	if Debugger.state == .Running && Time.clock() - continue_time > 0.3 { //short steps would blink
+		Draw.color(18, 20, 24);
+		Draw.rectangle(left, 0.0, VALUES_WIDTH, text_height());
+		Draw.color(130, 137, 152);
+		Draw.text("The program runs", left + SPACE, Values.BUTTONS + 1.0, 16.0);
+		Draw.color(60, 66, 80);
+		Draw.rectangle(left, 0.0, 1.0, text_height());
+	}
+	else { Values.draw(left, VALUES_WIDTH, text_height(), x, y); }
+	Values.draw_buttons(left, VALUES_WIDTH, Debugger.state == .Stopped, x - left, y);		//above the moved rows
 }
 
 draw_map_line :: (line: *String.Builder, left: f64, y: f64) {
@@ -2356,16 +2783,18 @@ draw :: (seconds: f64) {
 	check();
 	limit_view();
 	Draw.clear(24, 26, 31);
-	Draw.camera(Window.width() / 2.0, Window.height() / 2.0 - TABS);		//everything is moved below the tabs
+	Draw.camera(Window.width() / 2.0, Window.height() / 2.0 - HEAD);		//everything is moved below the tabs
 	draw_text();
 	draw_panel();
-	draw_map();
+	if are_values_shown() { draw_values(); } else { draw_map(); }
 	draw_output();
 	draw_offered();
 	draw_calls();
-	Draw.camera();
+	Draw.camera(Window.width() / 2.0, Window.height() / 2.0 - Menu.HEIGHT);
 	draw_tabs();
+	Draw.camera();
 	draw_bar();
+	Menu.draw();
 	update_title();
 }
 
@@ -2394,6 +2823,7 @@ prepare :: () {
 	Window.open("Editor", 1100, 750);
 	Window.can_close = can_close;
 	load_font();
+	prepare_menu();
 	resize(USUAL_SIZE, 0.0);
 	new_tab();
 	path.load("");
@@ -2402,6 +2832,8 @@ prepare :: () {
 	typed.load("");
 	checker_file = temporary_file();
 	checker_option = "--check=" + checker_file;
+	debug_name = checker_file.substring(0, checker_file.count - 4) + "-debug";
+	Values.draw_short = draw_short;
 	compiler = find_compiler();
 	modules_folder = Folder.join(Folder.folder_of(compiler), "modules");
 	Names.library = Folder.folder_of(compiler);

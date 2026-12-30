@@ -245,6 +245,7 @@ struct Program {
 	int trap_procedure = -1;		//only in WebAssembly, called when it reports an error, gets if it was stack overflow
 	set<string> runtime_files;
 	bool is_debug = true;		//lines and names of procedures are in the exe
+	string debug_text;			//file for own debugger, empty without it
 	bool is_testing = false;	//errors show also the code and there is no file for debugger
 	set<string> library_files;	//prelude and modules next to the compiler, places in them don't say anything to the user
 
