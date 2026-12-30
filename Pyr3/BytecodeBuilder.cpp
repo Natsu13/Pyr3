@@ -1070,7 +1070,7 @@ int BytecodeBuilder::build_part(AST_Array* index) {
 	auto range = (AST_Range*)index->size;
 	AST_Type* type = types->type_of(index->point_to);
 	bool is_text = types->is_basic(type, AST_Type_string);
-	bool is_view = types->is_view(type);
+	bool is_view = types->is_view(type) || is_text; //string points to the same memory
 	for (auto it : { range->from, range->to })
 		if (it != NULL && !types->is_integer(types->type_of(it))) interpret->fail(it->token, "Index must be integer");
 
@@ -1088,7 +1088,7 @@ int BytecodeBuilder::build_part(AST_Array* index) {
 	int from = new_register();
 	emit(OP_MOVE, from, range->from != NULL ? build_value(range->from, interpret->type_s64) : constant(0));
 	int count = -1;
-	if (is_text || is_view) {
+	if (is_view) {
 		count = new_register();
 		emit_typed(TYPED_LOAD, KIND_S64, count, whole, -1, is_text ? (long long)offsetof(StringValue, count) : VIEW_COUNT);
 	}
@@ -1105,7 +1105,7 @@ int BytecodeBuilder::build_part(AST_Array* index) {
 	emit_typed(TYPED_LE, KIND_S64, pass, from, to);
 	int jump_to_end = emit(OP_JUMP_IF_NOT, -1, pass);
 	if (count >= 0) {
-		bool in_register = is_text || is_view;
+		bool in_register = is_view;
 		long long known = is_text ? 0 : is_view ? 1 : ((AST_Array*)type)->count;
 		check_index(from, in_register ? count : -1, known);
 		check_index(to, in_register ? count : -1, known);
@@ -1113,16 +1113,6 @@ int BytecodeBuilder::build_part(AST_Array* index) {
 	emit_typed(TYPED_SUB, KIND_S64, size, to, from);
 	emit_typed(TYPED_ADD, KIND_S64, size, size, constant(1));
 	set_jump(jump_to_end);
-
-	if (is_text) { //string is copied, so it can live longer than the original
-		auto declaration = types->find_declaration("substring", prelude);
-		if (declaration == NULL || declaration->value == NULL || declaration->value->type != AST_PROCEDURE) interpret->fail(index->token, "Prelude has no procedure substring");
-		int arguments = new_register(3);
-		emit(OP_MOVE, arguments, whole);
-		emit(OP_MOVE, arguments + 1, from);
-		emit(OP_MOVE, arguments + 2, size);
-		return build_call((AST_Procedure*)declaration->value, arguments, 3);
-	}
 
 	int data = whole;
 	if (is_view) {
@@ -1419,7 +1409,7 @@ void BytecodeBuilder::build_for(AST_For* ast_for) {
 	if (ast_for->each->type == AST_TYPESIZEOF && (ast_for->each->flags & AST_TYPESIZEOF_IS_MEMBERSOF)) return build_members_for(ast_for);
 	if (ast_for->each->type != AST_RANGE && types->enum_in_for(ast_for->each) == NULL) {
 		AST_Type* each_type = types->type_of(ast_for->each);
-		if (each_type->kind != AST_TYPE_ARRAY) return build_own_for(ast_for, each_type);
+		if (each_type->kind != AST_TYPE_ARRAY || types->is_text_part(each_type)) return build_own_for(ast_for, each_type);
 	}
 	auto one = [&]() { return constant(1); };
 	bool is_reversed = ast_for->flags & AST_FOR_FLAG_REVERSED;
@@ -2551,6 +2541,8 @@ int BytecodeBuilder::build_expression(AST_Expression* expression) {
 	interpret->fail(expression->token, "This can't be used as value");
 }
 
+const char* BytecodeBuilder::copy_hint(AST_Type* from, AST_Type* to) { return types->is_text_part(from) && types->is_basic(to, AST_Type_string) ? ", text.copy() makes string from char[..]" : ""; }
+
 int BytecodeBuilder::build_value(AST_Expression* expression, AST_Type* type, bool is_foreign) {
 	if (types->is_list(expression)) return build_list_value((AST_Block*)expression, type);
 	types->set_short(expression, type);
@@ -2601,7 +2593,7 @@ int BytecodeBuilder::build_value(AST_Expression* expression, AST_Type* type, boo
 			interpret->fail(expression->token, "This memory is only for reading, so it can't be used as '%s'", types->type_to_string(type).c_str());
 		if (types->is_integer(from) && types->is_integer(type) && types->const_int(expression, &number))
 			interpret->fail(expression->token, "Number %lld can't be converted to '%s'", number, types->type_to_string(type).c_str());
-		interpret->fail(expression->token, "Type '%s' can't be converted to '%s'", types->type_to_string(from).c_str(), types->type_to_string(type).c_str());
+		interpret->fail(expression->token, "Type '%s' can't be converted to '%s'%s", types->type_to_string(from).c_str(), types->type_to_string(type).c_str(), copy_hint(from, type));
 	}
 
 	return convert(value, from, type, false);
@@ -2610,7 +2602,7 @@ int BytecodeBuilder::build_value(AST_Expression* expression, AST_Type* type, boo
 //One of more values from the call
 int BytecodeBuilder::convert_returned(int reg, AST_Type* from, AST_Type* to, Token* token) {
 	if (types->can_convert(from, to, NULL) == CONVERSION_NONE)
-		interpret->fail(token, "Type '%s' can't be converted to '%s'", types->type_to_string(from).c_str(), types->type_to_string(to).c_str());
+		interpret->fail(token, "Type '%s' can't be converted to '%s'%s", types->type_to_string(from).c_str(), types->type_to_string(to).c_str(), copy_hint(from, to));
 	if (types->is_view(to) && types->is_fixed_array(from))
 		interpret->fail(token, "This array is only temporary, save it to variable before it's used as '%s'", types->type_to_string(to).c_str());
 	auto conversion = types->can_convert_alone(from, to, NULL) == CONVERSION_NONE ? types->find_conversion(from, to, false) : NULL;
@@ -2624,6 +2616,7 @@ int BytecodeBuilder::convert_returned(int reg, AST_Type* from, AST_Type* to, Tok
 int BytecodeBuilder::convert(int reg, AST_Type* from, AST_Type* to, bool is_cast) {
 	if (types->same_type(from, to)) return reg;
 
+	if (types->is_text_part(to) && types->is_basic(from, AST_Type_string)) return reg;
 	if (types->is_view(to) && types->is_fixed_array(from)) return build_view(reg, from);
 	if (types->is_read_only_view(to) && types->is_view(from) && types->can_cast_alone(from, to)) return reg;
 	if (types->is_view(from) && types->is_pointer(to)) {
@@ -2671,7 +2664,7 @@ int BytecodeBuilder::convert(int reg, AST_Type* from, AST_Type* to, bool is_cast
 		return result;
 	}
 
-	interpret->fail(where, "Type '%s' can't be converted to '%s'", types->type_to_string(from).c_str(), types->type_to_string(to).c_str());
+	interpret->fail(where, "Type '%s' can't be converted to '%s'%s", types->type_to_string(from).c_str(), types->type_to_string(to).c_str(), copy_hint(from, to));
 }
 
 int BytecodeBuilder::build_truth(AST_Expression* expression) {
@@ -2743,7 +2736,7 @@ int BytecodeBuilder::build_ident(AST_Ident* ident) {
 //Other prelude doesn't have to have join, then + is only normal operator
 AST_Procedure* BytecodeBuilder::find_join(AST_Operator* op) {
 	if (op->operation != BINOP_PLUS || find(prelude->expressions.begin(), prelude->expressions.end(), op) == prelude->expressions.end()) return NULL;
-	for (auto it : types->parameters(op->procedure)) if (!types->is_basic(types->type_of_declaration(it), AST_Type_string)) return NULL;
+	for (auto it : types->parameters(op->procedure)) if (!types->is_text(types->type_of_declaration(it))) return NULL;
 
 	for (auto it : prelude->expressions) {
 		if (it->type != AST_DECLARATION || ((AST_Declaration*)it)->param_list != NULL || ((AST_Declaration*)it)->ident->name->value != "join") continue;
@@ -2763,7 +2756,8 @@ AST_Procedure* BytecodeBuilder::find_join(AST_Operator* op) {
 
 void BytecodeBuilder::collect_texts(AST_Expression* expression, AST_Operator* op, vector<AST_Expression*>& parts) {
 	auto binary = (AST_Binary*)expression;
-	if (expression->type != AST_BINARY || binary->operation != BINOP_PLUS || types->find_operator(BINOP_PLUS, binary->left, binary->right, binary->token) != op) {
+	auto found = expression->type == AST_BINARY && binary->operation == BINOP_PLUS ? types->find_operator(BINOP_PLUS, binary->left, binary->right, binary->token) : NULL;
+	if (found == NULL || (found != op && find_join(found) == NULL)) { //there is one for string and one for char[..]
 		parts.push_back(expression);
 		return;
 	}
@@ -2799,6 +2793,7 @@ int BytecodeBuilder::build_join(AST_Binary* binary, AST_Operator* op) {
 			value = constant_string(text);
 			if (count == 1) return value;
 		}
+		else if (types->is_text_part(types->type_of(parts[i]))) value = build_expression(parts[i]);
 		else value = build_value(parts[i], interpret->type_string);
 		emit_typed(TYPED_STORE, kind_of(interpret->type_string), list, value, -1, (long long)index++ * size);
 	}
@@ -2962,7 +2957,7 @@ int BytecodeBuilder::build_compare(int left, int right, AST_Type* type, bool is_
 
 //Jumps away with the first difference. Values of structs and arrays are addresses
 void BytecodeBuilder::compare_parts(int left, int right, AST_Type* type, vector<int>& differences) {
-	if (!types->is_aggregate(type)) {
+	if (!types->is_aggregate(type) || types->is_text_part(type)) {
 		differences.push_back(emit(OP_JUMP_IF_NOT, -1, build_operation(BINOP_ISEQUAL, left, right, type)));
 		return;
 	}
@@ -3010,7 +3005,7 @@ void BytecodeBuilder::compare_parts(int left, int right, AST_Type* type, vector<
 int BytecodeBuilder::build_operation(int operation, int left, int right, AST_Type* type) {
 	int result = new_register();
 
-	if (types->is_basic(type, AST_Type_string)) {
+	if (types->is_text(type)) {
 		if (runtime != NULL) result = call_runtime("string_equal", { left, right });
 		else emit(OP_STRING_EQ, result, left, right);
 		if (operation == BINOP_ISNOTEQUAL) emit(OP_NOT, result, result);
@@ -3543,12 +3538,13 @@ void BytecodeBuilder::print_text(const string& text) {
 }
 
 void BytecodeBuilder::print_value(int value, AST_Type* type) {
+	if (types->is_text_part(type)) return print_basic(value, interpret->type_string);
 	if (!types->is_aggregate(type) || type->kind == AST_TYPE_UNION) return print_basic(value, type);
 
 	int saved_register = next_register;
 	Place place;
 	auto print_inside = [&]() {
-		bool is_text = types->is_basic(place.type, AST_Type_string);
+		bool is_text = types->is_text(place.type);
 		if (is_text) print_text("\"");
 		print_value(load(place), place.type);
 		if (is_text) print_text("\"");

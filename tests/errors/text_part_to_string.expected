@@ -1,0 +1,2 @@
+text_part_to_string.pyr:3
+Type 'char[..]' can't be converted to 'string', text.copy() makes string from char[..]

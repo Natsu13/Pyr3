@@ -2,7 +2,7 @@
   "name": "pyr3",
   "displayName": "Pyr3",
   "description": "Syntax highlighting, code completion and tests for the Pyr3 language",
-  "version": "0.3.26",
+  "version": "0.3.27",
   "publisher": "natsu13",
   "private": true,
   "engines": { "vscode": "^1.75.0" },

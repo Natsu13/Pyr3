@@ -72,6 +72,7 @@ const takes = (it, count) => {
 	const params = it.symbol.procedure.params, required = params.filter((param) => !param.many && !param.has_default).length;
 	return required < params.length && count >= required && (count <= params.length || params.some((param) => param.many));
 };
+const is_text = (type) => type && (type.k === 'name' ? type.name === 'string' : type.k === 'array' && type.size === '..' && type.of.k === 'name' && type.of.name === 'char');
 const basic = (name) => ({ is: 'value', type: { k: 'name', name }, ctx: null });
 
 // Context (ctx) says where a name is searched: file, position in it and types known from import or generic parameters
@@ -465,7 +466,7 @@ class Completer {
 				const is_part = doc.find(i + 1, doc.close.get(i), ['..']) < doc.close.get(i);	// a[1..2]
 				const whole = inner && this.resolve(inner.type, inner.ctx);
 				value = inner && this.element(inner);
-				if (value && is_part) value = value.type.name === 'char' && !value.ctx ? basic('string') : { is: 'value', type: { k: 'array', of: value.type, size: whole && whole.type.size === '..' ? '..' : '' }, ctx: value.ctx };
+				if (value && is_part) value = whole.type.k === 'name' && whole.type.name === 'string' ? { is: 'value', type: { k: 'array', of: { k: 'name', name: 'char' }, size: '..' }, ctx: null } : { is: 'value', type: { k: 'array', of: value.type, size: whole && whole.type.size === '..' ? '..' : '' }, ctx: value.ctx };
 				i = doc.close.get(i) + 1;
 			}
 			else break;
@@ -531,7 +532,7 @@ class Completer {
 			if (symbol.loop_index > 0) return basic('s64');
 			const element = array && this.element(array);
 			const each = array && this.resolve(array.type, array.ctx);
-			if (each && each.type.k === 'name' && each.type.name === 'string') return basic('rune');	// loop goes through whole letters
+			if (each && is_text(each.type)) return basic('rune');	// loop goes through whole letters
 			if (each && each.type.k === 'name' && (each.type.name === 'rune' || each.type.name === 'char')) return basic('u8');
 			return element && symbol.is_address ? { is: 'value', type: { k: 'pointer', to: element.type }, ctx: element.ctx } : element;
 		}
@@ -673,6 +674,7 @@ class Completer {
 		};
 		const fits = (it) => {
 			let type = it.symbol.procedure.params[0].type, need = '';
+			if (have === '' && base_name === 'string' && !is_own && is_text(type)) return true;	// string changes to char[..] alone
 			while (type && (type.k === 'pointer' || type.k === 'array')) {
 				need += type.k === 'pointer' ? '*' : '[';
 				type = type.to || type.of;

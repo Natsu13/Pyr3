@@ -1,0 +1,5 @@
+main :: () {
+	text := "hello";
+	part := text[1..3];
+	free(part.data);
+}

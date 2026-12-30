@@ -1161,8 +1161,8 @@ BIGGEST_ZOOM :: 2.5;
 rectangle :: (x: f64, y: f64, width: f64, height: f64) { Draw.rectangle((x - view_x) * zoom, (y - view_y) * zoom, width * zoom, height * zoom); }
 circle :: (x: f64, y: f64, radius: f64) { Draw.circle((x - view_x) * zoom, (y - view_y) * zoom, radius * zoom); }
 line :: (x1: f64, y1: f64, x2: f64, y2: f64, width: f64) { Draw.line((x1 - view_x) * zoom, (y1 - view_y) * zoom, (x2 - view_x) * zoom, (y2 - view_y) * zoom, max(width * zoom, 1.0)); }
-text :: (value: string, x: f64, y: f64, size: f64) { if size * zoom >= 5.0 { Draw.text(value, (x - view_x) * zoom, (y - view_y) * zoom, size * zoom); } }		//smaller can't be read
-text_width :: (value: string, size: f64) -> f64 { return Draw.text_width(value, size * zoom) / zoom; }
+text :: (value: char[..], x: f64, y: f64, size: f64) { if size * zoom >= 5.0 { Draw.text(value, (x - view_x) * zoom, (y - view_y) * zoom, size * zoom); } }		//smaller can't be read
+text_width :: (value: char[..], size: f64) -> f64 { return Draw.text_width(value, size * zoom) / zoom; }
 
 Place :: struct { x: f64; y: f64; }
 mouse_place :: () -> Place {

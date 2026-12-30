@@ -1,0 +1,5 @@
+open :: (name: string) { }
+main :: () {
+	text := "hello";
+	open(text[1..3]);
+}

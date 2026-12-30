@@ -198,6 +198,7 @@ from :: (value: $T) -> Value {
 	else {
 		result: Value;
 		#if T == string { result.kind = Kind.TEXT; result.text = if has_text(&value) then substring(value, 0, value.count) else new_text(0); }
+		else #if T == char[..] { result.kind = Kind.TEXT; result.text = value.copy(); }
 		else #if T == char { result.kind = Kind.TEXT; result.text = new_text(1); result.text.data[0] = value; }
 		else #if T == rune {
 			letter: char[4];
@@ -769,6 +770,7 @@ read_number :: (reader: *Reader, result: *Value) -> bool {
 write_member :: (text: *String.Builder, value: *$T, indent: string, depth: s64) {
 	#if T == Value { write_value(text, *value, indent, depth); }
 	else #if T == string { write_text(text, if has_text(value) then *value else ""); }
+	else #if T == char[..] { write_text(text, *value); }
 	else #if T == bool { String.add(text, *value); }
 	else #if T.is_enum { write_text(text, (*value).name); }
 	else #if T.is_variant {
@@ -874,7 +876,7 @@ new_line :: (text: *String.Builder, indent: string, depth: s64) {
 	for 1..depth { String.add(text, indent); }
 }
 
-write_text :: (text: *String.Builder, value: string) { write_letters(text, value.data, value.count); }
+write_text :: (text: *String.Builder, value: char[..]) { write_letters(text, cast(ptr) value, value.count); }
 write_letters :: (text: *String.Builder, data: *char, count: s64) {
 	String.add(text, "\"");
 	start := 0;		//normal letters are copied together

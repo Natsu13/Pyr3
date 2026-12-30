@@ -75,6 +75,9 @@ is_view :: (type: *Node) -> bool { return type.type_kind == TypeKind.ARRAY && ty
 //s64[3]
 is_fixed_array :: (type: *Node) -> bool { return type.type_kind == TypeKind.ARRAY && type.count >= 0; }
 //s64[..], the same in memory as s64[]
+//char[..], in memory it's the same as what string points to
+is_text_part :: (type: *Node) -> bool { return is_read_only_view(type) && is_basic(type.element, Basic.CHAR); }
+is_text :: (type: *Node) -> bool { return is_basic(type, Basic.STRING) || is_text_part(type); }
 is_read_only_view :: (type: *Node) -> bool { return type.type_kind == TypeKind.ARRAY && type.count == READ_ONLY_VIEW; }
 
 //Value is in memory behind s64[..] or it's result of #run
@@ -1566,7 +1569,7 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 		if values != 0 { return if declaration.index == 1 then type_s64 else values; }
 		type := type_of(each);
 		if is_failed { return type_failed; }
-		if type.type_kind != TypeKind.ARRAY { return own_for_type(declaration.of_for, type, declaration.index); }
+		if type.type_kind != TypeKind.ARRAY || is_text_part(type) { return own_for_type(declaration.of_for, type, declaration.index); }
 		if declaration.index == 1 { return type_s64; }
 		if has(declaration.of_for, IS_ADDRESS) { return make_pointer(type.element); }
 		return type.element;
@@ -1731,8 +1734,9 @@ resolve_member :: (binary: *Node) -> *Node {
 
 resolve_index :: (index: *Node) -> *Node {
 	type := type_of(index.type);
-	if index.count_value.kind == NodeKind.RANGE { //part is string for string and s64[] for the others
-		if is_basic(type, Basic.STRING) || is_failed { return type; }
+	if index.count_value.kind == NodeKind.RANGE { //part is char[..] for string and s64[] for the others
+		if is_failed { return type; }
+		if is_basic(type, Basic.STRING) { return make_array(type_char, READ_ONLY_VIEW); }
 		if type.element == 0 || is_basic(type.element, Basic.VOID) { fail(index.token, "Type '%' can't be divided to parts", type_to_string(type)); return type_failed; }
 		if type.type_kind == TypeKind.POINTER && index.count_value.right == 0 { fail(index.count_value.token, "Pointer doesn't know its end, it must be behind '..'"); }
 		if is_read_only_array(type, index.type) { return make_array(type.element, READ_ONLY_VIEW); }
@@ -1789,7 +1793,7 @@ resolve_binary :: (binary: *Node) -> *Node {
 			return type_bool;
 		}
 		case IS_MORE, IS_MORE_EQUAL, IS_LESS, IS_LESS_EQUAL {
-			if is_basic(common, Basic.STRING) || is_basic(common, Basic.TYPE) || is_procedure(common) { fail_operator(binary); }
+			if is_text(common) || is_basic(common, Basic.TYPE) || is_procedure(common) { fail_operator(binary); }
 			return type_bool;
 		}
 		case ADD, SUBTRACT {
@@ -1986,7 +1990,7 @@ check_comparable :: (type: *Node, token: *Token) {
 		it := type.members.items[i];
 		member := type_of_declaration(it);
 		while is_fixed_array(member) { member = member.element; }
-		if !is_aggregate(member) || find_own_compare(member) != 0 { continue; }
+		if !is_aggregate(member) || is_text_part(member) || find_own_compare(member) != 0 { continue; }
 		if member.type_kind == TypeKind.STRUCT { check_comparable(member, it.token); }
 		else { fail(it.token, "Member of type '%' can't be compared, so '%' can't be #compare", type_to_string(member), name); }
 		if is_failed { return; }
@@ -2007,6 +2011,8 @@ common_type :: (left_value: *Node, right_value: *Node, token: *Token) -> *Node {
 	left := type_of(left_value);
 	right := type_of(right_value);
 	if !is_aggregate(left) && !is_basic(left, Basic.VOID) && same_type(left, right) { return left; }
+
+	if is_text(left) && is_text(right) { return if is_text_part(left) then left else right; }
 
 	left_const := is_constant_number(left_value);
 	right_const := is_constant_number(right_value);
@@ -2093,6 +2099,7 @@ can_convert :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) -> s64 {
 //The same what does convert for cast
 can_cast_alone :: (from: *Node, to: *Node) -> bool {
 	if same_type(from, to) { return true; }
+	if is_text_part(to) && is_basic(from, Basic.STRING) { return true; }
 	if is_view(to) { return (is_fixed_array(from) || (is_view(from) && is_read_only_view(to))) && same_type(from.element, to.element); }
 	if is_procedure(from) { return is_pointer(to); }
 	if is_procedure(to) { return is_pointer(from) || is_integer(from); }
@@ -2190,6 +2197,7 @@ can_convert_alone :: (from: *Node, to: *Node, value: *Node, is_foreign: bool) ->
 		if procedure != 0 { return EXACT; }
 	}
 	if same_type(from, to) { return EXACT; }
+	if is_text_part(to) && is_basic(from, Basic.STRING) { return READ_ONLY; }
 	if is_view(to) {
 		if from.type_kind != TypeKind.ARRAY || !same_type(from.element, to.element) { return NO_CONVERSION; }
 		if is_read_only_view(to) { return READ_ONLY; }
@@ -2778,7 +2786,11 @@ resolve_call :: (call: *Node) -> *Node {
 		if is_failed { return procedure_failed; }
 		message := "No procedure '%' matches arguments (%)";
 		if is_ambiguous { message = "More procedures '%' match arguments (%)"; }
-		is_new := report_error(name, format(message, name.value, given, ""));
+		with_part := false;			//text[1..3] for string
+		needs_string := false;
+		for it: call.arguments.items.list() { if !is_list(it) && !is_short(it) && is_text_part(type_of(it)) { with_part = true; } }
+		for i: 0..candidates.count - 1 { if contains(procedure_to_string(candidates[i].procedure), ": string") { needs_string = true; } }
+		is_new := report_error(name, format(message, name.value, given, "") + (if with_part && needs_string then ", text.copy() makes string from char[..]" else ""));
 		for i: 0..candidates.count - 1 {
 			text := procedure_to_string(candidates[i].procedure);
 			if is_failed { break; }

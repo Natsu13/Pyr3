@@ -1,0 +1,4 @@
+main :: () {
+	text := "hello";
+	name: string = text[1..3];
+}

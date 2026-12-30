@@ -28,7 +28,7 @@ show_value :: (format: string, position: s64, value: $T) -> s64 {
 	if letter == 118 { runtime.print(value); return next; }	//v
 	is_text := letter == 115;	//s is for everything, numbers are as %d and the rest as %v
 
-	#if T == string {
+	#if T == string || T == char[..] {
 		if letter == 115 { show_text(&place, value); return next; }	//s
 	}
 	else #if T == bool {
@@ -152,11 +152,11 @@ show :: (data: *char, count: s64) {
 spaces :: (count: s64) { for i: 1..count { runtime.print(" "); } }
 
 //Decimals are the biggest count of characters
-show_text :: (place: *Place, text: string) {
+show_text :: (place: *Place, text: char[..]) {
 	count := text.count;
 	if place.decimals >= 0 { count = min(count, place.decimals); }
 	if !place.is_left { spaces(place.width - count); }
-	show(text.data, count);
+	show(cast(ptr) text, count);
 	if place.is_left { spaces(place.width - count); }
 }
 

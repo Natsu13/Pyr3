@@ -499,7 +499,7 @@ build_part :: (index: *Node) -> s64 {
 	range := index.count_value;
 	type := type_of(index.type);
 	is_text := is_basic(type, Basic.STRING);
-	in_view := is_view(type);
+	in_view := is_view(type) || is_text;	//string points to the same memory
 	if range.left != 0 && !is_integer(type_of(range.left)) { fail(range.left.token, "Index must be integer"); }
 	if range.right != 0 && !is_integer(type_of(range.right)) { fail(range.right.token, "Index must be integer"); }
 	if is_failed { return 0; }
@@ -521,7 +521,7 @@ build_part :: (index: *Node) -> s64 {
 	from := new_register();
 	if range.left != 0 { emit(Op.MOVE, from, build_value(range.left, type_s64, false)); } else { emit(Op.MOVE, from, constant(0)); }
 	count := -1;
-	if is_text || in_view {
+	if in_view {
 		count = new_register();
 		emit(Op.LOAD, Kind.S64, count, whole, -1, if is_text then STRING_COUNT else VIEW_COUNT);
 	}
@@ -539,8 +539,8 @@ build_part :: (index: *Node) -> s64 {
 	if count >= 0 {
 		checked := count;
 		known := 0;
-		if in_view { known = 1; }
-		if !is_text && !in_view { checked = -1; known = type.count; }
+		if in_view && !is_text { known = 1; }
+		if !in_view { checked = -1; known = type.count; }
 		check_index(from, checked, known);
 		check_index(to, checked, known);
 	}
@@ -549,23 +549,13 @@ build_part :: (index: *Node) -> s64 {
 	set_jump(jump_to_end);
 	if is_failed { return 0; }
 
-	if is_text { //string is copied, so it can live longer than the original
-		declaration := find_declaration("substring", prelude);
-		if declaration == 0 || declaration.value == 0 || declaration.value.kind != NodeKind.PROCEDURE { fail(index.token, "Prelude has no procedure substring"); return 0; }
-		arguments := new_registers(3);
-		emit(Op.MOVE, arguments, whole);
-		emit(Op.MOVE, arguments + 1, from);
-		emit(Op.MOVE, arguments + 2, size);
-		return build_call(declaration.value, arguments, 3);
-	}
-
 	data := whole;
 	if in_view {
 		data = new_register();
 		emit(Op.LOAD, Kind.U64, data, whole, -1);
 	}
 	start := new_register();
-	emit(Op.OFFSET, start, data, from, size_of(type.element));
+	emit(Op.OFFSET, start, data, from, if is_text then 1 else size_of(type.element));
 	view := new_register();
 	emit(Op.LOCAL_ADDRESS, view, -1, -1, new_memory(VIEW_SIZE));
 	emit(Op.STORE, Kind.U64, view, start, -1);
@@ -662,11 +652,13 @@ build_value :: (node: *Node, type: *Node, is_foreign: bool) -> s64 {
 fail_read_only :: (token: *Token, type: *Node) { fail(token, "This memory is only for reading, so it can't be used as '%'", type_to_string(type)); }
 
 fail_conversion :: (token: *Token, from: *Node, to: *Node) {
-	fail(token, "Type '%' can't be converted to '%'", type_to_string(from), type_to_string(to));
+	hint := if is_text_part(from) && is_basic(to, Basic.STRING) then ", text.copy() makes string from char[..]" else "";
+	fail(token, "Type '%' can't be converted to '%'" + hint, type_to_string(from), type_to_string(to));
 }
 
 convert :: (reg: s64, from: *Node, to: *Node, is_cast: bool) -> s64 {
 	if same_type(from, to) { return reg; }
+	if is_text_part(to) && is_basic(from, Basic.STRING) { return reg; }
 	if is_view(to) && is_fixed_array(from) { return build_view(reg, from); }
 	if is_read_only_view(to) && is_view(from) && can_cast_alone(from, to) { return reg; }
 	if is_view(from) && is_pointer(to) {
@@ -866,7 +858,7 @@ find_join :: (operator_node: *Node) -> *Node {
 	for i: 0..prelude.items.count - 1 { if prelude.items[i] == operator_node { is_in_prelude = true; } }
 	if !is_in_prelude { return 0; }
 	params := parameters(operator_node.procedure);
-	for i: 0..params.count - 1 { if !is_basic(type_of_declaration(params[i]), Basic.STRING) { return 0; } }
+	for i: 0..params.count - 1 { if !is_text(type_of_declaration(params[i])) { return 0; } }
 
 	for i: 0..prelude.items.count - 1 {
 		node := prelude.items[i];
@@ -888,7 +880,8 @@ find_join :: (operator_node: *Node) -> *Node {
 
 collect_texts :: (node: *Node, operator_node: *Node, parts: *Array(*Node)) {
 	if is_failed { return; }
-	if node.kind != NodeKind.BINARY || node.operation != ADD || find_operator(ADD, node.left, node.right, node.token) != operator_node {
+	found := if node.kind == NodeKind.BINARY && node.operation == ADD then find_operator(ADD, node.left, node.right, node.token) else 0;
+	if found == 0 || (found != operator_node && find_join(found) == 0) {	//there is one for string and one for char[..]
 		parts.add(node);
 		return;
 	}
@@ -930,6 +923,7 @@ build_join :: (binary: *Node, operator_node: *Node) -> s64 {
 			value = constant_string(text);
 			if count == 1 { return value; }
 		}
+		else if is_text_part(type_of(parts[i])) { value = build_expression(parts[i]); }
 		else { value = build_value(parts[i], type_string, false); }
 		if is_failed { return 0; }
 		emit(Op.STORE, kind_of(type_string), list, value, -1, index * size);
@@ -1044,7 +1038,7 @@ build_compare :: (left: s64, right: s64, type: *Node, is_equal: bool) -> s64 {
 //Jumps away with the first difference. Values of structs and arrays are addresses
 compare_parts :: (left: s64, right: s64, type: *Node, differences: *Array(s64)) {
 	if is_failed { return; }
-	if !is_aggregate(type) {
+	if !is_aggregate(type) || is_text_part(type) {
 		differences.add(emit(Op.JUMP_IF_NOT, -1, build_operation(IS_EQUAL, left, right, type)));
 		return;
 	}
@@ -1086,7 +1080,7 @@ compare_parts :: (left: s64, right: s64, type: *Node, differences: *Array(s64)) 
 
 build_operation :: (operation: s64, left: s64, right: s64, type: *Node) -> s64 {
 	result := new_register();
-	if is_basic(type, Basic.STRING) {
+	if is_text(type) {
 		result = call_runtime("string_equal", left, right);
 		if operation == IS_NOT_EQUAL { emit(Op.NOT, result, result); }
 		return result;
@@ -1478,14 +1472,15 @@ printed_types: Array(*Node);	//structs around the printed value, it can contain 
 print_text :: (text: string) { print_basic(constant_string(text), type_string); }
 
 print_inside :: (place: *Place) {
-	is_text := is_basic(place.type, Basic.STRING);
-	if is_text { print_text("\""); }
+	in_quotes := is_text(place.type);
+	if in_quotes { print_text("\""); }
 	print_value(load(place), place.type);
-	if is_text { print_text("\""); }
+	if in_quotes { print_text("\""); }
 }
 
 print_value :: (value: s64, type: *Node) {
 	if is_failed { return; }
+	if is_text_part(type) { print_basic(value, type_string); return; }
 	if !is_aggregate(type) || type.type_kind == TypeKind.UNION { print_basic(value, type); return; }
 
 	saved_register := next_register;

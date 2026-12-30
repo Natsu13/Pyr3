@@ -135,6 +135,10 @@ main :: () {
 	try("main :: () { Shapes.Color.~ }");
 	try("main :: () { color: Shapes.Color = .~ }");
 	try("main :: () { list: Shapes.Shape[5]; list[1].center.~; }");
+	try("main :: () { list: Shapes.Shape[5]; for it: list[1..2] { it.cen~ } }");
+	try("cut :: (text: char[..]) -> s64 { return 1; }\nmain :: () { name: string; name.cu~ }");
+	try("cut :: (text: char[..]) -> s64 { return 1; }\nmain :: () { part := \"text\"[1..2]; part.cu~ }");
+	try("main :: () { part := \"text\"[1..2]; part.co~ }");
 	//Nothing is offered there
 	try("main :: () { //sp~ }");
 	try("main :: () { a := \"sp~\"; }");

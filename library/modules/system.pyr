@@ -134,7 +134,7 @@ else #if OS == Windows || OS == Web {	//in the browser it's error when the progr
 	WriteFile :: (file: ptr, data: ptr, size: u32, count: *u32, overlapped: ptr) -> s32 #foreign "kernel32.dll";
 	CloseHandle :: (file: ptr) -> s32 #foreign "kernel32.dll";
 	DeleteFileW :: (name: ptr) -> s32 #foreign "kernel32.dll";
-	MultiByteToWideChar :: (page: u32, flags: u32, from: string, from_count: s32, to: ptr, to_count: s32) -> s32 #foreign "kernel32.dll";
+	MultiByteToWideChar :: (page: u32, flags: u32, from: ptr, from_count: s32, to: ptr, to_count: s32) -> s32 #foreign "kernel32.dll";
 	GetTempPathW :: (size: u32, name: ptr) -> u32 #foreign "kernel32.dll";
 	GetFinalPathNameByHandleW :: (file: ptr, name: ptr, size: u32, flags: u32) -> u32 #foreign "kernel32.dll";
 	FindFirstFileW :: (name: ptr, data: ptr) -> ptr #foreign "kernel32.dll";

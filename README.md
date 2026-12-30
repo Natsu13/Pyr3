@@ -332,7 +332,7 @@ Procedures from prelude are compiled only when they are used.
 - output: `print`, `println`, also with values in the text, `format` gives it as new string, see below
 - numbers: `PI`, `min`, `max`, `abs`, `clamp`
 - memory: `malloc`, `free`, `copy_memory`, `take`, `use_memory`, `assert`
-- strings: `+`, `concat`, `join`, `new_text`, `substring`, `find`, `contains`, `starts_with`, `ends_with`, `is_digit`, `to_string`, `to_number`
+- strings: `copy`, `+`, `concat`, `join`, `new_text`, `substring`, `find`, `contains`, `starts_with`, `ends_with`, `is_digit`, `to_string`, `to_number`
 
 ### Print with values
 ```
@@ -848,7 +848,11 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - `list.data` is error, address for `#foreign` procedure is given alone and otherwise it must be written by hand, `cast(ptr) list`.
   - When there is `show` for both `s64[]` and `s64[..]`, the first one is used for everything what can be changed.
 - `a[1..3]` is part of array as `s64[]`, both ends are included as in `for`. `a[2..]` goes to the end and `a[..3]` from the start, `a[2..1]` is empty.
-  Nothing is copied, so change is visible in the original. Part of string is new string: `"hello"[1..3]` is `ell`. Pointer needs the end, `pointer[0..9]`.
+  Nothing is copied, so change is visible in the original. Pointer needs the end, `pointer[0..9]`.
+- `text[1..3]` is part of string as `char[..]`, `"hello"[1..3]` is `ell`. It only shows the letters and nothing is copied, so it can be used only as long as the original text exists.
+  - `name := text[1..3].copy();` is own new `string`, `free(name.data)` frees it. `substring(text, 1, 3)` makes also copy, it has start and count.
+  - `char[..]` works as text: `println(part)`, `%s`, `part == "ell"`, `switch part { case "ell" { } }`, `part + "!"` (new string), `for letter: part` goes by whole letters.
+  - `string` changes to `char[..]` alone, so `show :: (text: char[..])` takes both and `find`, `contains`, `starts_with`, `ends_with`, `to_number` and module `string` too. Back it's only by `copy()`.
 - `for it: { ".exe", ".pdb" } { }` goes through values written directly there. All must have the same type, `{ 1, 2 }` and `.Red` take it from the first value which has some:
   `for it: { Point { 1, 2 }, { 3, 4 } } { }`. Values which must be freed have to be in variables.
 - `for *it: list { it.x = 1; }` gives pointer to the element, so it can be changed. Number is `*it += 1;`.

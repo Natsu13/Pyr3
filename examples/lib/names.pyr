@@ -510,11 +510,30 @@ is_known :: (type: Type) -> bool { return type.source != 0; }
 basic_type :: (name: string) -> Type {
 	it := load("basic types");
 	if it == 0 {
-		all := "string s64 f64 bool *char";
+		all := "string s64 f64 bool *char rune char[..]";
 		it = add_source("basic types", all);
 	}
 	for i: 0..it.tokens.count - 1 { if is_at(it, i, name) { return { it, i, 0, 0, 0 }; } }
 	return unknown_type;
+}
+
+//text[1..3]
+text_part :: () -> Type {
+	type := basic_type("[");
+	type.token--;
+	return type;
+}
+is_text_part :: (type: Type) -> bool {
+	last := last_of(type);
+	return type.taken == 0 && type.added == 0 && is_at(type.source, last, "char") && is_at(type.source, last + 1, "[") && is_at(type.source, last + 2, "..");
+}
+//Type of list[1..3]
+part_of :: (type: Type) -> Type {
+	if is_text(followed(type)) { return text_part(); }
+	if arrays_of(followed(type)) > 0 { return type; }
+	type = element_of(type);
+	type.added++;
+	return type;
 }
 
 skip_pointers :: (type: Type) -> s64 {
@@ -852,7 +871,8 @@ type_of :: (it: *Source, symbol: *Symbol) -> Type {
 	if is_at(it, value.next, "..") { return basic_type("s64"); }
 	own, is_own := own_loop(value.type, it, symbol.index);
 	if is_own { return own; }
-	return if symbol.index == 0 then element_of(value.type) else basic_type("s64");
+	if symbol.index > 0 { return basic_type("s64"); }
+	return if is_text_part(value.type) then basic_type("rune") else element_of(value.type);
 }
 
 symbol_value :: (it: *Source, symbol: *Symbol, next: s64) -> Value {
@@ -911,7 +931,10 @@ evaluate :: (it: *Source, start: s64, end: s64, index: s64) -> Value {
 	while value.kind != .Unknown && value.next < end {
 		next := value.next;
 		if is_at(it, next, ".") && is_name(it, next + 1) { value = member_of(it, value, next + 1); }
-		else if is_at(it, next, "[") { value = object(element_of(value.type), at(it, next).other + 1); }
+		else if is_at(it, next, "[") {
+			is_part := is_at(it, find_symbol(it, next + 1, "..", "]"), "..");
+			value = object(if is_part then part_of(value.type) else element_of(value.type), at(it, next).other + 1);
+		}
 		else if is_at(it, next, "(") {
 			after := at(it, next).other + 1;
 			if value.kind == .Procedure {
@@ -984,6 +1007,7 @@ is_method_of :: (it: *Source, symbol: *Symbol, type: Type) -> bool {
 	first := symbol.value + 1;
 	if !is_name(it, first) || !is_at(it, first + 1, ":") { return false; }
 	wanted: Type = { it, first + 2, 0, 0, 0 };
+	if is_text(type) && is_text_part(wanted) { return true; }	//string changes to char[..] alone
 	arrays := arrays_of(type) > 0;
 	if arrays != (arrays_of(wanted) > 0) { return false; }
 	i := skip_pointers(wanted);

@@ -133,6 +133,8 @@ public:
 	bool is_short(AST_Expression* expression);			//.Pear, its enum must be known from the place around
 	void set_short(AST_Expression* expression, AST_Type* type);	//changes .Pear to Fruit.Pear
 	void set_short_side(AST_Expression* left, AST_Expression* right);
+	bool is_text_part(AST_Type* type);		//char[..], in memory it's the same as what string points to
+	bool is_text(AST_Type* type) { return is_basic(type, AST_Type_string) || is_text_part(type); }
 	void set_list(AST_Expression*& expression, AST_Type* type);	//changes { 1, 2 } to Point { 1, 2 }
 	void set_list_side(AST_Expression*& left, AST_Expression*& right);
 	void set_list_in_for(AST_For* ast_for);

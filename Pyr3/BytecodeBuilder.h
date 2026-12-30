@@ -242,6 +242,7 @@ private:
 	void store(const Place& place, int value);
 
 	int build_expression(AST_Expression* expression);	//register with value, or with address for struct and array
+	const char* copy_hint(AST_Type* from, AST_Type* to);
 	int build_value(AST_Expression* expression, AST_Type* type, bool is_foreign = false); //the same converted to type
 	int build_truth(AST_Expression* expression);		//0 or 1
 	int keep_value(int reg, AST_Expression* next);

@@ -168,7 +168,7 @@ draw :: (it: *Face, code: s64, size: f64) -> Letter {
 
 //For the whole text:  i := 0;  code: s64;  while i < text.count { code, i = Font.next_letter(text, i); }
 //Unicode number and place of the next one, wrong bytes are taken alone
-next_letter :: (value: string, place: s64) -> s64, s64 { return next_rune(value, place); }
+next_letter :: (value: char[..], place: s64) -> s64, s64 { return next_rune(value, place); }
 
 // ---------------------------------------- reading
 //Behind the end are zeros, so damaged file can't end the program

@@ -1,0 +1,2 @@
+text_part_argument.pyr:4
+No procedure 'open' matches arguments (char[..]), text.copy() makes string from char[..]

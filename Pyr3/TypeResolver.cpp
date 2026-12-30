@@ -52,6 +52,8 @@ bool TypeResolver::is_fixed_array(AST_Type* type) {
 	return type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count >= 0;
 }
 
+bool TypeResolver::is_text_part(AST_Type* type) { return is_read_only_view(type) && is_basic(((AST_Array*)type)->element, AST_Type_char); }
+
 bool TypeResolver::is_read_only_view(AST_Type* type) {
 	return type->kind == AST_TYPE_ARRAY && ((AST_Array*)type)->count == READ_ONLY_VIEW;
 }
@@ -1472,7 +1474,7 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 		auto ast_enum = enum_in_for(each);
 		if (ast_enum != NULL) return declaration->index == 1 ? (AST_Type*)interpret->type_s64 : ast_enum;
 		AST_Type* type = type_of(each);
-		if (type->kind != AST_TYPE_ARRAY) return own_for_type(declaration->belongs_to_for, type, declaration->index);
+		if (type->kind != AST_TYPE_ARRAY || is_text_part(type)) return own_for_type(declaration->belongs_to_for, type, declaration->index);
 		if (declaration->index == 1) return interpret->type_s64;
 		AST_Type* element = ((AST_Array*)type)->element;
 		return declaration->belongs_to_for->flags & AST_FOR_FLAG_ADDRESS ? make_pointer(element) : element;
@@ -1632,8 +1634,8 @@ AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
 
 AST_Type* TypeResolver::resolve_index(AST_Array* index) {
 	AST_Type* type = type_of(index->point_to);
-	if (index->size->type == AST_RANGE) { //part is string for string and s64[] for the others
-		if (is_basic(type, AST_Type_string)) return type;
+	if (index->size->type == AST_RANGE) { //part is char[..] for string and s64[] for the others
+		if (is_basic(type, AST_Type_string)) return make_array(interpret->type_char, READ_ONLY_VIEW);
 		AST_Type* element = pointed_type(type);
 		if (element == NULL || is_basic(element, AST_Type_void)) interpret->fail(index->token, "Type '%s' can't be divided to parts", type_to_string(type).c_str());
 		if (type->kind == AST_TYPE_POINTER && ((AST_Range*)index->size)->to == NULL) interpret->fail(index->size->token, "Pointer doesn't know its end, it must be behind '..'");
@@ -1698,7 +1700,7 @@ AST_Type* TypeResolver::resolve_binary(AST_Binary* binary) {
 	case BINOP_GREATEREQUAL:
 	case BINOP_LESS:
 	case BINOP_LESSEQUAL:
-		if (is_basic(common, AST_Type_string) || is_basic(common, AST_Type_definition) || is_procedure(common)) break;
+		if (is_text(common) || is_basic(common, AST_Type_definition) || is_procedure(common)) break;
 		return interpret->type_bool;
 	case BINOP_PLUS:
 	case BINOP_MINUS: {
@@ -1759,7 +1761,7 @@ void TypeResolver::check_comparable(AST_Struct* type, Token* token) {
 	for (auto it : type->members->expressions) {
 		AST_Type* member = type_of_declaration((AST_Declaration*)it);
 		while (is_fixed_array(member)) member = ((AST_Array*)member)->element;
-		if (!is_aggregate(member) || find_own_compare(member) != NULL) continue;
+		if (!is_aggregate(member) || is_text_part(member) || find_own_compare(member) != NULL) continue;
 		if (member->kind == AST_TYPE_STRUCT) check_comparable((AST_Struct*)member, it->token);
 		else interpret->fail(it->token, "Member of type '%s' can't be compared, so '%s' can't be #compare", type_to_string(member).c_str(), name.c_str());
 	}
@@ -1779,6 +1781,8 @@ AST_Type* TypeResolver::common_type(AST_Expression* left_value, AST_Expression* 
 	AST_Type* left = type_of(left_value);
 	AST_Type* right = type_of(right_value);
 	if (!is_aggregate(left) && !is_basic(left, AST_Type_void) && same_type(left, right)) return left;
+
+	if (is_text(left) && is_text(right)) return is_text_part(left) ? left : right;
 
 	bool left_const = is_constant_number(left_value);
 	bool right_const = is_constant_number(right_value);
@@ -1857,6 +1861,7 @@ Conversion TypeResolver::can_convert(AST_Type* from, AST_Type* to, AST_Expressio
 //The same what does BytecodeBuilder::convert for cast
 bool TypeResolver::can_cast_alone(AST_Type* from, AST_Type* to) {
 	if (same_type(from, to)) return true;
+	if (is_text_part(to) && is_basic(from, AST_Type_string)) return true;
 	if (is_view(to)) return (is_fixed_array(from) || (is_view(from) && is_read_only_view(to))) && same_type(pointed_type(from), pointed_type(to));
 	if (is_procedure(from)) return is_pointer(to);
 	if (is_procedure(to)) return is_pointer(from) || is_integer(from);
@@ -1932,6 +1937,7 @@ void TypeResolver::check_conversion(AST_Block* module, AST_Operator* conversion)
 Conversion TypeResolver::can_convert_alone(AST_Type* from, AST_Type* to, AST_Expression* value, bool is_foreign) {
 	if (is_procedure(to) && value != NULL && procedure_value(value, to) != NULL) return CONVERSION_EXACT;
 	if (same_type(from, to)) return CONVERSION_EXACT;
+	if (is_text_part(to) && is_basic(from, AST_Type_string)) return CONVERSION_READ_ONLY;
 	if (is_view(to)) {
 		if (from->kind != AST_TYPE_ARRAY || !same_type(pointed_type(from), pointed_type(to))) return CONVERSION_NONE;
 		if (is_read_only_view(to)) return CONVERSION_READ_ONLY;
@@ -2450,8 +2456,11 @@ AST_Procedure* TypeResolver::resolve_call(AST_Unary* call) {
 
 	if (best == NULL || ambiguous) {
 		string given = given_arguments(call);
-		interpret->report_error(name, ambiguous ? "More procedures '%s' match arguments (%s)" : "No procedure '%s' matches arguments (%s)",
-			name->value.c_str(), given.c_str());
+		bool with_part = false, needs_string = false; //text[1..3] for string
+		for (auto it : call->arguments->expressions) if (!is_list(it) && !is_short(it) && is_text_part(type_of(it))) with_part = true;
+		for (auto& it : candidates) if (procedure_to_string(it.procedure).find(": string") != string::npos) needs_string = true;
+		interpret->report_error(name, ambiguous ? "More procedures '%s' match arguments (%s)" : "No procedure '%s' matches arguments (%s)%s",
+			name->value.c_str(), given.c_str(), with_part && needs_string ? ", text.copy() makes string from char[..]" : "");
 		for (auto& it : candidates) interpret->report_info(it.procedure->token, "%s", procedure_to_string(it.procedure).c_str());
 		throw CompileError();
 	}

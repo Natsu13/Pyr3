@@ -270,10 +270,13 @@ complete('all :: (type: typeof($T)) { list := membersof(T); it := list[0]; | }',
 complete(TYPES + 'main :: () { p: Point; for it, name: membersof(p) { | } }', 'it', 'name: string');
 complete(TYPES + 'make :: (type: typeof($T)) -> *T { }\nmain :: () { p := make(Point); | }', 'p: *Point');
 complete(TYPES + 'main :: () { list: Point[5]; for it: list[1..2] { it.| } }', 'x: s64');
+complete('main :: () { text := "text"; part := text[1..2]; own := part.copy(); is_same := text.starts_with("t"); for letter: part { | } }', 'part: char[..]', 'own: string', 'is_same: bool', 'letter: rune');
+complete('main :: () { text := "text"; text[1..2].| }', 'count: s64', 'copy', 'find', 'contains');
+complete('main :: () { text := "text"; text.| }', 'count: s64', 'copy', 'find');
 complete(TYPES + 'main :: () { for it, i: { Point { 1, 2 }, { 3, 4 } } { it.| } }', 'x: s64');
 complete(TYPES + 'main :: () { for it, i: { "a", "b" } { | } }', 'it: string', 'i: s64');
 complete(TYPES + 'main :: () { p: Point; for *it: { p, p } { it.| } }', 'x: s64');
-complete(TYPES + 'main :: () { list: Point[5]; a := list[1..]; b := "text"[1..2]; c := \'}\'; d := if c == \'"\' then 1.5 else 2; e := 0b101; f := ~e; | }', 'a: Point[]', 'b: string', 'c: char', 'd: f64', 'e: s64', 'f: s64');
+complete(TYPES + 'main :: () { list: Point[5]; a := list[1..]; b := "text"[1..2]; c := \'}\'; d := if c == \'"\' then 1.5 else 2; e := 0b101; f := ~e; | }', 'a: Point[]', 'b: char[..]', 'c: char', 'd: f64', 'e: s64', 'f: s64');
 complete(TYPES + 'main :: () { a := 1; a <<= 2; a ^= 1; p: Point = { | } }', 'x =: s64', 'y =: float');
 complete(TYPES + 'show :: (count: s64, p: Point) { }\nmain :: () { show(1, { x = 1, | }) }', 'y =: float');
 complete(TYPES + 'main :: () { list: Point[] = { { 1 }, { | } } }', 'x =: s64');

@@ -17,6 +17,10 @@ main :: () { s: Shapes.Shape; s.paint(.G~); }   Green
 main :: () { Shapes.Color.~ }   Red Green Blue
 main :: () { color: Shapes.Color = .~ }   Red Green Blue
 main :: () { list: Shapes.Shape[5]; list[1].center.~; }   x<f64> y<f64>
+main :: () { list: Shapes.Shape[5]; for it: list[1..2] { it.cen~ } }   center<Point>
+cut :: (text: char[..]) -> s64 { return 1; } main :: () { name: string; name.cu~ }   cut<(text: char[..]) -> s64>
+cut :: (text: char[..]) -> s64 { return 1; } main :: () { part := "text"[1..2]; part.cu~ }   cut<(text: char[..]) -> s64>
+main :: () { part := "text"[1..2]; part.co~ }   count
 main :: () { //sp~ }  
 main :: () { a := "sp~"; }  
 main :: () { a := 5~; }  

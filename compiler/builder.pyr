@@ -1309,7 +1309,7 @@ build_for :: (node: *Node) {
 	if node.each.kind != NodeKind.RANGE && enum_in_for(node.each) == 0 {
 		each_type := type_of(node.each);
 		if is_failed { return; }
-		if each_type.type_kind != TypeKind.ARRAY { build_own_for(node, each_type); return; }
+		if each_type.type_kind != TypeKind.ARRAY || is_text_part(each_type) { build_own_for(node, each_type); return; }
 	}
 	key := loop_variable(node.key);
 	is_reversed := has(node, IS_REVERSED);

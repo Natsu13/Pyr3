@@ -49,6 +49,14 @@ string MemoryDebuger::address_to_string(const char* address) {
 	return "";
 }
 
+static string text_to_string(const char* data, long long size) {
+	char buffer[60];
+	size_t count = (size_t)min(size, (long long)sizeof(buffer));
+	if (count > 0 && !read_memory(data, buffer, count)) return "invalid string " + pointer_to_text(data);
+	string output = Utils::quote(buffer, count, count);
+	return (size_t)size > count ? output + "... (" + to_string(size) + ")" : output;
+}
+
 string MemoryDebuger::value_to_string(AST_Type* type, const char* address, int depth) {
 	if (type->kind == AST_TYPE_VARIANT) { //Circle(2.5)
 		auto variant = (AST_Struct*)type;
@@ -77,6 +85,7 @@ string MemoryDebuger::value_to_string(AST_Type* type, const char* address, int d
 				if (view.count < 0) return "invalid array";
 				address = view.data;
 				count = view.count;
+				if (types->is_text_part(type)) return text_to_string(address, count);
 			}
 			for (long long i = 0; i < count && i < MAX_ITEMS; i++)
 				text += (i > 0 ? ", " : "") + value_to_string(array->element, address + i * types->size_of(array->element), depth + 1);
@@ -128,11 +137,7 @@ string MemoryDebuger::value_to_string(AST_Type* type, const char* address, int d
 		StringValue text;
 		if (value._u64 == 0) return "\"\"";
 		if (!read_memory(to_address(value), &text, sizeof(text)) || text.count < 0) return "invalid string " + pointer_to_text(to_address(value));
-		char buffer[60];
-		size_t count = (size_t)min(text.count, (long long)sizeof(buffer));
-		if (count > 0 && !read_memory(text.data, buffer, count)) return "invalid string " + pointer_to_text(to_address(value));
-		string output = Utils::quote(buffer, count, count);
-		return (size_t)text.count > count ? output + "... (" + to_string(text.count) + ")" : output;
+		return text_to_string(text.data, text.count);
 	}
 
 	if (types->is_integer(type)) {

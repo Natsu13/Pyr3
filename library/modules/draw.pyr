@@ -142,7 +142,7 @@ image :: (it: Image, x: f64, y: f64, width: f64, height: f64, part: Part = { }, 
 
 // ---------------------------------------- text
 //x, y is the left upper corner, size is height of the font in pixels. New line is under it
-text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
+text :: (value: char[..], x: f64, y: f64, size: f64 = 20.0) {
 	real_size := size * camera_zoom;		//enlarged letters are sharp too
 	number := size_of(real_size);
 	scale := real_size / cast(f64) number;
@@ -178,7 +178,7 @@ font :: (face: Font.Face) { used_font = face; }
 line_height :: (size: f64 = 20.0) -> f64 { return round(size * 1.35); }
 
 //Of the longest line
-text_width :: (value: string, size: f64 = 20.0) -> f64 {
+text_width :: (value: char[..], size: f64 = 20.0) -> f64 {
 	number := size_of(size);
 	result := cast(f64) 0.0;
 	width := cast(f64) 0.0;
@@ -403,8 +403,7 @@ row_height := 0;
 
 size_of :: (size: f64) -> s64 { return min(max(cast(s64) round(size), 1), LARGEST_LETTER); }
 
-//Part of the text is new string, so it's made only for new letter
-find_letter :: (value: string, first: s64, last: s64, code: s64, size: s64) -> Letter {
+find_letter :: (value: char[..], first: s64, last: s64, code: s64, size: s64) -> Letter {
 	key := (used_font.number << 21 | code) * 1024 + size;
 	known, is_known := letters.get(key);
 	if is_known { return known; }
@@ -460,10 +459,10 @@ keep_letter :: (it: *Letter, pixels: *u8, row: s64, whole_width: s64, whole_heig
 clear_bytes :: (to: *u8, size: s64) { for i: 0..size - 1 { to[i] = 0; } }
 
 #if OS == Windows || OS == Web {
-	letter_of_system :: (value: string, code: s64, size: s64) -> Letter { return cut_letter(value, size); }
+	letter_of_system :: (value: char[..], code: s64, size: s64) -> Letter { return cut_letter(value, size); }
 
 	//Letter from the system is drawn to the middle of bigger square and only the used part is taken from it
-	cut_letter :: (value: string, size: s64) -> Letter {
+	cut_letter :: (value: char[..], size: s64) -> Letter {
 		side := size * 4;
 		base_x := size;
 		base_y := size * 5 / 2;
@@ -496,8 +495,8 @@ clear_bytes :: (to: *u8, size: s64) { for i: 0..size - 1 { to[i] = 0; } }
 #if OS == Web {
 	web_draw_letter :: (text: ptr, count: s64, size: s32, x: s32, y: s32, side: s32, to: ptr) -> s32 #foreign "web";		//width * 64
 
-	system_letter :: (value: string, size: s64, x: s64, y: s64, side: s64, to: *u8) -> f64 {
-		return cast(f64) web_draw_letter(value.data, value.count, cast(s32) size, cast(s32) x, cast(s32) y, cast(s32) side, to) / 64.0;
+	system_letter :: (value: char[..], size: s64, x: s64, y: s64, side: s64, to: *u8) -> f64 {
+		return cast(f64) web_draw_letter(cast(ptr) value, value.count, cast(s32) size, cast(s32) x, cast(s32) y, cast(s32) side, to) / 64.0;
 	}
 }
 else #if OS == Windows {
@@ -515,9 +514,9 @@ else #if OS == Windows {
 	GetTextExtentPoint32W :: (place: ptr, text: ptr, count: s32, size: *s32) -> s32 #foreign "gdi32.dll";
 	GdiFlush :: () -> s32 #foreign "gdi32.dll";
 
-	system_letter :: (value: string, size: s64, x: s64, y: s64, side: s64, to: *u8) -> f64 {
+	system_letter :: (value: char[..], size: s64, x: s64, y: s64, side: s64, to: *u8) -> f64 {
 		wide: u16[8];
-		units := MultiByteToWideChar(65001, 0, value, cast(s32) value.count, wide.data, 8);
+		units := MultiByteToWideChar(65001, 0, cast(ptr) value, cast(s32) value.count, wide.data, 8);
 		info: s32[11];			//32 bits for pixel, rows from the upper one
 		info[0] = 40;
 		info[1] = cast(s32) side;
@@ -565,7 +564,7 @@ else #if OS == Linux {
 	faces: Font.Face[12];
 	is_tried: bool[12];
 
-	letter_of_system :: (value: string, code: s64, size: s64) -> Letter {
+	letter_of_system :: (value: char[..], code: s64, size: s64) -> Letter {
 		first := -1;
 		for i: 0..FONTS.count - 1 {
 			if !is_tried[i] { is_tried[i] = true; read_font(i); }
