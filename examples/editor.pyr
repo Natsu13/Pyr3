@@ -5,6 +5,7 @@
 //Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
+//Errors are also underlined in the text until their line is changed or the program runs again
 //More files are in tabs: Ctrl+Tab goes to the next one, Ctrl+W closes it. The compiler is found alone or by --compiler=Release/Pyr3.exe behind the file
 //The text itself is in lib/document.pyr and its colors in lib/colors.pyr, here is only the window
 #if OS == Web { #compile_error("Files can't be opened in the browser"); }
@@ -77,6 +78,23 @@ compiler := "";
 output: Document.Document;	//what the program printed
 output_top := 0.0;
 is_output_shown := false;
+is_output_active := false;	//the last click was there, so Ctrl+C is for it
+is_output_selecting := false;
+
+//Error in the text. When lines are added or removed above it, it's found by its line
+Mark :: struct {
+	file: string;
+	message: string;
+	line: s64;
+	at: s64;
+	count: s64;					//how many bytes are wrong
+	content: String.Builder;	//of the line
+	is_known: bool;				//content is there
+	is_shown: bool;
+}
+marks: Array(Mark);
+marks_version := -1;
+MOST_MARKS :: 100;
 
 size := 0.0;			//of letters
 height := 0.0;			//of line
@@ -191,6 +209,7 @@ show_tab :: (index: s64) {
 forget_known :: () {
 	text.first_changed = 0;
 	brackets_version = -1;
+	marks_version = -1;
 	found_version = -1;
 	is_followed = false;
 	is_selecting = false;
@@ -255,6 +274,9 @@ run :: () {
 	program.stop();
 	output.load("");
 	output_top = 0.0;
+	is_output_active = false;
+	is_output_selecting = false;
+	forget_marks();
 	is_output_shown = true;
 	is_followed = true;
 	program_file = name;
@@ -283,10 +305,11 @@ read_program :: () {
 	if count > 0 {
 		is_at_end := output_top >= largest_output_top() - 1.0;
 		output.put(output.end(), printed.data, count);
-		if output.lines.count > MOST_OUTPUT { output.take({ 0, 0 }, { output.lines.count - MOST_OUTPUT / 2, 0 }); }
+		if output.lines.count > MOST_OUTPUT { output.take({ 0, 0 }, { output.lines.count - MOST_OUTPUT / 2, 0 }); output.move_to(output.end()); }
 		if is_at_end { output_top = largest_output_top(); }
 	}
 	if program.is_running { return; }
+	if program.code != 0 { read_marks(); }
 	result: String.Builder;
 	String.add(&result, if program.code == 0 then "Finished in " else "Ended with error in ");
 	tenths := cast(s64) round((Time.clock() - program_start) * 10.0);
@@ -310,8 +333,8 @@ place_in_output :: (line: s64) -> Places.Place, s64 {
 	return nothing, -1;
 }
 
-open_place :: (place: Places.Place, line: s64) {
-	searched := place.name_from(Document.view(output.lines.data + line));
+//Only name is in the output
+path_of :: (searched: string) -> string, bool {
 	file := program_file;
 	is_found := Folder.name_of(program_file) == searched;
 	if !is_found {
@@ -323,11 +346,133 @@ open_place :: (place: Places.Place, line: s64) {
 		if is_found && folder == "" { file = file.substring(2, file.count); }
 	}
 	if !is_found { file, is_found = Places.find_file(Folder.join(Folder.folder_of(compiler), "modules"), searched, 0); }
+	return file, is_found;
+}
+
+open_place :: (place: Places.Place, line: s64) {
+	searched := place.name_from(Document.view(output.lines.data + line));
+	file, is_found := path_of(searched);
 	if !is_found { say("File wasn't found: " + searched, true); return; }
 	open(file);
 	text.move_to({ place.line - 1, place.column - 1 });
 	follow();
 	show_in_middle(place.line - 1);
+}
+
+// ---------------------------------------- errors in the text
+forget_marks :: () {
+	for *it: marks {
+		String.free(&it.content);
+		free(it.message.data);
+	}
+	marks.clear();
+	marks_version = -1;
+}
+
+ERROR :: "error: ";
+
+read_marks :: () {
+	for i: 0..output.lines.count - 1 {
+		if marks.count >= MOST_MARKS { return; }
+		line := Document.view(output.lines.data + i);
+		start := find(line, ERROR);
+		if start < 0 { continue; }
+		place, is_place := Places.find_place(line);
+		if !is_place || place.start != 0 { continue; }
+		message := line.substring(start + ERROR.count, line.count);
+		is_ours := add_mark(place, i, message, size_of_error(i + 1));
+		if is_ours { continue; }
+		//The error is in the library, so the first place which called it is wrong
+		for q: i + 1..min(i + 50, output.lines.count - 1) {
+			line = Document.view(output.lines.data + q);
+			if find(line, ERROR) >= 0 { break; }
+			called, is_called := Places.find_place(line);
+			if is_called && add_mark(called, q, message.substring(0, message.count), 1) { break; }
+		}
+	}
+}
+
+//Below the error is its line and then ^~~~
+size_of_error :: (line: s64) -> s64 {
+	for i: line..min(line + 1, output.lines.count - 1) {
+		it := output.lines.data + i;
+		at := 0;
+		while at < it.count && (it.data[at] == ' ' || it.data[at] == '|') { at++; }
+		if at == it.count || it.data[at] != '^' { continue; }
+		size := 1;
+		while at + size < it.count && it.data[at + size] == '~' { size++; }
+		return size;
+	}
+	return 1;
+}
+
+//Returns if the file isn't from the library. The message belongs to the mark
+add_mark :: (place: Places.Place, line: s64, message: string, count: s64) -> bool {
+	searched := place.name_from(Document.view(output.lines.data + line));
+	defer free(searched.data);
+	file, is_found := path_of(searched);
+	if !is_found { free(message.data); return false; }
+	it: Mark;
+	it.file = file;
+	it.message = message;
+	it.line = place.line - 1;
+	it.at = place.column - 1;
+	it.count = count;
+	marks.add(it);
+	marks_version = -1;
+	return !is_same_path(Folder.folder_of(file), Folder.join(Folder.folder_of(compiler), "modules"));
+}
+
+//Where they are now
+place_marks :: () {
+	if marks_version == text.version { return; }
+	marks_version = text.version;
+	for *it: marks {
+		it.is_shown = false;
+		if !is_same_path(it.file, name) { continue; }
+		if !it.is_known {
+			if it.line >= text.lines.count { continue; }
+			line := text.lines.data + it.line;
+			Document.add_bytes(&it.content, line.data, line.count);
+			it.is_known = true;
+		}
+		for distance: 0..500 {
+			if is_same_line(it, it.line + distance) { it.line += distance; it.is_shown = true; break; }
+			if is_same_line(it, it.line - distance) { it.line -= distance; it.is_shown = true; break; }
+		}
+	}
+}
+
+is_same_line :: (it: *Mark, number: s64) -> bool {
+	if number < 0 || number >= text.lines.count { return false; }
+	line := text.lines.data + number;
+	if line.count != it.content.count { return false; }
+	for i: 0..line.count - 1 { if line.data[i] != it.content.data[i] { return false; } }
+	return true;
+}
+
+//Waves under the wrong part and the message behind the line
+draw_marks :: (first: s64, last: s64, left: f64, right: f64) {
+	place_marks();
+	told := -1;
+	Draw.color(255, 105, 97);
+	for *it: marks {
+		if !it.is_shown || it.line < first || it.line > last { continue; }
+		line := text.lines.data + it.line;
+		bottom := cast(f64) (it.line + 1) * height - top - 2.0;
+		start := left + width_to(line, min(it.at, line.count));
+		end := min(max(left + width_to(line, min(it.at + it.count, line.count)), start + letter_width), right);
+		x := start;
+		is_up := false;
+		while x < end {
+			Draw.line(x, if is_up then bottom - 3.0 else bottom, min(x + 3.0, end), if is_up then bottom else bottom - 3.0, 1.5);
+			x += 3.0;
+			is_up = !is_up;
+		}
+		if told == it.line { continue; }
+		told = it.line;
+		Draw.text(it.message, left + width_to(line, line.count) + 3.0 * letter_width, bottom + 2.0 - height, size);
+	}
 }
 
 //The editor usually runs in the compiler, otherwise it's next to it or in PATH
@@ -417,6 +562,7 @@ follow :: () {
 
 press :: (key: Keyboard.Key) {
 	is_shortcut := is_control && !is_alt;		//AltGr is both of them
+	if !(is_shortcut && (key == .C || key == .A)) { is_output_active = false; }
 	if is_shortcut {
 		switch key {
 			case .Plus, .NumPlus { resize(size + 2.0, 0.0); return; }
@@ -469,8 +615,8 @@ press :: (key: Keyboard.Key) {
 move :: (it: *Document.Document, key: Keyboard.Key, is_by_words: bool) -> bool {
 	if is_by_words {
 		switch key {
-			case .A { it.select_all(); return false; }		//the text isn't moved to the cursor
-			case .C { copy(it); return false; }
+			case .A { if is_output_active { output.select_all(); } else { it.select_all(); } return false; }		//the text isn't moved to the cursor
+			case .C { copy(if is_output_active then &output else it); return false; }
 			case .X { copy(it); if it.has_selection() { it.remove_selected(); } return true; }
 			case .V { Clipboard.ask(); paste(); return true; }
 			case .Z { if is_shift { it.redo(); } else { it.undo(); } return true; }
@@ -622,7 +768,7 @@ read_mouse :: () {
 		line := output_line(y);
 		if line < output.lines.count { link, found_line := place_in_output(line); is_link = found_line != -1; }
 	}
-	Window.cursor(if is_link then .Hand else if is_in_text then .Text else .Arrow);
+	Window.cursor(if is_link && !is_output_selecting then .Hand else if is_in_text || is_in_output then .Text else .Arrow);
 	wheel := Mouse.wheel();
 	if wheel != 0.0 {
 		if is_control && !is_alt { resize(size + wheel * 2.0, y); }
@@ -635,10 +781,20 @@ read_mouse :: () {
 		event.y -= cast(s64) TABS;
 		if event.kind == .Down && event.y < 0 && mode != .Ask { click_tab(cast(f64) event.x, event.button == .Middle); continue; }
 		if event.kind == .Down && event.button == .Left && cast(f64) event.y >= text_height() && mode != .Ask {
+			if !is_output_shown || cast(f64) event.y >= text_height() + output_height() { continue; }
+			mode = .Edit;
+			is_output_active = true;
+			is_output_selecting = true;
+			output.move_to(place_in(&output, cast(f64) event.x - SPACE, cast(f64) event.y - output_start()));
+			continue;
+		}
+		if event.kind == .Move && is_output_selecting { select_output(event.x, event.y); }
+		if event.kind == .Up && event.button == .Left && is_output_selecting {
+			is_output_selecting = false;
 			line := output_line(cast(f64) event.y);
-			if !is_output_shown || cast(f64) event.y >= text_height() + output_height() || line >= output.lines.count { continue; }
-			link, found_line := place_in_output(line);
-			if found_line != -1 { mode = .Edit; open_place(link, found_line); }
+			if output.has_selection() || line >= output.lines.count { continue; }
+			link, found_line := place_in_output(line);		//only click without selecting
+			if found_line != -1 { open_place(link, found_line); }
 			continue;
 		}
 		if event.kind == .Down && event.button == .Left {
@@ -651,6 +807,17 @@ read_mouse :: () {
 	}
 	//Above and below the window it goes on also without moving
 	if is_selecting && (y < 0.0 || y > text_height()) { select_to(place.x, place.y); }
+	if is_output_selecting && !is_in_output {
+		output_top += if y < text_height() then -height else height;
+		select_output(place.x, place.y);
+	}
+}
+
+select_output :: (x: s64, y: s64) {
+	limit_output();
+	output.is_extending = true;
+	output.move_to(place_in(&output, cast(f64) x - SPACE, cast(f64) y - output_start()));
+	output.is_extending = false;
 }
 
 click_tab :: (x: f64, is_middle: bool) {
@@ -687,6 +854,7 @@ drag_map :: (y: f64) {
 }
 
 click :: (x: s64, y: s64) {
+	is_output_active = false;
 	now := Time.clock();
 	is_same := now - click_time < 0.4 && abs(x - click_place.x) < 4 && abs(y - click_place.y) < 4;
 	clicks = if is_same && clicks < 3 then clicks + 1 else 1;
@@ -711,15 +879,18 @@ select_to :: (x: s64, y: s64) {
 	follow();
 }
 
-place_at :: (x: f64, y: f64) -> Document.Place {
-	number := cast(s64) floor((y + top) / height);
+place_at :: (x: f64, y: f64) -> Document.Place { return place_in(&text, x - text_left() + from_left, y + top); }
+
+//From the start of the whole text
+place_in :: (it: *Document.Document, x: f64, y: f64) -> Document.Place {
+	number := cast(s64) floor(y / height);
 	if number < 0 { return { 0, 0 }; }
-	if number >= text.lines.count { return text.end(); }
-	line := text.lines.data + number;
-	left := text_left() - from_left;
+	if number >= it.lines.count { return it.end(); }
+	line := it.lines.data + number;
+	left := cast(f64) 0.0;
 	i := 0;
 	while i < line.count {
-		width, end := next_letter(line, i, left - text_left() + from_left);
+		width, end := next_letter(line, i, left);
 		if x < left + width / 2.0 { break; }
 		left += width;
 		i = end;
@@ -730,7 +901,9 @@ place_at :: (x: f64, y: f64) -> Document.Place {
 // ---------------------------------------- drawing
 output_height :: () -> f64 { return if is_output_shown then round((cast(f64) Window.height() - BAR - TABS) * 0.35) else 0.0; }
 text_height :: () -> f64 { return max(cast(f64) Window.height() - BAR - TABS - output_height(), 1.0); }
-output_line :: (y: f64) -> s64 { return max(cast(s64) ((y - text_height() - LINE + output_top) / height), 0); }
+output_start :: () -> f64 { return text_height() + LINE - output_top; }		//of its first line, also above the window
+output_line :: (y: f64) -> s64 { return max(cast(s64) ((y - output_start()) / height), 0); }
+limit_output :: () { output_top = round(max(min(output_top, largest_output_top()), 0.0)); }
 largest_output_top :: () -> f64 { return max(cast(f64) output.lines.count * height - output_height() + LINE, 0.0); }
 LINE :: 4.0;		//empty place above the output
 
@@ -935,7 +1108,7 @@ draw_text :: () {
 	last := min(cast(s64) ((top + text_height()) / height), text.lines.count - 1);
 	line_y := cast(f64) text.cursor.line * height - top;
 	if mode == .Find { for i: first..last { draw_found(i, left - from_left); } }
-	if text.has_selection() { draw_selected(first, last, left - from_left); }
+	if text.has_selection() { draw_selected(&text, first, last, left - from_left, -top); }
 	else {
 		Draw.color(33, 36, 43);
 		Draw.rectangle(0.0, line_y, right, height);
@@ -952,6 +1125,7 @@ draw_text :: () {
 		read_colors(i);
 		draw_line(text.lines.data + i, left - from_left, cast(f64) i * height - top, right);
 	}
+	draw_marks(first, last, left - from_left, right);
 	if mode == .Edit && blink < 0.5 {
 		Draw.color(120, 190, 255);
 		Draw.rectangle(left - from_left + width_to(text.lines.data + text.cursor.line, text.cursor.at) - 1.0, line_y, 2.0, height);
@@ -993,6 +1167,8 @@ draw_map :: () {
 		read_colors(i);
 		draw_map_line(text.lines.data + i, left + 4.0, y);
 	}
+	Draw.color(255, 105, 97);
+	for *it: marks { if it.is_shown && it.line >= first && it.line <= last { Draw.rectangle(left, cast(f64) it.line * MAP_LINE - hidden, MAP_WIDTH, 2.0); } }
 	if !text.has_selection() { Draw.color(120, 190, 255); Draw.rectangle(left, cast(f64) text.cursor.line * MAP_LINE - hidden, 3.0, MAP_LINE); }
 }
 
@@ -1020,27 +1196,28 @@ draw_map_line :: (line: *String.Builder, left: f64, y: f64) {
 	}
 }
 
-draw_selected :: (first: s64, last: s64, left: f64) {
-	from := text.first_place();
-	to := text.last_place();
+draw_selected :: (it: *Document.Document, first: s64, last: s64, left: f64, start_y: f64) {
+	from := it.first_place();
+	to := it.last_place();
 	Draw.color(44, 72, 110);
 	for i: max(first, from.line)..min(last, to.line) {
-		line := text.lines.data + i;
+		line := it.lines.data + i;
 		start := if i == from.line then width_to(line, from.at) else 0.0;
 		end := if i == to.line then width_to(line, to.at) else width_to(line, line.count) + letter_width / 2.0;		//end of the line is there too
-		Draw.rectangle(left + start, cast(f64) i * height - top, end - start, height);
+		Draw.rectangle(left + start, cast(f64) i * height + start_y, end - start, height);
 	}
 }
 
 draw_output :: () {
 	if !is_output_shown { return; }
-	output_top = round(max(min(output_top, largest_output_top()), 0.0));
+	limit_output();
 	y := text_height();
 	width := cast(f64) Window.width();
 	Draw.color(18, 20, 24);
 	Draw.rectangle(0.0, y, width, output_height());
 	first := cast(s64) (output_top / height);
 	last := min(cast(s64) ((output_top + output_height()) / height), output.lines.count - 1);
+	if output.has_selection() { draw_selected(&output, first, last, SPACE, output_start()); }
 	for i: first..last {
 		line := output.lines.data + i;
 		place, is_place := Places.find_place(Document.view(line));
