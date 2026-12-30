@@ -72,6 +72,7 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell, 
 		},
 		web_window_title(title, size) { tell({ title: text_of(title, size) }); },
 		web_window_fullscreen(is_on) { tell({ is_fullscreen: is_on != 0 }); },
+		web_window_cursor(number) { tell({ cursor: number }); },
 		web_window_run(step) {
 			const procedure = exports.table.get(Number(step));		//value of procedure is its place in the table
 			const next = () => {

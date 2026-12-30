@@ -1,0 +1,98 @@
+//Text of examples/editor.pyr without the window
+Editor :: #import "../../examples/lib/document";
+String :: #import "string";
+Random :: #import "random";
+
+text: Editor.Document;
+
+show :: (name: string) {
+	content := text.content();
+	print("%s %d:%d %s|", name, text.cursor.line, text.cursor.at, if text.is_changed then "*" else "");
+	for i: 0..content.count - 1 {
+		letter := content.data[i];
+		if letter == '\n' { print("\\n"); } else if letter == '\r' { print("\\r"); } else if letter == '\t' { print("\\t"); } else { print("%c", letter); }
+	}
+	print("|\n");
+	String.free(&content);
+}
+
+is_kept :: (original: string) -> bool {
+	text.load(original);
+	content := text.content();
+	defer String.free(&content);
+	return String.to_string(&content) == original;
+}
+
+main :: () {
+	//File without changes stays the same
+	print("%s %s %s %s %s\n", is_kept(""), is_kept("a\nb"), is_kept("a\r\nb\r\n"), is_kept("a\r\nb\nc\r"), is_kept("\n\n"));
+
+	text.load("one\r\n\ttwo {\r\n\r\nžluť oučký");
+	show("loaded");
+	text.write("x");
+	show("written");
+	text.down(1);
+	text.line_end();
+	text.new_line();
+	show("new line");
+	text.write("1\n2\r\n3");
+	show("more lines");
+	text.move_to({ 100, 100 });
+	text.word_left();
+	show("word left");
+	text.left(); text.left();
+	show("letters left");
+	text.backspace();
+	show("backspace");
+	text.delete();
+	show("delete");
+	text.home(); text.backspace();
+	show("joined");
+	text.move_to({ 0, 100 }); text.delete();
+	show("joined by delete");
+	text.move_to({ 0, 0 }); text.backspace(); text.word_right(); text.delete_word();
+	show("words");
+	text.backspace_word();
+	show("word back");
+
+	//Through short line back to the same column, tab is 4 letters wide
+	text.load("abcdefgh\nx\n\tabcdefgh");
+	text.move_to({ 0, 6 });
+	for i: 1..3 { text.down(1); print("%d:%d ", text.cursor.line, text.cursor.at); }
+	text.down(-10); print("%d:%d ", text.cursor.line, text.cursor.at);
+	text.move_to({ 2, 3 }); text.home(); print("%d ", text.cursor.at); text.home(); print("%d ", text.cursor.at); text.home(); println(text.cursor.at);
+	text.load("ž"); text.move_to({ 0, 1 }); println(text.cursor.at);
+
+	//The same changes in plain text
+	PARTS: string[6] = { "a", "ž", "\n", "bc\nd", "\n\n", "1\n2\n3\n4" };
+	random := Random.create(7);
+	text.load("");
+	plain := "";
+	for i: 1..3000 {
+		a := random.between(0, plain.count);
+		b := random.between(a, min(a + 12, plain.count));
+		if random.chance(0.8) {
+			part := PARTS[random.between(0, 5)];
+			text.insert(place_of(plain, a), part);
+			plain = plain.substring(0, a) + part + plain.substring(a, plain.count - a);
+		}
+		else {
+			text.remove(place_of(plain, a), place_of(plain, b));
+			plain = plain.substring(0, a) + plain.substring(b, plain.count - b);
+		}
+		content := text.content();
+		if String.to_string(&content) != plain { print("different after %d\n", i); return; }
+		String.free(&content);
+	}
+	print("same, %s\n", plain.count > 100);
+	text.free();
+}
+
+place_of :: (plain: string, at: s64) -> Editor.Place {
+	result: Editor.Place;
+	for i: 0..at - 1 {
+		result.at++;
+		if plain[i] == '\n' { result.line++; result.at = 0; }
+	}
+	return result;
+}

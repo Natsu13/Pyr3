@@ -1,0 +1,459 @@
+//Editor of code, start it with name of the file: Pyr3 examples/editor.pyr file.pyr
+//Ctrl+S saves, Ctrl+Shift+S saves to other file, Ctrl+O opens other file, Ctrl+N starts new one, Ctrl+arrows go by words
+//The text itself is in lib/document.pyr, here is only its window
+#if OS == Web { #compile_error("Files can't be opened in the browser"); }
+Window :: #import "window";
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+Draw :: #import "draw";
+Font :: #import "font";
+File :: #import "file";
+Folder :: #import "folder";
+Arguments :: #import "arguments";
+String :: #import "string";
+Document :: #import "lib/document";
+#import "math";
+
+SIZE :: 20.0;		//of letters
+BAR :: 28.0;		//height of the line on the bottom
+SPACE :: 10.0;
+
+//What is the line on the bottom for
+Mode :: enum { Edit; Open; Save; Ask; }
+//What is done when the changes are saved or forgotten
+Next :: enum { Nothing; Close; Open; New; }
+
+text: Document.Document;
+name := "";				//of the file, empty for new one
+mode := Mode.Edit;
+next := Next.Nothing;
+path: Document.Document;	//name of file which is just written in the bar
+message := "";
+is_error := false;
+
+height := 0.0;			//of line
+letter_width := 0.0;	//of the number
+top := 0.0;				//how many pixels are above the window and on the left
+from_left := 0.0;
+blink := 0.0;
+is_followed := true;	//the cursor must be visible
+is_selecting := false;	//the left button was pressed in the text
+is_control := false;	//they are changed by events, so shortcuts are right also when more keys come at once
+is_shift := false;
+is_alt := false;
+is_answered := false;	//letter of the key which was the answer isn't written
+is_replacing := false;	//other file with this name is there and the user knows it
+is_titled := false;		//what is in the title of the window
+titled_name := "";
+titled_change := false;
+
+// ---------------------------------------- files
+say :: (value: string, is_bad: bool = false) { message = value; is_error = is_bad; }
+
+//Without the file it's new one with this name
+open :: (path: string) {
+	if !File.exists(path) {
+		text.load("");
+		name = path;
+		say("New file");
+		return;
+	}
+	content, is_read := File.read(path);
+	if !is_read { say("File can't be opened: " + path, true); return; }
+	text.load(content);
+	free(content.data);
+	name = path;
+	say("");
+}
+
+//Returns if it was saved
+save :: (path: string) -> bool {
+	content := text.content();
+	defer String.free(&content);
+	if !File.write(path, Document.view(&content)) { say("File can't be saved: " + path, true); return false; }
+	name = path;
+	text.is_changed = false;
+	say("Saved");
+	return true;
+}
+
+//Something what would lose the text, it asks first
+start :: (wanted: Next) {
+	next = wanted;
+	if text.is_changed { mode = .Ask; return; }
+	go_on();
+}
+
+go_on :: () {
+	wanted := next;
+	next = .Nothing;
+	mode = .Edit;
+	switch wanted {
+		case .Close { Window.close(); }
+		case .Open { ask_path(.Open, Folder.folder_of(name)); }
+		case .New { text.load(""); name = ""; say(""); show_start(); }
+	}
+}
+
+ask_path :: (wanted: Mode, value: string) {
+	mode = wanted;
+	is_replacing = false;
+	path.load(value);
+	if wanted == .Open && value != "" { path.write_end("/"); }
+	path.line_end();
+}
+
+write_end :: (it: *Document.Document, value: string) {
+	it.line_end();
+	it.write(value);
+}
+
+save_or_ask :: () {
+	if name == "" { ask_path(.Save, ""); return; }
+	if save(name) && next != .Nothing { go_on(); }
+}
+
+show_start :: () {
+	top = 0.0;
+	from_left = 0.0;
+	is_followed = true;
+}
+
+// ---------------------------------------- keys
+read_keys :: () {
+	letters := Keyboard.text();
+	done := 0;
+	for event: Keyboard.events() {
+		write_letters(letters, done, event.written);
+		done = event.written;
+		switch event.key {
+			case .Control { is_control = event.is_down; }
+			case .Shift { is_shift = event.is_down; }
+			case .Alt { is_alt = event.is_down; }
+			else { if event.is_down { is_answered = false; press(event.key); } }
+		}
+	}
+	write_letters(letters, done, letters.count);
+}
+
+write_letters :: (letters: string, from: s64, to: s64) {
+	if from == to || is_answered { return; }
+	part := letters.substring(from, to - from);
+	defer free(part.data);
+	switch mode {
+		case .Edit { text.write(part); follow(); }
+		case .Open, .Save { path.write(part); is_replacing = false; blink = 0.0; }
+	}
+}
+
+follow :: () {
+	is_followed = true;
+	blink = 0.0;
+	if !is_error { say(""); }
+}
+
+press :: (key: Keyboard.Key) {
+	is_shortcut := is_control && !is_alt;		//AltGr is both of them
+	if mode == .Ask { answer(key); return; }
+	if mode != .Edit { press_in_path(key, is_shortcut); return; }
+	if is_shortcut {
+		switch key {
+			case .S {
+				say("");
+				if is_shift { ask_path(.Save, name); } else { save_or_ask(); }
+			}
+			case .O { start(.Open); }
+			case .N { start(.New); }
+			case .Up { top -= height; }
+			case .Down { top += height; }
+			case .Home { text.move_to({ 0, 0 }); follow(); }
+			case .End { text.move_to(text.end()); follow(); }
+			else { if move(&text, key, true) { follow(); } }
+		}
+		return;
+	}
+	if is_alt { return; }
+	switch key {
+		case .Escape { say(""); return; }
+		case .Enter { text.new_line(); }
+		case .Tab { text.write("\t"); }
+		case .Up { text.down(-1); }
+		case .Down { text.down(1); }
+		case .PageUp { turn_page(-1); }
+		case .PageDown { turn_page(1); }
+		else { if !move(&text, key, false) { return; } }
+	}
+	follow();
+}
+
+//Keys which are the same in the text and in the bar, false when it isn't such key
+move :: (it: *Document.Document, key: Keyboard.Key, is_by_words: bool) -> bool {
+	switch key {
+		case .Left { if is_by_words { it.word_left(); } else { it.left(); } }
+		case .Right { if is_by_words { it.word_right(); } else { it.right(); } }
+		case .Home { it.home(); }
+		case .End { it.line_end(); }
+		case .Backspace { if is_by_words { it.backspace_word(); } else { it.backspace(); } }
+		case .Delete { if is_by_words { it.delete_word(); } else { it.delete(); } }
+		else { return false; }
+	}
+	return true;
+}
+
+turn_page :: (direction: s64) {
+	lines := max(cast(s64) (text_height() / height) - 1, 1) * direction;
+	top += cast(f64) lines * height;
+	text.down(lines);
+}
+
+press_in_path :: (key: Keyboard.Key, is_shortcut: bool) {
+	switch key {
+		case .Escape { mode = .Edit; next = .Nothing; }
+		case .Enter {
+			content := path.content();
+			defer String.free(&content);
+			if content.count == 0 { return; }
+			wanted := String.to_string(&content);
+			if mode == .Open { mode = .Edit; open(wanted); show_start(); return; }
+			if wanted != name && !is_replacing && File.exists(wanted) { is_replacing = true; return; }
+			mode = .Edit;
+			if save(wanted) { if next != .Nothing { go_on(); } } else { next = .Nothing; }
+		}
+		else { move(&path, key, is_shortcut); is_replacing = false; blink = 0.0; }
+	}
+}
+
+answer :: (key: Keyboard.Key) {
+	is_answered = true;
+	switch key {
+		case .Enter { mode = .Edit; say(""); save_or_ask(); if is_error { next = .Nothing; } }
+		case .D { text.is_changed = false; go_on(); }
+		case .Escape { mode = .Edit; next = .Nothing; }
+	}
+}
+
+// ---------------------------------------- mouse
+read_mouse :: () {
+	place := Mouse.position();
+	y := cast(f64) place.y;
+	is_in_text := y < text_height() && place.x >= cast(s64) text_left() - 5;
+	Window.cursor(if is_in_text then .Text else .Arrow);
+	wheel := Mouse.wheel();
+	if wheel != 0.0 {
+		if is_shift { from_left -= wheel * height * 3.0; } else { top -= wheel * height * 3.0; }
+	}
+	if mode != .Edit { is_selecting = false; return; }
+	for event: Mouse.events() {
+		if event.kind == .Down && event.button == .Left && cast(f64) event.y < text_height() {
+			is_selecting = true;
+			text.move_to(place_at(cast(f64) event.x, cast(f64) event.y));
+			follow();
+		}
+		if event.kind == .Up && event.button == .Left { is_selecting = false; }
+	}
+}
+
+place_at :: (x: f64, y: f64) -> Document.Place {
+	number := cast(s64) floor((y + top) / height);
+	if number < 0 { return { 0, 0 }; }
+	if number >= text.lines.count { return text.end(); }
+	line := text.lines.data + number;
+	left := text_left() - from_left;
+	i := 0;
+	while i < line.count {
+		width, end := next_letter(line, i, left - text_left() + from_left);
+		if x < left + width / 2.0 { break; }
+		left += width;
+		i = end;
+	}
+	return { number, i };
+}
+
+// ---------------------------------------- drawing
+text_height :: () -> f64 { return cast(f64) Window.height() - BAR; }
+
+//Behind numbers of lines
+text_left :: () -> f64 {
+	digits := 1;
+	rest := text.lines.count;
+	while rest >= 10 { digits++; rest /= 10; }
+	return cast(f64) max(digits, 3) * letter_width + 2.0 * SPACE;
+}
+
+//Width of the letter and where is the next one. x is from the start of the line, tab ends on its multiple
+next_letter :: (line: *String.Builder, at: s64, x: f64) -> f64, s64 {
+	letter, end := next_rune(Document.view(line), at);
+	if letter == '\t' {
+		tab := letter_width * cast(f64) Document.TAB;
+		return (floor(x / tab + 0.01) + 1.0) * tab - x, end;
+	}
+	return Draw.text_width(Document.view(line.data + at, end - at), SIZE), end;
+}
+
+width_to :: (line: *String.Builder, at: s64) -> f64 {
+	x := cast(f64) 0.0;
+	i := 0;
+	while i < at {
+		width: f64;
+		width, i = next_letter(line, i, x);
+		x += width;
+	}
+	return x;
+}
+
+//Only letters which are in the window, so also very long line is fast to draw
+draw_line :: (line: *String.Builder, left: f64, y: f64, right: f64) {
+	x := cast(f64) 0.0;
+	i := 0;
+	start := -1;		//letters between tabs are drawn together
+	start_x := cast(f64) 0.0;
+	while i < line.count && left + x < right {
+		width, end := next_letter(line, i, x);
+		is_drawn := line.data[i] != '\t' && left + x + width > 0.0;
+		if is_drawn && start == -1 { start = i; start_x = x; }
+		if !is_drawn && start != -1 { Draw.text(Document.view(line.data + start, i - start), left + start_x, y, SIZE); start = -1; }
+		x += width;
+		i = end;
+	}
+	if start != -1 { Draw.text(Document.view(line.data + start, i - start), left + start_x, y, SIZE); }
+}
+
+limit_view :: () {
+	rows := text_height();
+	width := cast(f64) Window.width() - text_left() - SPACE;
+	if is_followed {
+		is_followed = false;
+		y := cast(f64) text.cursor.line * height;
+		top = max(min(top, y), y + height - rows);
+		x := width_to(text.lines.data + text.cursor.line, text.cursor.at);
+		if x < from_left { from_left = x - width / 4.0; }
+		if x > from_left + width { from_left = x - width * 0.75; }
+	}
+	top = round(max(min(top, cast(f64) (text.lines.count - 1) * height), 0.0));		//the last line can be on the top
+	from_left = round(max(from_left, 0.0));
+}
+
+draw_text :: () {
+	left := text_left();
+	right := cast(f64) Window.width();
+	first := cast(s64) (top / height);
+	last := min(cast(s64) ((top + text_height()) / height), text.lines.count - 1);
+	line_y := cast(f64) text.cursor.line * height - top;
+	Draw.color(33, 36, 43);
+	Draw.rectangle(0.0, line_y, right, height);
+	Draw.color(214, 218, 226);
+	for i: first..last { draw_line(text.lines.data + i, left - from_left, cast(f64) i * height - top, right); }
+	if mode == .Edit && blink < 0.5 {
+		Draw.color(120, 190, 255);
+		Draw.rectangle(left - from_left + width_to(text.lines.data + text.cursor.line, text.cursor.at) - 1.0, line_y, 2.0, height);
+	}
+
+	//Numbers are above the text which is moved to the left
+	Draw.color(24, 26, 31);
+	Draw.rectangle(0.0, 0.0, left - SPACE, text_height());
+	for i: first..last {
+		if i == text.cursor.line { Draw.color(190, 196, 208); } else { Draw.color(94, 101, 116); }
+		number: String.Builder;
+		String.add(&number, i + 1);
+		shown := Document.view(&number);
+		Draw.text(shown, left - 2.0 * SPACE + SPACE / 2.0 - cast(f64) number.count * letter_width, cast(f64) i * height - top, SIZE);
+		String.free(&number);
+	}
+}
+
+draw_bar :: () {
+	y := text_height();
+	width := cast(f64) Window.width();
+	if mode == .Edit { Draw.color(40, 44, 52); } else { Draw.color(38, 62, 92); }
+	Draw.rectangle(0.0, y, width, BAR);
+	y += round((BAR - Draw.line_height(16.0)) / 2.0);
+	Draw.color(220, 224, 232);
+	if mode == .Ask { Draw.text("Changes aren't saved.  Enter: save   D: don't save   Escape: go back", SPACE, y, 16.0); return; }
+	if mode != .Edit {
+		title := if mode == .Open then "Open: " else if is_replacing then "This file already exists, Enter replaces it: " else "Save as: ";
+		Draw.text(title, SPACE, y, 16.0);
+		left := SPACE + Draw.text_width(title, 16.0);
+		line := path.lines.data;
+		before := Draw.text_width(Document.view(line.data, path.cursor.at), 16.0);
+		moved := max(before - (width - left - SPACE), 0.0);		//end of long name is visible
+		start := 0;
+		while start < path.cursor.at && Draw.text_width(Document.view(line.data, start), 16.0) < moved { code: rune; code, start = next_rune(Document.view(line), start); }
+		moved = Draw.text_width(Document.view(line.data, start), 16.0);
+		Draw.text(Document.view(line.data + start, line.count - start), left, y, 16.0);
+		if blink < 0.5 { Draw.rectangle(left + before - moved, y, 2.0, 20.0); }
+		return;
+	}
+	if is_error { Draw.color(255, 130, 120); }
+	Draw.text(if message != "" then message else if name != "" then name else "New file", SPACE, y, 16.0);
+	Draw.color(150, 157, 172);
+	place: String.Builder;
+	defer String.free(&place);
+	String.add(&place, text.cursor.line + 1);
+	String.add(&place, " : ");
+	String.add(&place, text.column + 1);
+	Draw.text(Document.view(&place), width - SPACE - Draw.text_width(Document.view(&place), 16.0), y, 16.0);
+}
+
+update_title :: () {
+	if is_titled && titled_name == name && titled_change == text.is_changed { return; }
+	is_titled = true;
+	titled_name = name;
+	titled_change = text.is_changed;
+	Window.set_title((if text.is_changed then "* " else "") + (if name == "" then "New file" else Folder.name_of(name)) + " - Editor");
+}
+
+draw :: (seconds: f64) {
+	blink += seconds;
+	if blink >= 1.0 { blink = 0.0; }
+	read_keys();
+	read_mouse();
+	limit_view();
+	Draw.clear(24, 26, 31);
+	draw_text();
+	draw_bar();
+	update_title();
+}
+
+// ---------------------------------------- start
+//Letters with the same width, without them the common ones are used
+load_font :: () {
+	#if OS == Windows { names: string[3] = { "C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/cour.ttf" }; }
+	else #if OS == Linux {
+		names: string[5] = {
+			"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf", "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+			"/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+		};
+	}
+	for it: names {
+		content, is_read := File.read(it);
+		if !is_read { continue; }
+		data: u8[];
+		data.data = cast(ptr) content.data;
+		data.count = content.count;
+		face, error := Font.read(data);
+		if error == "" { Draw.font(face); break; }
+	}
+}
+
+prepare :: () {
+	Window.open("Editor", 1100, 750);
+	Window.can_close = can_close;
+	load_font();
+	height = Draw.line_height(SIZE);
+	letter_width = Draw.text_width("0", SIZE);
+	text.load("");
+	path.load("");
+}
+
+can_close :: () -> bool {
+	if !text.is_changed { return true; }
+	mode = .Ask;
+	next = .Close;
+	return false;
+}
+
+main :: () {
+	prepare();
+	if Arguments.count > 0 { open(Arguments.get(0)); }
+	Window.run(draw);
+}

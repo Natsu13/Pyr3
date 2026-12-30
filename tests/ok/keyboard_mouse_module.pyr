@@ -31,6 +31,9 @@ main :: () {
 	Keyboard.release_all();
 	Mouse.release_all();
 	show();
+	Keyboard.write(65); Keyboard.change(37, true); Keyboard.write(0x10D); Keyboard.change(37, false);
+	for event: Keyboard.events() { print("%d ", event.written); }		//letters before the key
+	println(Keyboard.text().count);
 	wanted: Mouse.Point = { 15, 18 };
 	println(Mouse.position() == wanted);
 }

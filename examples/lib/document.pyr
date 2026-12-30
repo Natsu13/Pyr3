@@ -1,0 +1,299 @@
+//Text of the editor without any window, so it can be tested alone. Used by examples/editor.pyr
+//  text: Document.Document;  text.load("one\ntwo");
+//  text.move_to({ 1, 0 });  text.write("new ");  text.backspace();
+//  content := text.content();  File.write("a.txt", String.to_string(&content));  String.free(&content);
+//Everything what changes the text goes through insert and remove
+#import "arrays";
+String :: #import "string";
+
+TAB :: 4;		//how many letters it takes
+
+//at is in bytes and always at the start of letter or behind the last one
+Place :: struct #compare { line: s64; at: s64; }
+
+Document :: struct {
+	lines: Array(String.Builder);	//without ends of lines, there is always at least one
+	cursor: Place;
+	column: s64;			//where cursor wants to be when it goes up and down through shorter lines
+	is_changed: bool;
+	has_returns: bool;		//lines end by \r\n
+}
+
+// ---------------------------------------- whole text
+//When only some lines end by \r\n, it stays in them as letter. So saved file without changes is always the same as the read one
+load :: (it: *Document, text: string) {
+	free(it);
+	ends := 0;
+	returns := 0;
+	for i: 0..text.count - 1 {
+		if text[i] != '\n' { continue; }
+		ends++;
+		if i > 0 && text[i - 1] == '\r' { returns++; }
+	}
+	it.has_returns = ends > 0 && ends == returns;
+	it.lines.reserve(ends + 1);
+	start := 0;
+	for i: 0..text.count {
+		if i < text.count && text[i] != '\n' { continue; }
+		end := if it.has_returns && i < text.count then i - 1 else i;
+		line: String.Builder;
+		add_bytes(&line, text.data + start, end - start);
+		it.lines.add(line);
+		start = i + 1;
+	}
+}
+
+//As it's saved to the file, it belongs to the caller
+content :: (it: *Document) -> String.Builder {
+	result: String.Builder;
+	size := 0;
+	for line: it.lines { size += line.count + 2; }
+	String.reserve(&result, size);
+	for line, i: it.lines {
+		if i > 0 { String.add(&result, if it.has_returns then "\r\n" else "\n"); }
+		add_bytes(&result, line.data, line.count);
+	}
+	return result;
+}
+
+free :: (it: *Document) {
+	for *line: it.lines { String.free(line); }
+	it.lines.free();
+	it.cursor = { 0, 0 };
+	it.column = 0;
+	it.is_changed = false;
+	it.has_returns = false;
+}
+
+// ---------------------------------------- changes
+//Returns the place behind it. Cursor isn't moved
+insert :: (it: *Document, place: Place, text: string) -> Place {
+	if text.count == 0 { return place; }
+	it.is_changed = true;
+	added := 0;
+	for i: 0..text.count - 1 { if text[i] == '\n' { added++; } }
+	if added == 0 {
+		insert_bytes(it.lines.data + place.line, place.at, text.data, text.count);
+		return { place.line, place.at + text.count };
+	}
+
+	//Lines behind it are moved only once
+	it.lines.reserve(it.lines.count + added);
+	empty: String.Builder;
+	for i: 1..added { it.lines.add(empty); }
+	for << i: place.line + 1 + added..it.lines.count - 1 { it.lines.data[i] = it.lines.data[i - added]; }
+	for i: place.line + 1..place.line + added { it.lines.data[i] = empty; }
+
+	first := it.lines.data + place.line;
+	last := it.lines.data + place.line + added;
+	number := place.line;
+	start := 0;
+	for i: 0..text.count - 1 {
+		if text[i] != '\n' { continue; }
+		end := if i > start && text[i - 1] == '\r' then i - 1 else i;
+		if number == place.line {
+			add_bytes(last, first.data + place.at, first.count - place.at);
+			first.count = place.at;
+		}
+		if number != place.line + added { add_bytes(it.lines.data + number, text.data + start, end - start); }
+		number++;
+		start = i + 1;
+	}
+	insert_bytes(last, 0, text.data + start, text.count - start);
+	return { place.line + added, text.count - start };
+}
+
+//from is before to
+remove :: (it: *Document, from: Place, to: Place) {
+	if from == to { return; }
+	it.is_changed = true;
+	first := it.lines.data + from.line;
+	last := it.lines.data + to.line;
+	if from.line == to.line {
+		for i: to.at..first.count - 1 { first.data[from.at + i - to.at] = first.data[i]; }
+		first.count -= to.at - from.at;
+		return;
+	}
+	first.count = from.at;
+	add_bytes(first, last.data + to.at, last.count - to.at);
+	for i: from.line + 1..to.line { String.free(it.lines.data + i); }
+	for i: to.line + 1..it.lines.count - 1 { it.lines.data[i - to.line + from.line] = it.lines.data[i]; }
+	it.lines.count -= to.line - from.line;
+}
+
+// ---------------------------------------- writing at the cursor
+write :: (it: *Document, text: string) { move_to(it, insert(it, it.cursor, text)); }
+
+//The new line starts below the first letter of the old one, one more behind {
+new_line :: (it: *Document) {
+	line := it.lines.data + it.cursor.line;
+	text: String.Builder;
+	defer String.free(&text);
+	String.add(&text, "\n");
+	add_bytes(&text, line.data, min(start_of_line(line), it.cursor.at));
+	if it.cursor.at > 0 && line.data[it.cursor.at - 1] == '{' { String.add(&text, "\t"); }
+	write(it, view(&text));
+}
+
+backspace :: (it: *Document) { remove_to(it, before(it, it.cursor)); }
+backspace_word :: (it: *Document) { remove_to(it, word_before(it, it.cursor)); }
+delete :: (it: *Document) { remove(it, it.cursor, behind(it, it.cursor)); }
+delete_word :: (it: *Document) { remove(it, it.cursor, word_behind(it, it.cursor)); }
+
+remove_to :: (it: *Document, place: Place) {
+	remove(it, place, it.cursor);
+	move_to(it, place);
+}
+
+// ---------------------------------------- moving
+//Place outside of the text is changed to the nearest one
+move_to :: (it: *Document, place: Place) {
+	it.cursor = nearest(it, place);
+	it.column = column_of(it.lines.data + it.cursor.line, it.cursor.at);
+}
+
+left :: (it: *Document) { move_to(it, before(it, it.cursor)); }
+right :: (it: *Document) { move_to(it, behind(it, it.cursor)); }
+word_left :: (it: *Document) { move_to(it, word_before(it, it.cursor)); }
+word_right :: (it: *Document) { move_to(it, word_behind(it, it.cursor)); }
+
+//Negative number is up
+down :: (it: *Document, lines: s64) {
+	line := it.cursor.line + lines;
+	if line < 0 { move_to(it, { 0, 0 }); return; }
+	if line >= it.lines.count { move_to(it, end(it)); return; }
+	it.cursor = { line, at_column(it.lines.data + line, it.column) };
+}
+
+//To the first letter, when it's already there to the start of the line
+home :: (it: *Document) {
+	start := start_of_line(it.lines.data + it.cursor.line);
+	move_to(it, { it.cursor.line, if it.cursor.at == start then 0 else start });
+}
+line_end :: (it: *Document) { move_to(it, { it.cursor.line, it.lines.data[it.cursor.line].count }); }
+end :: (it: *Document) -> Place { return { it.lines.count - 1, it.lines.data[it.lines.count - 1].count }; }
+
+nearest :: (it: *Document, place: Place) -> Place {
+	line := max(min(place.line, it.lines.count - 1), 0);
+	text := view(it.lines.data + line);
+	at := max(min(place.at, text.count), 0);
+	next := 0;
+	while next < at {
+		code: rune;
+		start := next;
+		code, next = next_rune(text, next);
+		if next > at { return { line, start }; }
+	}
+	return { line, at };
+}
+
+before :: (it: *Document, place: Place) -> Place {
+	if place.at == 0 { return if place.line == 0 then place else line_end_of(it, place.line - 1); }
+	letter, end := last_rune(view(it.lines.data + place.line), place.at);
+	return { place.line, end };
+}
+
+behind :: (it: *Document, place: Place) -> Place {
+	if place.at == it.lines.data[place.line].count {
+		if place.line == it.lines.count - 1 { return place; }
+		return { place.line + 1, 0 };
+	}
+	letter, next := next_rune(view(it.lines.data + place.line), place.at);
+	return { place.line, next };
+}
+
+line_end_of :: (it: *Document, line: s64) -> Place { return { line, it.lines.data[line].count }; }
+
+//Spaces and then letters of the same kind
+word_before :: (it: *Document, place: Place) -> Place {
+	if place.at == 0 { return before(it, place); }
+	text := view(it.lines.data + place.line);
+	at := place.at;
+	kind := 0;
+	while at > 0 {
+		letter, start := last_rune(text, at);
+		next := kind_of(letter);
+		if next != kind && kind != 0 { break; }
+		kind = next;
+		at = start;
+	}
+	return { place.line, at };
+}
+
+word_behind :: (it: *Document, place: Place) -> Place {
+	text := view(it.lines.data + place.line);
+	if place.at == text.count { return behind(it, place); }
+	at := place.at;
+	kind := -1;
+	while at < text.count {
+		letter, start := next_rune(text, at);
+		next := kind_of(letter);
+		if kind == -1 { kind = next; }
+		if next != kind && next != 0 { break; }
+		kind = next;
+		at = start;
+	}
+	return { place.line, at };
+}
+
+kind_of :: (letter: rune) -> s64 {
+	if String.is_space(letter) { return 0; }
+	if is_digit(letter) || letter == '_' || letter >= 128 || (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') { return 1; }
+	return 2;
+}
+
+// ---------------------------------------- lines
+//Text which is valid only until the next call or change of the line
+view :: (line: *String.Builder) -> string { return view(line.data, line.count); }
+view :: (data: *char, count: s64) -> string {
+	shown.data = data;
+	shown.count = count;
+	address := &shown;
+	result: *string = cast(ptr) &address;
+	return *result;
+}
+shown: Text;
+
+start_of_line :: (line: *String.Builder) -> s64 {
+	i := 0;
+	while i < line.count && (line.data[i] == ' ' || line.data[i] == '\t') { i++; }
+	return i;
+}
+
+behind_tab :: (column: s64) -> s64 { return (column / TAB + 1) * TAB; }
+
+column_of :: (line: *String.Builder, at: s64) -> s64 {
+	column := 0;
+	text := view(line);
+	i := 0;
+	while i < at {
+		letter: rune;
+		letter, i = next_rune(text, i);
+		column = if letter == '\t' then behind_tab(column) else column + 1;
+	}
+	return column;
+}
+
+//The nearest place which isn't behind the column
+at_column :: (line: *String.Builder, wanted: s64) -> s64 {
+	column := 0;
+	text := view(line);
+	i := 0;
+	while i < text.count {
+		letter, next := next_rune(text, i);
+		column = if letter == '\t' then behind_tab(column) else column + 1;
+		if column > wanted { break; }
+		i = next;
+	}
+	return i;
+}
+
+add_bytes :: (to: *String.Builder, data: *char, count: s64) { insert_bytes(to, to.count, data, count); }
+
+insert_bytes :: (to: *String.Builder, at: s64, data: *char, count: s64) {
+	if count <= 0 { return; }
+	String.grow(to, count);
+	for << i: at..to.count - 1 { to.data[i + count] = to.data[i]; }
+	for i: 0..count - 1 { to.data[at + i] = data[i]; }
+	to.count += count;
+}

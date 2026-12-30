@@ -22,6 +22,7 @@ Event :: struct {
 	key: Key;
 	is_down: bool;
 	is_repeated: bool;		//the key is held and the system sends it again
+	written: s64;			//how many bytes of text() were there before it, so letters and keys can be done in the right order
 }
 
 //Also when it was already released, but the program had no picture between, so no short press is lost
@@ -55,7 +56,7 @@ view: Text;		//string is pointer to it
 
 change :: (code: s64, is_key_down: bool) {
 	if code <= 0 || code > 255 || (!is_key_down && !keys[code]) { return; }
-	all.add({ cast(Key) code, is_key_down, is_key_down && keys[code] });
+	all.add({ cast(Key) code, is_key_down, is_key_down && keys[code], letters.count });
 	keys[code] = is_key_down;
 }
 

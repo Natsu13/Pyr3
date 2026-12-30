@@ -511,9 +511,11 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   gives always the same numbers. It isn't for passwords
 - `window` opens window with OpenGL in Windows, in Linux and in the browser, the same program works in all of them. [Example](#window-with-opengl) is below
   `Window.fullscreen(true);` makes it over the whole screen and `Window.is_fullscreen()` says if it's really there. The browser allows it only shortly after key or click, gamepad isn't enough.
-  In Chrome and Edge the program gets also Escape there and the user ends it by holding it, other browsers end it by its press
+  In Chrome and Edge the program gets also Escape there and the user ends it by holding it, other browsers end it by its press.
+  `Window.can_close = () -> bool { return is_saved; };` is asked when the user closes the window, `false` keeps it opened, only the browser closes its page without it.
+  `Window.cursor(.Text)` changes how the mouse looks, there are `Arrow`, `Text` and `Hand`
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
-  and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
+  and everything in the right order is in `Keyboard.events()` and `Mouse.events()`, `event.written` says how many bytes of `Keyboard.text()` were written before the key
 - `gamepad` reads Xbox controllers and DualSense (also Edge, by cable and Bluetooth) in Windows and all which the system or the browser knows in Linux and on the web: `Gamepad.left()` and `right()` are sticks with `x` and `y` from -1.0 to 1.0, `Gamepad.is_down(.South)`, `is_pressed` and `is_released`
   are for buttons, `left_trigger()`, `right_trigger()`, `is_connected()` and `Gamepad.rumble(0.8, 0.2);` with power and seconds. It works with up to four of them, `Gamepad.is_down(.Start, player = 1)`,
   without `player` it's the first connected one. It needs opened window and reads only when the window is active.
@@ -906,7 +908,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `editor` is editor of code in own window (`Pyr3 examples\editor.pyr file.pyr`), `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
   `geometry` is library for programs in C
 
 Example of Factorial!

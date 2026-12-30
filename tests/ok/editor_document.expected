@@ -1,0 +1,16 @@
+true true true true true
+loaded 0:0 |one\r\n\ttwo {\r\n\r\nžluť oučký|
+written 0:1 *|xone\r\n\ttwo {\r\n\r\nžluť oučký|
+new line 2:2 *|xone\r\n\ttwo {\r\n\t\t\r\n\r\nžluť oučký|
+more lines 4:1 *|xone\r\n\ttwo {\r\n\t\t1\r\n2\r\n3\r\n\r\nžluť oučký|
+word left 6:7 *|xone\r\n\ttwo {\r\n\t\t1\r\n2\r\n3\r\n\r\nžluť oučký|
+letters left 6:4 *|xone\r\n\ttwo {\r\n\t\t1\r\n2\r\n3\r\n\r\nžluť oučký|
+backspace 6:3 *|xone\r\n\ttwo {\r\n\t\t1\r\n2\r\n3\r\n\r\nžlť oučký|
+delete 6:3 *|xone\r\n\ttwo {\r\n\t\t1\r\n2\r\n3\r\n\r\nžl oučký|
+joined 5:0 *|xone\r\n\ttwo {\r\n\t\t1\r\n2\r\n3\r\nžl oučký|
+joined by delete 0:4 *|xone\ttwo {\r\n\t\t1\r\n2\r\n3\r\nžl oučký|
+words 0:5 *|xone\t{\r\n\t\t1\r\n2\r\n3\r\nžl oučký|
+word back 0:0 *|{\r\n\t\t1\r\n2\r\n3\r\nžl oučký|
+1:1 2:3 2:9 0:0 1 0 1
+0
+same, true

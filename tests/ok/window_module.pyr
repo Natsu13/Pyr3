@@ -44,6 +44,10 @@ draw :: (seconds: f64) {
 main :: () {
 	Window.is_visible = false; Window.open("Zkouška ěšč", 200, 100);
 	Window.set_title("Žluťoučký kůň");
+	Window.cursor(.Text); Window.cursor(.Hand); Window.cursor(.Arrow);
+	print("%s ", Window.is_closing_allowed());
+	Window.can_close = () -> bool { return false; };
+	println(Window.is_closing_allowed());
 
 	target := GL.create_texture();
 	GL.bind_texture(GL.TEXTURE_2D, target);

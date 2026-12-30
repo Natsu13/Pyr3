@@ -24,6 +24,7 @@ picture: (seconds: f64);
 last_time: f64;
 after_picture: ();		//module draw finishes its work here
 is_active := false;		//it has the keyboard
+can_close: () -> bool;	//asked when the user wants to close the window, false keeps it opened
 before_picture: ();		//module gamepad reads everything here
 other_event: (event: *s64);		//only on Linux, module clipboard needs it
 
@@ -34,6 +35,7 @@ open :: (title: string, width: s64, height: s64) {
 	window_height = height;
 	is_full = false;
 	is_change_wanted = false;
+	used_cursor = .Arrow;
 	if !system_open(title, width, height) { runtime.fail_here("Window with OpenGL can't be opened"); }
 	is_opened = true;
 }
@@ -52,6 +54,16 @@ fullscreen :: (is_on: bool) {
 }
 is_fullscreen :: () -> bool { return is_full; }
 
+//How the mouse looks above the window, it can be called in every picture:
+//  Window.cursor(if is_above_text then .Text else .Arrow);
+Cursor :: enum { Arrow; Text; Hand; }
+cursor :: (wanted: Cursor) {
+	if !is_opened || wanted == used_cursor { return; }
+	used_cursor = wanted;
+	system_cursor(cast(s64) wanted);
+}
+used_cursor := Cursor.Arrow;
+
 is_full := false;		//what is really there
 is_full_wanted := false;
 is_change_wanted := false;
@@ -64,6 +76,11 @@ run :: (draw: (seconds: f64)) {
 	last_time = Time.clock();
 	system_run();
 }
+
+//The program has something not saved and asks the user about it, for example in its next picture. The browser closes the page without it:
+//  Window.can_close = () -> bool { is_asking = !is_saved; return is_saved; };
+//close() closes it always
+is_closing_allowed :: () -> bool { return cast(ptr) can_close == 0 || can_close(); }
 
 //The program ends after this picture. Module for JavaScript stays and can open the window again
 close :: () { is_opened = false; }
@@ -90,6 +107,7 @@ draw_picture :: () {
 	web_window_run :: (step: ()) #foreign "web";		//never returns, the browser calls the procedure
 	web_next_event :: (to: *s64) -> s32 #foreign "web";	//Event and two numbers, 0 when there isn't any
 	web_window_fullscreen :: (is_on: s32) #foreign "web";
+	web_window_cursor :: (number: s32) #foreign "web";
 	web_window_end :: () #foreign "web";				//only the library goes on without the window
 
 	//The same numbers are in events.js
@@ -98,6 +116,7 @@ draw_picture :: () {
 	system_open :: (title: string, width: s64, height: s64) -> bool { return web_window_open(title.data, title.count, cast(s32) width, cast(s32) height) != 0; }
 	system_title :: (title: string) { web_window_title(title.data, title.count); }
 	system_run :: () { web_window_run(step); }
+	system_cursor :: (number: s64) { web_window_cursor(cast(s32) number); }
 	system_fullscreen :: (is_on: bool) { web_window_fullscreen(if is_on then 1 else 0); }		//answer is in events
 
 	step :: () {
@@ -117,7 +136,7 @@ draw_picture :: () {
 					Mouse.release_all();
 					is_active = false;
 				}
-				case .Close { close(); }
+				case .Close { if is_closing_allowed() { close(); } }
 				case .Size {
 					window_width = event[1];
 					window_height = event[2];
@@ -143,6 +162,7 @@ else #if OS == Windows {
 	SetWindowTextW :: (window: ptr, text: ptr) -> s32 #foreign "user32.dll";
 	AdjustWindowRect :: (place: *s32, style: u32, has_menu: s32) -> s32 #foreign "user32.dll";
 	LoadCursorW :: (instance: ptr, name: ptr) -> ptr #foreign "user32.dll";
+	SetCursor :: (cursor: ptr) -> ptr #foreign "user32.dll";
 	PeekMessageW :: (message: *Message, window: ptr, first: u32, last: u32, remove: u32) -> s32 #foreign "user32.dll";
 	TranslateMessage :: (message: *Message) -> s32 #foreign "user32.dll";
 	DispatchMessageW :: (message: *Message) -> ptr #foreign "user32.dll";
@@ -173,6 +193,7 @@ else #if OS == Windows {
 	window: ptr;
 	surface: ptr;
 	old_place: s32[11];		//of the window before it was over the whole screen
+	shown_cursor: ptr;
 	high_half := 0;			//letters behind 65535 come in two messages
 
 	wide :: (text: string) -> ptr {
@@ -227,6 +248,12 @@ else #if OS == Windows {
 		text := wide(title);
 		SetWindowTextW(window, text);
 		free(text);
+	}
+
+	//Windows asks for it by message 0x20 when the mouse moves
+	system_cursor :: (number: s64) {
+		shapes: s64[3] = { 32512, 32513, 32649 };
+		shown_cursor = LoadCursorW(0, cast(ptr) shapes[number]);
 	}
 
 	//Window without border as big as its monitor, the resolution stays
@@ -320,7 +347,10 @@ else #if OS == Windows {
 			case 0x05 {
 				if code != 1 { change_size(place & 0xFFFF, place >> 16 & 0xFFFF); }	//not to the bar
 			}
+			case 0x20 { if (place & 0xFFFF) == 1 && shown_cursor != 0 { SetCursor(shown_cursor); return cast(ptr) 1; } }		//1 is without the border
+			case 0x11 { return cast(ptr) (if is_closing_allowed() then 1 else 0); }		//the user turns off the computer
 			case 0x10 {		//without run nobody else would close it
+				if !is_closing_allowed() { return 0; }
 				is_opened = false;
 				if !is_running { DestroyWindow(window); }
 				return 0;
@@ -343,6 +373,9 @@ else #if OS == Linux {
 	XVisualIDFromVisual :: (visual: ptr) -> s64 #foreign "libX11.so.6";
 	XCreateSimpleWindow :: (display: ptr, parent: s64, x: s32, y: s32, width: s32, height: s32, border: s32, border_color: s64, color: s64) -> s64 #foreign "libX11.so.6";
 	XDestroyWindow :: (display: ptr, window: s64) -> s32 #foreign "libX11.so.6";
+	XCreateFontCursor :: (display: ptr, shape: u32) -> s64 #foreign "libX11.so.6";
+	XDefineCursor :: (display: ptr, window: s64, cursor: s64) -> s32 #foreign "libX11.so.6";
+	XFreeCursor :: (display: ptr, cursor: s64) -> s32 #foreign "libX11.so.6";
 	XMapWindow :: (display: ptr, window: s64) -> s32 #foreign "libX11.so.6";
 	XSelectInput :: (display: ptr, window: s64, events: s64) -> s32 #foreign "libX11.so.6";
 	XInternAtom :: (display: ptr, name: string, only_existing: s32) -> s64 #foreign "libX11.so.6";
@@ -458,6 +491,13 @@ else #if OS == Linux {
 		XFlush(display);
 	}
 
+	system_cursor :: (number: s64) {
+		shapes: u32[3] = { 68, 152, 60 };
+		cursor := XCreateFontCursor(display, shapes[number]);
+		XDefineCursor(display, window, cursor);
+		XFreeCursor(display, cursor);		//it lives until the window has other one
+	}
+
 	//The program which has borders and places of windows does it, without it nothing happens
 	system_fullscreen :: (is_on: bool) {
 		event: s64[24];
@@ -561,7 +601,7 @@ else #if OS == Linux {
 					GL.viewport(0, 0, window_width, window_height);
 				}
 			}
-			case 33 { if event[7] == close_message { is_opened = false; } }
+			case 33 { if event[7] == close_message && is_closing_allowed() { is_opened = false; } }
 			case 28 {
 				if event[5] == state_name { read_state(); }
 				else if cast(ptr) other_event != 0 { other_event(event); }

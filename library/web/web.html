@@ -266,6 +266,7 @@ function start() {
 		else if (event.data.clipboard) clipboard(...event.data.clipboard);
 		else if (event.data.gamepad) gamepad(...event.data.gamepad);
 		else if (event.data.storage) { if (!set_stored(...event.data.storage)) worker.postMessage({ is_storage_full: true }); }
+		else if (event.data.cursor !== undefined) place.firstChild.style.cursor = CURSORS[event.data.cursor];
 		else if (event.data.is_fullscreen !== undefined) set_fullscreen(place.firstChild, event.data.is_fullscreen);
 		else if (event.data.title !== undefined) show_window(event.data);
 		else if (typeof event.data != 'number') write(event.data);

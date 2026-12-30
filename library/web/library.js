@@ -101,6 +101,7 @@ const web = {
 		if (!gl || !canvas) return 0;
 		canvas.width = width;
 		canvas.height = height;
+		canvas.style.cursor = CURSORS[0];
 		if (!gl.open(canvas)) return 0;
 		web.web_window_title(title, size);
 		events.splice(0, events.length, [EVENT.FocusLost, 0, 0]);		//nothing is pressed from the last time
@@ -109,6 +110,7 @@ const web = {
 	},
 	web_window_title(title, size) { canvas.setAttribute('aria-label', texts.decode(bytes_of(title, size))); },
 	web_window_fullscreen(is_on) { set_fullscreen(canvas, is_on != 0); },
+	web_window_cursor(number) { canvas.style.cursor = CURSORS[number]; },
 	web_window_run(step) {
 		const procedure = wasm.table.get(Number(step));		//value of procedure is its place in the table
 		const next = () => {
