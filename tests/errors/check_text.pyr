@@ -1,0 +1,3 @@
+//run: --check=tests/errors/check_text.txt
+//The code is in check_text.txt, but errors have name of this file
+main :: () { }

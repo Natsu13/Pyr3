@@ -1,0 +1,8 @@
+
+check_text.pyr:3,15 error: No procedure 'double_of' matches arguments (string)
+    3 | wrong :: () { double_of("text"); }
+      |               ^~~~~~~~~
+
+check_text.pyr:2,14 info: double_of :: (number: s64)
+
+Can't run because error occured

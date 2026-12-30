@@ -58,6 +58,7 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name and `--build=name.dll`, `--build=name.so` or `--build=name.js` makes [library](#library) for other programs
+- `--check` only prints errors, the program and `#run` don't run and `main` can be missing. `--check=other.txt` reads the code from this file instead, so editor can check text which isn't saved yet
 - `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets). `--build=name.html` and `--build=name.js` use `wasm` also without it, `--build=name.so` uses `linux-x64`
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
@@ -910,7 +911,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `editor` is editor of code in own window with colors, finding, tabs and running by F5 (`Pyr3 examples\editor.pyr file.pyr`), `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `editor` is editor of code in own window with colors, finding, tabs, running by F5 and errors underlined while you write (`Pyr3 examples\editor.pyr file.pyr`), `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
   `geometry` is library for programs in C
 
 Example of Factorial!

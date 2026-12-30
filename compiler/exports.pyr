@@ -11,6 +11,7 @@ Exported :: struct {
 	position: s64;			//in the finished code
 }
 exports: Array(*Exported);	//then it's library and nothing is called at the start
+is_checking := false;		//--check, main is optional
 library_stem := "";			//name of the built library without extension, empty for normal program
 c_header := "";
 script_procedures := "";	//the last part of library.js

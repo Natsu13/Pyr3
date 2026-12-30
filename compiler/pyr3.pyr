@@ -66,6 +66,7 @@ print_help :: () {
 	println("                      --build=name.js is the same for JavaScript");
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
+	println("  --check             print only errors, nothing runs. --check=other.txt reads the code from there, for example text which isn't saved yet");
 	println("  --target=name       platform for --build, windows-x64, linux-x64, linux-arm64 or wasm. --build=name.html is page with it");
 	println("  --debug             exe has lines and names of procedures for errors, without it are there only addresses");
 	println("  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build");
@@ -128,6 +129,7 @@ main :: () {
 	is_build := false;
 	is_target_set := false;
 	is_run := false;
+	checked_text := "";
 	only_failed := false;
 	test_names: Array(string);
 	addresses: Array(s64);
@@ -141,6 +143,8 @@ main :: () {
 		else if starts_with(argument, "--test=") { is_testing = true; test_names.add(option_value(argument, "--test=")); }
 		else if argument == "--failed-tests" { only_failed = true; }	//only for tests before --build
 		else if argument == "--run" { is_run = true; }
+		else if argument == "--check" { is_checking = true; }
+		else if starts_with(argument, "--check=") { is_checking = true; checked_text = option_value(argument, "--check="); }
 		else if starts_with(argument, "--target=") { set_target(option_value(argument, "--target=")); is_target_set = true; }
 		else if argument == "--debug" { is_debug = true; }
 		else if starts_with(argument, "--address=") { addresses.add(to_address(option_value(argument, "--address="))); }
@@ -168,6 +172,10 @@ main :: () {
 	if is_library && !is_module && !is_shared && target_name != "windows-x64" { println("Library .dll can be only for windows-x64"); exit(2); }
 	if is_testing && (addresses.count > 0 || (is_build && is_run)) {
 		println("--test can be used only with one of --build and --run and without --address, --memory and --tokens");
+		exit(2);
+	}
+	if is_checking && (is_build || is_testing || addresses.count > 0) {
+		println("--check can't be used with --build, --test, --address and --memory");
 		exit(2);
 	}
 	if is_testing && source.count > 0 && (is_build || is_run) { run_tests_first(first_argument - 2, is_build); is_testing = false; }
@@ -205,7 +213,13 @@ main :: () {
 
 	path := find_file(source);
 	text := File.read(path);
+	if checked_text != "" {
+		other, is_read := File.read(checked_text);
+		if !is_read { println("File '%s' can't be opened", checked_text); exit(2); }
+		text = other;
+	}
 	compile(path, text, prelude_file);
+	if is_checking { exit(0); }		//#run isn't run either
 	if runs.count > 0 {
 		if target_name == HOST_TARGET { evaluate_runs(); }
 		else {

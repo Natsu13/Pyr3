@@ -1,0 +1,6 @@
+//run: --check
+//Nothing runs, so nothing is printed
+print_now :: () -> s64 { println("This is run by the compiler"); return 5; }
+VALUE :: #run print_now();
+
+main :: () { println("%d", VALUE); }

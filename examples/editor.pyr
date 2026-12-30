@@ -5,7 +5,7 @@
 //Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
-//Errors are also underlined in the text until their line is changed or the program runs again
+//Errors are also underlined in the text until their line is changed. The compiler looks for them always a while after writing, nothing is saved or run for it
 //More files are in tabs: Ctrl+Tab goes to the next one, Ctrl+W closes it. The compiler is found alone or by --compiler=Release/Pyr3.exe behind the file
 //The text itself is in lib/document.pyr and its colors in lib/colors.pyr, here is only the window
 #if OS == Web { #compile_error("Files can't be opened in the browser"); }
@@ -90,10 +90,22 @@ Mark :: struct {
 	count: s64;					//how many bytes are wrong
 	content: String.Builder;	//of the line
 	is_known: bool;				//content is there
+	is_from_run: bool;			//the compiler can't find it alone
 	is_shown: bool;
 }
 marks: Array(Mark);
 marks_version := -1;
+
+//The compiler with --check, it runs next to the editor
+checker: Process.Running;
+checked_version := -1;		//of the text
+seen_version := -1;
+seen_time := 0.0;			//when it was changed
+checker_start := 0.0;
+checker_file := "";			//with the text, so it doesn't have to be saved
+checker_option := "";
+checked_name := "";			//which name is in the errors
+checker_output: Document.Document;
 MOST_MARKS :: 100;
 
 size := 0.0;			//of letters
@@ -210,6 +222,7 @@ forget_known :: () {
 	text.first_changed = 0;
 	brackets_version = -1;
 	marks_version = -1;
+	forget_check();
 	found_version = -1;
 	is_followed = false;
 	is_selecting = false;
@@ -255,6 +268,9 @@ can_close_tabs :: () -> bool {
 		return false;
 	}
 	program.stop();
+	checker.stop();
+	checked_version = text.version;		//no other check
+	File.delete(checker_file);
 	return true;
 }
 
@@ -293,23 +309,13 @@ stop :: () {
 
 read_program :: () {
 	if !program.is_running { return; }
-	printed: String.Builder;
-	defer String.free(&printed);
-	program.read(&printed);
-	count := 0;
-	for i: 0..printed.count - 1 { //without \r
-		if printed.data[i] == '\r' { continue; }
-		printed.data[count] = printed.data[i];
-		count++;
-	}
-	if count > 0 {
-		is_at_end := output_top >= largest_output_top() - 1.0;
-		output.put(output.end(), printed.data, count);
+	is_at_end := output_top >= largest_output_top() - 1.0;
+	if read_printed(&program, &output) {
 		if output.lines.count > MOST_OUTPUT { output.take({ 0, 0 }, { output.lines.count - MOST_OUTPUT / 2, 0 }); output.move_to(output.end()); }
 		if is_at_end { output_top = largest_output_top(); }
 	}
 	if program.is_running { return; }
-	if program.code != 0 { read_marks(); }
+	if program.code != 0 { read_marks(&output, ""); }
 	result: String.Builder;
 	String.add(&result, if program.code == 0 then "Finished in " else "Ended with error in ");
 	tenths := cast(s64) round((Time.clock() - program_start) * 10.0);
@@ -319,6 +325,20 @@ read_program :: () {
 	String.add(&result, " s");
 	say(String.to_string(&result), program.code != 0);
 	String.free(&result);
+}
+//Returns if there was something new
+read_printed :: (from: *Process.Running, to: *Document.Document) -> bool {
+	printed: String.Builder;
+	defer String.free(&printed);
+	from.read(&printed);
+	count := 0;
+	for i: 0..printed.count - 1 { //without \r
+		if printed.data[i] == '\r' { continue; }
+		printed.data[count] = printed.data[i];
+		count++;
+	}
+	if count > 0 { to.put(to.end(), printed.data, count); }
+	return count > 0;
 }
 MOST_OUTPUT :: 20000;		//lines, the oldest ones are forgotten
 
@@ -370,32 +390,35 @@ forget_marks :: () {
 }
 
 ERROR :: "error: ";
+RUNTIME_ERROR :: "runtime error: ";
 
-read_marks :: () {
-	for i: 0..output.lines.count - 1 {
+//Only errors in the text with name from --check are read, without the name all of them
+read_marks :: (from: *Document.Document, only: string) {
+	for i: 0..from.lines.count - 1 {
 		if marks.count >= MOST_MARKS { return; }
-		line := Document.view(output.lines.data + i);
+		line := Document.view(from.lines.data + i);
 		start := find(line, ERROR);
 		if start < 0 { continue; }
 		place, is_place := Places.find_place(line);
 		if !is_place || place.start != 0 { continue; }
 		message := line.substring(start + ERROR.count, line.count);
-		is_ours := add_mark(place, i, message, size_of_error(i + 1));
+		is_from_run := find(line, RUNTIME_ERROR) >= 0;
+		is_ours := add_mark(from, only, is_from_run, place, i, message, size_of_error(from, i + 1));
 		if is_ours { continue; }
 		//The error is in the library, so the first place which called it is wrong
-		for q: i + 1..min(i + 50, output.lines.count - 1) {
-			line = Document.view(output.lines.data + q);
+		for q: i + 1..min(i + 50, from.lines.count - 1) {
+			line = Document.view(from.lines.data + q);
 			if find(line, ERROR) >= 0 { break; }
 			called, is_called := Places.find_place(line);
-			if is_called && add_mark(called, q, message.substring(0, message.count), 1) { break; }
+			if is_called && add_mark(from, only, is_from_run, called, q, message.substring(0, message.count), 1) { break; }
 		}
 	}
 }
 
 //Below the error is its line and then ^~~~
-size_of_error :: (line: s64) -> s64 {
-	for i: line..min(line + 1, output.lines.count - 1) {
-		it := output.lines.data + i;
+size_of_error :: (from: *Document.Document, line: s64) -> s64 {
+	for i: line..min(line + 1, from.lines.count - 1) {
+		it := from.lines.data + i;
 		at := 0;
 		while at < it.count && (it.data[at] == ' ' || it.data[at] == '|') { at++; }
 		if at == it.count || it.data[at] != '^' { continue; }
@@ -407,10 +430,12 @@ size_of_error :: (line: s64) -> s64 {
 }
 
 //Returns if the file isn't from the library. The message belongs to the mark
-add_mark :: (place: Places.Place, line: s64, message: string, count: s64) -> bool {
-	searched := place.name_from(Document.view(output.lines.data + line));
+add_mark :: (from: *Document.Document, only: string, is_from_run: bool, place: Places.Place, line: s64, message: string, count: s64) -> bool {
+	searched := place.name_from(Document.view(from.lines.data + line));
 	defer free(searched.data);
-	file, is_found := path_of(searched);
+	file := name;
+	is_found := searched == only;
+	if only == "" { file, is_found = path_of(searched); }
 	if !is_found { free(message.data); return false; }
 	it: Mark;
 	it.file = file;
@@ -418,9 +443,98 @@ add_mark :: (place: Places.Place, line: s64, message: string, count: s64) -> boo
 	it.line = place.line - 1;
 	it.at = place.column - 1;
 	it.count = count;
+	it.is_from_run = is_from_run;
 	marks.add(it);
 	marks_version = -1;
+	if only != "" { return true; }
 	return !is_same_path(Folder.folder_of(file), Folder.join(Folder.folder_of(compiler), "modules"));
+}
+
+// ---------------------------------------- check when nobody writes
+forget_check :: () {
+	checked_version = -1;
+	seen_version = -1;
+	checker.stop();
+}
+
+check :: () {
+	if checker.is_running {
+		if text.version != checked_version || Time.clock() - checker_start > LONGEST_CHECK { checker.stop(); return; }
+		read_printed(&checker, &checker_output);
+		if !checker.is_running { finish_check(); }
+		return;
+	}
+	if text.version != seen_version {
+		seen_version = text.version;
+		seen_time = Time.clock();
+	}
+	if text.version == checked_version || Time.clock() - seen_time < BEFORE_CHECK || program.is_running { return; }
+	if name != "" && !is_code_file(name) { return; }
+	if name == "" && !has_main() { return; }
+	content := text.content();
+	is_written := File.write(checker_file, Document.view(&content));
+	String.free(&content);
+	checked_version = text.version;
+	if !is_written { return; }
+	source := if name != "" && File.exists(name) then name else checker_file;
+	checked_name = Folder.name_of(source);
+	checker_output.load("");
+	checker_start = Time.clock();
+	checker = Process.launch(compiler, { checker_option, source });
+}
+BEFORE_CHECK :: 0.4;		//seconds without writing
+LONGEST_CHECK :: 10.0;
+
+finish_check :: () {
+	if checker.code != 0 && checker.code != 1 { return; }	//the compiler is too old or it crashed
+	if checker.code == 1 && !has_main() && is_part() { return; }
+	i := 0;
+	while i < marks.count { //errors from run stay, the compiler doesn't know about them
+		it := marks.data + i;
+		if it.is_from_run || !is_same_path(it.file, name) { i++; continue; }
+		String.free(&it.content);
+		free(it.message.data);
+		marks.remove(i);
+	}
+	if checker.code == 1 { read_marks(&checker_output, checked_name); }
+}
+
+has_main :: () -> bool {
+	MAIN :: "main ::";
+	for *line: text.lines {
+		if line.count >= MAIN.count && Colors.is_word(Document.view(line), 0, MAIN.count, MAIN) { return true; }
+	}
+	return false;
+}
+
+//File which needs the rest of its program has errors also in other files, so they aren't real
+is_part :: () -> bool {
+	for *it: checker_output.lines {
+		line := Document.view(it);
+		if find(line, ERROR) < 0 { continue; }
+		place, is_place := Places.find_place(line);
+		if !is_place || place.start != 0 { continue; }
+		searched := place.name_from(line);
+		defer free(searched.data);
+		if searched == checked_name { continue; }
+		module := Folder.join(modules_folder, searched);
+		defer free(module.data);
+		if !File.exists(module) { return true; }
+	}
+	return false;
+}
+modules_folder := "";
+
+//For text which is checked, every editor has its own
+temporary_file :: () -> string {
+	#if OS == Windows {
+		wide: u16[1024];
+		letters := System.GetTempPathW(1024, wide.data);
+		data: *char = malloc(4096);
+		size := System.WideCharToMultiByte(65001, 0, wide.data, cast(s32) letters, data, 4096, 0, 0);
+		return to_string(data, size) + "pyr3-editor-" + to_string(System.GetCurrentProcessId()) + ".pyr";
+	}
+	else #if OS == Linux { return "/tmp/pyr3-editor-" + to_string(System.sys_getpid()) + ".pyr"; }
 }
 
 //Where they are now
@@ -1333,6 +1447,7 @@ draw :: (seconds: f64) {
 	paste();
 	read_mouse();
 	read_program();
+	check();
 	limit_view();
 	Draw.clear(24, 26, 31);
 	Draw.camera(Window.width() / 2.0, Window.height() / 2.0 - TABS);		//everything is moved below the tabs
@@ -1374,7 +1489,11 @@ prepare :: () {
 	new_tab();
 	path.load("");
 	output.load("");
+	checker_output.load("");
+	checker_file = temporary_file();
+	checker_option = "--check=" + checker_file;
 	compiler = find_compiler();
+	modules_folder = Folder.join(Folder.folder_of(compiler), "modules");
 }
 
 can_close :: () -> bool {

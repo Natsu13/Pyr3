@@ -207,7 +207,7 @@ add_empty_main :: () {
 		}
 		if node.kind != NodeKind.OPERATOR && node.kind != NodeKind.STORED { has_code = true; }
 	}
-	if !has_code && library_stem == "" { fail(0, "Procedure main not found"); }
+	if !has_code && library_stem == "" && !is_checking { fail(0, "Procedure main not found"); }
 
 	block := parse_code(program.token.code.name, "main :: () { }", 0);
 	block.token.code.text = program.token.code.text;	//the first line of the file is printed with bytecode

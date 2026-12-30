@@ -1,0 +1,3 @@
+//There is no main
+double_of :: (number: s64) -> s64 { return number * 2; }
+wrong :: () { double_of("text"); }

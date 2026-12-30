@@ -584,6 +584,7 @@ public:
 	const Target* const target;	//platform of the machine code or NULL when the bytecode is run by BytecodeRunner
 	const bool is_direct_run;	//without exe
 	bool is_testing = false;	//--test, main runs tests of the main file
+	bool is_checking = false;	//--check, main is optional
 	string library_name;		//of the built library without extension, empty for normal program
 	bool is_debug = true;		//errors show calls with lines and names, otherwise only addresses
 	const int pointer_size;

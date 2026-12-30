@@ -260,8 +260,8 @@ $tests = @(foreach ($test in Get-ChildItem $folders) {
     $library = if ((Get-Content $test.FullName -TotalCount 1) -match '^//library: (.+)$') { $Matches[1] } elseif ($isC) { "$($test.BaseName).pyr" } else { '' }
     $keyboard = [IO.Path]::ChangeExtension($test.FullName, '.input')
     if (-not (Test-Path $keyboard)) { $keyboard = $null }
-    #Debuger with memory is only in the compiler in C++. Without the library Windows doesn't start the exe at all
-    if (($Build -and $options -match '--(memory|bytecode)') -or ($Pyr -and $options -match '--memory')) { continue }
+    #--check makes no exe. Debuger with memory is only in the compiler in C++. Without the library Windows doesn't start the exe at all
+    if (($Build -and $options -match '--(memory|bytecode|check)') -or ($Pyr -and $options -match '--memory')) { continue }
     if (($Pyr -or (Split-Path $Exe -Leaf) -eq 'pyr.exe') -and $test.BaseName -eq 'too_nested') { continue } #this compiler has bigger stack
     if (($Build -or $isLinux) -and $test.BaseName -in 'missing_library', 'missing_procedure') { continue }
     if ($isWasm -and $library) { continue }
