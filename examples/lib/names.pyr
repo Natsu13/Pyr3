@@ -1,5 +1,6 @@
 //Which names can be written at some place, used by examples/editor.pyr:
 //  start := Names.complete("snake.pyr", text, position, &items);		the written part is from start to position
+//  Names.find_call("snake.pyr", text, position, &calls);				procedures whose arguments are written there
 //It works only with text of the files, so the code doesn't have to be right or finished. Everything what isn't sure is left out
 #import "arrays";
 #import "sort";
@@ -98,7 +99,11 @@ copy :: (text: string) -> string { return text.substring(0, text.count); }
 
 add_source :: (path: string, text: string) -> *Source {
 	for i: 0..sources.count - 1 {
-		if sources[i].path == path { sources[i].free(); sources.remove(i); break; }
+		if sources[i].path != path { continue; }
+		if sources[i].text == text { return sources[i]; }		//what was found there is still valid
+		sources[i].free();
+		sources.remove(i);
+		break;
 	}
 	it: *Source = malloc(sizeof(Source));
 	it.path = copy(path);
@@ -809,7 +814,111 @@ outer_bracket :: (it: *Source, token: s64) -> s64 {
 	return -1;
 }
 
-//Items are valid until the next call, returned is start of the written part. The text is from the file which can be changed
+// ---------------------------------------- arguments
+Call :: struct {
+	name: Word;
+	detail: Word;
+	from: s64;			//argument which is written, place in detail
+	to: s64;
+}
+
+//All procedures with the name, they can differ in arguments. Valid until the text is changed
+find_call :: (path: string, text: string, position: s64, calls: *Array(Call)) {
+	calls.clear();
+	it := add_source(if path == "" then "New file" else path, text);
+	for i: 0..it.comments.count / 2 - 1 { if position > it.comments[i * 2] && position <= it.comments[i * 2 + 1] { return; } }
+	token := it.tokens.count;		//the first one behind the position
+	while token > 0 && at(it, token - 1).start >= position { token--; }
+	open := outer_call(it, token);
+	if open < 0 { return; }
+
+	index := 0;
+	start := open + 1;
+	i := open + 1;
+	while i < token {
+		if is_at(it, i, ",") { index++; start = i + 1; }
+		i = if is_bracket(it, i) && at(it, i).other < token then max(at(it, i).other, i) + 1 else i + 1;
+	}
+	named: Word;		//f(size = 5)
+	if start < token && is_name(it, start) && is_at(it, start + 1, "=") { named = at(it, start).word; }
+
+	name := open - 1;
+	word := at(it, name).word;
+	if is_at(it, name - 1, ".") {
+		chain := chain_start(it, name - 2);
+		if chain < 0 { return; }
+		value := evaluate(it, chain, name - 1, 0);
+		if value.kind == .Module { add_calls(calls, value.source, word, index, named); }
+		if value.kind != .Object { return; }
+		source, symbol := find_type(value.type);
+		list := methods_places(it, source);
+		defer list.free();
+		for other: list {
+			for *method: other.symbols {
+				if method.kind == .Procedure && method.is_top && is_same(at(other, method.name).word, word) && is_method_of(other, method, value.type) { add_call(calls, other, method, index + 1, named); }
+			}
+		}
+		return;
+	}
+	source, symbol := find_name(it, word, at(it, name).start);
+	if symbol != 0 && symbol.kind == .Procedure && !symbol.is_top { add_call(calls, source, symbol, index, named); return; }
+	list := visible_from(it);
+	defer list.free();
+	for other: list { add_calls(calls, other, word, index, named); }
+}
+
+//( of the call around the token or -1
+outer_call :: (it: *Source, token: s64) -> s64 {
+	i := token - 1;
+	while i >= 0 {
+		if is_at(it, i, ";") { return -1; }
+		if is_at(it, i, "(") && is_name(it, i - 1) { return i; }
+		if is_at(it, i, "{") && !is_at(it, i - 1, "(") && !is_at(it, i - 1, ",") { return -1; }		//{ 1, 2 } as argument is all right
+		if is_at(it, i, ")") || is_at(it, i, "]") || is_at(it, i, "}") {
+			if at(it, i).other >= i { return -1; }
+			i = at(it, i).other;
+		}
+		i--;
+	}
+	return -1;
+}
+
+add_calls :: (calls: *Array(Call), it: *Source, word: Word, index: s64, named: Word) {
+	for *symbol: it.symbols {
+		if symbol.kind == .Procedure && symbol.is_top && is_same(at(it, symbol.name).word, word) { add_call(calls, it, symbol, index, named); }
+	}
+}
+//Procedures which can't have so many arguments are left out
+add_call :: (calls: *Array(Call), it: *Source, symbol: *Symbol, index: s64, named: Word) {
+	call: Call;
+	call.name = at(it, symbol.name).word;
+	call.detail = detail_of(it, symbol);
+	close := at(it, symbol.value).other;
+	first := at(it, symbol.value).start;
+	i := symbol.value + 1;
+	number := 0;
+	is_found := i >= close && index == 0;
+	while i < close {
+		end := find_symbol(it, i, ",", ")");
+		is_last := end >= close;
+		is_wanted := if named.count > 0 then is_same(at(it, i).word, named) else number == index || (is_last && number < index && is_many(it, i, end));
+		if is_wanted && !is_found {
+			is_found = true;
+			call.from = at(it, i).start - first;
+			call.to = at(it, end - 1).end - first;
+		}
+		i = end + 1;
+		number++;
+	}
+	if is_found && call.to <= call.detail.count { calls.add(call); }
+}
+//args: $T...
+is_many :: (it: *Source, from: s64, to: s64) -> bool {
+	for i: from..to - 1 { if is_at(it, i, "..") && !is_bracket(it, i - 1) { return true; } }
+	return false;
+}
+
+//Items are valid until the text is changed, returned is start of the written part. The text is from the file which can be changed
 complete :: (path: string, text: string, position: s64, items: *Array(Item)) -> s64 {
 	items.clear();
 	it := add_source(if path == "" then "New file" else path, text);

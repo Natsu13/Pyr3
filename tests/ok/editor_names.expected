@@ -27,3 +27,18 @@ first :: () { a := "not closed; } main :: () { sp~ }   speed
 #if OS == Windows { only_here :: 5; } main :: () { only~ }   only_here
 main :: () { Shapes. wh~   while
 #i~   if implicit import inline
+main :: () { help_me(~) }   help_me([count: s64]) -> s64
+main :: () { help_you(~   help_you[]()
+main :: () { Shapes.move(0, ~); }   move(it: *Shape, [x: f64])
+main :: () { s: Shapes.Shape; s.move(~); }   move(it: *Shape, [x: f64])
+main :: () { s: Shapes.Shape; s.paint(help_me(1), ~); }  
+main :: () { s: Shapes.Shape; s.paint(help_me(~1), 2); }   help_me([count: s64]) -> s64
+same :: (a: s64) { } same :: (a: s64, b: string = "x, y") { } main :: () { same(~); }   same([a: s64]) same([a: s64], b: string = "x, y")
+same :: (a: s64) { } same :: (a: s64, b: string = "x, y") { } main :: () { same(1, ~); }   same(a: s64, [b: string = "x, y"])
+many :: (text: string, args: $T...) { } main :: () { many("a, b", { 1, 2 }, (3 + 4) * ~5); }   many(text: string, [args: $T...])
+named :: (a: s64, size: s64 = 1, name: string = "") { } main :: () { named(1, name = ~); }   named(a: s64, size: s64 = 1, [name: string = ""])
+main :: () { help_me(1)~ }  
+main :: () { help_me(1; ~ }  
+main :: () { if (~) { } }  
+other :: (~) { }  
+main :: () { help_me(numbers[~]); }   help_me([count: s64]) -> s64

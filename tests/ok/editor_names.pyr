@@ -41,6 +41,20 @@ try :: (code: string) {
 	println();
 }
 
+call :: (code: string) {
+	text := START + "\n" + code;
+	position := find(text, "~");
+	text = text.substring(0, position) + text.substring(position + 1, text.count);
+	calls: Array(Names.Call);
+	Names.find_call("main.pyr", text, position, &calls);
+	print("%s  ", code);
+	for *it: calls {
+		detail := to_string(it.detail.data, it.detail.count);
+		print(" %s%s[%s]%s", to_string(it.name.data, it.name.count), detail.substring(0, it.from), detail.substring(it.from, it.to - it.from), detail.substring(it.to, detail.count - it.to));
+	}
+	println();
+}
+
 main :: () {
 	Names.add_source("shapes.pyr", SHAPES);
 	Names.add_source("helpers.pyr", "help_me :: (count: s64) -> s64 { return count; }\nhelp_you :: () { }");
@@ -76,4 +90,21 @@ main :: () {
 	try("#if OS == Windows { only_here :: 5; }\nmain :: () { only~ }");
 	try("main :: () { Shapes.\nwh~");
 	try("#i~");
+
+	//Arguments
+	call("main :: () { help_me(~) }");
+	call("main :: () { help_you(~");
+	call("main :: () { Shapes.move(0, ~); }");
+	call("main :: () { s: Shapes.Shape; s.move(~); }");
+	call("main :: () { s: Shapes.Shape; s.paint(help_me(1), ~); }");
+	call("main :: () { s: Shapes.Shape; s.paint(help_me(~1), 2); }");
+	call("same :: (a: s64) { } same :: (a: s64, b: string = \"x, y\") { } main :: () { same(~); }");
+	call("same :: (a: s64) { } same :: (a: s64, b: string = \"x, y\") { } main :: () { same(1, ~); }");
+	call("many :: (text: string, args: $T...) { } main :: () { many(\"a, b\", { 1, 2 }, (3 + 4) * ~5); }");
+	call("named :: (a: s64, size: s64 = 1, name: string = \"\") { } main :: () { named(1, name = ~); }");
+	call("main :: () { help_me(1)~ }");
+	call("main :: () { help_me(1; ~ }");
+	call("main :: () { if (~) { } }");
+	call("other :: (~) { }");
+	call("main :: () { help_me(numbers[~]); }");
 }
