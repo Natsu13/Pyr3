@@ -30,6 +30,15 @@ main :: () { Shapes. wh~   while
 first :: 1; second :: 2; main :: () { sec  'main.pyr:2'
 Shapes :: #import "shapes"; main :: () { Shapes.pai  'shapes.pyr:11'
 main :: () { whi  ''
+#import "~  9 true  lib/ library/ other-one document draw
+#import "~";  9 true  lib/ library/ other-one document draw
+Draw :: #import "d~";  17 true  document draw
+#import "other-~";  9 true  other-one
+#import "lib/~  13 true  document
+DATA :: #embed "~";  16 true  data.txt lib/ library/ other-one.pyr
+#import "nothing/~";  17 true 
+print("d~");  7 false 
+#import "draw"~;  14 false  bool break case cast char continue defer else enum f32 f64 false float for if int membersof operator ptr return rune s16 s32 s64 s8 sizeof string struct switch then true typeof u16 u32 u64 u8 union while
 main :: () { help_me(~) }   help_me([count: s64]) -> s64
 main :: () { help_you(~   help_you[]()
 main :: () { Shapes.move(0, ~); }   move(it: *Shape, [x: f64])

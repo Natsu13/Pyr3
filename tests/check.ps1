@@ -98,7 +98,7 @@ else {
     if ($changed -match '^library/web/') { foreach ($it in 'window', 'sound', 'clipboard', 'http', 'gamepad', 'storage') { $modules[$it] = $true } }
     $imports = @{}
     foreach ($file in Get-ChildItem "$root\library\modules", "$root\tests", "$root\examples" -Recurse -Filter *.pyr) {
-        $imports[$file.FullName] = @([regex]::Matches([IO.File]::ReadAllText($file.FullName), '#import\s*"([^"]+)"') | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Groups[1].Value) })
+        $imports[$file.FullName] = @([regex]::Matches([IO.File]::ReadAllText($file.FullName), '#import\s*"([^"\r\n\\<>|*?]+)"') | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Groups[1].Value) })
     }
     do { # module which uses changed module
         $count = $modules.Count

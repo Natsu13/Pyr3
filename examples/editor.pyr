@@ -6,6 +6,7 @@
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
 //Names are offered while writing or by Ctrl+Space: Tab writes the first one, arrows choose other and then also Enter writes it
+//Behind #import " are offered modules and files next to this one
 //F1 shows also file and line where they are declared
 //Behind ( are shown arguments of the procedure, also by Ctrl+Shift+Space
 //Long lines are moved by the bar below them or by wheel with Shift
@@ -201,13 +202,14 @@ offer :: (is_wanted: bool) {
 	if mode != .Edit || is_writing() || text.has_selection() || !has_colors() { return; }
 	line := text.lines.data + text.cursor.line;
 	before := if text.cursor.at > 0 then line.data[text.cursor.at - 1] else ' ';
-	if !is_wanted && !Names.is_letter(before) && !Names.is_number(before) && before != '.' && before != '#' { return; }
+	is_usual := is_wanted || Names.is_letter(before) || Names.is_number(before) || before == '.' || before == '#';
+	if !is_usual && find(Document.view(line), "#") < 0 { return; }		//names of files can have also other letters
 	content := text.content();
 	defer String.free(&content);
 	position := cursor_position();
 	start := Names.complete(name, Document.view(&content), position, &items);
 	offered_from = text.cursor.at - (position - start);
-	is_offered = items.count > 0;
+	is_offered = items.count > 0 && (is_usual || Names.are_files);
 	is_chosen = false;
 	chosen = 0;
 	first_item = 0;
@@ -305,8 +307,15 @@ write_offered :: () {
 	is_offered = false;
 	word := items.data[chosen].name;
 	text.select({ { text.cursor.line, offered_from }, text.cursor });
+	kind := items.data[chosen].kind;
 	text.write(Document.view(word.data, word.count));
+	if kind == .File {
+		line := text.lines.data + text.cursor.line;
+		is_closed := text.cursor.at < line.count && line.data[text.cursor.at] == '"';
+		if is_closed { text.right(); } else { text.write("\""); }
+	}
 	follow();
+	if kind == .Folder { offer(false); }		//what is inside
 }
 
 draw_offered :: () {
@@ -342,7 +351,7 @@ draw_offered :: () {
 		if is_chosen && first_item + i == chosen { Draw.color(44, 72, 110); Draw.rectangle(x, row, width, height); }
 		switch it.kind {
 			case .Procedure { Draw.color(232, 214, 140); }
-			case .Struct, .Enum, .Module { Draw.color(95, 205, 180); }
+			case .Struct, .Enum, .Module, .Folder { Draw.color(95, 205, 180); }
 			case .Keyword { Draw.color(200, 140, 230); }
 			else { Draw.color(220, 224, 232); }
 		}

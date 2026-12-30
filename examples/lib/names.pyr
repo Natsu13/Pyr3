@@ -36,7 +36,7 @@ starts_as :: (word: Word, start: Word) -> bool {
 	return true;
 }
 
-Kind :: enum { Procedure; Struct; Enum; Module; Constant; Variable; Member; Value; Keyword; }
+Kind :: enum { Procedure; Struct; Enum; Module; Constant; Variable; Member; Value; Keyword; File; Folder; }
 Item :: struct {
 	kind: Kind;
 	name: Word;
@@ -935,9 +935,66 @@ is_many :: (it: *Source, from: s64, to: s64) -> bool {
 	return false;
 }
 
+// ---------------------------------------- files
+are_files := false;			//items from the last complete are for #import "
+listed: Array(string);		//their names
+
+//Is position in the text behind #import, #embed or #embed_text
+is_file_place :: (it: *Source, token: s64) -> bool {
+	return is_at(it, token - 2, "#") && (is_at(it, token - 1, "import") || is_at(it, token - 1, "embed") || is_at(it, token - 1, "embed_text"));
+}
+
+//Returns start of the last name in the path, folders are written one by one
+complete_file :: (it: *Source, token: s64, position: s64, items: *Array(Item)) -> s64 {
+	are_files = true;
+	for name: listed { free(name.data); }
+	listed.clear();
+	first := at(it, token).start + 1;
+	start := position;
+	while start > first && !Folder.is_separator(it.text[start - 1]) { start--; }
+	written: Word = { it.text.data + start, position - start };
+	is_import := is_at(it, token - 1, "import");
+
+	inside := it.text.substring(first, start - first);		//written folders with / at the end
+	folder := Folder.folder_of(it.path);
+	place := if folder == "" then copy(if inside == "" then "." else inside) else Folder.join(folder, inside);
+	add_files(items, written, place, is_import, if folder == "" && inside == "" then it.path else Folder.name_of(it.path), 0);
+	free(place.data);
+	if is_import && library != "" {
+		modules := Folder.join(library, "modules");
+		place = Folder.join(modules, inside);
+		add_files(items, written, place, true, "", 1);
+		free(modules.data);
+		free(place.data);
+	}
+	free(inside.data);
+	free(folder.data);
+	return start;
+}
+
+add_files :: (items: *Array(Item), written: Word, folder: string, is_import: bool, except: string, order: s64) {
+	entries, is_read := Folder.list(folder);
+	defer Folder.free_list(entries);
+	if !is_read { return; }
+	none: Word;
+	for it: entries {
+		if it.name.count == 0 || it.name[0] == '.' || (it.name == except && except != "") { continue; }
+		name: string;
+		if it.is_folder { name = it.name + "/"; }
+		else if !is_import { name = copy(it.name); }
+		else {
+			if it.name.count < 5 || !ends_with(it.name, ".pyr") { continue; }
+			name = it.name.substring(0, it.name.count - 4);
+		}
+		listed.add(name);
+		add_item(items, written, { if it.is_folder then .Folder else .File, { name.data, name.count }, none, order, 0, 0 });
+	}
+}
+
 //Items are valid until the text is changed, returned is start of the written part. The text is from the file which can be changed
 complete :: (path: string, text: string, position: s64, items: *Array(Item)) -> s64 {
 	items.clear();
+	are_files = false;
 	it := add_source(if path == "" then "New file" else path, text);
 	start := position;
 	while start > 0 && (is_letter(text[start - 1]) || is_number(text[start - 1])) { start--; }
@@ -947,8 +1004,15 @@ complete :: (path: string, text: string, position: s64, items: *Array(Item)) -> 
 	token := it.tokens.count;		//the first one from the start
 	while token > 0 && at(it, token - 1).start >= start { token--; }
 	last := token - 1;
-	if at(it, last).kind == .Text && position < at(it, last).end { return start; }
-	if at(it, last).kind == .Text && position == at(it, last).end && (at(it, last).word.count < 2 || text[position - 1] != text[at(it, last).start]) { return start; }
+	if at(it, last).kind == .Text {
+		is_inside := position < at(it, last).end || at(it, last).word.count < 2 || text[position - 1] != text[at(it, last).start];
+		if is_inside && position <= at(it, last).end {
+			if !is_file_place(it, last) { return start; }
+			start = complete_file(it, last, position, items);
+			sort_items(items);
+			return start;
+		}
+	}
 
 	if is_at(it, last, ".") && at(it, last).end == start {
 		chain := chain_start(it, last - 1);
@@ -968,6 +1032,9 @@ complete :: (path: string, text: string, position: s64, items: *Array(Item)) -> 
 		add_words(items, written, KEYWORDS, 1);
 		add_words(items, written, TYPES, 1);
 	}
-	sort(items.list(), (a: Item, b: Item) -> bool { return if a.order != b.order then a.order < b.order else is_before(a.name, b.name); });
+	sort_items(items);
 	return start;
+}
+sort_items :: (items: *Array(Item)) {
+	sort(items.list(), (a: Item, b: Item) -> bool { return if a.order != b.order then a.order < b.order else is_before(a.name, b.name); });
 }

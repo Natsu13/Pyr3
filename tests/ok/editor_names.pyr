@@ -1,6 +1,8 @@
 //Completing from examples/editor.pyr. ~ in the text is the cursor, all files are only here
 Names :: #import "../../examples/lib/names";
 String :: #import "string";
+Folder :: #import "folder";
+File :: #import "file";
 #import "arrays";
 
 SHAPES :: #text {
@@ -47,6 +49,15 @@ origin :: (code: string) {
 	place: String.Builder;
 	Names.add_origin(&place, items[0].source, items[0].position);
 	println("%s  '%s'", String.replace(code, "\n", " "), String.to_string(&place));
+}
+
+file :: (code: string) {
+	position := find(code, "~");
+	items: Array(Names.Item);
+	start := Names.complete("names_test/main.pyr", code.substring(0, position) + code.substring(position + 1, code.count), position, &items);
+	print("%s  %d %v ", code, start, Names.are_files);
+	for *it: items { print(" %s", to_string(it.name.data, it.name.count)); }
+	println();
 }
 
 call :: (code: string) {
@@ -105,6 +116,24 @@ main :: () {
 	origin("first :: 1;\nsecond :: 2;\nmain :: () { sec");
 	origin("Shapes :: #import \"shapes\";\nmain :: () { Shapes.pai");
 	origin("main :: () { whi");
+
+	//Files
+	Folder.delete_all("names_test");
+	Folder.create("names_test/library/modules");
+	Folder.create("names_test/lib");
+	files: string[7] = { "library/modules/draw.pyr", "library/modules/document.pyr", "main.pyr", "data.txt", "other-one.pyr", "lib/document.pyr", "lib/.hidden.pyr" };
+	for it: files { File.write("names_test/" + it, ""); }
+	Names.library = "names_test/library";
+	file("#import \"~");
+	file("#import \"~\";");
+	file("Draw :: #import \"d~\";");
+	file("#import \"other-~\";");
+	file("#import \"lib/~");
+	file("DATA :: #embed \"~\";");
+	file("#import \"nothing/~\";");
+	file("print(\"d~\");");
+	file("#import \"draw\"~;");
+	Folder.delete_all("names_test");
 
 	//Arguments
 	Names.library = "";
