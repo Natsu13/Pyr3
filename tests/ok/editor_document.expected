@@ -13,4 +13,40 @@ words 0:5 *|xone\t{\r\n\t\t1\r\n2\r\n3\r\nžl oučký|
 word back 0:0 *|{\r\n\t\t1\r\n2\r\n3\r\nžl oučký|
 1:1 2:3 2:9 0:0 1 0 1
 0
+0:0 to 1:4 'one two
+  th'
+0
+0:4 to 0:7 'two'
+1:0 to 2:0 '  three
+'
+tab 2:0 *|one two\n\t  three\n\nfour|
+1:0 to 2:0 '	  three
+'
+all 3:5 *|\tone two\n\t\t  three\n\n\tfour|
+0:0 to 3:5 '	one two
+		  three
+
+	four'
+back 3:4 *|one two\nthree\n\nfour|
+0:0 to 3:4 'one two
+three
+
+four'
+replaced 1:0 *|o\nee\n\nfour|
+undo 0:1 *|one two\nthree\n\nfour|
+1:3 to 0:1 'ne two
+thr'
+redo 1:0 *|o\nee\n\nfour|
+typed 0:3 |ab |
+undo 0:5 *|ab cd|
+undo 0:3 *|ab |
+undo 0:0 *||
+redo 0:5 *|ab cd|
+redo 0:3 |ab |
+false
+never saved 0:0 *||
+empty 0:0 *||
+undo 2:1 |a\r\nb\nc|
 same, true
+back 1 0 false
+true

@@ -16,6 +16,12 @@ show :: (name: string) {
 	String.free(&content);
 }
 
+show_selected :: () {
+	it := text.selected();
+	print("%d:%d to %d:%d '%s'\n", text.anchor.line, text.anchor.at, text.cursor.line, text.cursor.at, String.to_string(&it));
+	String.free(&it);
+}
+
 is_kept :: (original: string) -> bool {
 	text.load(original);
 	content := text.content();
@@ -63,6 +69,39 @@ main :: () {
 	text.move_to({ 2, 3 }); text.home(); print("%d ", text.cursor.at); text.home(); print("%d ", text.cursor.at); text.home(); println(text.cursor.at);
 	text.load("ž"); text.move_to({ 0, 1 }); println(text.cursor.at);
 
+	//Selected text
+	text.load("one two\n  three\n\nfour");
+	text.is_extending = true;
+	text.word_right(); text.down(1);
+	show_selected();
+	text.is_extending = false;
+	text.left(); println(text.cursor.at);
+	text.select_word({ 0, 5 }); show_selected();
+	text.select_line(1); show_selected();
+	text.indent(); show("tab"); show_selected();
+	text.select_all(); text.indent(); show("all"); show_selected();
+	text.unindent(); text.unindent(); text.unindent(); show("back"); show_selected();
+	text.select({ { 1, 3 }, { 0, 1 } }); text.new_line(); show("replaced");
+	text.undo(); show("undo"); show_selected();
+	text.redo(); show("redo");
+
+	//Letters of a word are taken back together, saved text is known
+	text.load("");
+	for letter: "ab cd" { text.type(if letter == ' ' then " " else if letter == 'a' then "a" else if letter == 'b' then "b" else if letter == 'c' then "c" else "d"); }
+	text.backspace(); text.backspace();
+	text.mark_saved(); show("typed");
+	while text.undo() { show("undo"); }
+	text.redo(); text.redo(); show("redo");
+	text.redo(); show("redo");
+	text.undo(); text.type("x"); println(text.redo());
+	while text.undo() { }
+	show("never saved");
+
+	//Ends of lines stay also when they are different
+	text.load("a\r\nb\nc");
+	text.select_all(); text.backspace(); show("empty");
+	text.undo(); show("undo");
+
 	//The same changes in plain text
 	PARTS: string[6] = { "a", "ž", "\n", "bc\nd", "\n\n", "1\n2\n3\n4" };
 	random := Random.create(7);
@@ -73,6 +112,7 @@ main :: () {
 		b := random.between(a, min(a + 12, plain.count));
 		if random.chance(0.8) {
 			part := PARTS[random.between(0, 5)];
+			text.begin(if random.chance(0.5) then .Typing else .Other);
 			text.insert(place_of(plain, a), part);
 			plain = plain.substring(0, a) + part + plain.substring(a, plain.count - a);
 		}
@@ -85,6 +125,12 @@ main :: () {
 		String.free(&content);
 	}
 	print("same, %s\n", plain.count > 100);
+	while text.undo() { }
+	print("back %d %d %s\n", text.lines.count, text.lines.data[0].count, text.is_changed);
+	while text.redo() { }
+	content := text.content();
+	println(String.to_string(&content) == plain);
+	String.free(&content);
 	text.free();
 }
 

@@ -1,11 +1,15 @@
 //Editor of code, start it with name of the file: Pyr3 examples/editor.pyr file.pyr
 //Ctrl+S saves, Ctrl+Shift+S saves to other file, Ctrl+O opens other file, Ctrl+N starts new one, Ctrl+arrows go by words
+//Shift with arrows or mouse selects, double click selects word and triple one line, Ctrl+C, X, V and A work as everywhere
+//Ctrl+Z takes changes back, Ctrl+Y does them again, Tab and Shift+Tab move selected lines
 //The text itself is in lib/document.pyr, here is only its window
 #if OS == Web { #compile_error("Files can't be opened in the browser"); }
 Window :: #import "window";
 Keyboard :: #import "keyboard";
 Mouse :: #import "mouse";
 Draw :: #import "draw";
+Clipboard :: #import "clipboard";
+Time :: #import "time";
 Font :: #import "font";
 File :: #import "file";
 Folder :: #import "folder";
@@ -38,6 +42,9 @@ from_left := 0.0;
 blink := 0.0;
 is_followed := true;	//the cursor must be visible
 is_selecting := false;	//the left button was pressed in the text
+click_time := 0.0;
+click_place: Mouse.Point;
+clicks := 0;			//behind each other on the same place
 is_control := false;	//they are changed by events, so shortcuts are right also when more keys come at once
 is_shift := false;
 is_alt := false;
@@ -72,7 +79,7 @@ save :: (path: string) -> bool {
 	defer String.free(&content);
 	if !File.write(path, Document.view(&content)) { say("File can't be saved: " + path, true); return false; }
 	name = path;
-	text.is_changed = false;
+	text.mark_saved();
 	say("Saved");
 	return true;
 }
@@ -141,8 +148,8 @@ write_letters :: (letters: string, from: s64, to: s64) {
 	part := letters.substring(from, to - from);
 	defer free(part.data);
 	switch mode {
-		case .Edit { text.write(part); follow(); }
-		case .Open, .Save { path.write(part); is_replacing = false; blink = 0.0; }
+		case .Edit { text.type(part); follow(); }
+		case .Open, .Save { path.type(part); is_replacing = false; blink = 0.0; }
 	}
 }
 
@@ -155,6 +162,9 @@ follow :: () {
 press :: (key: Keyboard.Key) {
 	is_shortcut := is_control && !is_alt;		//AltGr is both of them
 	if mode == .Ask { answer(key); return; }
+	text.is_extending = is_shift;
+	path.is_extending = is_shift;
+	defer { text.is_extending = false; path.is_extending = false; }
 	if mode != .Edit { press_in_path(key, is_shortcut); return; }
 	if is_shortcut {
 		switch key {
@@ -176,7 +186,7 @@ press :: (key: Keyboard.Key) {
 	switch key {
 		case .Escape { say(""); return; }
 		case .Enter { text.new_line(); }
-		case .Tab { text.write("\t"); }
+		case .Tab { if is_shift { text.unindent(); } else { text.indent(); } }
 		case .Up { text.down(-1); }
 		case .Down { text.down(1); }
 		case .PageUp { turn_page(-1); }
@@ -188,6 +198,16 @@ press :: (key: Keyboard.Key) {
 
 //Keys which are the same in the text and in the bar, false when it isn't such key
 move :: (it: *Document.Document, key: Keyboard.Key, is_by_words: bool) -> bool {
+	if is_by_words {
+		switch key {
+			case .A { it.select_all(); return false; }		//the text isn't moved to the cursor
+			case .C { copy(it); return false; }
+			case .X { copy(it); if it.has_selection() { it.remove_selected(); } return true; }
+			case .V { Clipboard.ask(); paste(); return true; }
+			case .Z { if is_shift { it.redo(); } else { it.undo(); } return true; }
+			case .Y { it.redo(); return true; }
+		}
+	}
 	switch key {
 		case .Left { if is_by_words { it.word_left(); } else { it.left(); } }
 		case .Right { if is_by_words { it.word_right(); } else { it.right(); } }
@@ -198,6 +218,28 @@ move :: (it: *Document.Document, key: Keyboard.Key, is_by_words: bool) -> bool {
 		else { return false; }
 	}
 	return true;
+}
+
+copy :: (it: *Document.Document) {
+	if !it.has_selection() { return; }
+	content := it.selected();
+	Clipboard.write(Document.view(&content));
+	String.free(&content);
+}
+
+//The answer can come later, it's tried in every picture
+paste :: () {
+	content, is_there := Clipboard.answer();
+	if !is_there { return; }
+	if content.count == 0 { return; }
+	defer free(content.data);
+	if mode == .Edit { text.write(content); follow(); }
+	if mode == .Open || mode == .Save { //only one line
+		count := 0;
+		while count < content.count && content[count] != '\n' && content[count] != '\r' { count++; }
+		path.write(Document.view(content.data, count));
+		is_replacing = false;
+	}
 }
 
 turn_page :: (direction: s64) {
@@ -227,7 +269,7 @@ answer :: (key: Keyboard.Key) {
 	is_answered = true;
 	switch key {
 		case .Enter { mode = .Edit; say(""); save_or_ask(); if is_error { next = .Nothing; } }
-		case .D { text.is_changed = false; go_on(); }
+		case .D { go_on(); }
 		case .Escape { mode = .Edit; next = .Nothing; }
 	}
 }
@@ -244,13 +286,37 @@ read_mouse :: () {
 	}
 	if mode != .Edit { is_selecting = false; return; }
 	for event: Mouse.events() {
-		if event.kind == .Down && event.button == .Left && cast(f64) event.y < text_height() {
-			is_selecting = true;
-			text.move_to(place_at(cast(f64) event.x, cast(f64) event.y));
-			follow();
-		}
+		if event.kind == .Down && event.button == .Left && cast(f64) event.y < text_height() { click(event.x, event.y); }
+		if event.kind == .Move && is_selecting { select_to(event.x, event.y); }
 		if event.kind == .Up && event.button == .Left { is_selecting = false; }
 	}
+	//Above and below the window it goes on also without moving
+	if is_selecting && (y < 0.0 || y > text_height()) { select_to(place.x, place.y); }
+}
+
+click :: (x: s64, y: s64) {
+	now := Time.clock();
+	is_same := now - click_time < 0.4 && abs(x - click_place.x) < 4 && abs(y - click_place.y) < 4;
+	clicks = if is_same && clicks < 3 then clicks + 1 else 1;
+	click_time = now;
+	click_place = { x, y };
+	place := place_at(cast(f64) x, cast(f64) y);
+	is_selecting = clicks == 1;
+	if clicks == 2 { text.select_word(place); }
+	else if clicks == 3 { text.select_line(place.line); }
+	else {
+		text.is_extending = is_shift;
+		text.move_to(place);
+		text.is_extending = false;
+	}
+	if clicks < 3 { follow(); }
+}
+
+select_to :: (x: s64, y: s64) {
+	text.is_extending = true;
+	text.move_to(place_at(cast(f64) x, cast(f64) y));
+	text.is_extending = false;
+	follow();
 }
 
 place_at :: (x: f64, y: f64) -> Document.Place {
@@ -339,8 +405,11 @@ draw_text :: () {
 	first := cast(s64) (top / height);
 	last := min(cast(s64) ((top + text_height()) / height), text.lines.count - 1);
 	line_y := cast(f64) text.cursor.line * height - top;
-	Draw.color(33, 36, 43);
-	Draw.rectangle(0.0, line_y, right, height);
+	if text.has_selection() { draw_selected(first, last, left - from_left); }
+	else {
+		Draw.color(33, 36, 43);
+		Draw.rectangle(0.0, line_y, right, height);
+	}
 	Draw.color(214, 218, 226);
 	for i: first..last { draw_line(text.lines.data + i, left - from_left, cast(f64) i * height - top, right); }
 	if mode == .Edit && blink < 0.5 {
@@ -358,6 +427,18 @@ draw_text :: () {
 		shown := Document.view(&number);
 		Draw.text(shown, left - 2.0 * SPACE + SPACE / 2.0 - cast(f64) number.count * letter_width, cast(f64) i * height - top, SIZE);
 		String.free(&number);
+	}
+}
+
+draw_selected :: (first: s64, last: s64, left: f64) {
+	from := text.first_place();
+	to := text.last_place();
+	Draw.color(44, 72, 110);
+	for i: max(first, from.line)..min(last, to.line) {
+		line := text.lines.data + i;
+		start := if i == from.line then width_to(line, from.at) else 0.0;
+		end := if i == to.line then width_to(line, to.at) else width_to(line, line.count) + letter_width / 2.0;		//end of the line is there too
+		Draw.rectangle(left + start, cast(f64) i * height - top, end - start, height);
 	}
 }
 
@@ -379,6 +460,13 @@ draw_bar :: () {
 		start := 0;
 		while start < path.cursor.at && Draw.text_width(Document.view(line.data, start), 16.0) < moved { code: rune; code, start = next_rune(Document.view(line), start); }
 		moved = Draw.text_width(Document.view(line.data, start), 16.0);
+		if path.has_selection() {
+			from := max(Draw.text_width(Document.view(line.data, path.first_place().at), 16.0) - moved, 0.0);
+			to := Draw.text_width(Document.view(line.data, path.last_place().at), 16.0) - moved;
+			Draw.color(70, 110, 160);
+			Draw.rectangle(left + from, y, to - from, 20.0);
+			Draw.color(220, 224, 232);
+		}
 		Draw.text(Document.view(line.data + start, line.count - start), left, y, 16.0);
 		if blink < 0.5 { Draw.rectangle(left + before - moved, y, 2.0, 20.0); }
 		return;
@@ -406,6 +494,7 @@ draw :: (seconds: f64) {
 	blink += seconds;
 	if blink >= 1.0 { blink = 0.0; }
 	read_keys();
+	paste();
 	read_mouse();
 	limit_view();
 	Draw.clear(24, 26, 31);
