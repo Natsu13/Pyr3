@@ -1,0 +1,21 @@
+pyr3-storage_test true
+best false '' 0
+true
+true
+best true '19.8' 4
+true
+best true 'Žluťoučký kůň 😀
+	second line' 37
+true
+empty true '' 0
+true
+big true 'long' 1000000
+best 37
+big 1000000
+empty 0
+false false
+wrong false '' 0
+true
+best false '' 0
+true
+false

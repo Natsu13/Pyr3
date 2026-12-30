@@ -1,0 +1,52 @@
+//Everything is in own folder, which is deleted at the end
+Storage :: #import "storage";
+Files :: #import "file";
+Folder :: #import "folder";
+#import "string";
+#import "memory";
+
+show :: (name: string) {
+	text, is_there := Storage.read(name);
+	println("%s %s '%s' %d", name, is_there, if text.count > 100 then "long" else text, text.count);
+	if is_there { free(text.data); }
+}
+
+main :: () {
+	Storage.open("pyr3-other-test");
+	Storage.open("pyr3-storage_test");
+	folder := to_string(Storage.place.data, Storage.place.count - 1);
+	println("%s %s", Folder.name_of(folder), Storage.place.count > 25);
+	Folder.delete_all(folder);		//from a test which didn't end
+	show("best");
+	println(Storage.remove("best"));
+
+	println(Storage.write("best", "19.8"));
+	show("best");
+	println(Storage.write("best", "Žluťoučký kůň 😀\n\tsecond line"));
+	show("best");
+	println(Storage.write("empty", ""));
+	show("empty");
+	big := repeated("abcde", 200000);
+	println(Storage.write("big", big));
+	show("big");
+
+	files, ok := Folder.list(folder);
+	for it: files { println("%s %d", it.name, it.size); }
+
+	//Folder with this name is there, so it can't be written
+	path := Folder.join(folder, "wrong");
+	Folder.create(Folder.join(path, "inside"));
+	println("%s %s", Storage.write("wrong", "text"), Files.exists(path + ".new"));
+	show("wrong");
+
+	println(Storage.remove("best"));
+	show("best");
+	println(Folder.delete_all(folder));
+	println(Folder.exists(folder));
+}
+
+repeated :: (part: string, count: s64) -> string {
+	result: *char = malloc(part.count * count);
+	for i: 0..count - 1 { copy_memory(result + i * part.count, part.data, part.count); }
+	return to_string(result, part.count * count);
+}

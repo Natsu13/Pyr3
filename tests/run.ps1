@@ -228,7 +228,7 @@ if ($isWasm) { $folders += "$PSScriptRoot\wasm\*.pyr" }
 $only_x64 = 'ok\asm', 'ok\run_asm', 'errors\asm_errors', 'errors\asm_crash', 'errors\run_asm', 'linux\syscall' #others for ARM64 are in arm64
 #Machine code, threads, files and other things of the system can't be in WebAssembly, prelude_own has only its own processors
 $not_in_wasm = 'asm', 'asm_crash', 'arguments_module', 'file_module', 'folder_module', 'garbage_collector', 'http_module', 'https_module', 'input_module', 'memory_places', 'net_module', 'prelude_own', 'process_module',
-    'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow', 'window_module', 'draw_module', 'clipboard_module'
+    'return_more_threads', 'static_if_module', 'system_module', 'thread_module', 'calls_thread', 'thread_index', 'thread_overflow', 'window_module', 'draw_module', 'clipboard_module', 'storage_module'
 #Window needs running desktop, programs find it by DISPLAY
 $hasScreen = $false
 #Test of https needs openssl for its server, on Windows it's with Git

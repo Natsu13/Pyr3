@@ -1,0 +1,39 @@
+//Hidden window, so nothing is seen
+Window :: #import "window";
+glGetIntegerv :: (name: u32, to: *s32) #foreign "opengl32.dll";
+GetSystemMetrics :: (index: s32) -> s32 #foreign "user32.dll";
+GetWindowRect :: (window: ptr, to: *s32) -> s32 #foreign "user32.dll";
+IsWindowVisible :: (window: ptr) -> s32 #foreign "user32.dll";
+
+count := 0;
+before: s32[4];
+
+show :: (name: string) {
+	place: s32[4];
+	GetWindowRect(Window.window, place.data);
+	view: s32[4];
+	glGetIntegerv(0xBA2, view.data);
+	is_screen := Window.width() == GetSystemMetrics(0) && Window.height() == GetSystemMetrics(1);
+	is_same := true;
+	for i: 0..3 { if place[i] != before[i] { is_same = false; } }
+	println("%s: full %s, whole screen %s, old place %s, drawing to all %s, visible %s", name, Window.is_fullscreen(), is_screen, is_same,
+		view[2] == Window.width() && view[3] == Window.height(), IsWindowVisible(Window.window) != 0);
+}
+
+draw :: (seconds: f64) {
+	count++;
+	switch count {
+		case 1 {
+			GetWindowRect(Window.window, before.data);
+			show("start");
+			Window.fullscreen(true);
+			println(Window.is_fullscreen());		//only the next picture is big
+		}
+		case 2 { show("on"); Window.fullscreen(true); }
+		case 3 { show("again"); Window.fullscreen(false); }
+		case 4 { show("off"); println("%d %d", Window.width(), Window.height()); Window.fullscreen(true); Window.fullscreen(false); }
+		case 5 { show("nothing"); Window.close(); }
+	}
+}
+
+main :: () { Window.is_visible = false; Window.open("Fullscreen", 200, 100); Window.run(draw); }

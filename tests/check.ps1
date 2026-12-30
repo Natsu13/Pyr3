@@ -88,7 +88,7 @@ else {
     # Other targets only for their own files, or for tests of the changed modules
     $modules = @{}
     foreach ($it in $changed) { if ($it -match '^library/modules/(.*)\.pyr$') { $modules[$Matches[1]] = $true } }
-    if ($changed -match '^library/web/') { foreach ($it in 'window', 'sound', 'clipboard', 'http') { $modules[$it] = $true } }
+    if ($changed -match '^library/web/') { foreach ($it in 'window', 'sound', 'clipboard', 'http', 'gamepad', 'storage') { $modules[$it] = $true } }
     $imports = @{}
     foreach ($file in Get-ChildItem "$root\library\modules", "$root\tests", "$root\examples" -Recurse -Filter *.pyr) {
         $imports[$file.FullName] = @([regex]::Matches([IO.File]::ReadAllText($file.FullName), '#import\s*"([^"]+)"') | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Groups[1].Value) })

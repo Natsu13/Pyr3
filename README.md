@@ -230,7 +230,7 @@ console.log(area(2, 3), greet('Pyr3'), sum_all([1, 2, 3]));
 - What can't be in [WebAssembly](#webassembly) can't be there either.
 - It's made from `library.js` in the folder `web` next to the compiler, with window also from `graphics.js` and `events.js`, with downloading from `http.js` with sounds from `sound.js` and with gamepads from `gamepad.js`. Older `geometry.js` is replaced only when Pyr3 created it.
 
-Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse`, `draw`, `sound`, `clipboard` and `gamepad` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
+Modules [`window`](#window-with-opengl), `gl`, `keyboard`, `mouse`, `draw`, `sound`, `clipboard`, `gamepad` and `storage` work there too, the program draws to canvas in your page. `examples/coins.pyr` is the same game for Windows, Linux, own page and this:
 ```js
 import page, { play } from './coins.js';
 page.canvas = document.querySelector('canvas');
@@ -250,7 +250,7 @@ Pyr3 --build --target=wasm game.pyr
 node library\web\web.js game.wasm
 ```
 Name with `.html` makes one page with everything inside, it can be just opened in the browser. It has console with colors and moving of cursor, buttons to stop the program and run it again,
-and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js`, `events.js`, `http.js`, `sound.js`, `clipboard.js` and `gamepad.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
+and the program can wait by `Time.sleep`. It's made from `web.html`, `web.js`, `graphics.js`, `events.js`, `http.js`, `sound.js`, `clipboard.js`, `gamepad.js` and `storage.js` in the folder `web` next to the compiler, you can change them. `game.wasm` is only the program, `web.js` runs it in Node. `OS` is `Web` and `ARCH` is `WASM`, pointers have 8 bytes as everywhere.
 - `#asm`, threads, files, input from keyboard in the console and libraries of the system can't be there, the compiler reports them as errors when the program uses them.
 - Modules which don't need the system work, also `math`, `random`, `time`, `console`, `sound` and downloading by `http`. `GarbageCollector` can be used, but it doesn't free anything before `gc.free()`, because it can't read local variables there.
 - Errors are reported as in other programs, also pointer with address 0, stack overflow and procedures from which it was called. The browser or Node says positions of the calls, `--debug` and `--address` work the same way.
@@ -505,6 +505,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `random`: `between(1, 6)`, `fraction()`, `chance(0.25)`, `pick(list)`, `shuffle(list)`, `next()`. `seed(5)` or own generator `dice := Random.create(5);`
   gives always the same numbers. It isn't for passwords
 - `window` opens window with OpenGL in Windows, in Linux and in the browser, the same program works in all of them. [Example](#window-with-opengl) is below
+  `Window.fullscreen(true);` makes it over the whole screen and `Window.is_fullscreen()` says if it's really there. The browser allows it only shortly after key or click, gamepad isn't enough.
+  In Chrome and Edge the program gets also Escape there and the user ends it by holding it, other browsers end it by its press
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
   and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
 - `gamepad` reads Xbox controllers and DualSense (also Edge, by cable and Bluetooth) in Windows and all which the system or the browser knows in Linux and on the web: `Gamepad.left()` and `right()` are sticks with `x` and `y` from -1.0 to 1.0, `Gamepad.is_down(.South)`, `is_pressed` and `is_released`
@@ -515,6 +517,8 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   `examples/controller.pyr` draws the gamepad with everything what is pressed on it
 - `clipboard` copies text between programs, it needs opened window. `Clipboard.write(text);` copies, `Clipboard.ask();` wants the text and in one of the next pictures
   `text, is_there := Clipboard.answer();` has it, because other program or the browser gives it. In the browser do it after key or click
+- `storage` keeps small texts for the next start of the program, for example settings or the best time: `Storage.open("my-game");`, `Storage.write("best", "19.8");`
+  and `text, is_there := Storage.read("best");`. In Windows they are in `%APPDATA%`, on Linux in `~/.local/share` and in the browser in its storage
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
 - `font` reads fonts `.ttf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
   Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.otf` and `.woff` aren't supported and the letters aren't moved closer to each other (kerning)
@@ -887,7 +891,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies and sounds made by the program, `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
   `geometry` is library for programs in C
 
 Example of Factorial!

@@ -1,0 +1,134 @@
+//Small texts which stay there for the next start of the program, for example settings or the best time:
+//  Storage :: #import "storage";
+//  Storage.open("my-game");					name of the program, only once at the start
+//  text, is_there := Storage.read("best");		is_there is false when nothing was written yet
+//  if is_there { free(text.data); }
+//  Storage.write("best", "19.8");				false when it can't be stored
+//  Storage.remove("best");
+//Names can have only small letters, digits, - and _. More values at once can be written by module json.
+//In Windows it's in the folder %APPDATA%\my-game, on Linux in ~/.local/share/my-game and in the browser in its storage for the page, which has about 5 MB.
+//The user can change or delete it, so don't believe what is read
+
+Files :: #import "file";
+Folder :: #import "folder";
+#import "system";
+
+open :: (program: string) {
+	check_name(program);
+	if place.count > 0 { free(place.data); }
+	place = system_open(program);
+	is_opened = true;
+}
+
+//The text belongs to the program
+read :: (name: string) -> string, bool {
+	check(name);
+	path := place + name;
+	defer free(path.data);
+	text, is_there := system_read(path);
+	return text, is_there;
+}
+
+//The old text stays when the program or the computer ends in the middle of it
+write :: (name: string, text: string) -> bool {
+	check(name);
+	path := place + name;
+	defer free(path.data);
+	return system_write(path, text);
+}
+
+//True also when it wasn't there
+remove :: (name: string) -> bool {
+	check(name);
+	path := place + name;
+	defer free(path.data);
+	return system_remove(path);
+}
+
+// ----------------------------------------
+is_opened := false;
+place := "";		//own copy, name is added behind it
+
+check :: (name: string) {
+	if !is_opened { runtime.fail_here("Storage needs name of the program first, call open"); }
+	check_name(name);
+}
+
+check_name :: (name: string) {
+	is_right := name.count > 0 && name.count <= 64;
+	for i: 0..name.count - 1 {
+		it := name[i];
+		if !((it >= 'a' && it <= 'z') || (it >= '0' && it <= '9') || it == '-' || it == '_') { is_right = false; }
+	}
+	if !is_right { runtime.fail_here("Name in storage can have only small letters, digits, - and _ and at most 64 of them"); }
+	for it: DEVICES { if name == it { runtime.fail_here("Windows doesn't allow files with this name, storage needs other one"); } }
+}
+DEVICES: string[22] = { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" };
+
+#if OS == Web {
+	web_storage_size :: (name: ptr, count: s64) -> s64 #foreign "web";		//-1 when it isn't there
+	web_storage_read :: (to: ptr) #foreign "web";
+	web_storage_write :: (name: ptr, count: s64, text: ptr, size: s64) -> s32 #foreign "web";
+	web_storage_remove :: (name: ptr, count: s64) -> s32 #foreign "web";
+
+	system_open :: (program: string) -> string { return program + "/"; }
+	system_read :: (path: string) -> string, bool {
+		size := web_storage_size(path.data, path.count);
+		if size < 0 { return "", false; }
+		data: *char = malloc(size + 1);
+		web_storage_read(data);
+		return to_string(data, size), true;
+	}
+	system_write :: (path: string, text: string) -> bool { return web_storage_write(path.data, path.count, text.data, text.count) != 0; }
+	system_remove :: (path: string) -> bool { return web_storage_remove(path.data, path.count) != 0; }
+}
+else {
+	system_read :: (path: string) -> string, bool { text, ok := Files.read(path); return text, ok; }
+
+	system_write :: (path: string, text: string) -> bool {
+		if !Folder.create(to_string(place.data, place.count - 1)) { return false; }
+		new_path := path + ".new";
+		defer free(new_path.data);
+		if Files.write(new_path, text) && Folder.rename(new_path, path) { return true; }
+		Files.delete(new_path);
+		return false;
+	}
+
+	system_remove :: (path: string) -> bool { return Files.delete(path) || !Files.exists(path); }
+}
+
+#if OS == Windows {
+	system_open :: (program: string) -> string {
+		wide: u16[1024];
+		name := Files.wide_name("APPDATA");
+		size := cast(s64) GetEnvironmentVariableW(name, wide.data, 1024);
+		free(name);
+		if size == 0 || size >= 1024 { runtime.fail_here("There is no folder for storage, variable APPDATA says where it is"); }
+		text: u8[4096];
+		count := WideCharToMultiByte(65001, 0, wide.data, cast(s32) size, text.data, 4096, 0, 0);
+		return format("%s\\%s\\", to_string(cast(ptr) text.data, count), program);
+	}
+}
+else #if OS == Linux {
+	system_open :: (program: string) -> string {
+		variables, ok := Files.read("/proc/self/environ");
+		defer free(variables.data);
+		folder := find_variable(variables, "XDG_DATA_HOME=");
+		if folder.count > 0 && folder[0] == '/' { return format("%s/%s/", folder, program); }
+		home := find_variable(variables, "HOME=");
+		if home.count == 0 { runtime.fail_here("There is no folder for storage, variable HOME says where it is"); }
+		return format("%s/.local/share/%s/", home, program);
+	}
+
+	//Only part of the text
+	find_variable :: (variables: string, name: string) -> string {
+		start := 0;
+		for i: 0..variables.count - 1 {
+			if cast(u8) variables[i] != 0 { continue; }
+			line := to_string(variables.data + start, i - start);
+			if line.count > name.count && to_string(line.data, name.count) == name { return to_string(line.data + name.count, line.count - name.count); }
+			start = i + 1;
+		}
+		return "";
+	}
+}

@@ -1,0 +1,3 @@
+//Every name must be right on all systems
+Storage :: #import "storage";
+main :: () { Storage.open("game"); Storage.read("../Best"); }

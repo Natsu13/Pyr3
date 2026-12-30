@@ -246,6 +246,7 @@ function show_window(it) {
 function finish(text, is_wrong) {
 	worker.terminate();
 	worker = null;
+	set_fullscreen(place.firstChild, false);
 	sound('close');
 	gamepad('close');
 	status_text.textContent = text;
@@ -264,6 +265,8 @@ function start() {
 		if (event.data.sound) sound(...event.data.sound);
 		else if (event.data.clipboard) clipboard(...event.data.clipboard);
 		else if (event.data.gamepad) gamepad(...event.data.gamepad);
+		else if (event.data.storage) { if (!set_stored(...event.data.storage)) worker.postMessage({ is_storage_full: true }); }
+		else if (event.data.is_fullscreen !== undefined) set_fullscreen(place.firstChild, event.data.is_fullscreen);
 		else if (event.data.title !== undefined) show_window(event.data);
 		else if (typeof event.data != 'number') write(event.data);
 		else if (event.data == 0) finish('Finished', false);
@@ -271,7 +274,7 @@ function start() {
 	};
 	worker.onerror = (event) => finish(event.message || "The program can't be started", true);
 	const canvas = make_window();
-	worker.postMessage({ program, canvas }, canvas ? [canvas] : []);
+	worker.postMessage({ program, canvas, stored: all_stored() }, canvas ? [canvas] : []);
 }
 
 button.onclick = () => { if (worker) finish('Stopped', false); else start(); };

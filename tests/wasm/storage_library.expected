@@ -1,0 +1,7 @@
+12.5 nothing
+true Žluťoučký kůň 😀 true true
+false Žluťoučký kůň 😀
+true true nothing
+1 [["pyr3:other/best","1"],["best","of the page"],["pyr3:game/empty",""]]
+nothing false false
+storage.pyr:63,24 runtime error: Name in storage can have only small letters, digits, - and _ and at most 64 of them

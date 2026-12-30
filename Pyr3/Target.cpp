@@ -78,7 +78,7 @@ static bool build_wasm(const Program& program, const fs::path& file, bool) {
 	WasmGenerator generator(program);
 	string content = generator.generate();
 	if (is_page(file)) content = fill_template(load_template("web.html"), {
-		{ "title", html_text(file.stem().u8string()) }, { "host", load_template("web.js") + "\n" + load_template("graphics.js") + "\n" + load_template("http.js") + "\n" + load_template("sound.js") + "\n" + load_template("clipboard.js") + "\n" + load_template("gamepad.js") }, { "events", load_template("events.js") }, { "sound", load_template("sound.js") + "\n" + load_template("clipboard.js") + "\n" + load_template("gamepad.js") }, { "program", base64(content) }
+		{ "title", html_text(file.stem().u8string()) }, { "host", load_template("web.js") + "\n" + load_template("graphics.js") + "\n" + load_template("http.js") + "\n" + load_template("sound.js") + "\n" + load_template("clipboard.js") + "\n" + load_template("gamepad.js") + "\n" + load_template("storage.js") }, { "events", load_template("events.js") }, { "sound", load_template("sound.js") + "\n" + load_template("clipboard.js") + "\n" + load_template("gamepad.js") + "\n" + load_template("storage.js") }, { "program", base64(content) }
 	});
 	if (is_script(file) && !program.exports.empty()) {
 		auto& imports = generator.get_image().imports;
@@ -89,6 +89,7 @@ static bool build_wasm(const Program& program, const fs::path& file, bool) {
 		if (uses("web_sound_open")) modules += load_template("sound.js") + "\n";
 		if (uses("web_clipboard_write") || uses("web_clipboard_ask")) modules += load_template("clipboard.js") + "\n";
 		if (uses("web_gamepad_read")) modules += load_template("gamepad.js") + "\n";
+		if (uses("web_storage_size") || uses("web_storage_write") || uses("web_storage_remove")) modules += load_template("storage.js") + "\n";
 		content = fill_template(load_template("library.js"), { { "program", base64(content) }, { "procedures", program.header }, { "modules", modules } });
 	}
 	ofstream output(file, ios::binary | ios::trunc);

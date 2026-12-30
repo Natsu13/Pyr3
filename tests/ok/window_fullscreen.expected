@@ -1,0 +1,7 @@
+start: full false, whole screen false, old place true, drawing to all true, visible false
+false
+on: full true, whole screen true, old place false, drawing to all true, visible false
+again: full true, whole screen true, old place false, drawing to all true, visible false
+off: full false, whole screen false, old place true, drawing to all true, visible false
+200 100
+nothing: full false, whole screen false, old place true, drawing to all true, visible false

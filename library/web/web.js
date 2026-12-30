@@ -23,7 +23,7 @@ function sleep(milliseconds) {
 
 //write gets bytes of the output and finish exit code. canvas is place for the window, it's only in the page, where tell says what the window wants.
 //load_http gives module for downloading when the program needs it. Returns procedure for events of the window
-function run_program(bytes, is_console, write, finish, load_http, canvas, tell) {
+function run_program(bytes, is_console, write, finish, load_http, canvas, tell, stored) {
 	let exports;
 	let calls = null;
 	let is_ended = false;
@@ -35,7 +35,18 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 	const sound = tell && typeof make_sound_calls === 'function' ? make_sound_calls(bytes_of, (...command) => tell({ sound: command })) : null;		//also only in the page
 	const clipboard = tell && typeof make_clipboard_calls === 'function' ? make_clipboard_calls(bytes_of, (...command) => tell({ clipboard: command })) : null;
 	const gamepad = tell && typeof make_gamepad_calls === 'function' ? make_gamepad_calls(bytes_of, (...command) => tell({ gamepad: command })) : null;
+	const storage = stored && typeof make_storage_calls === 'function' ? copied_storage(new Map(stored)) : null;
 	let http = null;
+
+	//The page has the real one and says when it's full
+	let is_full = false;
+	function copied_storage(values) {
+		return make_storage_calls(bytes_of, (key) => values.get(key), (key, text) => {
+			if (text === null) values.delete(key); else values.set(key, text);
+			tell({ storage: [key, text] });
+			return !is_full;
+		});
+	}
 
 	const web = {
 		web_write(data, size) { write(bytes_of(data, size)); },
@@ -60,6 +71,7 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 			return 1;
 		},
 		web_window_title(title, size) { tell({ title: text_of(title, size) }); },
+		web_window_fullscreen(is_on) { tell({ is_fullscreen: is_on != 0 }); },
 		web_window_run(step) {
 			const procedure = exports.table.get(Number(step));		//value of procedure is its place in the table
 			const next = () => {
@@ -74,7 +86,9 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 			if (!events.length) return 0;
 			const place = bytes_of(to, 24);
 			const view = new DataView(place.buffer, place.byteOffset);
-			events.shift().forEach((value, i) => view.setBigInt64(i * 8, BigInt(Math.round(value)), true));
+			const event = events.shift();
+			if (event[0] == 11) { canvas.width = event[1]; canvas.height = event[2]; }		//Size, the page itself can't change it
+			event.forEach((value, i) => view.setBigInt64(i * 8, BigInt(Math.round(value)), true));
 			return 1;
 		},
 	};
@@ -82,7 +96,8 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 	const for_sound = (name) => name.startsWith('web_sound_') && (sound ? sound[name] : () => { });
 	const for_clipboard = (name) => name.startsWith('web_clipboard_') && (clipboard ? clipboard[name] : () => -1n);
 	const for_gamepad = (name) => name.startsWith('web_gamepad_') && (gamepad ? gamepad[name] : () => 0);
-	const all = new Proxy(web, { get: (target, name) => target[name] || for_http(name) || for_sound(name) || for_clipboard(name) || for_gamepad(name) || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
+	const for_storage = (name) => name.startsWith('web_storage_') && (storage ? storage[name] : () => name == 'web_storage_size' ? -1n : 0);
+	const all = new Proxy(web, { get: (target, name) => target[name] || for_http(name) || for_sound(name) || for_clipboard(name) || for_gamepad(name) || for_storage(name) || (gl ? gl.all[name] : () => { throw new Error('There is no window'); }) });
 
 	//Error of WebAssembly is reported by the program itself, it ends by web_exit
 	function guard(action) {
@@ -115,6 +130,7 @@ function run_program(bytes, is_console, write, finish, load_http, canvas, tell) 
 	return (event) => {
 		if (event.pasted !== undefined) clipboard.receive(event.pasted);
 		else if (event.gamepads) gamepad.receive(event.gamepads);
+		else if (event.is_storage_full) is_full = true;
 		else events.push(event);
 	};
 }
@@ -131,6 +147,6 @@ else {
 	let add_event = null;
 	self.onmessage = (event) => {
 		if (add_event) return add_event(event.data);
-		add_event = run_program(event.data.program, true, (bytes) => self.postMessage(bytes.slice()), (code) => self.postMessage(code), make_http, event.data.canvas, (window) => self.postMessage(window));
+		add_event = run_program(event.data.program, true, (bytes) => self.postMessage(bytes.slice()), (code) => self.postMessage(code), make_http, event.data.canvas, (window) => self.postMessage(window), event.data.stored);
 	};
 }

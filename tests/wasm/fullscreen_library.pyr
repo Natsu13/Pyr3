@@ -1,0 +1,11 @@
+//Library with window over the whole screen, fullscreen_library.mjs has only pretended page
+Window :: #import "window";
+Keyboard :: #import "keyboard";
+Mouse :: #import "mouse";
+
+start :: () #export { Window.open("Fullscreen", 200, 100); Window.run(draw); }
+draw :: (seconds: f64) {
+	if Keyboard.is_pressed(.F) { Window.fullscreen(!Window.is_fullscreen()); }
+	println("full %s, size %d %d, mouse %d %d", Window.is_fullscreen(), Window.width(), Window.height(), Mouse.position().x, Mouse.position().y);
+	if Keyboard.is_pressed(.Escape) { Window.close(); }
+}

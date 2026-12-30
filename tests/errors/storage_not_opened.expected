@@ -1,0 +1,2 @@
+runtime error: Storage needs name of the program first, call open
+  called from main, storage_not_opened.pyr:2,

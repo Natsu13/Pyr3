@@ -32,12 +32,29 @@ open :: (title: string, width: s64, height: s64) {
 	if is_opened { runtime.fail_here("Window is already opened"); }
 	window_width = width;
 	window_height = height;
+	is_full = false;
+	is_change_wanted = false;
 	if !system_open(title, width, height) { runtime.fail_here("Window with OpenGL can't be opened"); }
 	is_opened = true;
 }
 width :: () -> s64 { return window_width; }
 height :: () -> s64 { return window_height; }
 set_title :: (title: string) { system_title(title); }
+
+//The window over the whole screen, width() and height() are then bigger. It's done before the next picture and the system can refuse it:
+//  if Keyboard.is_pressed(.F) { Window.fullscreen(!Window.is_fullscreen()); }
+//The browser allows it only shortly after key or click, gamepad isn't enough. The user can end it alone, in Chrome and Edge by holding Escape,
+//in other browsers by its press, which the program doesn't get
+fullscreen :: (is_on: bool) {
+	if !is_opened { runtime.fail_here("Window isn't opened"); }
+	is_change_wanted = true;
+	is_full_wanted = is_on;
+}
+is_fullscreen :: () -> bool { return is_full; }
+
+is_full := false;		//what is really there
+is_full_wanted := false;
+is_change_wanted := false;
 
 //Never returns
 run :: (draw: (seconds: f64)) {
@@ -52,6 +69,10 @@ run :: (draw: (seconds: f64)) {
 close :: () { is_opened = false; }
 
 draw_picture :: () {
+	if is_change_wanted {
+		is_change_wanted = false;
+		if is_full_wanted != is_full { system_fullscreen(is_full_wanted); }
+	}
 	now := Time.clock();
 	seconds := now - last_time;
 	last_time = now;
@@ -68,14 +89,16 @@ draw_picture :: () {
 	web_window_title :: (title: ptr, size: s64) #foreign "web";
 	web_window_run :: (step: ()) #foreign "web";		//never returns, the browser calls the procedure
 	web_next_event :: (to: *s64) -> s32 #foreign "web";	//Event and two numbers, 0 when there isn't any
+	web_window_fullscreen :: (is_on: s32) #foreign "web";
 	web_window_end :: () #foreign "web";				//only the library goes on without the window
 
 	//The same numbers are in events.js
-	Event :: enum { KeyDown :: 1; KeyUp :: 2; Text :: 3; MouseMove :: 4; MouseDown :: 5; MouseUp :: 6; Wheel :: 7; FocusLost :: 8; Close :: 9; Focus :: 10; }
+	Event :: enum { KeyDown :: 1; KeyUp :: 2; Text :: 3; MouseMove :: 4; MouseDown :: 5; MouseUp :: 6; Wheel :: 7; FocusLost :: 8; Close :: 9; Focus :: 10; Size :: 11; Fullscreen :: 12; }
 
 	system_open :: (title: string, width: s64, height: s64) -> bool { return web_window_open(title.data, title.count, cast(s32) width, cast(s32) height) != 0; }
 	system_title :: (title: string) { web_window_title(title.data, title.count); }
 	system_run :: () { web_window_run(step); }
+	system_fullscreen :: (is_on: bool) { web_window_fullscreen(cast(s32) (if is_on then 1 else 0)); }		//answer is in events
 
 	step :: () {
 		event: s64[3];
@@ -95,6 +118,12 @@ draw_picture :: () {
 					is_active = false;
 				}
 				case .Close { close(); }
+				case .Size {
+					window_width = event[1];
+					window_height = event[2];
+					GL.viewport(0, 0, window_width, window_height);
+				}
+				case .Fullscreen { is_full = event[1] != 0; }
 			}
 		}
 		draw_picture();
@@ -131,9 +160,18 @@ else #if OS == Windows {
 	wglDeleteContext :: (context: ptr) -> s32 #foreign "opengl32.dll";
 	wglMakeCurrent :: (place: ptr, context: ptr) -> s32 #foreign "opengl32.dll";
 
+	GetWindowLongPtrW :: (window: ptr, index: s32) -> s64 #foreign "user32.dll";
+	SetWindowLongPtrW :: (window: ptr, index: s32, value: s64) -> s64 #foreign "user32.dll";
+	GetWindowPlacement :: (window: ptr, to: ptr) -> s32 #foreign "user32.dll";
+	SetWindowPlacement :: (window: ptr, from: ptr) -> s32 #foreign "user32.dll";
+	SetWindowPos :: (window: ptr, behind: ptr, x: s32, y: s32, width: s32, height: s32, flags: u32) -> s32 #foreign "user32.dll";
+	MonitorFromWindow :: (window: ptr, flags: u32) -> ptr #foreign "user32.dll";
+	GetMonitorInfoW :: (monitor: ptr, to: ptr) -> s32 #foreign "user32.dll";
+
 	STYLE :: 0xCF0000;		//title, border and all buttons
 	window: ptr;
 	surface: ptr;
+	old_place: s32[11];		//of the window before it was over the whole screen
 	high_half := 0;			//letters behind 65535 come in two messages
 
 	wide :: (text: string) -> ptr {
@@ -188,6 +226,27 @@ else #if OS == Windows {
 		text := wide(title);
 		SetWindowTextW(window, text);
 		free(text);
+	}
+
+	//Window without border as big as its monitor, the resolution stays
+	system_fullscreen :: (is_on: bool) {
+		style := GetWindowLongPtrW(window, -16);
+		if is_on {
+			monitor: s32[10];
+			monitor[0] = 40;
+			old_place[0] = 44;
+			if GetWindowPlacement(window, old_place.data) == 0 || GetMonitorInfoW(MonitorFromWindow(window, 2), monitor.data) == 0 { return; }
+			if !is_visible { old_place[2] = 0; }
+			is_full = true;
+			SetWindowLongPtrW(window, -16, style & ~STYLE);
+			SetWindowPos(window, 0, monitor[1], monitor[2], monitor[3] - monitor[1], monitor[4] - monitor[2], 0x220);
+		}
+		else {
+			is_full = false;
+			SetWindowLongPtrW(window, -16, style | STYLE);
+			SetWindowPlacement(window, old_place.data);
+			SetWindowPos(window, 0, 0, 0, 0, 0, 0x227);
+		}
 	}
 
 	show_picture :: () {
@@ -284,6 +343,9 @@ else #if OS == Linux {
 	XInternAtom :: (display: ptr, name: string, only_existing: s32) -> s64 #foreign "libX11.so.6";
 	XSetWMProtocols :: (display: ptr, window: s64, protocols: *s64, count: s32) -> s32 #foreign "libX11.so.6";
 	XChangeProperty :: (display: ptr, window: s64, property: s64, type: s64, bits: s32, mode: s32, data: ptr, count: s32) -> s32 #foreign "libX11.so.6";
+	XGetWindowProperty :: (display: ptr, window: s64, property: s64, offset: s64, length: s64, is_deleted: s32, type: s64, real_type: *s64, bits: *s32, count: *s64, rest: *s64, data: **s64) -> s32 #foreign "libX11.so.6";
+	XSendEvent :: (display: ptr, window: s64, is_propagated: s32, mask: s64, event: *s64) -> s32 #foreign "libX11.so.6";
+	XFree :: (data: ptr) -> s32 #foreign "libX11.so.6";
 	XFlush :: (display: ptr) -> s32 #foreign "libX11.so.6";
 	XPending :: (display: ptr) -> s32 #foreign "libX11.so.6";
 	XNextEvent :: (display: ptr, event: ptr) -> s32 #foreign "libX11.so.6";
@@ -318,6 +380,8 @@ else #if OS == Linux {
 	surface: ptr;
 	writing: ptr;		//joins accent and letter to one
 	close_message := 0;
+	state_name := 0;	//property with states of the window and the state itself
+	full_name := 0;
 	is_slow := false;	//processor draws instead of the graphics card and doesn't wait for the screen
 	last_press := 0;
 
@@ -325,9 +389,11 @@ else #if OS == Linux {
 		display = XOpenDisplay(0);
 		if display == 0 { runtime.fail_here("There is no screen for the window, variable DISPLAY says where it is"); }
 		window = XCreateSimpleWindow(display, XDefaultRootWindow(display), 0, 0, cast(s32) width, cast(s32) height, 0, 0, 0);
-		XSelectInput(display, window, 0x22004F);		//keys, mouse, size and focus
+		XSelectInput(display, window, 0x62004F);		//keys, mouse, size, focus and properties
 		close_message = XInternAtom(display, "WM_DELETE_WINDOW", 0);
 		XSetWMProtocols(display, window, &close_message, 1);
+		state_name = XInternAtom(display, "_NET_WM_STATE", 0);
+		full_name = XInternAtom(display, "_NET_WM_STATE_FULLSCREEN", 0);
 		system_title(title);
 
 		//WSL never has direct way to the graphics card, so the warning about it would be there every time
@@ -385,6 +451,33 @@ else #if OS == Linux {
 		XChangeProperty(display, window, XInternAtom(display, "_NET_WM_NAME", 0), type, 8, 0, cast(ptr) title.data, cast(s32) title.count);
 		XChangeProperty(display, window, 39, type, 8, 0, cast(ptr) title.data, cast(s32) title.count);		//the older WM_NAME
 		XFlush(display);
+	}
+
+	//The program which has borders and places of windows does it, without it nothing happens
+	system_fullscreen :: (is_on: bool) {
+		event: s64[24];
+		small: *s32 = cast(ptr) event.data;
+		small[0] = 33;
+		event[4] = window;
+		event[5] = state_name;
+		small[12] = 32;
+		event[7] = if is_on then 1 else 0;
+		event[8] = full_name;
+		event[10] = 1;		//from normal program
+		XSendEvent(display, XDefaultRootWindow(display), 0, 0x180000, event.data);
+		XFlush(display);
+	}
+
+	read_state :: () {
+		type := 0;
+		bits: s32 = 0;
+		count := 0;
+		rest := 0;
+		data: *s64;
+		if XGetWindowProperty(display, window, state_name, 0, 64, 0, 4, &type, &bits, &count, &rest, &data) != 0 { return; }
+		is_full = false;
+		if bits == 32 { for i: 0..count - 1 { if data[i] == full_name { is_full = true; } } }
+		if cast(ptr) data != 0 { XFree(data); }
 	}
 
 	system_run :: () {
@@ -464,6 +557,10 @@ else #if OS == Linux {
 				}
 			}
 			case 33 { if event[7] == close_message { is_opened = false; } }
+			case 28 {
+				if event[5] == state_name { read_state(); }
+				else if cast(ptr) other_event != 0 { other_event(event); }
+			}
 			else { if cast(ptr) other_event != 0 { other_event(event); } }
 		}
 		XFilterEvent(event, 0);

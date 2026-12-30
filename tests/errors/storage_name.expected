@@ -1,0 +1,2 @@
+runtime error: Name in storage can have only small letters, digits, - and _ and at most 64 of them
+  called from main, storage_name.pyr:3,

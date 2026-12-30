@@ -1,0 +1,37 @@
+full false, size 200 100, mouse 0 0
+asked
+full false, size 200 100, mouse 0 0
+full false, size 200 100, mouse 100 50
+canvas 200 100
+full false, size 200 100, mouse 100 50
+asked
+full false, size 200 100, mouse 100 50
+locked Escape
+viewport 0 0 1920 1080
+full true, size 1920 1080, mouse 120 90
+canvas 1920 1080
+full true, size 1920 1080, mouse 120 90
+ended
+full true, size 1920 1080, mouse 120 90
+viewport 0 0 200 100
+full false, size 200 100, mouse 100 50
+canvas 200 100
+full false, size 200 100, mouse 100 50
+asked
+full false, size 200 100, mouse 100 50
+locked Escape
+viewport 0 0 1920 1080
+full true, size 1920 1080, mouse 120 90
+canvas 1920 1080
+viewport 0 0 200 100
+full false, size 200 100, mouse 120 90
+full false, size 200 100, mouse 120 90
+asked
+full false, size 200 100, mouse 120 90
+locked Escape
+viewport 0 0 1920 1080
+full true, size 1920 1080, mouse 120 90
+canvas 1920 1080
+full true, size 1920 1080, mouse 120 90
+ended
+canvas 1920 1080

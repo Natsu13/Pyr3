@@ -1,0 +1,2 @@
+Storage :: #import "storage";
+main :: () { Storage.write("best", "5"); }

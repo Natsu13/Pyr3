@@ -54,6 +54,7 @@ const clipboard_calls = typeof make_clipboard_calls === 'function' ? make_clipbo
 const clipboard = typeof make_clipboard === 'function' && typeof document === 'object' ? make_clipboard(clipboard_calls.receive) : null;
 const gamepad = typeof make_gamepad === 'function' && typeof document === 'object' ? make_gamepad(() => { }, () => { }) : null;
 const gamepad_calls = typeof make_gamepad_calls === 'function' ? make_gamepad_calls(bytes_of, (...command) => { if (gamepad) gamepad(...command); }, read_gamepads) : {};
+const storage_calls = typeof make_storage_calls === 'function' ? make_storage_calls(bytes_of, get_stored, set_stored) : {};
 const for_http = (name) => typeof make_http === 'function' && (http = http || make_http(bytes_of, threads))[name];
 const events = [];
 let canvas = null;
@@ -107,6 +108,7 @@ const web = {
 		return 1;
 	},
 	web_window_title(title, size) { canvas.setAttribute('aria-label', texts.decode(bytes_of(title, size))); },
+	web_window_fullscreen(is_on) { set_fullscreen(canvas, is_on != 0); },
 	web_window_run(step) {
 		const procedure = wasm.table.get(Number(step));		//value of procedure is its place in the table
 		const next = () => {
@@ -121,11 +123,13 @@ const web = {
 	web_next_event(to) {
 		if (!events.length) return 0;
 		const place = Number(to) - FIRST_ADDRESS;
-		events.shift().forEach((value, i) => memory().setBigInt64(place + i * 8, BigInt(Math.round(value)), true));
+		const event = events.shift();
+		if (event[0] == EVENT.Size) { canvas.width = event[1]; canvas.height = event[2]; }
+		event.forEach((value, i) => memory().setBigInt64(place + i * 8, BigInt(Math.round(value)), true));
 		return 1;
 	},
 };
-const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || sound_calls[name] || clipboard_calls[name] || gamepad_calls[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
+const imports = new Proxy(web, { get: (target, name) => target[name] || (gl && gl.all[name]) || for_http(name) || sound_calls[name] || clipboard_calls[name] || gamepad_calls[name] || storage_calls[name] || (() => { throw new Error(`'${name}' can't be used in library`); }) });
 
 //Runtime error is error of JavaScript, the program can't go on after it
 function run(action) {

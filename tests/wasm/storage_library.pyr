@@ -1,0 +1,10 @@
+//Library with storage, storage_library.mjs has only pretended browser
+Storage :: #import "storage";
+
+start :: (program: string) #export { Storage.open(program); }
+read :: (name: string) -> string #export {
+	text, is_there := Storage.read(name);
+	return if is_there then text else "nothing";
+}
+write :: (name: string, text: string) -> bool #export { return Storage.write(name, text); }
+remove :: (name: string) -> bool #export { return Storage.remove(name); }

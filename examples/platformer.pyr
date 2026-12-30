@@ -1,5 +1,5 @@
-//Small platform game: collect coins, jump on enemies and come to the cup. Arrows or A and D run, Space jumps and Escape stops it. With gamepad it's
-//the left stick or cross, South and Start. In Windows, in Linux and in the browser:
+//Small platform game: collect coins, jump on enemies and come to the cup. Arrows or A and D run, Space jumps and Escape or P stops it, F is for the
+//whole screen and G shows how fast it is. With gamepad it's the left stick or cross, South and Start. In Windows, in Linux and in the browser:
 //  Pyr3.exe --build=platformer.exe examples/platformer.pyr
 //  Pyr3.exe --build=platformer.html examples/platformer.pyr
 Window :: #import "window";
@@ -8,8 +8,10 @@ Keyboard :: #import "keyboard";
 Gamepad :: #import "gamepad";
 Sound :: #import "sound";
 Random :: #import "random";
+Storage :: #import "storage";
+Time :: #import "time";
+Memory :: #import "memory";
 #import "math";
-#import "memory";
 #import "arrays";
 
 //# ground, = platform which can be jumped through from below, ^ spikes, P start, o coin, e enemy, K flag where the hero returns, F cup at the end
@@ -81,10 +83,15 @@ mode := Mode.Playing;
 since_mode: f64;			//seconds from the change
 safe: f64;					//nothing hurts for a while after return
 is_stopped := false;
+was_full := false;			//the window was over the whole screen in the last picture
+is_full_changed := false;	//by the key, otherwise the user ended it in other way
 lives := 3;
 coins := 0;
 all_coins := 0;
 time: f64;
+best := 0;					//hundredths of second, 0 is no record yet
+best_with_coins := 0;
+is_record := false;
 
 picture: Draw.Image;
 jump_sound: Sound.Clip;
@@ -98,6 +105,9 @@ main :: () {
 	Window.open("Plošinovka", 960, 540);
 	picture = Draw.load(#embed "images/platformer.png", false);
 	make_sounds();
+	Storage.open("pyr3-platformer");
+	best = read_record("best");
+	best_with_coins = read_record("best-coins");
 	new_game();
 	Window.run(draw);
 }
@@ -107,10 +117,35 @@ new_game :: () {
 	lives = 3;
 	coins = 0;
 	time = 0.0;
+	is_record = false;
 	set_mode(.Playing);
 	restart();
 	safe = 0.0;
 }
+//The user can change the file, so wrong text is no record
+read_record :: (name: string) -> s64 {
+	text, is_there := Storage.read(name);
+	if !is_there { return 0; }
+	defer free(text.data);
+	return max(to_number(text), 0);
+}
+
+//One record is for the fastest way and one for all coins
+keep_records :: () {
+	result := cast(s64) round(time * 100.0);
+	if best == 0 || result < best { best = result; is_record = true; write_record("best", best); }
+	if coins == all_coins && (best_with_coins == 0 || result < best_with_coins) {
+		best_with_coins = result;
+		is_record = true;
+		write_record("best-coins", best_with_coins);
+	}
+}
+write_record :: (name: string, value: s64) {
+	text := format("%d", value);
+	Storage.write(name, text);
+	free(text.data);
+}
+
 set_mode :: (it: Mode) { mode = it; since_mode = 0.0; }
 
 // ---------------------------------------- level
@@ -253,6 +288,7 @@ touch_tiles :: () {
 				}
 				case 'F' {
 					set_mode(.Won);
+					keep_records();
 					Sound.play(won_sound);
 					Gamepad.rumble(0.5, 0.4);
 				}
@@ -301,7 +337,15 @@ die :: () {
 
 // ---------------------------------------- picture
 draw :: (seconds: f64) {
-	if Keyboard.is_pressed(.Escape) || Gamepad.is_pressed(.Start) { is_stopped = !is_stopped; }
+	if Keyboard.is_pressed(.Escape) || Keyboard.is_pressed(.P) || Gamepad.is_pressed(.Start) { is_stopped = !is_stopped; }
+	if Keyboard.is_pressed(.F) { Window.fullscreen(!Window.is_fullscreen()); is_full_changed = true; }
+	if Keyboard.is_pressed(.G) { is_debug = !is_debug; }
+	//Some browsers end it by Escape and the game doesn't get the key
+	if Window.is_fullscreen() != was_full {
+		if was_full && !is_full_changed && mode == .Playing { is_stopped = true; }
+		was_full = !was_full;
+		is_full_changed = false;
+	}
 	if !is_stopped { play(seconds); }
 
 	//Whole number, so the pixels stay the same size
@@ -320,6 +364,8 @@ draw :: (seconds: f64) {
 	draw_hero(round(x * zoom) / zoom, round(y * zoom) / zoom);
 	Draw.camera();
 	draw_texts();
+	measure();
+	if is_debug { draw_debug(14.0, 60.0); }
 }
 
 play :: (seconds: f64) {
@@ -448,11 +494,22 @@ draw_texts :: () {
 	write_once(clock, Window.width() - Draw.text_width(clock, 24) - 20.0, 14, 24);
 
 	if mode == .Playing && time < 7.0 && !is_stopped {
-		write_middle(if Gamepad.is_connected() then "Páčka: běh   Dolní tlačítko: skok   Start: pauza" else "Šipky nebo A/D: běh   Mezerník: skok   Escape: pauza", Window.height() * 0.3, 20);
+		write_middle(if Gamepad.is_connected() then "Páčka: běh   Dolní tlačítko: skok   Start: pauza" else "Šipky nebo A/D: běh   Mezerník: skok   Escape: pauza   F: celá obrazovka", Window.height() * 0.3, 20);
 	}
 	if is_stopped { write_big("Pauza", 0.0); }
 	else if mode == .Lost { write_big("Konec hry", since_mode); }
-	else if mode == .Won { write_big(if coins == all_coins then "Všechny mince!" else "Hotovo!", since_mode); }
+	else if mode == .Won { write_big(if is_record then "Nový rekord!" else if coins == all_coins then "Všechny mince!" else "Hotovo!", since_mode); draw_records(); }
+}
+
+draw_records :: () {
+	middle := Window.height() / 2.0;
+	now := format("Tvůj čas: %.2f s   Nejlepší: %.2f s", time, best / 100.0);
+	write_middle(now, middle + 70.0, 22);
+	free(now.data);
+	if best_with_coins == 0 { write_middle("Se všemi mincemi zatím nikdo", middle + 104.0, 22); return; }
+	text := format("Nejlepší se všemi mincemi: %.2f s", best_with_coins / 100.0);
+	write_middle(text, middle + 104.0, 22);
+	free(text.data);
 }
 
 //The second line comes when the game can be started again
@@ -471,6 +528,72 @@ write_middle :: (text: string, y: f64, size: f64) { Draw.text(text, (Window.widt
 write_once :: (text: string, x: f64, y: f64, size: f64) {
 	Draw.text(text, x, y, size);
 	free(text.data);
+}
+
+// ---------------------------------------- debug
+//Every column of the graph is one picture and its height is time from the last one: green is to 17.5 ms, yellow to 34 ms and red is longer.
+//The blue part is work of the game, the rest is mostly waiting for the screen. Lines are 16.7 and 33.3 ms
+PICTURES :: 240;
+is_debug := false;
+times: f64[240];			//seconds
+works: f64[240];
+next_time := 0;				//where the next one goes
+time_count := 0;
+last_start: f64;			//of the picture which isn't in the graph yet, its time is known in the next one
+last_work: f64;
+
+//It's called in every picture, so the graph is full when it's shown
+measure :: () {
+	seconds := Window.last_time - last_start;
+	if last_start > 0.0 && seconds > 0.0 && seconds < 1.0 {		//longer is hidden window
+		times[next_time] = seconds;
+		works[next_time] = min(last_work, seconds);
+		next_time = (next_time + 1) % PICTURES;
+		time_count = min(time_count + 1, PICTURES);
+	}
+	last_start = Window.last_time;
+	last_work = Time.clock() - Window.last_time;
+}
+
+draw_debug :: (x: f64, y: f64) {
+	all: f64 = 0.0;
+	work: f64 = 0.0;
+	slowest: f64 = 0.0;
+	for i: 0..time_count - 1 {
+		all += times[i];
+		work += works[i];
+		slowest = max(slowest, times[i]);
+	}
+	count := max(time_count, 1);
+	Draw.color(0, 0, 0, 175);
+	Draw.rectangle(x, y, 280, 194);
+	Draw.color(255, 255, 255);
+	write_once(format("%.0f FPS   %.1f ms", if all > 0.0 then time_count / all else 0.0, all * 1000.0 / count), x + 8.0, y + 6.0, 14);
+	write_once(format("práce %.2f ms   nejdelší %.1f ms", work * 1000.0 / count, slowest * 1000.0), x + 8.0, y + 25.0, 14);
+	write_once(format("%d x %d   %.1f MB", Window.width(), Window.height(), Memory.used_memory() / 1048576.0), x + 8.0, y + 44.0, 14);
+
+	bottom := y + 130.0;
+	for i: 0..time_count - 1 {
+		place := (next_time - time_count + i + PICTURES) % PICTURES;
+		if times[place] <= 0.0175 { Draw.color(90, 200, 110); } else if times[place] <= 0.034 { Draw.color(240, 200, 70); } else { Draw.color(235, 80, 80); }
+		draw_time(x + 8.0 + i, bottom, times[place]);
+		Draw.color(70, 130, 255);
+		draw_time(x + 8.0 + i, bottom, works[place]);
+	}
+	Draw.color(255, 255, 255, 90);
+	Draw.rectangle(x + 8.0, bottom - 20.0, PICTURES, 1);
+	Draw.rectangle(x + 8.0, bottom - 40.0, PICTURES, 1);
+
+	Draw.color(255, 226, 140);
+	write_once(format("hrdina %.1f %.1f   rychlost %.0f %.0f", hero.x, hero.y, hero.speed_x, hero.speed_y), x + 8.0, y + 136.0, 14);
+	write_once(format("na zemi %s   kamera %.0f %.0f", if hero.is_on_ground then "ano" else "ne", camera_x, camera_y), x + 8.0, y + 155.0, 14);
+	living := 0;
+	for it: enemies { if !it.is_dead { living++; } }
+	write_once(format("nepřátel %d z %d", living, enemies.count), x + 8.0, y + 174.0, 14);
+}
+draw_time :: (x: f64, bottom: f64, seconds: f64) {
+	height := min(seconds * 1200.0, 60.0);		//50 ms at most
+	Draw.rectangle(x, bottom - height, 1, height);
 }
 
 // ---------------------------------------- sounds
