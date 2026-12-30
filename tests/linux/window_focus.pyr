@@ -1,0 +1,32 @@
+//Gamepad is read only when the window has the keyboard, for a while it's lost also by shortcuts of the desktop
+Window :: #import "window";
+
+pictures := 0;
+step :: () { println("before picture, active %s, opened %s", Window.is_active, Window.is_opened); }
+focus :: (type: s64, mode: s32) {
+	#if OS == Linux {
+		event: s64[24];
+		event[0] = type;
+		event[3] = cast(s64) Window.display;
+		event[4] = cast(s64) Window.window;
+		small: *s32 = cast(ptr) event.data;
+		small[10] = mode;
+		Window.on_event(event.data);
+	}
+}
+draw :: (seconds: f64) {
+	pictures++;
+	if pictures == 2 { Window.close(); }
+}
+
+main :: () {
+	Window.is_visible = false;
+	Window.open("Focus", 100, 100);
+	Window.before_picture = step;
+	focus(9, 0);
+	println(Window.is_active);
+	focus(10, 1);
+	println(Window.is_active);
+	focus(10, 0);
+	Window.run(draw);
+}

@@ -10,6 +10,7 @@
 	#if ARCH == ARM64 {
 		sys_getcwd :: (name: ptr, size: s64) -> s64 #foreign "syscall 17";
 		sys_fcntl :: (file: s64, command: s64, value: s64) -> s64 #foreign "syscall 25";
+		sys_ioctl :: (file: s64, command: s64, value: ptr) -> s64 #foreign "syscall 29";
 		sys_mkdirat :: (folder: s64, name: string, rights: s64) -> s64 #foreign "syscall 34";
 		sys_unlinkat :: (folder: s64, name: string, flags: s64) -> s64 #foreign "syscall 35";
 		sys_renameat :: (from_folder: s64, from: string, to_folder: s64, to: string) -> s64 #foreign "syscall 38";
@@ -86,6 +87,7 @@
 		sys_munmap :: (address: ptr, size: s64) -> s64 #foreign "syscall 11";
 		sys_sigaction :: (signal: s64, action: ptr, old: ptr, mask_size: s64) -> s64 #foreign "syscall 13";
 		sys_sigprocmask :: (how: s64, mask: *u64, old: *u64, size: s64) -> s64 #foreign "syscall 14";
+		sys_ioctl :: (file: s64, command: s64, value: ptr) -> s64 #foreign "syscall 16";
 		sys_nanosleep :: (wanted: *Moment, rest: *Moment) -> s64 #foreign "syscall 35";
 		sys_getpid :: () -> s64 #foreign "syscall 39";
 		sys_getuid :: () -> s64 #foreign "syscall 102";

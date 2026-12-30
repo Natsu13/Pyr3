@@ -1,0 +1,64 @@
+//Numbers as they come from /dev/input/event*, without gamepad
+Gamepad :: #import "gamepad";
+
+#if OS == Linux {
+set :: (raw: *Gamepad.Raw, key: s64) { raw.keys[key >> 3] = cast(u8) (cast(s64) raw.keys[key >> 3] | 1 << (key & 7)); }
+axis :: (raw: *Gamepad.Raw, number: s64, value: s32, smallest: s32, biggest: s32) {
+	raw.has_axes |= 1 << number;
+	raw.axes[number].value = value;
+	raw.axes[number].smallest = smallest;
+	raw.axes[number].biggest = biggest;
+}
+show :: (name: string, raw: *Gamepad.Raw) {
+	it: Gamepad.State;
+	Gamepad.convert(raw, &it);
+	print("%s: left %.2f %.2f, right %.2f %.2f, triggers %.2f %.2f", name, it.left.x, it.left.y, it.right.x, it.right.y, it.left_trigger, it.right_trigger);
+	for is_on, i: it.buttons { if is_on { print(", %s", cast(Gamepad.Button) i); } }
+	println();
+}
+
+main :: () {
+	println("%d %d %d", sizeof(Gamepad.Axis), sizeof(Gamepad.Effect), sizeof(Gamepad.InputEvent));
+	for key: Gamepad.KEYS {
+		raw: Gamepad.Raw;
+		set(&raw, key);
+		show("key", &raw);
+	}
+
+	xbox: Gamepad.Raw;		//by cable
+	xbox.vendor = 0x45E;
+	axis(&xbox, 0, 32767, -32768, 32767); axis(&xbox, 1, 0, -32768, 32767);
+	axis(&xbox, 3, 0, -32768, 32767); axis(&xbox, 4, -32768, -32768, 32767);
+	axis(&xbox, 2, 30, 0, 255); axis(&xbox, 5, 255, 0, 255);
+	axis(&xbox, 16, -1, -1, 1); axis(&xbox, 17, 1, -1, 1);
+	set(&xbox, 0x133);
+	show("cable", &xbox);
+
+	air: Gamepad.Raw;		//by Bluetooth, nothing was moved yet
+	air.vendor = 0x45E;
+	for i: 0..2 { axis(&air, i, 0, 0, 65535); }
+	axis(&air, 5, 0, 0, 65535); axis(&air, 9, 0, 0, 1023); axis(&air, 10, 0, 0, 1023);
+	show("before move", &air);
+	axis(&air, 0, 32768, 0, 65535); axis(&air, 1, 65535, 0, 65535); axis(&air, 2, 0, 0, 65535); axis(&air, 5, 32768, 0, 65535); axis(&air, 9, 1023, 0, 1023);
+	show("Bluetooth", &air);
+
+	sony: Gamepad.Raw;
+	sony.vendor = 0x54C;
+	for i: 0..1 { axis(&sony, i, 127, 0, 255); axis(&sony, i + 3, 128, 0, 255); }
+	set(&sony, 0x133);
+	show("Sony", &sony);
+
+	simple: Gamepad.Raw;		//triggers are only buttons
+	set(&simple, 0x139);
+	show("simple", &simple);
+
+	//Xbox controller, keyboard, power button and nothing
+	println("%s %s %s %s", Gamepad.is_south_in("7cdb000000000000 0 0 0 0\n"), Gamepad.is_south_in("3ff 0 400000320fc200 40830c900000000 0 210300 49d2c040ec00\n"),
+		Gamepad.is_south_in("10000000000000 0\n"), Gamepad.is_south_in(""));
+
+	//Real devices only can't end with error
+	state: Gamepad.State;
+	for i: 0..3 { Gamepad.system_read(i, &state); Gamepad.system_rumble(i, 0.0); }
+}
+}
+else #if OS == Windows { main :: () { } }		//constant arrays are counted there, when the test is built in Windows

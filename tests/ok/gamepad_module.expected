@@ -32,6 +32,3 @@ false true
 quiet: true, South false false false, left 0.00 0.00, trigger 0.00, asked 2
 0.00 0.01 0.34 0.67 1.00 0.707 0.707
 0.00 0.50 1.00
-16
-1000 South, 2000 East, 4000 West, 8000 North, 100 LeftBumper, 200 RightBumper, 20 Back, 10 Start, 40 LeftStick, 80 RightStick, 1 Up, 2 Down, 4 Left, 8 Right, 
--1.00 0.00, 0.15 -0.99, 1.00 0.00

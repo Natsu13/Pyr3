@@ -1,0 +1,21 @@
+24 48 24
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, South
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, East
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, West
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, North
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, LeftBumper
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, RightBumper
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Back
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Start
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, LeftStick
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, RightStick
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Up
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Down
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Left
+key: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, Right
+cable: left 1.00 0.00, right 0.00 -1.00, triggers 0.00 1.00, West, Down, Left
+before move: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00
+Bluetooth: left 0.00 1.00, right -1.00 0.00, triggers 0.00 1.00
+Sony: left 0.00 0.00, right 0.00 0.00, triggers 0.00 0.00, North
+simple: left 0.00 0.00, right 0.00 0.00, triggers 0.00 1.00
+true false false false

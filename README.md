@@ -505,9 +505,10 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `window` opens window with OpenGL in Windows, in Linux and in the browser, the same program works in all of them. [Example](#window-with-opengl) is below
 - `keyboard` and `mouse` say what happened there: `Keyboard.is_down(.Left)`, `is_pressed`, `is_released`, `Keyboard.text()`, `Mouse.position()`, `moved()`, `wheel()`, `Mouse.is_down(.Left)`
   and everything in the right order is in `Keyboard.events()` and `Mouse.events()`
-- `gamepad` reads Xbox controllers, now only in Windows: `Gamepad.left()` and `right()` are sticks with `x` and `y` from -1.0 to 1.0, `Gamepad.is_down(.South)`, `is_pressed` and `is_released`
+- `gamepad` reads Xbox controllers in Windows and all which the system knows in Linux, it isn't in the browser yet: `Gamepad.left()` and `right()` are sticks with `x` and `y` from -1.0 to 1.0, `Gamepad.is_down(.South)`, `is_pressed` and `is_released`
   are for buttons, `left_trigger()`, `right_trigger()`, `is_connected()` and `Gamepad.rumble(0.8, 0.2);` with power and seconds. It works with up to four of them, `Gamepad.is_down(.Start, player = 1)`,
-  without `player` it's the first connected one. It needs opened window and reads only when the window is active
+  without `player` it's the first connected one. It needs opened window and reads only when the window is active.
+  In Linux the user needs rights for `/dev/input/event*`, mostly from the desktop or group `input`
 - `clipboard` copies text between programs, it needs opened window. `Clipboard.write(text);` copies, `Clipboard.ask();` wants the text and in one of the next pictures
   `text, is_there := Clipboard.answer();` has it, because other program or the browser gives it. In the browser do it after key or click
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`

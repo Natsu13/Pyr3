@@ -58,19 +58,4 @@ main :: () {
 	for x: 0..4 { it := Gamepad.stick_of(x * 0.25, 0.0, 0.24); print("%.2f ", it.x); }
 	corner := Gamepad.stick_of(1.0, 1.0, 0.24); println("%.3f %.3f", corner.x, corner.y);
 	println("%.2f %.2f %.2f", Gamepad.trigger_of(0.1, 0.12), Gamepad.trigger_of(0.56, 0.12), Gamepad.trigger_of(1.0, 0.12));
-
-	//Numbers as they come from XInput
-	raw: Gamepad.XInputState;
-	println(sizeof(raw));
-	state: Gamepad.State;
-	for button: Gamepad.Button {
-		raw.buttons = cast(u16) Gamepad.BITS[cast(s64) button];
-		Gamepad.convert(&raw, &state);
-		for is_on, i: state.buttons { if is_on { print("%x %s, ", cast(s64) raw.buttons, cast(Gamepad.Button) i); } }
-	}
-	println();
-	raw.left_x = -32768; raw.left_y = 0; raw.right_x = 5000; raw.right_y = 32767; raw.left_trigger = 255; raw.right_trigger = 30;
-	Gamepad.convert(&raw, &state);
-	println("%.2f %.2f, %.2f %.2f, %.2f %.2f", state.left.x, state.left.y, state.right.x, state.right.y, state.left_trigger, state.right_trigger);
-	Gamepad.system_read(3, &state);		//the real one only can't end with error
 }
