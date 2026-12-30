@@ -567,6 +567,39 @@ count_found :: (it: *Document, wanted: *String.Builder) -> s64, s64 {
 	return count, selected;
 }
 
+//Parts are from the first one and all of them are so long. It's one step for undo and the cursor stays in its text
+replace_parts :: (it: *Document, parts: Place[], count: s64, text: string) {
+	place := it.cursor;
+	begin(it, .Other);
+	for << part: parts {
+		remove(it, part, { part.line, part.at + count });
+		insert(it, part, text);
+		if part.line != place.line || part.at >= place.at { continue; }
+		if place.at >= part.at + count { place.at += text.count - count; } else { place.at = part.at + min(place.at - part.at, text.count); }
+	}
+	move_to(it, place);
+	finish(it);
+}
+
+//Returns how many of them were there
+replace_all :: (it: *Document, wanted: *String.Builder, text: string) -> s64 {
+	parts: Array(Place);
+	defer parts.free();
+	for *line, number: it.lines {
+		at := find_in(line, wanted, 0);
+		while at != -1 { parts.add({ number, at }); at = find_in(line, wanted, at + wanted.count); }
+	}
+	if parts.count > 0 { replace_parts(it, parts.list(), wanted.count, text); }
+	return parts.count;
+}
+
+//Is the found text selected
+is_found :: (it: *Document, wanted: *String.Builder) -> bool {
+	from := first_place(it);
+	to := last_place(it);
+	return from.line == to.line && to.at - from.at == wanted.count && find_in(it.lines.data + from.line, wanted, from.at) == from.at;
+}
+
 // ---------------------------------------- lines
 //Text which is valid only until the next call or change of the line
 view :: (line: *String.Builder) -> string { return view(line.data, line.count); }

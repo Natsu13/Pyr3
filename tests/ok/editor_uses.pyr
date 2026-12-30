@@ -1,0 +1,113 @@
+//Declarations, uses and renaming from examples/editor.pyr. ~ in the text is the cursor, all files are only here
+Names :: #import "../../examples/lib/uses";
+Document :: #import "../../examples/lib/document";
+String :: #import "string";
+#import "arrays";
+
+SHAPES :: #text {
+Color :: enum { Red; Green; }
+Size :: enum { Small; Green; }
+Shape :: struct { name: string; color: Color; points: Array(Point); }
+Point :: struct { x, y: f64; }
+Array :: struct ($T) { data: *T; count: s64; }
+add :: (it: *Array($T), item: T) { it.data[it.count] = item; }
+paint :: (it: *Shape, color: Color = .Red) -> Color, bool { it.color = color; return .Green, true; }
+paint :: (it: *Point) { }
+create :: (name: string) -> Shape { it: Shape; it.name = name; return it; }
+send :: (name: string) #foreign "c";
+};
+
+START :: "Shapes :: #import \"shapes\";\n#import \"helpers\";\nLIMIT :: 10;\n";
+
+declared :: (code: string) {
+	text := START + code;
+	position := find(text, "~");
+	place, is_known := Names.find_declaration("uses_main.pyr", text.substring(0, position) + text.substring(position + 1, text.count), position);
+	print("%s  ", code);
+	if is_known { println("%s:%d:%d %s", place.path, place.line + 1, place.at + 1, place.content); } else { println("nothing"); }
+}
+
+used :: (code: string, wanted: string) {
+	text := START + code;
+	position := find(text, "~");
+	text = text.substring(0, position) + text.substring(position + 1, text.count);
+	uses: Array(Names.Use);
+	others: string[];
+	is_known := Names.find_uses("uses_main.pyr", text, position, others, &uses);
+	print("%s  %s", code, is_known);
+	for *it: uses { print(" %s:%d:%d%s%s", it.path.substring(5, 1), it.line + 1, it.at + 1, if it.is_declaration then "!" else "", if it.is_sure then "" else "?"); }
+	println("  %s: '%s'", wanted, Names.why_not("uses_main.pyr", text, position, wanted, &uses));
+	Names.free_uses(&uses);
+}
+
+main :: () {
+	Names.add_source("shapes.pyr", SHAPES);
+	Names.add_source("helpers.pyr", "help :: (count: s64) -> s64 { return count; }\nhelp :: (text: string) { }\nback :: () { LIMIT; }");
+
+	declared("main :: () { a := LIM~IT; }");
+	declared("main :: () { help~(5); }");
+	declared("main :: () { help~(\"a\"); }");
+	declared("main :: (a: s64) { { a := 1; a~; } }");
+	declared("main :: (a: s64) { { a := 1; } a~; }");
+	declared("main :: () { Shapes.cre~ate(\"a\"); }");
+	declared("main :: () { s := Shapes.create(\"a\"); s.col~or; }");
+	declared("main :: () { s := Shapes.create(\"a\"); s.points.data[0].y~; }");
+	declared("main :: () { s := Shapes.create(\"a\"); s.points.data[0].paint~(); }");
+	declared("main :: () { s := Shapes.create(\"a\"); s.color = .Gre~en; }");
+	declared("main :: () { s := Shapes.create(\"a\"); s.color = if true then .Red~ else .Green; }");
+	declared("main :: () { Shapes.create(name~ = \"a\"); }");
+	declared("main :: () { a := .Small~; }");
+	declared("main :: () { a := .Green~; }");
+	declared("first :: (a: $T) -> T~ { }");
+	declared("Other :: #import \"sha~pes\";");
+	declared("main :: () { //LIMIT~ }");
+	declared("main :: () { a := \"LIMIT~\"; }");
+	declared("main :: () { a: s64~; }");
+	declared("main :: () { \"a\".count~; }");
+	declared("main :: () { nobody~; nobody.a; }");
+	declared("main :: () { ~ }");
+
+	used("main :: () { LIMIT~; //LIMIT\n a := \"LIMIT\"; }", "MOST");
+	used("main :: () { value~ := 1; value++; { value := 2; value++; } }", "other");
+	used("main :: () { value~ := 1; other := 2; value = other; }", "other");
+	used("main :: () { for it, i~: 0..5 { i; } i := 2; }", "place");
+	used("main :: () { s := Shapes.create(\"a\"); s.color~ = .Red; }", "tint");
+	used("main :: () { s := Shapes.create(\"a\"); s.color~ = .Red; }", "name");
+	used("main :: () { s := Shapes.create(\"a\"); s.paint~(.Red); }", "draw");
+	used("main :: () { s := Shapes.create(\"a\"); s.color = .Green~; other(.Green); }", "Blue");
+	used("two :: (a: s64) -> s64, bool { return a~, true; } main :: () { a := 1; }", "b");
+	used("main~ :: () { }", "start");
+	used("main :: () { Shapes.send~(\"a\"); }", "other");
+	used("main :: () { LIMIT~; }", "for");
+	used("main :: () { LIMIT~; }", "s64");
+	used("main :: () { LIMIT~; }", "5a");
+	used("main :: () { LIMIT~; }", "a b");
+	used("main :: () { 5~; }", "five");
+
+	//Replacing in the text
+	text: Document.Document;
+	text.load("one two One\nnone\n\none");
+	wanted: String.Builder;
+	String.add(&wanted, "one");
+	text.move_to({ 0, 10 });
+	println("%d %v", text.replace_all(&wanted, "three"), text.cursor);
+	show(&text);
+	text.undo();
+	show(&text);
+	text.redo();
+	show(&text);
+	String.clear(&wanted);
+	String.add(&wanted, "three");
+	println("%d", text.replace_all(&wanted, ""));
+	show(&text);
+	println("%d", text.replace_all(&wanted, "a"));
+	text.undo();
+	text.find_next(&wanted, { 0, 0 });
+	println("%s", text.is_found(&wanted));
+	text.move_to({ 0, 0 });
+	println("%s", text.is_found(&wanted));
+}
+show :: (text: *Document.Document) {
+	content := text.content();
+	println(String.replace(String.to_string(&content), "\n", "|"));
+}

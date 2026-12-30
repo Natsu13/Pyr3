@@ -1,0 +1,467 @@
+//Where names are declared and used, for examples/editor.pyr. Everything from lib/names.pyr is here too:
+//  Uses :: #import "lib/uses";
+//  place, is_found := Uses.find_declaration("snake.pyr", text, position);
+//  Uses.find_uses("snake.pyr", text, position, files, &uses);		also in files which import it
+//  problem := Uses.why_not("snake.pyr", text, position, "new_name");		empty when it can be renamed
+//Files are read by lib/names.pyr, so it also works only with their text. What isn't sure is marked by is_sure
+#import "names";
+#import "arrays";
+#import "sort";
+Places :: #import "places";
+
+//Name in the file, token is -1 when it isn't known
+Found :: struct {
+	source: *Source;
+	token: s64;
+	is_sure: bool;
+	is_basic: bool;		//count of text or array, it isn't declared anywhere
+}
+nowhere: Found = { 0, -1, false, false };
+basic: Found = { 0, -1, true, true };
+
+Use :: struct {
+	path: string;		//they belong to the list, free_uses frees them
+	content: string;	//the whole line
+	line: s64;			//from 0
+	at: s64;			//in bytes
+	count: s64;
+	is_sure: bool;
+	is_declaration: bool;
+}
+
+// ---------------------------------------- one name
+symbol_at :: (it: *Source, token: s64) -> *Symbol {
+	for *symbol: it.symbols { if symbol.name == token { return symbol; } }
+	return 0;
+}
+
+//Name of member in its struct or of value in its enum
+is_member_name :: (it: *Source, token: s64) -> bool {
+	for *symbol: it.symbols {
+		if (symbol.kind != .Struct && symbol.kind != .Enum) || symbol.value > token { continue; }
+		open := find_symbol(it, symbol.value, "{", ";");
+		if token < open || token > at(it, open).other { continue; }
+		return find_in_members(it, symbol.value, at(it, token).word) == token;
+	}
+	return false;
+}
+find_in_members :: (it: *Source, value: s64, word: Word) -> s64 {
+	members: Array(Symbol);
+	defer members.free();
+	read_members(it, value, &members);
+	for *member: members { if is_same(at(it, member.name).word, word) { return member.name; } }
+	return -1;
+}
+
+//Everything what is declared from the start of one line to the next one which isn't moved to the right
+find_type_name :: (it: *Source, token: s64) -> s64 {
+	word := at(it, token).word;
+	first := token;
+	while first > 0 && !is_first_on_line(it, first) { first--; }
+	last := token + 1;
+	while last < it.tokens.count && !is_first_on_line(it, last) { last++; }
+	for i: first..last - 2 { if is_at(it, i, "$") && is_same(at(it, i + 1).word, word) { return i + 1; } }
+	return -1;
+}
+is_first_on_line :: (it: *Source, token: s64) -> bool {
+	one := at(it, token);
+	return one.kind == .Word && (one.start == 0 || it.text[one.start - 1] == '\n');
+}
+
+//2 is for the same type of the first argument, -1 when it can't be called this way
+score_of :: (source: *Source, symbol: *Symbol, count: s64, first: Type) -> s64 {
+	if !can_have(source, symbol, count) { return -1; }
+	if count == 0 || !is_known(first) || !is_at(source, symbol.value + 2, ":") { return 1; }
+	if is_method_of(source, symbol, first) { return 2; }
+	wanted: Type = { source, symbol.value + 3, 0, 0, 0 };
+	wanted_file, wanted_symbol := find_type(wanted);
+	return if wanted_symbol != 0 && (wanted_symbol.kind == .Struct || wanted_symbol.kind == .Enum) then -1 else 1;
+}
+
+//Procedures can have the same name, the best one for the call which is behind the token
+choose_called :: (it: *Source, token: s64, places: *Array(*Source), self: Type) -> Found {
+	word := at(it, token).word;
+	is_called := is_at(it, token + 1, "(");
+	is_method := is_known(self);
+	count := if is_method then 1 else 0;
+	first := self;
+	if is_called {
+		count += count_parts(it, token + 1);
+		if !is_method && count > 0 {
+			value := evaluate(it, token + 2, find_symbol(it, token + 2, ",", ")"), 0);
+			if value.kind == .Object { first = value.type; }
+		}
+	}
+	best := nowhere;
+	best_score := -2;
+	for source: *places {
+		for *symbol: source.symbols {
+			if !symbol.is_top || !is_same(at(source, symbol.name).word, word) { continue; }
+			if symbol.kind != .Procedure {
+				if best.token == -1 && !is_method { return { source, symbol.name, true, false }; }
+				continue;
+			}
+			if is_method && !is_method_of(source, symbol, self) { continue; }
+			score := if is_called then score_of(source, symbol, count, first) else 0;
+			if score > best_score { best = { source, symbol.name, true, false }; best_score = score; continue; }
+			if score == best_score && source != best.source { best.is_sure = false; }
+		}
+	}
+	if best_score == -1 { best.is_sure = false; }
+	return best;
+}
+
+find_member :: (it: *Source, value: Value, token: s64) -> Found {
+	word := at(it, token).word;
+	places: Array(*Source);
+	defer places.free();
+	if value.kind == .Module {
+		places = module_files(value.source);
+		return choose_called(it, token, &places, unknown_type);
+	}
+	if value.kind != .Object && value.kind != .Name { return nowhere; }
+	value.type = followed(value.type);
+	if (is_word(word, "count") || is_word(word, "data")) && (arrays_of(value.type) > 0 || is_text(value.type)) { return basic; }
+	source, symbol := find_type(value.type);
+	if symbol != 0 && (symbol.kind == .Struct || symbol.kind == .Enum) && arrays_of(value.type) == 0 {
+		member := find_in_members(source, symbol.value, word);
+		if member != -1 { return { source, member, true, false }; }
+	}
+	if value.kind == .Name { return nowhere; }
+	places = methods_places(it, source);
+	return choose_called(it, token, &places, value.type);
+}
+
+//.Red where the type isn't known, it's enough when only one enum has it
+find_value :: (word: Word) -> Found {
+	found := nowhere;
+	for source: sources {
+		for *symbol: source.symbols {
+			if symbol.kind != .Enum { continue; }
+			token := find_in_members(source, symbol.value, word);
+			if token == -1 { continue; }
+			if found.token != -1 && !(found.token == token && is_same_source(found.source, source)) { return nowhere; }
+			found = { source, token, true, false };
+		}
+	}
+	return found;
+}
+
+//One file can be loaded by more paths
+is_same_source :: (a: *Source, b: *Source) -> bool { return a == b || (a.text.count == b.text.count && Places.is_same_file(a.path, b.path)); }
+
+find_declared :: (it: *Source, token: s64) -> Found {
+	if !is_name(it, token) || is_at(it, token - 1, "#") { return nowhere; }
+	itself: Found = { it, token, true, false };
+	word := at(it, token).word;
+	if is_at(it, token - 1, ".") {
+		dot := token - 1;
+		is_behind := at(it, dot - 1).end == at(it, dot).start && (is_name(it, dot - 1) || is_at(it, dot - 1, ")") || is_at(it, dot - 1, "]") || at(it, dot - 1).kind == .Text);
+		if is_behind {
+			chain := chain_start(it, dot - 1);
+			if chain < 0 { return nowhere; }
+			return find_member(it, evaluate(it, chain, dot, 0), token);
+		}
+		value := expected_value(it, dot);
+		if value.kind == .Object || value.kind == .Name {
+			value.kind = .Name;
+			found := find_member(it, value, token);
+			if found.token != -1 { return found; }
+		}
+		return find_value(word);
+	}
+	if is_at(it, token - 1, "$") {
+		itself.token = find_type_name(it, token);
+		return itself;
+	}
+	if symbol_at(it, token) != 0 || is_member_name(it, token) { return itself; }
+	if is_at(it, token + 1, "=") && (is_at(it, token - 1, "(") || is_at(it, token - 1, ",")) { //f(size = 5)
+		open := outer_bracket(it, token);
+		if is_at(it, open, "(") && is_name(it, open - 1) {
+			called := find_declared(it, open - 1);
+			if called.token != -1 && is_at(called.source, called.token + 1, "::") && is_at(called.source, called.token + 2, "(") {
+				i := called.token + 3;
+				while i < at(called.source, called.token + 2).other {
+					if is_same(at(called.source, i).word, word) { return { called.source, i, called.is_sure, false }; }
+					i = find_symbol(called.source, i, ",", ")") + 1;
+				}
+				return nowhere;
+			}
+		}
+	}
+	type_name := find_type_name(it, token);
+	if type_name != -1 { itself.token = type_name; return itself; }
+
+	source, symbol := find_name(it, word, at(it, token).start);
+	if symbol != 0 && !symbol.is_top { return { source, symbol.name, true, false }; }
+	places := visible_from(it);
+	defer places.free();
+	found := choose_called(it, token, &places, unknown_type);
+	if found.token != -1 { return found; }
+	//Part of bigger program sees also names from files which import it
+	for i: 0..sources.count - 1 {
+		other := sources[i];
+		if other == it { continue; }
+		seen := visible_from(other);
+		defer seen.free();
+		is_part := false;
+		for one: seen { if one == it { is_part = true; } }
+		if !is_part { continue; }
+		found = choose_called(it, token, &seen, unknown_type);
+		if found.token != -1 { return found; }
+	}
+	return nowhere;
+}
+
+//Procedures with the same name in one file belong together and also names from both parts of #if
+is_same_declaration :: (a: Found, b: Found) -> bool {
+	if a.token == -1 || b.token == -1 || !is_same_source(a.source, b.source) { return false; }
+	if a.token == b.token { return true; }
+	first := symbol_at(a.source, a.token);
+	second := symbol_at(b.source, b.token);
+	if first == 0 || second == 0 || !is_same(at(a.source, a.token).word, at(b.source, b.token).word) { return false; }
+	return first.is_top == second.is_top && (first.is_top || first.to == second.to);
+}
+
+// ---------------------------------------- the whole text
+//Token with the position inside or just behind it
+token_at :: (it: *Source, position: s64) -> s64 {
+	for i: 0..it.tokens.count - 1 {
+		token := at(it, i);
+		if token.start > position { break; }
+		if position < token.end || (position == token.end && token.kind == .Word) { return i; }
+	}
+	return -1;
+}
+
+place_of :: (it: *Source, position: s64) -> s64, s64 {
+	line := 0;
+	start := 0;
+	for i: 0..position - 1 { if it.text[i] == '\n' { line++; start = i + 1; } }
+	return line, position - start;
+}
+
+use_of :: (it: Found) -> Use {
+	one := at(it.source, it.token);
+	use: Use;
+	use.path = copy(it.source.path);
+	use.line, use.at = place_of(it.source, one.start);
+	use.count = one.word.count;
+	use.is_sure = it.is_sure;
+	start := one.start - use.at;
+	end := one.start;
+	text := it.source.text;
+	while end < text.count && text[end] != '\n' && text[end] != '\r' { end++; }
+	use.content = text.substring(start, end - start);
+	return use;
+}
+free_use :: (it: *Use) { free(it.path.data); free(it.content.data); }
+free_uses :: (uses: *Array(Use)) {
+	for *it: *uses { free_use(it); }
+	uses.clear();
+}
+
+prepare :: (path: string, text: string) -> *Source {
+	forget_bindings();
+	return add_source(if path == "" then "New file" else path, text);
+}
+
+//Behind #import it's the start of the file. The result has to be freed by free_use
+find_declaration :: (path: string, text: string, position: s64) -> Use, bool {
+	it := prepare(path, text);
+	nothing_found: Use;
+	token := token_at(it, position);
+	if token == -1 { return nothing_found, false; }
+	if at(it, token).kind == .Text && is_at(it, token - 1, "import") {
+		found := find_import(it, token);
+		if found == 0 { return nothing_found, false; }
+		nothing_found.path = copy(found.path);
+		nothing_found.content = copy("");
+		nothing_found.is_sure = true;
+		return nothing_found, true;
+	}
+	found := find_declared(it, token);
+	if found.token == -1 || found.source.path == "basic types" { return nothing_found, false; }
+	return use_of(found), true;
+}
+
+//It with everything what it imports, also by name
+add_imported :: (it: *Source, list: *Array(*Source)) {
+	if it == 0 || it.visit == visit { return; }
+	it.visit = visit;
+	list.add(it);
+	for i: 0..it.imports.count - 1 { add_imported(find_import(it, it.imports[i]), list); }
+	for i: 0..it.symbols.count - 1 { if it.symbols[i].kind == .Module { add_imported(module_of(it, it.symbols.data + i), list); } }
+}
+imported_from :: (it: *Source) -> Array(*Source) {
+	list: Array(*Source);
+	new_visit();
+	add_imported(it, &list);
+	return list;
+}
+has_source :: (list: *Array(*Source), it: *Source) -> bool {
+	for one: *list { if is_same_source(one, it) { return true; } }
+	return false;
+}
+
+//Files .pyr next to it which have the word
+add_neighbours :: (path: string, word: string, list: *Array(*Source)) {
+	folder := Folder.folder_of(path);
+	defer free(folder.data);
+	entries, is_read := Folder.list(if folder == "" then "." else folder);
+	defer Folder.free_list(entries);
+	if !is_read { return; }
+	for it: entries {
+		if it.is_folder || !ends_with(it.name, ".pyr") { continue; }
+		file := if folder == "" then copy(it.name) else Folder.join(folder, it.name);
+		defer free(file.data);
+		text, is_right := File.read(file);
+		if !is_right { continue; }
+		has_word := find(text, word) >= 0;
+		free(text.data);
+		if !has_word { continue; }
+		source := load(file);
+		if source != 0 && !has_source(list, source) { list.add(source); }
+	}
+}
+
+is_from_library :: (it: *Source) -> bool {
+	if library == "" { return false; }
+	folder := Folder.folder_of(it.path);
+	modules := Folder.join(library, "modules");
+	defer { free(folder.data); free(modules.data); }
+	return Places.is_same_file(folder, library) || Places.is_same_file(folder, modules);
+}
+
+is_local :: (it: Found) -> bool {
+	if is_at(it.source, it.token - 1, "$") { return true; }
+	symbol := symbol_at(it.source, it.token);
+	return symbol != 0 && !symbol.is_top;
+}
+
+//Other files are those which are opened, files next to them are searched too. The declaration is there too
+//Not sure ones have only the same name. False when it isn't known what is at the position
+find_uses :: (path: string, text: string, position: s64, others: string[], uses: *Array(Use)) -> bool {
+	free_uses(uses);
+	it := prepare(path, text);
+	target := find_declared(it, token_at(it, position));
+	if target.token == -1 || target.source.path == "basic types" { return false; }
+	places: Array(*Source);
+	defer places.free();
+	if is_local(target) { places.add(target.source); } else { collect_places(it, target, others, &places); }
+	word := at(target.source, target.token).word;
+	for source: places {
+		related := -1;		//it's searched only when it's needed
+		for i: 0..source.tokens.count - 1 {
+			if !is_same(at(source, i).word, word) || at(source, i).kind != .Word { continue; }
+			forget_bindings();
+			found := find_declared(source, i);
+			if found.is_basic { continue; }
+			if found.token != -1 && !is_same_declaration(found, target) && found.is_sure { continue; }
+			if found.token == -1 || !found.is_sure {
+				if is_at(source, i - 1, "#") || (is_at(source, i - 1, ".") && is_local(target)) { continue; }
+				if related == -1 { related = if can_know(source, target.source) then 1 else 0; }
+				if related == 0 { continue; }
+			}
+			use := use_of({ source, i, found.is_sure, false });
+			use.is_declaration = found.is_sure && found.token == i && is_same_source(found.source, source);
+			uses.add(use);
+		}
+	}
+	return true;
+}
+
+collect_places :: (it: *Source, target: Found, others: string[], places: *Array(*Source)) {
+	add_all(it, places);
+	add_all(target.source, places);
+	for path: others {
+		source := if path == "" then cast(*Source) 0 else load(path);
+		if source != 0 { add_all(source, places); }
+	}
+	name := at(target.source, target.token).word;
+	word := to_string(name.data, name.count).substring(0, name.count);
+	defer free(word.data);
+	folders: Array(string);
+	defer folders.free();
+	for i: 0..places.count - 1 {
+		source := places.data[i];
+		if is_from_library(source) || source.path == "New file" { continue; }
+		folder := Folder.folder_of(source.path);
+		is_done := false;
+		for one: folders { if one == folder { is_done = true; } }
+		if is_done { free(folder.data); continue; }
+		folders.add(folder);
+		add_neighbours(source.path, word, places);
+	}
+	for one: folders { free(one.data); }
+}
+add_all :: (it: *Source, places: *Array(*Source)) {
+	list := imported_from(it);
+	defer list.free();
+	for one: list { if !has_source(places, one) { places.add(one); } }
+}
+
+can_know :: (it: *Source, declaration: *Source) -> bool {
+	list := imported_from(it);
+	defer list.free();
+	if has_source(&list, declaration) { return true; }
+	other := imported_from(declaration);
+	defer other.free();
+	return has_source(&other, it);
+}
+
+// ---------------------------------------- renaming
+//Why it can't have this name, empty when it can. Uses are from find_uses for the same place
+why_not :: (path: string, text: string, position: s64, name: string, uses: *Array(Use)) -> string {
+	word: Word = { name.data, name.count };
+	if name == "" || !is_letter(name[0]) { return "Name has to start with letter"; }
+	for i: 1..name.count - 1 { if !is_letter(name[i]) && !is_number(name[i]) { return "Name can have only letters, numbers and _"; } }
+	if is_keyword(word) { return "This word is part of the language"; }
+	for it: TYPES { if name == it { return "This is name of type"; } }
+
+	it := prepare(path, text);
+	target := find_declared(it, token_at(it, position));
+	if target.token == -1 { return "It isn't known what is it"; }
+	source := target.source;
+	if is_from_library(source) { return "It's from the library"; }
+	if is_word(at(source, target.token).word, "main") && !is_local(target) { return "The program starts by main"; }
+	symbol := symbol_at(source, target.token);
+	if symbol != 0 && symbol.kind == .Procedure {
+		i := at(source, symbol.value).other;
+		while i < source.tokens.count && !is_at(source, i, "{") && !is_at(source, i, ";") {
+			if is_at(source, i, "#") && (is_at(source, i + 1, "foreign") || is_at(source, i + 1, "export")) { return "Other programs know it by this name"; }
+			i++;
+		}
+	}
+	if symbol == 0 && is_member_name(source, target.token) {
+		for *one: source.symbols {
+			if one.kind != .Struct && one.kind != .Enum { continue; }
+			if find_in_members(source, one.value, at(source, target.token).word) == target.token && find_in_members(source, one.value, word) != -1 { return "This name is already there"; }
+		}
+		return "";
+	}
+	for *use: *uses {
+		file := if use.path == it.path then it else load(use.path);
+		if file == 0 || !use.is_sure { continue; }
+		place := 0;
+		line := 0;
+		while line < use.line && place < file.text.count { if file.text[place] == '\n' { line++; } place++; }
+		place += use.at;
+		token := token_at(file, place);
+		if is_at(file, token - 1, ".") { continue; }
+		other, known := find_name(file, word, place);
+		if known != 0 || find_type_name_as(file, token, word) { return "This name is already used there"; }
+	}
+	if symbol != 0 && symbol.is_top && find_top(source, word) != 0 { return "This name is already used there"; }
+	return "";
+}
+find_type_name_as :: (it: *Source, token: s64, word: Word) -> bool {
+	first := token;
+	while first > 0 && !is_first_on_line(it, first) { first--; }
+	i := first;
+	while i < it.tokens.count && (i == first || !is_first_on_line(it, i)) {
+		if is_at(it, i, "$") && is_same(at(it, i + 1).word, word) { return true; }
+		i++;
+	}
+	return false;
+}

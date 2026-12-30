@@ -3,6 +3,10 @@
 //Shift with arrows or mouse selects, double click selects word and triple one line, Ctrl+C, X, V and A work as everywhere
 //Ctrl+Z takes changes back, Ctrl+Y does them again, Tab and Shift+Tab move selected lines
 //Ctrl+F finds, small letters find also the big ones, Enter or F3 goes to the next one and with Shift to the previous one. Ctrl+G goes to line
+//Ctrl+H also replaces: Tab goes between both texts, Enter in the second one replaces this place and Ctrl+Enter all of them
+//F12 or Ctrl with click goes where the name is declared, Alt+Left goes back and Alt+Right again there
+//Shift+F12 shows where the name is used and F2 renames it in all files, they are only changed in tabs and aren't saved
+//Ctrl+B shows files of the folder, its name on the top goes one folder up. The folder can be also behind the editor instead of file
 //Ctrl with wheel, + or - changes size of the text and Ctrl+0 returns the usual one. Small map of the whole file is on the right, click or drag there
 //F5 saves everything and runs the file, what it prints is on the bottom and click on error goes to its line. Shift+F5 stops it and Escape hides it
 //Names are offered while writing or by Ctrl+Space: Tab writes the first one, arrows choose other and then also Enter writes it
@@ -29,7 +33,7 @@ String :: #import "string";
 Document :: #import "lib/document";
 Colors :: #import "lib/colors";
 Places :: #import "lib/places";
-Names :: #import "lib/names";
+Names :: #import "lib/uses";		//with everything from lib/names.pyr
 Process :: #import "process";
 System :: #import "system";
 #import "arrays";
@@ -43,7 +47,7 @@ MAP_WIDTH :: 120.0;
 MAP_LINE :: 3.0;		//height of one line there, letter is one pixel wide
 
 //What is the line on the bottom for
-Mode :: enum { Edit; Open; Save; Ask; Find; Line; }
+Mode :: enum { Edit; Open; Save; Ask; Find; Replace; Line; Rename; }
 //What is done when the changes are saved or forgotten
 Next :: enum { Nothing; Close; Tab; Run; }
 
@@ -65,6 +69,8 @@ mode := Mode.Edit;
 next := Next.Nothing;
 path: Document.Document;	//name of file or what is found, it's just written in the bar
 wanted: String.Builder;		//what is found, also later by F3
+has_replacement := false;	//both texts are in the bar, mode says which one is written
+replacement: String.Builder;
 found_from: Document.Place;	//where the cursor was before it
 found: s64;					//how many of them and which one is selected, for this version of text and this place
 found_index: s64;
@@ -115,6 +121,32 @@ chosen := 0;
 first_item := 0;			//visible one
 offered_from := 0;			//start of the written part on the line of the cursor
 offered_top := 0.0;			//what is above the line of the cursor
+
+//Places to go back to
+Jump :: struct { path: string; place: Document.Place; }
+past: Array(Jump);
+future: Array(Jump);
+
+uses: Array(Names.Use);		//of the name for renaming or those in the output
+are_uses_shown := false;
+renamed_position := 0;
+
+//Files of the folder on the left
+Row :: struct {
+	path: string;
+	name: s64;				//where it starts in the path
+	depth: s64;
+	is_folder: bool;
+	is_opened: bool;
+}
+rows: Array(Row);
+opened_folders: Array(string);
+panel_folder := "";
+is_panel_shown := false;
+panel_top := 0.0;
+panel_time := 0.0;			//when it was read
+panel_active := -1;			//row of the shown file
+panel_name := "";			//for which one it was found
 
 calls: Array(Names.Call);	//arguments of the procedure around the cursor
 is_calling := false;
@@ -169,6 +201,9 @@ open :: (path: string) {
 	}
 	content, is_read := File.read(path);
 	if !is_read { say("File can't be opened: " + path, true); return; }
+	for i: 0..min(content.count, 4000) - 1 {
+		if content[i] == '\0' { say("It isn't text: " + path, true); free(content.data); return; }
+	}
 	new_tab();
 	text.load(content);
 	free(content.data);
@@ -193,6 +228,7 @@ write_file :: (it: *Document.Document, path: string) -> bool {
 	is_offered = false;
 	calls_version = -1;
 	Names.forget();		//it can be imported by other one
+	panel_time = 0.0;
 	return true;
 }
 
@@ -516,6 +552,7 @@ run :: () {
 	}
 	program.stop();
 	output.load("");
+	are_uses_shown = false;
 	output_top = 0.0;
 	is_output_active = false;
 	is_output_selecting = false;
@@ -646,10 +683,310 @@ open_place :: (place: Places.Place, line: s64) {
 	searched := place.name_from(Document.view(output.lines.data + line));
 	file, is_found := path_of(searched);
 	if !is_found { say("File wasn't found: " + searched, true); return; }
-	open(file);
-	text.move_to({ place.line - 1, place.column - 1 });
+	go_to(file, { place.line - 1, place.column - 1 });
+}
+
+// ---------------------------------------- declarations and uses
+here :: () -> Jump { return { Names.copy(name), text.cursor }; }
+
+//The path can be freed behind it
+show_place :: (path: string, place: Document.Place) {
+	if path != "" && !Places.is_same_file(path, name) { open(Names.copy(path)); }
+	text.move_to(place);
 	follow();
-	show_in_middle(place.line - 1);
+	y := cast(f64) text.cursor.line * height - top;
+	if y < 0.0 || y > text_height() - 2.0 * height { show_in_middle(text.cursor.line); }
+}
+
+go_to :: (path: string, place: Document.Place) {
+	past.add(here());
+	if past.count > MOST_JUMPS { free(past[0].path.data); past.remove(0); }
+	for it: future { free(it.path.data); }
+	future.clear();
+	show_place(path, place);
+}
+MOST_JUMPS :: 200;
+
+go_back :: (from: *Array(Jump), to: *Array(Jump)) {
+	if from.count == 0 { say("There is no other place"); return; }
+	jump := from.pop();
+	to.add(here());
+	if jump.path == "" { //file without name is only in its tab
+		for i: 0..tabs.count - 1 { if tab_name(i) == "" { switch_to(i); break; } }
+	}
+	show_place(jump.path, jump.place);
+	free(jump.path.data);
+}
+
+go_to_declaration :: () {
+	if !has_colors() { return; }
+	content := text.content();
+	declared, is_known := Names.find_declaration(name, Document.view(&content), cursor_position());
+	String.free(&content);
+	if !is_known { say("It isn't known where it's declared"); return; }
+	defer Names.free_use(&declared);
+	is_here := declared.path == "New file" || Places.is_same_file(declared.path, name);
+	if is_here && declared.line == text.cursor.line && text.cursor.at >= declared.at && text.cursor.at <= declared.at + declared.count { say("It's declared here, Shift+F12 shows where it's used"); return; }
+	go_to(if is_here then "" else declared.path, { declared.line, declared.at });
+	if !declared.is_sure { say("Maybe it's this one"); }
+}
+
+//To uses, returns false when there is nothing
+find_uses :: () -> bool {
+	if !has_colors() { return false; }
+	others: Array(string);
+	defer others.free();
+	for i: 0..tabs.count - 1 { if i != active && is_code_file(tab_name(i)) { others.add(tab_name(i)); } }
+	content := text.content();
+	defer String.free(&content);
+	renamed_position = cursor_position();
+	if are_uses_shown { hide_uses(); }
+	if Names.find_uses(name, Document.view(&content), renamed_position, others.list(), &uses) { return true; }
+	say("It isn't known what is it");
+	return false;
+}
+hide_uses :: () { are_uses_shown = false; is_output_shown = false; output.load(""); }
+
+show_uses :: () {
+	if program.is_running { say("The program is running, its output is there"); return; }
+	if !find_uses() || uses.count == 0 { return; }
+	it := uses.data;
+	word := it.content.substring(it.at, it.count);
+	defer free(word.data);
+	list_uses(word);
+}
+
+//Every one has its line in the output, the first line is above them
+list_uses :: (word: string) {
+	printed: String.Builder;
+	defer String.free(&printed);
+	files := 0;
+	for i: 0..uses.count - 1 { if i == 0 || uses[i].path != uses[i - 1].path { files++; } }
+	String.add(&printed, "'");
+	String.add(&printed, word);
+	String.add(&printed, "' is in ");
+	String.add(&printed, uses.count);
+	String.add(&printed, if uses.count == 1 then " place, files: " else " places, files: ");
+	String.add(&printed, files);
+	for *it: uses {
+		String.add(&printed, "\n");
+		start := Folder.last_separator(it.path) + 1;
+		Document.add_bytes(&printed, it.path.data + start, it.path.count - start);
+		String.add(&printed, ":");
+		String.add(&printed, it.line + 1);
+		String.add(&printed, ":");
+		String.add(&printed, it.at + 1);
+		String.add(&printed, if it.is_sure then ": " else ": maybe  ");
+		from := 0;
+		while from < it.content.count && Document.is_blank(it.content[from]) { from++; }
+		Document.add_bytes(&printed, it.content.data + from, it.content.count - from);
+	}
+	output.load(Document.view(&printed));
+	output_top = 0.0;
+	output_left = 0.0;
+	is_output_active = false;
+	is_output_shown = true;
+	are_uses_shown = true;
+	is_followed = true;
+}
+
+start_renaming :: () {
+	if !find_uses() || uses.count == 0 { return; }
+	it := uses.data;
+	word := it.content.substring(it.at, it.count);
+	ask_path(.Rename, word);
+	free(word.data);
+	path.select_all();
+}
+
+rename :: (wanted: string) {
+	mode = .Edit;
+	content := text.content();
+	problem := Names.why_not(name, Document.view(&content), renamed_position, wanted, &uses);
+	String.free(&content);
+	if problem != "" { say(problem, true); return; }
+	first := uses.data;
+	old := first.content.substring(first.at, first.count);
+	defer free(old.data);
+	if old == wanted { return; }
+	home := active;
+	files := 0;
+	places := 0;
+	parts: Array(Document.Place);
+	defer parts.free();
+	i := 0;
+	while i < uses.count {
+		file := uses[i].path;
+		parts.clear();
+		is_here := file == "New file" || Places.is_same_file(file, tab_name(home));
+		if is_here { switch_to(home); } else { open(Names.copy(file)); }
+		is_right := is_here || Places.is_same_file(file, name);
+		while i < uses.count && uses[i].path == file {
+			it := uses.data + i;
+			i++;
+			if it.is_sure && is_right && it.line < text.lines.count && is_text_at(text.lines.data + it.line, it.at, old) { parts.add({ it.line, it.at }); }
+		}
+		if parts.count == 0 { continue; }
+		text.replace_parts(parts.list(), old.count, wanted);
+		files++;
+		places += parts.count;
+	}
+	switch_to(home);
+	follow();
+	result: String.Builder;
+	defer String.free(&result);
+	String.add(&result, "Renamed places: ");
+	String.add(&result, places);
+	String.add(&result, ", changed files: ");
+	String.add(&result, files);
+	i = 0;
+	while i < uses.count { //the rest is for the user
+		if !uses[i].is_sure { i++; continue; }
+		Names.free_use(uses.data + i);
+		uses.remove(i);
+	}
+	if uses.count > 0 {
+		String.add(&result, ". These maybe also belong to it and weren't changed");
+		if !program.is_running { list_uses(old); }
+	}
+	say(String.to_string(&result));
+}
+
+is_text_at :: (line: *String.Builder, at: s64, wanted: string) -> bool {
+	if at + wanted.count > line.count { return false; }
+	for i: 0..wanted.count - 1 { if line.data[at + i] != wanted[i] { return false; } }
+	return true;
+}
+
+// ---------------------------------------- files of the folder
+PANEL :: 220.0;
+ROW :: 22.0;
+panel_width :: () -> f64 { return if is_panel_shown && Window.width() >= 600 then PANEL else 0.0; }
+
+set_panel_folder :: (path: string) {
+	if panel_folder != "" { free(panel_folder.data); }
+	full := Places.full_path(path);
+	panel_folder = full;
+	if full == "" || full[full.count - 1] == ':' { panel_folder = full + "/"; free(full.data); }		//C: isn't its root
+	panel_top = 0.0;
+	read_panel();
+}
+
+toggle_panel :: () {
+	is_panel_shown = !is_panel_shown;
+	if !is_panel_shown { return; }
+	if panel_folder != "" { read_panel(); return; }
+	folder := Folder.folder_of(name);
+	set_panel_folder(if folder == "" then "." else folder);
+	free(folder.data);
+}
+
+read_panel :: () {
+	for it: rows { free(it.path.data); }
+	rows.clear();
+	add_rows(panel_folder, 0);
+	panel_time = Time.clock();
+	panel_active = -1;
+	panel_name = "";
+}
+
+add_rows :: (folder: string, depth: s64) {
+	entries, is_read := Folder.list(folder);
+	defer Folder.free_list(entries);
+	if !is_read { return; }
+	for part: 0..1 { //folders are first
+		for it: entries {
+			if it.is_folder != (part == 0) || it.name.count == 0 || it.name[0] == '.' { continue; }
+			row: Row;
+			row.path = Folder.join(folder, it.name);
+			row.name = row.path.count - it.name.count;
+			row.depth = depth;
+			row.is_folder = it.is_folder;
+			row.is_opened = it.is_folder && opened_folder(row.path) != -1;
+			rows.add(row);
+			if row.is_opened && depth < 20 { add_rows(row.path, depth + 1); }
+		}
+	}
+}
+opened_folder :: (path: string) -> s64 {
+	for it, i: opened_folders { if it == path { return i; } }
+	return -1;
+}
+
+click_panel :: (y: f64) {
+	number := cast(s64) floor((y + (if y < ROW then 0.0 else panel_top)) / ROW) - 1;
+	if number == -1 {
+		folder := Folder.folder_of(panel_folder);
+		if folder != "" { set_panel_folder(folder); }
+		else { #if OS == Linux { set_panel_folder("/"); } }
+		free(folder.data);
+		return;
+	}
+	if number >= rows.count { return; }
+	it := rows.data + number;
+	if !it.is_folder { open(Names.copy(it.path)); return; }
+	place := opened_folder(it.path);
+	if place == -1 { opened_folders.add(Names.copy(it.path)); }
+	else { free(opened_folders[place].data); opened_folders.remove(place); }
+	read_panel();
+}
+
+//Files can be changed by other programs
+draw_panel :: () {
+	width := panel_width();
+	if width == 0.0 { return; }
+	if Time.clock() - panel_time > 2.0 { read_panel(); }
+	if panel_name != name || panel_name.data != name.data {
+		panel_name = name;
+		panel_active = -1;
+		if name != "" { for *it, i: rows { if !it.is_folder && Places.is_same_file(it.path, name) { panel_active = i; break; } } }
+	}
+	all := text_height();
+	panel_top = max(min(panel_top, cast(f64) (rows.count + 1) * ROW - all), 0.0);
+	Draw.color(18, 20, 24);
+	Draw.rectangle(0.0, 0.0, width, all);
+	first := cast(s64) (panel_top / ROW);
+	last := min(cast(s64) ((panel_top + all) / ROW), rows.count - 1);
+	for i: first..last {
+		it := rows.data + i;
+		y := cast(f64) (i + 1) * ROW - panel_top;
+		if y >= all { break; }
+		if i == panel_active { Draw.color(44, 72, 110); Draw.rectangle(0.0, y, width, ROW); }
+		x := SPACE + cast(f64) it.depth * 14.0;
+		if it.is_folder {
+			Draw.color(150, 157, 172);
+			middle := y + ROW / 2.0;
+			if it.is_opened { Draw.line(x, middle - 2.0, x + 4.0, middle + 2.0, 1.5); Draw.line(x + 4.0, middle + 2.0, x + 8.0, middle - 2.0, 1.5); }
+			else { Draw.line(x + 2.0, middle - 4.0, x + 6.0, middle, 1.5); Draw.line(x + 6.0, middle, x + 2.0, middle + 4.0, 1.5); }
+			Draw.color(95, 205, 180);
+		}
+		else if is_code_file(it.path) { Draw.color(220, 224, 232); } else { Draw.color(130, 137, 152); }
+		draw_short(it.path.data + it.name, it.path.count - it.name, x + 14.0, y + 1.0, width - x - 14.0 - SPACE / 2.0);
+	}
+	Draw.color(32, 35, 42);
+	Draw.rectangle(0.0, 0.0, width, ROW);
+	Draw.color(190, 196, 208);
+	start := Folder.last_separator(panel_folder) + 1;
+	if start == panel_folder.count { start = 0; }
+	draw_short(panel_folder.data + start, panel_folder.count - start, SPACE, 1.0, width - 1.5 * SPACE);
+	Draw.color(60, 66, 80);
+	Draw.rectangle(width - 1.0, 0.0, 1.0, all);
+}
+
+//Only what fits into the width, with the size of the bar
+draw_short :: (data: *char, count: s64, x: f64, y: f64, width: f64) {
+	count = fitting(data, count, width);
+	if count > 0 { Draw.text(Document.view(data, count), x, y, 16.0); }
+}
+fitting :: (data: *char, count: s64, width: f64) -> s64 {
+	if Draw.text_width(Document.view(data, count), 16.0) <= width { return count; }
+	end := 0;
+	while end < count {
+		code, next_one := next_rune(Document.view(data, count), end);
+		if Draw.text_width(Document.view(data, next_one), 16.0) > width { break; }
+		end = next_one;
+	}
+	return end;
 }
 
 // ---------------------------------------- errors in the text
@@ -991,6 +1328,8 @@ press :: (key: Keyboard.Key) {
 		if !is_offered && !is_calling { say(if has_origins then "Offered names have also their file and line, F1 hides it" else "Offered names are without their file and line"); }
 		return;
 	}
+	if key == .F12 && mode == .Edit && !is_shortcut { is_offered = false; if is_shift { show_uses(); } else { go_to_declaration(); } return; }
+	if key == .F2 && mode == .Edit && !is_shortcut { is_offered = false; start_renaming(); return; }
 	if is_shortcut && key == .Space { if is_shift { is_calling = true; calls_version = -1; } else { offer(true); } return; }
 	if is_calling && !is_offered && key == .Escape { is_calling = false; return; }
 	if is_offered && !is_shortcut && press_in_offered(key) { return; }
@@ -1019,7 +1358,9 @@ press :: (key: Keyboard.Key) {
 			case .N { new_tab(); }
 			case .W { start(.Tab); }
 			case .Tab { switch_to((active + (if is_shift then tabs.count - 1 else 1)) % tabs.count); }
-			case .F { start_finding(); }
+			case .F { has_replacement = false; start_finding(); }
+			case .H { has_replacement = true; start_finding(); }
+			case .B { toggle_panel(); }
 			case .G { ask_path(.Line, ""); }
 			case .Up { top -= height; }
 			case .Down { top += height; }
@@ -1029,7 +1370,11 @@ press :: (key: Keyboard.Key) {
 		}
 		return;
 	}
-	if is_alt { return; }
+	if is_alt {
+		if key == .Left && !is_control { go_back(&past, &future); }
+		if key == .Right && !is_control { go_back(&future, &past); }
+		return;
+	}
 	switch key {
 		case .Escape { say(""); if !program.is_running { is_output_shown = false; } return; }
 		case .F5 { if is_shift { stop(); } else { run_or_ask(); } return; }
@@ -1113,10 +1458,13 @@ turn_page :: (direction: s64) {
 press_in_path :: (key: Keyboard.Key, is_shortcut: bool) {
 	switch key {
 		case .Escape { mode = .Edit; next = .Nothing; }
+		case .Tab { if has_replacement { change_field(); } }
 		case .Enter {
+			if mode == .Replace { if is_shortcut { replace_everything(); } else { replace_one(); } return; }
 			content := path.content();
 			defer String.free(&content);
 			if content.count == 0 { return; }
+			if mode == .Rename { rename(Document.view(content.data, content.count, &renamed_view)); return; }
 			if mode == .Find { find(is_shift); return; }
 			if mode == .Line { mode = .Edit; go_to_line(Document.view(&content)); return; }
 			file := String.to_string(&content);
@@ -1125,8 +1473,14 @@ press_in_path :: (key: Keyboard.Key, is_shortcut: bool) {
 			mode = .Edit;
 			if save(file) { if next != .Nothing { go_on(); } } else { next = .Nothing; }
 		}
-		case .F3 { if mode == .Find { find(is_shift); } }
+		case .F3 { if is_finding() { find(is_shift); } }
 		else {
+			if is_shortcut && (key == .F || key == .H) && is_finding() {
+				if mode == .Replace { change_field(); }
+				has_replacement = key == .H;
+				path.select_all();
+				return;
+			}
 			if is_shortcut && key == .F { path.select_all(); return; }
 			if is_shortcut && key == .C { copy(&path); return; }
 			move(&path, key, is_shortcut);
@@ -1139,6 +1493,10 @@ press_in_path :: (key: Keyboard.Key, is_shortcut: bool) {
 path_changed :: () {
 	is_replacing = false;
 	blink = 0.0;
+	if mode == .Replace {
+		String.clear(&replacement);
+		Document.add_bytes(&replacement, path.lines.data.data, path.lines.data.count);
+	}
 	if mode != .Find { return; }
 	line := path.lines.data;
 	if line.count == wanted.count && Colors.is_word(Document.view(line), 0, line.count, Document.view(wanted.data, wanted.count, &wanted_view)) { return; }
@@ -1149,6 +1507,36 @@ path_changed :: () {
 	follow();
 }
 wanted_view: Text;
+renamed_view: Text;
+replacement_view: Text;
+is_finding :: () -> bool { return mode == .Find || mode == .Replace; }
+
+//Between what is found and what is written instead of it
+change_field :: () {
+	mode = if mode == .Find then .Replace else .Find;
+	path.load(if mode == .Find then Document.view(&wanted) else Document.view(&replacement));
+	path.line_end();
+	path.select_all();
+	blink = 0.0;
+}
+
+replace_one :: () {
+	if wanted.count == 0 { return; }
+	if text.is_found(&wanted) {
+		text.write(Document.view(replacement.data, replacement.count, &replacement_view));
+		found_from = text.cursor;
+	}
+	text.find_next(&wanted, text.last_place());
+	follow();
+}
+
+replace_everything :: () {
+	if wanted.count == 0 { return; }
+	count := text.replace_all(&wanted, Document.view(replacement.data, replacement.count, &replacement_view));
+	mode = .Edit;
+	follow();
+	say("Replaced: " + to_string(count));
+}
 
 start_finding :: () {
 	from := text.first_place();
@@ -1198,17 +1586,19 @@ read_mouse :: () {
 	y := cast(f64) place.y;
 	is_in_output := y >= text_height() && y < text_height() + output_height();
 	is_in_text := y >= 0.0 && y < text_height() && place.x >= cast(s64) text_left() - 5 && cast(f64) place.x < map_left() && !is_map_dragged;
-	is_link := false;
+	is_in_panel := cast(f64) place.x < panel_width() && y >= 0.0 && y < text_height();
+	is_link := is_in_text && hovered_word().line != -1;
 	if is_in_output {
 		line := output_line(y);
 		if line < output.lines.count { link, found_line := place_in_output(line); is_link = found_line != -1; }
 	}
-	Window.cursor(if is_link && !is_output_selecting then .Hand else if is_in_text || is_in_output then .Text else .Arrow);
+	Window.cursor(if is_link && !is_output_selecting then .Hand else if (is_in_text || is_in_output) && !is_in_panel then .Text else .Arrow);
 	if held_bar != .None || bar_at(cast(f64) place.x, y) != .None { Window.cursor(.Arrow); }
 	wheel := Mouse.wheel();
 	if wheel != 0.0 {
 		if is_control && !is_alt { resize(size + wheel * 2.0, y); }
 		else if is_in_output { if is_shift { output_left -= wheel * height * 3.0; } else { output_top -= wheel * height * 3.0; } }
+		else if is_in_panel { panel_top -= wheel * ROW * 3.0; }
 		else if is_shift { from_left -= wheel * height * 3.0; } else { top -= wheel * height * 3.0; }
 	}
 	if mode != .Edit { is_selecting = false; }
@@ -1238,12 +1628,17 @@ read_mouse :: () {
 			is_output_selecting = false;
 			line := output_line(cast(f64) event.y);
 			if output.has_selection() || line >= output.lines.count { continue; }
+			if are_uses_shown {
+				if line > 0 && line <= uses.count { it := uses.data + line - 1; go_to(if it.path == "New file" then "" else it.path, { it.line, it.at }); }
+				continue;
+			}
 			link, found_line := place_in_output(line);		//only click without selecting
 			if found_line != -1 { open_place(link, found_line); }
 			continue;
 		}
 		if event.kind == .Down && event.button == .Left {
-			if cast(f64) event.x >= map_left() { take_map(cast(f64) event.y); }
+			if cast(f64) event.x < panel_width() { if mode != .Ask { mode = .Edit; is_offered = false; is_output_active = false; click_panel(cast(f64) event.y); } }
+			else if cast(f64) event.x >= map_left() { take_map(cast(f64) event.y); }
 			else if mode == .Edit { click(event.x, event.y); }
 		}
 		if event.kind == .Move && is_map_dragged { drag_map(cast(f64) event.y); }
@@ -1308,6 +1703,13 @@ click :: (x: s64, y: s64) {
 	click_time = now;
 	click_place = { x, y };
 	place := place_at(cast(f64) x, cast(f64) y);
+	if is_control && !is_alt {
+		is_word := hovered_word().line != -1;
+		text.move_to(place);
+		follow();
+		if is_word { go_to_declaration(); }
+		return;
+	}
 	is_selecting = clicks == 1;
 	if clicks == 2 { text.select_word(place); }
 	else if clicks == 3 { text.select_line(place.line); }
@@ -1327,6 +1729,25 @@ select_to :: (x: s64, y: s64) {
 }
 
 place_at :: (x: f64, y: f64) -> Document.Place { return place_in(&text, x - text_left() + from_left, y + top); }
+
+//Name below the mouse with Ctrl, line is -1 when there isn't any
+Hovered :: struct { line: s64; from: s64; to: s64; }
+hovered_word :: () -> Hovered {
+	hovered: Hovered = { -1, 0, 0 };
+	if !is_control || is_alt || mode != .Edit || !has_colors() { return hovered; }
+	mouse := Mouse.position();
+	y := cast(f64) mouse.y - TABS;
+	x := cast(f64) mouse.x;
+	if y < 0.0 || y >= text_height() || x < text_left() || x >= map_left() || y + top >= cast(f64) text.lines.count * height { return hovered; }
+	place := place_at(x, y);
+	line := text.lines.data + place.line;
+	from := place.at;
+	to := place.at;
+	while from > 0 && (Names.is_letter(line.data[from - 1]) || Names.is_number(line.data[from - 1])) { from--; }
+	while to < line.count && (Names.is_letter(line.data[to]) || Names.is_number(line.data[to])) { to++; }
+	if from == to || Names.is_number(line.data[from]) || x > text_left() - from_left + width_to(line, line.count) { return hovered; }
+	return { place.line, from, to };
+}
 
 //From the start of the whole text
 place_in :: (it: *Document.Document, x: f64, y: f64) -> Document.Place {
@@ -1472,7 +1893,7 @@ text_left :: () -> f64 {
 	digits := 1;
 	rest := text.lines.count;
 	while rest >= 10 { digits++; rest /= 10; }
-	return cast(f64) max(digits, 3) * letter_width + 2.0 * SPACE;
+	return panel_width() + cast(f64) max(digits, 3) * letter_width + 2.0 * SPACE;
 }
 
 largest_top :: () -> f64 { return cast(f64) (text.lines.count - 1) * height; }		//the last line can be on the top
@@ -1668,7 +2089,7 @@ draw_text :: () {
 	first := cast(s64) (top / height);
 	last := min(cast(s64) ((top + text_height()) / height), text.lines.count - 1);
 	line_y := cast(f64) text.cursor.line * height - top;
-	if mode == .Find { for i: first..last { draw_found(i, left - from_left); } }
+	if is_finding() { for i: first..last { draw_found(i, left - from_left); } }
 	if text.has_selection() { draw_selected(&text, first, last, left - from_left, -top); }
 	else {
 		Draw.color(33, 36, 43);
@@ -1687,6 +2108,13 @@ draw_text :: () {
 		draw_line(text.lines.data + i, left - from_left, cast(f64) i * height - top, right);
 	}
 	draw_marks(first, last, left - from_left, right);
+	hovered := hovered_word();
+	if hovered.line != -1 {
+		line := text.lines.data + hovered.line;
+		x := left - from_left + width_to(line, hovered.from);
+		Draw.color(120, 190, 255);
+		Draw.rectangle(x, cast(f64) (hovered.line + 1) * height - top - 2.0, width_to(line, hovered.to) - width_to(line, hovered.from), 1.0);
+	}
 	if mode == .Edit && blink < 0.5 && !is_writing() {
 		Draw.color(120, 190, 255);
 		Draw.rectangle(left - from_left + width_to(text.lines.data + text.cursor.line, text.cursor.at) - 1.0, line_y, 2.0, height);
@@ -1725,7 +2153,7 @@ draw_map :: () {
 	for i: first..last {
 		y := cast(f64) i * MAP_LINE - hidden;
 		if text.has_selection() && i >= from && i <= to { Draw.color(44, 72, 110); Draw.rectangle(left, y, MAP_WIDTH, MAP_LINE); }
-		if mode == .Find && Document.find_in(text.lines.data + i, &wanted, 0) != -1 { Draw.color(150, 122, 40); Draw.rectangle(left, y, MAP_WIDTH, MAP_LINE); }
+		if is_finding() && Document.find_in(text.lines.data + i, &wanted, 0) != -1 { Draw.color(150, 122, 40); Draw.rectangle(left, y, MAP_WIDTH, MAP_LINE); }
 		read_colors(i);
 		draw_map_line(text.lines.data + i, left + 4.0, y);
 	}
@@ -1813,6 +2241,7 @@ draw_output :: () {
 }
 
 CROSS :: 26.0;		//width of the place for closing
+COUNT :: 110.0;		//place for how many texts were found
 //It's only view, valid until the next call
 tab_title :: (index: s64) -> string {
 	value := tab_name(index);
@@ -1855,25 +2284,35 @@ draw_bar :: () {
 	Draw.color(220, 224, 232);
 	if mode == .Ask { Draw.text("Changes aren't saved.  Enter: save   D: don't save   Escape: go back", SPACE, y, 16.0); return; }
 	if mode != .Edit {
-		title := if mode == .Open then "Open: " else if mode == .Find then "Find: " else if mode == .Line then "Go to line: " else if is_replacing then "This file already exists, Enter replaces it: " else "Save as: ";
+		width_end := width - SPACE;
+		title := if mode == .Open then "Open: " else if is_finding() then "Find: " else if mode == .Rename then "New name: " else if mode == .Line then "Go to line: " else if is_replacing then "This file already exists, Enter replaces it: " else "Save as: ";
 		Draw.text(title, SPACE, y, 16.0);
 		left := SPACE + Draw.text_width(title, 16.0);
+		if is_finding() && has_replacement {
+			half := round((width - COUNT) / 2.0);
+			title = "Replace by: ";
+			Draw.text(title, half, y, 16.0);
+			second := half + Draw.text_width(title, 16.0);
+			if mode == .Find { draw_short(replacement.data, replacement.count, second, y, width - COUNT - second); width_end = half - SPACE; }
+			else { draw_short(wanted.data, wanted.count, left, y, half - SPACE - left); left = second; width_end = width - COUNT; }
+		}
+		else if is_finding() { width_end = width - COUNT; }
 		line := path.lines.data;
 		before := Draw.text_width(Document.view(line.data, path.cursor.at), 16.0);
-		moved := max(before - (width - left - SPACE), 0.0);		//end of long name is visible
+		moved := max(before - (width_end - left), 0.0);		//end of long name is visible
 		start := 0;
 		while start < path.cursor.at && Draw.text_width(Document.view(line.data, start), 16.0) < moved { code: rune; code, start = next_rune(Document.view(line), start); }
 		moved = Draw.text_width(Document.view(line.data, start), 16.0);
 		if path.has_selection() {
 			from := max(Draw.text_width(Document.view(line.data, path.first_place().at), 16.0) - moved, 0.0);
-			to := Draw.text_width(Document.view(line.data, path.last_place().at), 16.0) - moved;
+			to := min(Draw.text_width(Document.view(line.data, path.last_place().at), 16.0) - moved, width_end - left);
 			Draw.color(70, 110, 160);
 			Draw.rectangle(left + from, y, to - from, 20.0);
 			Draw.color(220, 224, 232);
 		}
-		Draw.text(Document.view(line.data + start, line.count - start), left, y, 16.0);
+		draw_short(line.data + start, line.count - start, left, y, width_end - left);
 		if blink < 0.5 { Draw.rectangle(left + before - moved, y, 2.0, 20.0); }
-		if mode == .Find && wanted.count > 0 {
+		if is_finding() && wanted.count > 0 {
 			if found_version != text.version || found_place != text.selection() {
 				found_version = text.version;
 				found_place = text.selection();
@@ -1919,6 +2358,7 @@ draw :: (seconds: f64) {
 	Draw.clear(24, 26, 31);
 	Draw.camera(Window.width() / 2.0, Window.height() / 2.0 - TABS);		//everything is moved below the tabs
 	draw_text();
+	draw_panel();
 	draw_map();
 	draw_output();
 	draw_offered();
@@ -1977,7 +2417,8 @@ main :: () {
 	prepare();
 	for i: 0..Arguments.count - 1 {
 		it := Arguments.get(i);
-		if it.count > 0 && it[0] != '-' { open(it); }
+		if it.count == 0 || it[0] == '-' { continue; }
+		if Folder.exists(it) { is_panel_shown = true; set_panel_folder(it); } else { open(it); }
 	}
 	Window.run(draw);
 }

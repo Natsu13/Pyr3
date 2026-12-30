@@ -1,0 +1,48 @@
+main :: () { a := LIM~IT; }  uses_main.pyr:3:1 LIMIT :: 10;
+main :: () { help~(5); }  helpers.pyr:1:1 help :: (count: s64) -> s64 { return count; }
+main :: () { help~("a"); }  helpers.pyr:2:1 help :: (text: string) { }
+main :: (a: s64) { { a := 1; a~; } }  uses_main.pyr:4:22 main :: (a: s64) { { a := 1; a; } }
+main :: (a: s64) { { a := 1; } a~; }  uses_main.pyr:4:10 main :: (a: s64) { { a := 1; } a; }
+main :: () { Shapes.cre~ate("a"); }  shapes.pyr:9:1 create :: (name: string) -> Shape { it: Shape; it.name = name; return it; }
+main :: () { s := Shapes.create("a"); s.col~or; }  shapes.pyr:3:33 Shape :: struct { name: string; color: Color; points: Array(Point); }
+main :: () { s := Shapes.create("a"); s.points.data[0].y~; }  shapes.pyr:4:22 Point :: struct { x, y: f64; }
+main :: () { s := Shapes.create("a"); s.points.data[0].paint~(); }  shapes.pyr:8:1 paint :: (it: *Point) { }
+main :: () { s := Shapes.create("a"); s.color = .Gre~en; }  shapes.pyr:1:22 Color :: enum { Red; Green; }
+main :: () { s := Shapes.create("a"); s.color = if true then .Red~ else .Green; }  shapes.pyr:1:17 Color :: enum { Red; Green; }
+main :: () { Shapes.create(name~ = "a"); }  shapes.pyr:9:12 create :: (name: string) -> Shape { it: Shape; it.name = name; return it; }
+main :: () { a := .Small~; }  shapes.pyr:2:16 Size :: enum { Small; Green; }
+main :: () { a := .Green~; }  nothing
+first :: (a: $T) -> T~ { }  uses_main.pyr:4:15 first :: (a: $T) -> T { }
+Other :: #import "sha~pes";  shapes.pyr:1:1 
+main :: () { //LIMIT~ }  nothing
+main :: () { a := "LIMIT~"; }  nothing
+main :: () { a: s64~; }  nothing
+main :: () { "a".count~; }  nothing
+main :: () { nobody~; nobody.a; }  nothing
+main :: () { ~ }  nothing
+main :: () { LIMIT~; //LIMIT
+ a := "LIMIT"; }  true m:3:1! m:4:14 r:3:14  MOST: ''
+main :: () { value~ := 1; value++; { value := 2; value++; } }  true m:4:14! m:4:26  other: ''
+main :: () { value~ := 1; other := 2; value = other; }  true m:4:14! m:4:38  other: 'This name is already used there'
+main :: () { for it, i~: 0..5 { i; } i := 2; }  true m:4:22! m:4:32  place: ''
+main :: () { s := Shapes.create("a"); s.color~ = .Red; }  true m:4:41 s:3:33! s:7:64  tint: ''
+main :: () { s := Shapes.create("a"); s.color~ = .Red; }  true m:4:41 s:3:33! s:7:64  name: 'This name is already there'
+main :: () { s := Shapes.create("a"); s.paint~(.Red); }  true m:4:41 s:7:1! s:8:1!  draw: ''
+main :: () { s := Shapes.create("a"); s.color = .Green~; other(.Green); }  true m:4:50 m:4:64? s:1:22! s:7:87  Blue: ''
+two :: (a: s64) -> s64, bool { return a~, true; } main :: () { a := 1; }  true m:4:9! m:4:39  b: ''
+main~ :: () { }  true m:4:1!  start: 'The program starts by main'
+main :: () { Shapes.send~("a"); }  true m:4:21 s:10:1!  other: 'Other programs know it by this name'
+main :: () { LIMIT~; }  true m:3:1! m:4:14 r:3:14  for: 'This word is part of the language'
+main :: () { LIMIT~; }  true m:3:1! m:4:14 r:3:14  s64: 'This is name of type'
+main :: () { LIMIT~; }  true m:3:1! m:4:14 r:3:14  5a: 'Name has to start with letter'
+main :: () { LIMIT~; }  true m:3:1! m:4:14 r:3:14  a b: 'Name can have only letters, numbers and _'
+main :: () { 5~; }  false  five: 'It isn't known what is it'
+4 { line = 0, at = 12 }
+three two three|nthree||three
+one two One|none||one
+three two three|nthree||three
+4
+ two |n||
+0
+true
+false

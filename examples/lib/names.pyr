@@ -376,6 +376,7 @@ read_arguments :: (it: *Source, open: s64) {
 	body := close + 1;
 	while body < it.tokens.count && !is_at(it, body, "{") && !is_at(it, body, ";") && !is_at(it, body, ",") && !is_at(it, body, ")") {
 		body = if is_bracket(it, body) then max(at(it, body).other, body) + 1 else body + 1;
+		if is_at(it, body, ",") && !is_at(it, body + 2, ":") && !is_at(it, body + 2, ":=") { body++; }		//more results, not other argument
 	}
 	to := if is_at(it, body, "{") then end_of(it, body) else end_of(it, open);
 	i := open + 1;
@@ -433,6 +434,24 @@ find_top :: (it: *Source, word: Word) -> *Symbol {
 	for *symbol: it.symbols { if symbol.is_top && is_same(at(it, symbol.name).word, word) { return symbol; } }
 	return 0;
 }
+//Name of module gives also names from files which it imports without name
+module_files :: (it: *Source) -> Array(*Source) {
+	list: Array(*Source);
+	new_visit();
+	add_visible(it, &list);
+	return list;
+}
+find_in_module :: (it: *Source, word: Word) -> *Source, *Symbol {
+	found := find_top(it, word);
+	if found != 0 { return it, found; }
+	list := module_files(it);
+	defer list.free();
+	for other: list {
+		found = find_top(other, word);
+		if found != 0 { return other, found; }
+	}
+	return it, found;
+}
 //The most inner one
 find_name :: (it: *Source, word: Word, position: s64) -> *Source, *Symbol {
 	found: *Symbol = 0;
@@ -457,6 +476,7 @@ Type :: struct {
 	taken: s64;			//how many [] behind it are already used
 	added: s64;			//how many [] are there more than in the text
 	bound: s64;			//what T is, 0 or place in bindings
+	pointers: s64;		//how many * were before T
 }
 //Real types for names from $T, every one has the next one. The first one isn't used
 Binding :: struct { name: Word; type: Type; next: s64; }
@@ -489,7 +509,7 @@ is_known :: (type: Type) -> bool { return type.source != 0; }
 basic_type :: (name: string) -> Type {
 	it := load("basic types");
 	if it == 0 {
-		all := "string s64 f64 bool";
+		all := "string s64 f64 bool *char";
 		it = add_source("basic types", all);
 	}
 	for i: 0..it.tokens.count - 1 { if is_at(it, i, name) { return { it, i, 0, 0, 0 }; } }
@@ -531,8 +551,11 @@ real_type :: (type: Type) -> Type {
 		while at_binding != 0 && !is_same(bindings.data[at_binding].name, at(type.source, i).word) { at_binding = bindings.data[at_binding].next; }
 		if at_binding == 0 { return type; }
 		arrays := arrays_of(type);
+		pointers := type.pointers;
+		for q: type.token..i - 1 { if is_at(type.source, q, "*") { pointers++; } }
 		type = bindings.data[at_binding].type;
 		type.added += arrays;
+		type.pointers += pointers;
 	}
 	return type;
 }
@@ -556,8 +579,7 @@ find_written :: (type: Type) -> *Source, *Symbol {
 		i += 2;
 		symbol = 0;
 		if module == 0 { return it, symbol; }
-		it = module;
-		symbol = find_top(module, at(type.source, i).word);
+		it, symbol = find_in_module(module, at(type.source, i).word);
 	}
 	return it, symbol;
 }
@@ -771,11 +793,16 @@ loop_in :: (it: *Source, type: Type, index: s64) -> Type, bool {
 element_of :: (type: Type) -> Type {
 	if !is_known(type) { return type; }
 	if arrays_of(type) > 0 { type.taken++; return type; }
+	if type.pointers > 0 { type.pointers--; return type; }
 	type = followed(type);
 	if arrays_of(type) > 0 { type.taken++; return type; }
 	it := type.source;
 	open := last_of(type) + 1;
-	if !is_at(it, open, "(") { return unknown_type; }
+	if !is_at(it, open, "(") {
+		if !is_at(it, type.token, "*") { return unknown_type; }
+		type.token++;
+		return type;
+	}
 	first: Type = { it, open + 1, 0, 0, type.bound };
 	comma := find_symbol(it, open + 1, ",", ")");
 	if is_at(it, comma, ",") { first.token = comma + 1; }		//key is before it
@@ -893,14 +920,16 @@ evaluate :: (it: *Source, start: s64, end: s64, index: s64) -> Value {
 member_of :: (it: *Source, value: Value, token: s64) -> Value {
 	word := at(it, token).word;
 	if value.kind == .Module {
-		symbol := find_top(value.source, word);
+		source, symbol := find_in_module(value.source, word);
 		if symbol == 0 { return unknown; }
-		return symbol_value(value.source, symbol, token + 1);
+		return symbol_value(source, symbol, token + 1);
 	}
 	if value.kind == .Name { return object(value.type, token + 1); }		//Color.Red
 	if value.kind != .Object { return unknown; }
 	value.type = followed(value.type);
 	if is_word(word, "count") && (arrays_of(value.type) > 0 || is_text(value.type)) { return object(basic_type("s64"), token + 1); }
+	if is_word(word, "data") && arrays_of(value.type) > 0 { value.type.taken++; value.type.pointers++; return object(value.type, token + 1); }
+	if is_word(word, "data") && is_text(value.type) { return object(basic_type("*"), token + 1); }
 	source, symbol := find_type(value.type);
 	if symbol != 0 && symbol.kind == .Struct && arrays_of(value.type) == 0 {
 		members: Array(Symbol);
@@ -1012,7 +1041,11 @@ add_words :: (items: *Array(Item), written: Word, words: string[], order: s64) {
 
 add_members :: (items: *Array(Item), written: Word, it: *Source, value: Value) {
 	if value.kind == .Module {
-		for *symbol: value.source.symbols { if symbol.is_top { add_symbol(items, written, value.source, symbol, 0); } }
+		files := module_files(value.source);
+		defer files.free();
+		for file, i: files {
+			for *symbol: file.symbols { if symbol.is_top { add_symbol(items, written, file, symbol, if i == 0 then 0 else 1); } }
+		}
 		return;
 	}
 	if value.kind != .Object && value.kind != .Name { return; }
@@ -1040,11 +1073,27 @@ add_members :: (items: *Array(Item), written: Word, it: *Source, value: Value) {
 	}
 }
 
-//Values of enum for .Red, dot is the first token
-add_expected :: (items: *Array(Item), written: Word, it: *Source, dot: s64) {
+//Value with the type which has to be on the place of .Red, dot is the first token
+expected_value :: (it: *Source, dot: s64) -> Value {
 	value: Value;
 	before := dot - 1;
 	i := dot - 1;
+	if is_at(it, before, "then") || is_at(it, before, "else") { //a = if b then .Red else .Blue
+		while i >= 0 && !is_at(it, i, ";") && !is_at(it, i, "{") {
+			if is_at(it, i, "if") && !is_at(it, i - 1, "else") { return expected_value(it, i); }
+			i = if at(it, i).other > 0 && at(it, i).other < i then at(it, i).other - 1 else i - 1;
+		}
+		return value;
+	}
+	if is_at(it, before, "return") {
+		inside: *Symbol = 0;
+		for *symbol: it.symbols {
+			if symbol.kind != .Procedure || symbol.name > dot { continue; }
+			open := find_symbol(it, symbol.value, "{", ";");
+			if is_at(it, open, "{") && open < dot && at(it, open).other > dot { inside = symbol; }
+		}
+		return if inside != 0 then object(result_of(it, inside, 0), dot) else value;
+	}
 	while i >= 0 && !is_at(it, i, "case") && !is_at(it, i, "{") && !is_at(it, i, ";") && !is_at(it, i, "}") { i--; }
 	if is_at(it, i, "case") {
 		open := outer_bracket(it, i);
@@ -1062,20 +1111,26 @@ add_expected :: (items: *Array(Item), written: Word, it: *Source, dot: s64) {
 	}
 	else if is_at(it, before, "(") || is_at(it, before, ",") {
 		open := outer_bracket(it, dot);
-		if !is_at(it, open, "(") { return; }
+		if !is_at(it, open, "(") { return value; }
 		index := 0;
 		for q: open + 1..before { if is_at(it, q, ",") && outer_bracket(it, q) == open { index++; } }
 		start := chain_start(it, open - 1);
-		if start < 0 { return; }
+		if start < 0 { return value; }
 		called := evaluate(it, start, open, 0);
-		if called.kind != .Procedure { return; }
+		if called.kind != .Procedure { return value; }
 		if called.is_method { index++; }
 		argument := called.symbol.value + 1;
 		for 1..index { argument = find_symbol(called.source, argument, ",", ")") + 1; }
-		if !is_at(called.source, argument + 1, ":") { return; }
+		if !is_at(called.source, argument + 1, ":") { return value; }
 		type: Type = { called.source, argument + 2, 0, 0, 0 };
 		value = object(type, open);
 	}
+	return value;
+}
+
+//Values of enum for .Red
+add_expected :: (items: *Array(Item), written: Word, it: *Source, dot: s64) {
+	value := expected_value(it, dot);
 	if value.kind != .Object && value.kind != .Name { return; }
 	source, symbol := find_type(value.type);
 	if symbol == 0 || symbol.kind != .Enum || arrays_of(value.type) > 0 { return; }
@@ -1129,7 +1184,11 @@ find_call :: (path: string, text: string, position: s64, calls: *Array(Call)) {
 		chain := chain_start(it, name - 2);
 		if chain < 0 { return; }
 		value := evaluate(it, chain, name - 1, 0);
-		if value.kind == .Module { add_calls(calls, value.source, word, index, named); }
+		if value.kind == .Module {
+			files := module_files(value.source);
+			defer files.free();
+			for file: files { add_calls(calls, file, word, index, named); }
+		}
 		if value.kind != .Object { return; }
 		value.type = followed(value.type);
 		source, symbol := find_type(value.type);
