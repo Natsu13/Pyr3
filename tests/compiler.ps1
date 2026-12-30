@@ -43,7 +43,7 @@ function Get-Content64($file) {
 }
 
 # Prelude, runtime and modules are searched next to the exe
-$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-compiler-$PID"
+$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-compiler-$PID-$(Get-Random)"
 New-Item -ItemType Directory "$folder\a", "$folder\b" | Out-Null # the exe has name of its file for debugger inside, so names must be the same
 $first = Join-Path (Split-Path $Exe) "pyr-$PID-1.exe"
 $compiler = Join-Path (Split-Path $Exe) "pyr-$PID-2.exe"
@@ -100,6 +100,10 @@ try {
                 if ($job.Header -and $a -ceq $b) {
                     $a = Get-Content64 ([IO.Path]::ChangeExtension($job.First, '.h'))
                     $b = Get-Content64 ([IO.Path]::ChangeExtension($job.Second, '.h'))
+                }
+                if ($job.Header -and $a -ceq $b -and $job.Target -like 'windows*') { # for the linker of C++
+                    $a = Get-Content64 ([IO.Path]::ChangeExtension($job.First, '.lib'))
+                    $b = Get-Content64 ([IO.Path]::ChangeExtension($job.Second, '.lib'))
                 }
                 if ($a -ceq $b) { continue }
                 $expected = "$($a.Length * 3 / 4) bytes"

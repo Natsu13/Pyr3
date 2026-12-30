@@ -37,7 +37,7 @@ if (-not $Exe) {
 $Exe = (Resolve-Path $Exe).Path
 Write-Host "Testing $Exe"
 
-$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-tests-$PID"
+$folder = Join-Path ([IO.Path]::GetTempPath()) "pyr3-tests-$PID-$(Get-Random)"
 New-Item -ItemType Directory $folder | Out-Null
 
 #Also every worker needs them

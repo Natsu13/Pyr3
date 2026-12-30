@@ -26,6 +26,7 @@ Threads :: #import "thread";
 Time :: #import "time";
 Files :: #import "file";
 Math :: #import "math";
+Vorbis :: #import "vorbis";
 #import "system";
 
 RATE :: 48000;			//of the mixed sound
@@ -42,7 +43,7 @@ Clip :: struct {
 Playing :: struct { number: s64; }
 
 // ---------------------------------------- sounds
-//File .wav. Wrong file ends the program, for files from the user is read, which returns the error
+//File .wav or .ogg (Vorbis), from .ogg are made all samples, so it takes a while and the same memory as .wav. Wrong file ends the program, for files from the user is read, which returns the error
 load :: (data: u8[..]) -> Clip #caller {
 	clip, error := read(data);
 	if error != "" { runtime.fail_here(error); }
@@ -51,9 +52,15 @@ load :: (data: u8[..]) -> Clip #caller {
 
 read :: (data: u8[..]) -> Clip, string #must {
 	empty: Clip;
-	if is_name(data, 0, "OggS") { return empty, "Sound .ogg isn't supported, use .wav"; }
-	if is_name(data, 0, "ID3") || (number_at(data, 0, 2) & 0xE0FF) == 0xE0FF { return empty, "Sound .mp3 isn't supported, use .wav"; }
-	if !is_name(data, 0, "RIFF") || !is_name(data, 8, "WAVE") { return empty, "It isn't sound .wav"; }
+	if is_name(data, 0, "OggS") {
+		sound, error := Vorbis.read(data);
+		if error != "" { return empty, error; }
+		clip := new_clip(sound.samples, sound.rate, sound.channels);
+		add_clip(&clip);
+		return clip, "";
+	}
+	if is_name(data, 0, "ID3") || (number_at(data, 0, 2) & 0xE0FF) == 0xE0FF { return empty, "Sound .mp3 isn't supported, use .ogg or .wav"; }
+	if !is_name(data, 0, "RIFF") || !is_name(data, 8, "WAVE") { return empty, "It isn't sound .wav or .ogg"; }
 	format := -1;
 	place := 12;
 	while place + 8 <= data.count {
@@ -484,9 +491,15 @@ read_samples :: (data: u8[..], format: s64, start: s64, size: s64) -> Clip, stri
 }
 
 empty_clip :: (count: s64, rate: s64, channels: s64) -> Clip {
+	samples: float[];
+	samples.count = count * channels;
+	samples.data = malloc(max(samples.count, 1) * sizeof(float));
+	return new_clip(samples, rate, channels);
+}
+
+new_clip :: (samples: float[], rate: s64, channels: s64) -> Clip {
 	result: Clip;
-	result.samples.count = count * channels;
-	result.samples.data = malloc(max(result.samples.count, 1) * sizeof(float));
+	result.samples = samples;
 	result.channels = channels;
 	result.rate = rate;
 	clip_count++;

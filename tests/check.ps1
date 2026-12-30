@@ -67,6 +67,7 @@ if ($Full) {
     Add-Task 'Windows -Build' 'run.ps1' "-Build -Jobs $some"
     Add-Task 'WebAssembly' 'run.ps1' "-Target wasm -Jobs $some"
     Add-Task 'lexer' 'lexer.ps1' ''
+    Add-Task 'Visual Studio' 'msvc.ps1' ''
     Wait-Tasks
     foreach ($part in 0..3) { Add-Task "compilers $($part + 1)/4" 'compiler.ps1' "-Part $part -Parts 4" }
     Wait-Tasks
@@ -81,6 +82,7 @@ else {
     if ($isCompiler) {
         Add-Task 'Windows -Pyr' 'run.ps1' "-Pyr -Jobs $([int]($cores / 2))"
         foreach ($part in 0..2) { Add-Task "compilers $($part + 1)/3" 'compiler.ps1' "-Quick -Part $part -Parts 3" }
+        if ($changed -match '^(Pyr3/(Pyr3|PeWriter|Exports)|compiler/(pyr3|files|exports))\.') { Add-Task 'Visual Studio' 'msvc.ps1' '' }
         if ($changed -match '^(Pyr3|compiler)/.*(lexer|token)') { Add-Task 'lexer' 'lexer.ps1' '' }
         Wait-Tasks
     }
@@ -121,7 +123,7 @@ else {
         if ($changed -match "^(Pyr3|compiler|library)/[^/]*($($kind.Files))[^/]*\.(cpp|h|pyr)$") { Add-Task "$($kind.Name), all" 'run.ps1' "-Target $($kind.Target)" ; Wait-Tasks }
     }
     if ($examples) { # it's enough that they can be built
-        $built = Join-Path ([IO.Path]::GetTempPath()) "pyr3-check-$PID.exe"
+        $built = Join-Path ([IO.Path]::GetTempPath()) "pyr3-check-$PID-$(Get-Random).exe"
         foreach ($file in $examples | Sort-Object) {
             $output = & $Exe "--build=$built" $file
             if ($LASTEXITCODE -eq 0) { continue }

@@ -254,6 +254,203 @@ create_exports :: (address: s64, name: string) -> Array(u8) {
 	return table;
 }
 
+//Small .obj, the linker makes the table of imports from more of them
+ObjectSection :: struct { name: string; flags: s64; content: Array(u8); places: Array(s64); targets: Array(s64); }	//places are filled by the linker, targets are indexes of symbols
+ObjectSymbol :: struct { name: string; section: s64; kind: s64; }	//section is from 1, 0 is in other object
+SYMBOL_EXTERNAL :: 2;
+SYMBOL_STATIC :: 3;
+SYMBOL_SECTION :: 104;
+IMPORT_DATA :: 0xC0000040;
+ALIGN_2 :: 0x200000;
+ALIGN_4 :: 0x300000;
+ALIGN_8 :: 0x400000;
+
+add_section_name :: (bytes: *Array(u8), name: string) {
+	add_text(bytes, name);
+	add_number(bytes, 0, 8 - name.count);
+}
+
+object_file :: (sections: Array(ObjectSection), symbols: Array(ObjectSymbol)) -> Array(u8) {
+	table: Array(u8);
+	content: Array(u8);
+	texts: Array(u8);
+	start := 20 + sections.count * 40;
+	for *it: sections {
+		add_section_name(&table, it.name);
+		add_number(&table, 0, 8);
+		add_number(&table, it.content.count, 4);
+		add_number(&table, start + content.count, 4);
+		add_bytes(&content, it.content);
+		add_number(&table, if it.places.count == 0 then 0 else start + content.count, 4);
+		add_number(&table, 0, 4);
+		add_number(&table, it.places.count, 2);
+		add_number(&table, 0, 2);
+		add_number(&table, it.flags, 4);
+		for i: 0..it.places.count - 1 {
+			add_number(&content, it.places[i], 4);
+			add_number(&content, it.targets[i], 4);
+			add_number(&content, 3, 2);		//address from the start of the image
+		}
+	}
+	file: Array(u8);
+	add_number(&file, 0x8664, 2);
+	add_number(&file, sections.count, 2);
+	add_number(&file, 0, 4);
+	add_number(&file, start + content.count, 4);
+	add_number(&file, symbols.count, 4);
+	add_number(&file, 0, 4);
+	add_bytes(&file, table);
+	add_bytes(&file, content);
+	for *it: symbols {
+		if it.name.count <= 8 { add_section_name(&file, it.name); }
+		else {
+			add_number(&file, 0, 4);
+			add_number(&file, texts.count + 4, 4);
+			add_text(&texts, it.name);
+			texts.add(0);
+		}
+		add_number(&file, 0, 4);
+		add_number(&file, it.section, 2);
+		add_number(&file, 0, 2);
+		add_number(&file, it.kind, 1);
+		add_number(&file, 0, 1);
+	}
+	add_number(&file, texts.count + 4, 4);
+	add_bytes(&file, texts);
+	return file;
+}
+
+add_member :: (file: *Array(u8), name: string, content: Array(u8)) {
+	add_text(file, name);
+	for i: name.count..15 { file.add(32); }
+	add_text(file, "0           0     0     0       ");
+	size := to_string(content.count);
+	add_text(file, size);
+	for i: size.count..9 { file.add(32); }
+	add_text(file, "`\n");
+	add_bytes(file, content);
+	if content.count % 2 != 0 { file.add(10); }
+}
+
+object_section :: (name: string, flags: s64, size: s64) -> ObjectSection {
+	section: ObjectSection;
+	section.name = name;
+	section.flags = IMPORT_DATA | flags;
+	add_number(&section.content, 0, size);
+	return section;
+}
+
+ImportSymbol :: struct { name: string; member: s64; }
+
+//geometry.lib for the linker of C++, it says that the procedures are in geometry.dll
+create_import_library :: (library: string) -> string {
+	stem := without_extension(library);
+	descriptor := "__IMPORT_DESCRIPTOR_" + stem;
+	no_descriptor := "__NULL_IMPORT_DESCRIPTOR";
+	no_thunk := format("%c%s_NULL_THUNK_DATA", cast(char) 127, stem);
+	members: Array(Array(u8));
+	symbols: Array(ImportSymbol);
+
+	table := object_section(".idata$2", ALIGN_4, 20);
+	table.places.add(12); table.targets.add(2);
+	table.places.add(0); table.targets.add(3);
+	table.places.add(16); table.targets.add(4);
+	name := object_section(".idata$6", ALIGN_2, 0);
+	add_text(&name.content, library);
+	name.content.add(0);
+	if name.content.count % 2 != 0 { name.content.add(0); }
+	sections: Array(ObjectSection);
+	sections.add(table);
+	sections.add(name);
+	names: Array(ObjectSymbol);
+	names.add({ descriptor, 1, SYMBOL_EXTERNAL });
+	names.add({ ".idata$2", 1, SYMBOL_SECTION });
+	names.add({ ".idata$6", 2, SYMBOL_STATIC });
+	names.add({ ".idata$4", 0, SYMBOL_SECTION });
+	names.add({ ".idata$5", 0, SYMBOL_SECTION });
+	names.add({ no_descriptor, 0, SYMBOL_EXTERNAL });
+	names.add({ no_thunk, 0, SYMBOL_EXTERNAL });
+	members.add(object_file(sections, names));
+	symbols.add({ descriptor, 0 });
+
+	end_sections: Array(ObjectSection);
+	end_sections.add(object_section(".idata$3", ALIGN_4, 20));
+	end_names: Array(ObjectSymbol);
+	end_names.add({ no_descriptor, 1, SYMBOL_EXTERNAL });
+	members.add(object_file(end_sections, end_names));
+	symbols.add({ no_descriptor, 1 });
+
+	thunk_sections: Array(ObjectSection);
+	thunk_sections.add(object_section(".idata$5", ALIGN_8, 8));
+	thunk_sections.add(object_section(".idata$4", ALIGN_8, 8));
+	thunk_names: Array(ObjectSymbol);
+	thunk_names.add({ no_thunk, 1, SYMBOL_EXTERNAL });
+	members.add(object_file(thunk_sections, thunk_names));
+	symbols.add({ no_thunk, 2 });
+
+	sorted := sorted_exports();
+	for i: 0..sorted.count - 1 {
+		procedure := sorted[i].name;
+		member: Array(u8);
+		add_number(&member, 0xFFFF0000, 4);
+		add_number(&member, 0x86640000, 4);
+		add_number(&member, 0, 4);
+		add_number(&member, procedure.count + library.count + 2, 4);
+		add_number(&member, i, 2);
+		add_number(&member, 4, 2);		//code, found by its name
+		add_text(&member, procedure);
+		member.add(0);
+		add_text(&member, library);
+		member.add(0);
+		symbols.add({ "__imp_" + procedure, members.count });
+		symbols.add({ procedure, members.count });
+		members.add(member);
+	}
+
+	//Two lists of symbols are at the start: with big endian numbers and then sorted by name
+	is_long := library.count > 15;
+	texts := 0;
+	for *it: symbols { texts += it.name.count + 1; }
+	first_size := 4 + symbols.count * 4 + texts;
+	second_size := 8 + members.count * 4 + symbols.count * 2 + texts;
+	position := 8 + 60 + align(first_size, 2) + 60 + align(second_size, 2) + (if is_long then 60 + align(library.count + 1, 2) else 0);
+	positions: Array(s64);
+	for *it: members {
+		positions.add(position);
+		position += 60 + align(it.count, 2);
+	}
+	first: Array(u8);
+	add_big(&first, symbols.count);
+	for *it: symbols { add_big(&first, positions[it.member]); }
+	for *it: symbols { add_text(&first, it.name); first.add(0); }
+	by_name: Array(ImportSymbol);
+	for *it: symbols {
+		place := 0;
+		while place < by_name.count && is_before(by_name[place].name, it.name) { place++; }
+		by_name.insert(place, *it);
+	}
+	second: Array(u8);
+	add_number(&second, members.count, 4);
+	for it: positions { add_number(&second, it, 4); }
+	add_number(&second, by_name.count, 4);
+	for *it: by_name { add_number(&second, it.member + 1, 2); }
+	for *it: by_name { add_text(&second, it.name); second.add(0); }
+
+	file: Array(u8);
+	add_text(&file, "!<arch>\n");
+	add_member(&file, "/", first);
+	add_member(&file, "/", second);
+	if is_long {
+		long_name: Array(u8);
+		add_text(&long_name, library);
+		long_name.add(0);
+		add_member(&file, "//", long_name);
+	}
+	for *it: members { add_member(&file, if is_long then "/0" else library + "/", *it); }
+	return to_string(cast(*char) file.data, file.count);
+}
+add_big :: (bytes: *Array(u8), value: s64) { for << i: 0..3 { bytes.add(cast(u8) (value >> (i * 8) & 255)); } }
+
 READABLE :: 0x40000000;
 WRITABLE :: 0x80000000;
 WITH_DATA :: 0x40;

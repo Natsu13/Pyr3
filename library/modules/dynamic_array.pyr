@@ -16,6 +16,12 @@ operator []= :: (array: *Array($T), index: s64, value: T) {
 	array.data[index] = value;
 }
 
+//Address of the element for numbers[0].x = 5; and &numbers[0], it's valid until the next change of the count
+operator [] * :: (array: *Array($T), index: s64) -> *T {
+	assert(index >= 0 && index < array.count);
+	return array.data + index;
+}
+
 operator for      :: (array: *Array($T), body: #block (value: T, index: s64))  { for i: 0..array.count - 1 { body(array.data[i], i); } }
 operator for *    :: (array: *Array($T), body: #block (value: *T, index: s64)) { for i: 0..array.count - 1 { body(array.data + i, i); } }
 operator for <<   :: (array: *Array($T), body: #block (value: T, index: s64))  { for << i: 0..array.count - 1 { body(array.data[i], i); } }

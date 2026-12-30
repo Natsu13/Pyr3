@@ -1347,7 +1347,7 @@ AST_Expression* Parser::parse_operator() {
 	Token* name = eat();
 	if (name->type == '[') { //handle [] operator
 		expect(']', "in operator []");
-		op->operation = eat_if('=') ? OPERATOR_INDEX_SET : TOKEN_EMPTY_INDEX;
+		op->operation = eat_if('=') ? OPERATOR_INDEX_SET : eat_if('*') ? OPERATOR_INDEX_PLACE : TOKEN_EMPTY_INDEX;
 	}
 	else if (name->type == TOKEN_KEYWORD_FOR) { //operator for, for *, for << and for << *
 		op->operation = OPERATOR_FOR;
@@ -1391,6 +1391,13 @@ AST_Expression* Parser::parse_operator() {
 		if (header.size() != 3 || op->procedure->body == NULL || op->procedure->returnType != NULL
 			|| is_wrong || (op->procedure->flags & AST_PROCEDURE_FLAG_BLOCK))
 			interpret->fail(op->token, "Operator []= must have three parameters and no return type");
+		return op;
+	}
+	if (op->operation == OPERATOR_INDEX_PLACE) {
+		auto is_address = [](AST_Expression* type) { return type != NULL && type->type == AST_TYPE && ((AST_Type*)type)->kind == AST_TYPE_POINTER; };
+		if (header.size() != 2 || op->procedure->body == NULL || !is_address(op->procedure->returnType) || !is_address(((AST_Declaration*)header[0])->assigmet_type)
+			|| is_wrong || (op->procedure->flags & AST_PROCEDURE_FLAG_BLOCK))
+			interpret->fail(op->token, "Operator [] * must have two parameters, the first one with pointer, and return pointer");
 		return op;
 	}
 	if (op->operation == OPERATOR_FREE || op->operation == OPERATOR_COPY) {

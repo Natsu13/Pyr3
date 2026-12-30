@@ -1147,6 +1147,7 @@ has_pointers :: (procedure: *Node) -> bool {
 	for it: procedure.header.items.list() { if it.type == 0 || it.type.kind != NodeKind.TYPE || it.type.type_kind != TypeKind.POINTER { return false; } }
 	return true;
 }
+is_address_type :: (type: *Node) -> bool { return type != 0 && type.kind == NodeKind.TYPE && type.type_kind == TypeKind.POINTER; }
 is_generic_operator :: (node: *Node) -> bool {
 	for it, i: node.procedure.header.items.list() {
 		if !has(it, IS_GENERIC) { continue; }
@@ -1162,7 +1163,7 @@ parse_operator :: () -> *Node {
 	name := eat();
 	if name.type == TokenType.LEFT_BRACKET {
 		expect(TokenType.RIGHT_BRACKET, "in operator []");
-		node.operation = if eat_if(TokenType.ASSIGN) then INDEX_SET else INDEX;
+		node.operation = if eat_if(TokenType.ASSIGN) then INDEX_SET else if eat_if(TokenType.MUL) then INDEX_PLACE else INDEX;
 	}
 	else if name.type == TokenType.KEYWORD_FOR {	//operator for, for *, for << and for << *
 		node.operation = FOR_LOOP;
@@ -1206,6 +1207,12 @@ parse_operator :: () -> *Node {
 	if node.operation == INDEX_SET {
 		if procedure.header.items.count != 3 || procedure.body == 0 || procedure.type != 0 || is_wrong || has(procedure, HAS_BLOCK) {
 			fail(node.token, "Operator []= must have three parameters and no return type");
+		}
+		return node;
+	}
+	if node.operation == INDEX_PLACE {
+		if procedure.header.items.count != 2 || procedure.body == 0 || !is_address_type(procedure.type) || !is_address_type(procedure.header.items[0].type) || is_wrong || has(procedure, HAS_BLOCK) {
+			fail(node.token, "Operator [] * must have two parameters, the first one with pointer, and return pointer");
 		}
 		return node;
 	}

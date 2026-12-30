@@ -1,0 +1,6 @@
+#import "arrays";
+Point :: struct { x: s64; }
+main :: () {
+	points: Array(Point);
+	points[1].x = 5;
+}

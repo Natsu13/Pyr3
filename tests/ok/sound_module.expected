@@ -9,8 +9,8 @@ too big size: 3 x 1 at 48000 -1.000 0.000 0.500
 other kind: 0 x 0 at 0 This kind of .wav isn't supported, it must be PCM or float
 more channels: 0 x 0 at 0 Sound can have only one or two channels
 short: 0 x 0 at 0 Sound .wav isn't whole
-ogg: 0 x 0 at 0 Sound .ogg isn't supported, use .wav
-nothing: 0 x 0 at 0 It isn't sound .wav
+ogg: 0 x 0 at 0 This kind of .ogg isn't supported, it must be Vorbis
+nothing: 0 x 0 at 0 It isn't sound .wav or .ogg
 false
 0.000083
 true 0.100/0.100 0.200/0.200 0.300/0.300 0.400/0.400 0.000/0.000 0.000/0.000 

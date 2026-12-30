@@ -1,0 +1,8 @@
+9000 x 2 at 44100, loudest 0.808, together 2110.9: 0.009 0.227 0.049 -0.077 -0.511 0.152 0.117 -0.033
+2900 x 1 at 8000, loudest 0.726, together 331.1: -0.013 0.065 0.674 0.154 0.049 0.054 -0.012 -0.161
+0.3625
+true
+true
+Sound .ogg isn't whole
+This kind of .ogg isn't supported, it must be Vorbis
+true

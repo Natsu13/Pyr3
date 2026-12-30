@@ -86,6 +86,54 @@ place_of :: (node: *Node) -> Place {
 	return no_place();
 }
 
+//Value from operator [] is only copy, so for list[0].x = 5; is used address from operator [] *. Without it the change would be lost,
+//which is error when it's changed directly. Procedure which gets the address can only read it
+with_place :: (node: *Node, is_changed: bool) -> *Node {
+	if is_failed { return node; }
+	is_member := node.kind == NodeKind.BINARY && node.operation == MEMBER;
+	is_index := node.kind == NodeKind.TYPE && has(node, IS_INDEX) && node.count_value.kind != NodeKind.RANGE;
+	if is_member || (is_index && type_of(node.type).type_kind != TypeKind.STRUCT) {
+		inside := if is_member then node.left else node.type;
+		first := inside;	//names of modules have no type
+		while first.kind == NodeKind.BINARY && first.operation == MEMBER { first = first.left; }
+		if first.kind == NodeKind.IDENT || is_failed { return node; }
+		type := type_of(inside);
+		if is_failed || is_pointer(type) || !is_aggregate(type) || (is_index && is_view(type)) { return node; }
+		changed := with_place(inside, is_changed);
+		if changed == inside || is_failed { return node; }
+		if is_member {
+			member := create(NodeKind.BINARY, node.token, node.scope);
+			member.operation = MEMBER;
+			member.left = changed;
+			member.right = node.right;
+			return member;
+		}
+		index := create_type(TypeKind.ARRAY, node.token, node.scope);
+		index.flags = index.flags | IS_INDEX;
+		index.type = changed;
+		index.count_value = node.count_value;
+		return index;
+	}
+
+	if is_index {
+		procedure := find_setter(node, INDEX_PLACE);
+		if is_failed { return node; }
+		object := if procedure != 0 then with_place(node.type, is_changed) else procedure;
+		if is_failed { return node; }
+		if object != 0 && is_variable(object) {
+			where = node.token;
+			address := new_register();
+			arguments: Array(*Node);
+			arguments.add(make_unary(REFERENCE, object, node.token));
+			arguments.add(node.count_value);
+			emit(Op.MOVE, address, build_call_procedure(procedure, arguments));
+			return make_unary(DEREFERENCE, hidden_variable(make_pointer(type_of(node)), address, node.token, node.scope), node.token);
+		}
+	}
+	if is_changed && (is_index || is_unary(node, CALL)) { fail(node.token, "This value is only copy, so the change would be lost"); }
+	return node;
+}
+
 place_of_member :: (binary: *Node) -> Place {
 	result := type_of(binary);
 	if is_failed { return no_place(); }
@@ -1051,7 +1099,7 @@ build_list_assigment :: (binary: *Node) -> s64 {
 			build_own_set(targets[i], setter, hidden);
 			continue;
 		}
-		place := place_of(targets[i]);
+		place := place_of(with_place(targets[i], true));
 		if needs_free(place.type) { build_free(load(&place), place.type); }
 		store(&place, first + i);
 	}
@@ -1145,7 +1193,7 @@ build_assigment :: (binary: *Node) -> s64 {
 	if binary.operation == ASSIGN {
 		check_view(binary.right, type, false);
 		value := keep_value(build_value(binary.right, type, false), binary.left);
-		place := place_of(binary.left);
+		place := place_of(with_place(binary.left, true));
 		if needs_free(type) { build_free(load(&place), type); }
 		store(&place, value);
 		return value;
@@ -1156,7 +1204,7 @@ build_assigment :: (binary: *Node) -> s64 {
 	right_type := type_of(binary.right);
 	if is_basic(type, Basic.F64) && can_convert(right_type, type, binary.right, false) != NO_CONVERSION { right_type = type; }
 	right := keep_value(build_value(binary.right, right_type, false), binary.left);
-	place := place_of(binary.left);
+	place := place_of(with_place(binary.left, true));
 	where = binary.token;
 	value := load(&place);
 
@@ -1223,7 +1271,7 @@ build_unary :: (unary: *Node) -> s64 {
 			return load(&place);
 		}
 		case REFERENCE {
-			place := place_of(unary.left);
+			place := place_of(with_place(unary.left, false));
 			if place.offset == 0 { return place.address; }
 			result := new_register();
 			emit(Op.OFFSET, result, place.address, constant(1), place.offset);
@@ -1257,7 +1305,7 @@ build_unary :: (unary: *Node) -> s64 {
 		one.integer = 1;
 		return build_own_change(unary.left, setter, if unary.operation == INCREMENT then ADD else SUBTRACT, one, unary.token);
 	}
-	place := place_of(unary.left);
+	place := place_of(with_place(unary.left, true));
 	value := load(&place);
 	old := value;
 	if !unary.is_prefix && place.reg >= 0 {

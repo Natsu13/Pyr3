@@ -4,8 +4,9 @@
 //  for i: 0..9 { String.add(&text, i); String.add(&text, ", "); }
 //  println(String.to_string(&text));
 //  String.free(&text);
-//Letters are bytes, so to_upper, to_lower and pad work right only with ASCII
+//Places and counts are in bytes, only count_letters, sub_letters, shorten and pad count letters
 Parts :: #import "arrays";
+Letters :: #import "letters";
 
 // ---------------------------------------- builder
 //Text which grows in one memory, so adding in loop doesn't copy everything again
@@ -208,24 +209,89 @@ trim :: (text: string, from_start: bool, from_end: bool) -> string {
 	return substring(text, start, end - start);
 }
 
-to_upper :: (text: string) -> string { return move_letters(text, 97, -32); }
-to_lower :: (text: string) -> string { return move_letters(text, 65, 32); }
-move_letters :: (text: string, first: s64, move: s64) -> string {
-	result := new_text(text.count);
-	for i: 0..text.count - 1 {
-		letter := cast(s64) text.data[i];
-		if letter >= first && letter < first + 26 { letter += move; }
-		result.data[i] = cast(char) letter;
+//Works with letters of all languages: to_lower("ŽLUŤ") is "žluť". ß has no big letter alone, so it stays
+to_upper :: (text: string) -> string { return change_letters(text, true); }
+to_lower :: (text: string) -> string { return change_letters(text, false); }
+to_upper :: (letter: rune) -> rune { return if letter >= 97 && letter <= 122 then letter - 32 else if letter < 128 then letter else other_size(letter, Letters.TO_UPPER); }
+to_lower :: (letter: rune) -> rune { return if letter >= 65 && letter <= 90 then letter + 32 else if letter < 128 then letter else other_size(letter, Letters.TO_LOWER); }
+
+change_letters :: (text: string, is_upper: bool) -> string {
+	result: Builder;
+	reserve(&result, text.count);
+	place := 0;
+	while place < text.count {
+		letter, next := next_rune(text, place);
+		changed := if is_upper then to_upper(letter) else to_lower(letter);
+		if changed != letter { add(&result, changed); }
+		else { for i: place..next - 1 { add(&result, text.data[i]); } }		//also wrong bytes stay
+		place = next;
 	}
-	return result;
+	made := to_string(&result);
+	free(&result);
+	return made;
 }
 
-//Adds spaces to have at least the width: pad_left("5", 3) is "  5"
-pad_left :: (text: string, width: s64) -> string { return pad(text, width, max(width - text.count, 0)); }
-pad_right :: (text: string, width: s64) -> string { return pad(text, width, 0); }
-pad :: (text: string, width: s64, start: s64) -> string {
-	result := new_text(max(width, text.count));
-	for i: 0..result.count - 1 { result.data[i] = cast(char) 32; }
-	copy_memory(result.data + start, text.data, text.count);
+other_size :: (letter: rune, table: s32[..]) -> rune {
+	number := cast(s64) letter;
+	low := 0;
+	high := table.count / 4 - 1;
+	while low <= high {
+		middle := (low + high) / 2;
+		if number < table[middle * 4] { high = middle - 1; }
+		else if number > table[middle * 4 + 1] { low = middle + 1; }
+		else { return if (number - table[middle * 4]) % table[middle * 4 + 2] == 0 then cast(rune) (number + table[middle * 4 + 3]) else letter; }
+	}
+	return letter;
+}
+
+//Place behind the letter. Accents written alone, colors of emoji and emoji joined together belong to the letter before them
+next_letter :: (text: string, place: s64) -> s64 {
+	letter, next := next_rune(text, place);
+	while next < text.count {
+		other, end := next_rune(text, next);
+		is_part := letter == 0x200D || other == 0x200D || (other >= 0x300 && other <= 0x36F) || (other >= 0xFE00 && other <= 0xFE0F) || (other >= 0x1F3FB && other <= 0x1F3FF);
+		if !is_part { break; }
+		letter = other;
+		next = end;
+	}
+	return next;
+}
+
+//"Žluť" has 4 letters and 6 bytes
+count_letters :: (text: string) -> s64 {
+	count := 0;
+	place := 0;
+	while place < text.count { place = next_letter(text, place); count++; }
+	return count;
+}
+
+//The same as substring but start and count are in letters, so no letter is cut: sub_letters("Žluť", 1, 2) is "lu"
+sub_letters :: (text: string, start: s64, count: s64) -> string {
+	from := 0;
+	for 1..start { if from < text.count { from = next_letter(text, from); } }
+	to := from;
+	for 1..count { if to < text.count { to = next_letter(text, to); } }
+	return substring(text, from, to - from);
+}
+
+//At most so many letters, also with the end: shorten("Příliš dlouhý", 8) is "Příliš …"
+shorten :: (text: string, count: s64, end: string = "…") -> string {
+	if count_letters(text) <= count { return substring(text, 0, text.count); }
+	rest := count - count_letters(end);
+	if rest < 0 { return sub_letters(text, 0, count); }
+	start := sub_letters(text, 0, rest);
+	defer free(start.data);
+	return start + end;
+}
+
+//Adds spaces to have at least so many letters: pad_left("5", 3) is "  5"
+pad_left :: (text: string, width: s64) -> string { return pad(text, width, true); }
+pad_right :: (text: string, width: s64) -> string { return pad(text, width, false); }
+pad :: (text: string, width: s64, is_left: bool) -> string {
+	missing := max(width - count_letters(text), 0);
+	result := new_text(text.count + missing);
+	spaces := result.data + (if is_left then 0 else text.count);
+	for i: 0..missing - 1 { spaces[i] = cast(char) 32; }
+	copy_memory(result.data + (if is_left then missing else 0), text.data, text.count);
 	return result;
 }

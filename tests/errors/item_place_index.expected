@@ -1,0 +1,2 @@
+dynamic_array.pyr:21,2 runtime error: Assert failed
+  called from main, item_place_index.pyr:5,8

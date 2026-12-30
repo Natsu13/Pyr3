@@ -20,6 +20,8 @@ private:
 	string exports(const NativeImage& image, size_t code_address, size_t address, const string& name);
 	static string unwind_info(const NativeFunction& function);
 public:
+	//geometry.lib for the linker of C++, it says that the procedures are in geometry.dll
+	static string import_library(const vector<string>& procedures, const string& library);
 	//Windows needs it for errors, both addresses are from the start of the image
 	static string function_table(const NativeImage& image, size_t code_address, size_t table_address);
 	//With pdb is written also the file for debugger, it has the same name

@@ -129,6 +129,10 @@ operator [] :: (list: *List($T), index: s64) -> T #caller {
 	assert(index >= 0 && index < list.count);
 	return list.data[index];
 }
+operator [] * :: (list: *List($T), index: s64) -> *T #caller {
+	assert(index >= 0 && index < list.count);
+	return &list.data[index];
+}
 operator []= :: (list: *List($T), index: s64, value: T) #caller {
 	assert(index >= 0 && index < list.count);
 	list.data[index] = take(&value);

@@ -272,6 +272,7 @@ FOR_LOOP :: 112;		//only for operator for, IS_ADDRESS and IS_REVERSED are added 
 INDEX_SET :: 116;		//only for operator []=
 FREE :: 117;			//only for operator free
 COPY :: 118;			//only for operator =
+INDEX_PLACE :: 119;		//only for operator [] *
 //s64[] in memory is address of the first element and count
 VIEW_COUNT :: 8;		//offset
 VIEW_SIZE :: 16;

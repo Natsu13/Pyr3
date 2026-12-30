@@ -132,6 +132,132 @@ string PeWriter::exports(const NativeImage& image, size_t code_address, size_t a
 	return content + functions + places + numbers + names;
 }
 
+//Small .obj, the linker makes the table of imports from more of them. In section with the name of the library are 3 addresses, which are filled by the linker
+struct ObjectSection { const char* name; unsigned long flags; string content; vector<pair<size_t, size_t>> addresses; }; //position and index of symbol
+struct ObjectSymbol { string name; size_t section; int kind; };	//section is from 1, 0 is in other object
+static const int SYMBOL_EXTERNAL = 2, SYMBOL_STATIC = 3, SYMBOL_SECTION = 104;
+static const unsigned long IMPORT_DATA = 0xC0000040, ALIGN_2 = 0x200000, ALIGN_4 = 0x300000, ALIGN_8 = 0x400000;
+
+static string object_file(const vector<ObjectSection>& sections, const vector<ObjectSymbol>& symbols) {
+	string table, content, texts;
+	size_t start = 20 + sections.size() * 40;
+	for (auto& it : sections) {
+		string name = it.name;
+		name.resize(8);
+		table += name;
+		add_number(table, 0, 8);
+		add_number(table, it.content.size(), 4);
+		add_number(table, start + content.size(), 4);
+		content += it.content;
+		add_number(table, it.addresses.empty() ? 0 : start + content.size(), 4);
+		add_number(table, 0, 4);
+		add_number(table, it.addresses.size(), 2);
+		add_number(table, 0, 2);
+		add_number(table, it.flags, 4);
+		for (auto& address : it.addresses) {
+			add_number(content, address.first, 4);
+			add_number(content, address.second, 4);
+			add_number(content, 3, 2);		//address from the start of the image
+		}
+	}
+	string file;
+	add_number(file, 0x8664, 2);
+	add_number(file, sections.size(), 2);
+	add_number(file, 0, 4);
+	add_number(file, start + content.size(), 4);
+	add_number(file, symbols.size(), 4);
+	add_number(file, 0, 4);
+	file += table + content;
+	for (auto& it : symbols) {
+		if (it.name.size() <= 8) {
+			string name = it.name;
+			name.resize(8);
+			file += name;
+		}
+		else {
+			add_number(file, 0, 4);
+			add_number(file, texts.size() + 4, 4);
+			texts += it.name + '\0';
+		}
+		add_number(file, 0, 4);
+		add_number(file, it.section, 2);
+		add_number(file, 0, 2);
+		add_number(file, it.kind, 1);
+		add_number(file, 0, 1);
+	}
+	add_number(file, texts.size() + 4, 4);
+	return file + texts;
+}
+
+static void add_member(string& file, string name, const string& content) {
+	name.resize(16, ' ');
+	string size = to_string(content.size());
+	size.resize(10, ' ');
+	file += name + "0           0     0     0       " + size + "`\n" + content;
+	if (content.size() % 2 != 0) file += '\n';
+}
+
+string PeWriter::import_library(const vector<string>& procedures, const string& library) {
+	string stem = library.substr(0, library.rfind('.'));
+	string descriptor = "__IMPORT_DESCRIPTOR_" + stem, no_descriptor = "__NULL_IMPORT_DESCRIPTOR", no_thunk = "\x7F" + stem + "_NULL_THUNK_DATA";
+	string name = library + '\0';
+	if (name.size() % 2 != 0) name += '\0';
+
+	vector<string> members;
+	vector<pair<string, size_t>> symbols;	//name and index of the member
+	members.push_back(object_file(
+		{ { ".idata$2", IMPORT_DATA | ALIGN_4, string(20, 0), { { 12, 2 }, { 0, 3 }, { 16, 4 } } }, { ".idata$6", IMPORT_DATA | ALIGN_2, name } },
+		{ { descriptor, 1, SYMBOL_EXTERNAL }, { ".idata$2", 1, SYMBOL_SECTION }, { ".idata$6", 2, SYMBOL_STATIC }, { ".idata$4", 0, SYMBOL_SECTION },
+			{ ".idata$5", 0, SYMBOL_SECTION }, { no_descriptor, 0, SYMBOL_EXTERNAL }, { no_thunk, 0, SYMBOL_EXTERNAL } }));
+	symbols.push_back({ descriptor, 0 });
+	members.push_back(object_file({ { ".idata$3", IMPORT_DATA | ALIGN_4, string(20, 0) } }, { { no_descriptor, 1, SYMBOL_EXTERNAL } }));
+	symbols.push_back({ no_descriptor, 1 });
+	members.push_back(object_file({ { ".idata$5", IMPORT_DATA | ALIGN_8, string(8, 0) }, { ".idata$4", IMPORT_DATA | ALIGN_8, string(8, 0) } }, { { no_thunk, 1, SYMBOL_EXTERNAL } }));
+	symbols.push_back({ no_thunk, 2 });
+	for (size_t i = 0; i < procedures.size(); i++) {
+		string names = procedures[i] + '\0' + library + '\0', member;
+		add_number(member, 0xFFFF0000, 4);
+		add_number(member, 0x86640000, 4);
+		add_number(member, 0, 4);
+		add_number(member, names.size(), 4);
+		add_number(member, i, 2);
+		add_number(member, 4, 2);		//code, found by its name
+		symbols.push_back({ "__imp_" + procedures[i], members.size() });
+		symbols.push_back({ procedures[i], members.size() });
+		members.push_back(member + names);
+	}
+
+	//Two lists of symbols are at the start: with big endian numbers and then sorted by name
+	bool is_long = library.size() > 15;
+	size_t texts = 0;
+	for (auto& it : symbols) texts += it.first.size() + 1;
+	size_t first_size = 4 + symbols.size() * 4 + texts, second_size = 8 + members.size() * 4 + symbols.size() * 2 + texts;
+	size_t position = 8 + 60 + align(first_size, 2) + 60 + align(second_size, 2) + (is_long ? 60 + align(library.size() + 1, 2) : 0);
+	vector<size_t> positions;
+	for (auto& it : members) {
+		positions.push_back(position);
+		position += 60 + align(it.size(), 2);
+	}
+	auto add_big = [](string& text, size_t value) { for (int i = 24; i >= 0; i -= 8) text += (char)(value >> i); };
+	string first, second;
+	add_big(first, symbols.size());
+	for (auto& it : symbols) add_big(first, positions[it.second]);
+	for (auto& it : symbols) first += it.first + '\0';
+	sort(symbols.begin(), symbols.end());
+	add_number(second, members.size(), 4);
+	for (auto it : positions) add_number(second, it, 4);
+	add_number(second, symbols.size(), 4);
+	for (auto& it : symbols) add_number(second, it.second + 1, 2);
+	for (auto& it : symbols) second += it.first + '\0';
+
+	string file = "!<arch>\n";
+	add_member(file, "/", first);
+	add_member(file, "/", second);
+	if (is_long) add_member(file, "//", library + '\0');
+	for (auto& it : members) add_member(file, is_long ? "/0" : library + "/", it);
+	return file;
+}
+
 bool PeWriter::write(const NativeImage& image, const fs::path& file, bool without_console, PdbWriter* pdb) {
 	const unsigned long READ = IMAGE_SCN_MEM_READ | IMAGE_SCN_CNT_INITIALIZED_DATA;
 	size_t sections[4] = {};

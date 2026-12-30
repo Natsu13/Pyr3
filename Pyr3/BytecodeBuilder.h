@@ -180,6 +180,7 @@ private:
 	Place new_variable(AST_Declaration* declaration, AST_Type* type);
 	Place place_of_variable(AST_Declaration* declaration, Token* token);
 	Place place_of(AST_Expression* expression);
+	AST_Expression* with_place(AST_Expression* expression, bool is_changed);
 	Place place_of_member(AST_Binary* binary);
 	Place place_of_index(AST_Array* index);
 	//Value of #run, it's made by the procedure when BytecodeRunner needs it for the first time. Uses are waiting for it

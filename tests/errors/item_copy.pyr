@@ -1,0 +1,6 @@
+#import "maps";
+Point :: struct { x: s64; }
+main :: () {
+	points: Map(string, Point);
+	points["a"].x = 5;
+}

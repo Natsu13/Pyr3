@@ -1,10 +1,11 @@
-//Fonts from files .ttf, letters are drawn here without the system:
+//Fonts from files .ttf and .otf, letters are drawn here without the system:
 //  Font :: #import "font";
 //  face := Font.load(#embed "title.ttf");
 //  letter := face.draw(352, 40.0);		letter with this Unicode number, 40 pixels high
 //  letter.alpha[y * letter.width + x] is from 0 to 255, free(letter.alpha.data);
 //Module draw writes by it, Draw.font(face);  Draw.text("Title", 10, 10, 40);  There can be more fonts. The data must stay in memory, the letters are read from them when they are needed.
-//Files .otf with other kind of curves (CFF) and .woff aren't supported, letters aren't moved closer to each other (kerning)
+//Some pairs of letters are closer to each other, for example AV, face.kerning('A', 'V', 40.0) says how much, it's usually negative
+//Files .woff and fonts with more shapes in one file (CFF2) aren't supported
 
 #import "math";
 #import "arrays";
@@ -23,6 +24,13 @@ Face :: struct {
 	numbers: s64;			//which letter has the Unicode number
 	numbers_kind: s64;
 	is_symbol: bool;
+	programs: s64;			//letters in .otf are small programs, 0 for .ttf. These are lists of them and of their parts
+	parts: s64;
+	private_parts: s64;
+	private_fonts: s64;		//more fonts in one, every letter says in choices to which it belongs
+	choices: s64;
+	pairs: s64;				//the old table of kerning
+	pair_lists: s64[16];	//and the new one, 0 ends it
 }
 
 Letter :: struct {
@@ -49,9 +57,8 @@ read :: (data: u8[..]) -> Face, string #must {
 	it.data = data;
 	start := 0;
 	if is_name(data, 0, "ttcf") { start = u32_at(data, 12); }		//more fonts in one file, the first one is used
-	if is_name(data, start, "OTTO") { return empty, "Font with CFF letters (.otf) isn't supported"; }
 	if is_name(data, start, "wOFF") || is_name(data, start, "wOF2") { return empty, "Font .woff isn't supported, use .ttf"; }
-	if u32_at(data, start) != 0x10000 && !is_name(data, start, "true") { return empty, "It isn't font .ttf"; }
+	if u32_at(data, start) != 0x10000 && !is_name(data, start, "true") && !is_name(data, start, "OTTO") { return empty, "It isn't font .ttf or .otf"; }
 
 	head := find_table(data, start, "head");
 	sizes := find_table(data, start, "maxp");
@@ -60,7 +67,9 @@ read :: (data: u8[..]) -> Face, string #must {
 	it.outlines = find_table(data, start, "glyf");
 	it.widths = find_table(data, start, "hmtx");
 	table := find_table(data, start, "cmap");
-	if head == 0 || sizes == 0 || horizontal == 0 || it.places == 0 || it.outlines == 0 || it.widths == 0 || table == 0 { return empty, "Font is damaged"; }
+	programs := find_table(data, start, "CFF ");
+	if programs != 0 { read_programs(&it, programs); }
+	if head == 0 || sizes == 0 || horizontal == 0 || (it.programs == 0 && (it.places == 0 || it.outlines == 0)) || it.widths == 0 || table == 0 { return empty, "Font is damaged"; }
 	it.units = u16_at(data, head + 18);
 	it.is_long = u16_at(data, head + 50) != 0;
 	it.letter_count = u16_at(data, sizes + 4);
@@ -85,6 +94,9 @@ read :: (data: u8[..]) -> Face, string #must {
 		}
 	}
 	if best == 0 { return empty, "Font has no Unicode letters"; }
+	it.pairs = find_table(data, start, "kern");
+	table = find_table(data, start, "GPOS");
+	if table != 0 { read_pair_lists(&it, table); }
 	face_count++;
 	it.number = face_count;
 	return it, "";
@@ -95,6 +107,16 @@ has :: (it: *Face, code: s64) -> bool { return index_of(it, code) != 0; }
 //Where is the next letter, without drawing
 advance :: (it: *Face, code: s64, size: f64) -> f64 { return advance_of(it, index_of(it, code), size); }
 
+//How much is the second letter moved, add it to advance of the first one
+kerning :: (it: *Face, first: s64, second: s64, size: f64) -> f64 {
+	if it.pairs == 0 && it.pair_lists[0] == 0 { return 0.0; }
+	a := index_of(it, first);
+	b := index_of(it, second);
+	if a == 0 || b == 0 { return 0.0; }
+	units := if it.pair_lists[0] != 0 then kerning_of_lists(it, a, b) else kerning_of_table(it, a, b);
+	return cast(f64) units * size / cast(f64) it.units;
+}
+
 //Size is height of the font in pixels, not of the letter. For letter which isn't in the font is drawn its replacement, usually empty rectangle
 draw :: (it: *Face, code: s64, size: f64) -> Letter {
 	result: Letter;
@@ -104,7 +126,7 @@ draw :: (it: *Face, code: s64, size: f64) -> Letter {
 	defer shape.lines.free();
 	shape.scale = size / cast(f64) it.units;
 	whole: Move = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
-	add_outline(it, &shape, index, whole, 0);
+	if it.programs != 0 { add_program(it, &shape, index); } else { add_outline(it, &shape, index, whole, 0); }
 	if shape.lines.count == 0 { return result; }
 
 	left := shape.lines[0].x1;
@@ -392,6 +414,431 @@ add_curve :: (shape: *Shape, from: Point, bend: Point, to: Point) {
 		old_x = new_x;
 		old_y = new_y;
 	}
+}
+
+//The same for curve with two points
+add_curve :: (shape: *Shape, from: Point, bend: Point, other: Point, to: Point) {
+	x := max(abs(from.x - bend.x * 2.0 + other.x), abs(bend.x - other.x * 2.0 + to.x));
+	y := max(abs(from.y - bend.y * 2.0 + other.y), abs(bend.y - other.y * 2.0 + to.y));
+	steps := min(max(cast(s64) ceil(sqrt(sqrt(x * x + y * y) * 15.0)), 1), 64);
+	old_x := from.x;
+	old_y := from.y;
+	for i: 1..steps {
+		t := cast(f64) i / cast(f64) steps;
+		rest := 1.0 - t;
+		a := rest * rest * rest;
+		b := rest * rest * t * 3.0;
+		c := rest * t * t * 3.0;
+		d := t * t * t;
+		new_x := if i == steps then to.x else from.x * a + bend.x * b + other.x * c + to.x * d;
+		new_y := if i == steps then to.y else from.y * a + bend.y * b + other.y * c + to.y * d;
+		add_straight(shape, old_x, old_y, new_x, new_y);
+		old_x = new_x;
+		old_y = new_y;
+	}
+}
+
+// ---------------------------------------- letters of .otf
+//List has count, size of the places, places and then the data
+item_of :: (data: u8[..], list: s64, index: s64) -> s64, s64 {
+	count := u16_at(data, list);
+	if list == 0 || index < 0 || index >= count { return 0, 0; }
+	size := u8_at(data, list + 2);
+	start := list + 2 + (count + 1) * size;
+	from := start + number_at(data, list + 3 + index * size, size);
+	to := start + number_at(data, list + 3 + (index + 1) * size, size);
+	if from > to || to > data.count { return 0, 0; }
+	return from, to;
+}
+behind_list :: (data: u8[..], list: s64) -> s64 {
+	count := u16_at(data, list);
+	if count == 0 { return list + 2; }
+	size := u8_at(data, list + 2);
+	return list + 2 + (count + 1) * size + number_at(data, list + 3 + count * size, size);
+}
+number_at :: (data: u8[..], place: s64, size: s64) -> s64 {
+	result := 0;
+	for i: 0..min(size, 4) - 1 { result = result << 8 | u8_at(data, place + i); }
+	return result;
+}
+
+//Numbers are before their name, 1200 is added to the longer ones. Returns the last two
+find_setting :: (data: u8[..], from: s64, to: s64, wanted: s64) -> s64, s64 {
+	first := 0;
+	last := 0;
+	at := from;
+	while at < to {
+		byte := u8_at(data, at);
+		at++;
+		if byte <= 21 {
+			if byte == 12 { byte = 1200 + u8_at(data, at); at++; }
+			if byte == wanted { return first, last; }
+			first = 0;
+			last = 0;
+			continue;
+		}
+		value := 0;
+		if byte == 28 { value = s16_at(data, at); at += 2; }
+		else if byte == 29 { value = cast(s64) cast(s32) u32_at(data, at); at += 4; }
+		else if byte == 30 { while at < to && (u8_at(data, at) & 15) != 15 { at++; } at++; }		//with decimals, nothing from here needs it
+		else if byte >= 32 && byte <= 246 { value = byte - 139; }
+		else if byte >= 247 && byte <= 250 { value = (byte - 247) * 256 + u8_at(data, at) + 108; at++; }
+		else if byte >= 251 && byte <= 254 { value = -(byte - 251) * 256 - u8_at(data, at) - 108; at++; }
+		first = last;
+		last = value;
+	}
+	return 0, 0;
+}
+
+read_programs :: (it: *Face, table: s64) {
+	names := table + u8_at(it.data, table + 2);
+	settings := behind_list(it.data, names);
+	texts := behind_list(it.data, settings);
+	from, to := item_of(it.data, settings, 0);
+	nothing, programs := find_setting(it.data, from, to, 17);
+	if from == 0 || programs <= 0 { return; }
+	it.programs = table + programs;
+	it.parts = behind_list(it.data, texts);
+	it.private_parts = find_private_parts(it, table, from, to);
+	unused, fonts := find_setting(it.data, from, to, 1236);
+	other, choices := find_setting(it.data, from, to, 1237);
+	if fonts > 0 && choices > 0 { it.private_fonts = table + fonts; it.choices = table + choices; }
+	it.outlines = table;
+}
+
+find_private_parts :: (it: *Face, table: s64, from: s64, to: s64) -> s64 {
+	size, place := find_setting(it.data, from, to, 18);
+	if size <= 0 || place <= 0 { return 0; }
+	nothing, parts := find_setting(it.data, table + place, min(table + place + size, it.data.count), 19);
+	return if parts > 0 then table + place + parts else 0;
+}
+
+private_parts_of :: (it: *Face, index: s64) -> s64 {
+	if it.private_fonts == 0 { return it.private_parts; }
+	font := 0;
+	if u8_at(it.data, it.choices) == 0 { font = u8_at(it.data, it.choices + 1 + index); }
+	else {
+		low := 0;
+		high := u16_at(it.data, it.choices + 1) - 1;
+		while low <= high {		//the last one which starts before the letter
+			middle := (low + high) / 2;
+			place := it.choices + 3 + middle * 3;
+			if u16_at(it.data, place) > index { high = middle - 1; continue; }
+			font = u8_at(it.data, place + 2);
+			low = middle + 1;
+		}
+	}
+	from, to := item_of(it.data, it.private_fonts, font);
+	return if from == 0 then 0 else find_private_parts(it, it.outlines, from, to);
+}
+
+MOST_NUMBERS :: 64;
+MOST_STEPS :: 100000;	//damaged letter could call its parts forever
+
+Pen :: struct {
+	shape: *Shape;
+	private_parts: s64;
+	numbers: f64[64];
+	count: s64;
+	hints: s64;
+	steps: s64;
+	x: f64; y: f64;
+	start: Point;
+	place: Point;		//the same as x, y in pixels
+	is_drawing: bool;
+}
+
+add_program :: (it: *Face, shape: *Shape, index: s64) {
+	pen: Pen;
+	pen.shape = shape;
+	pen.private_parts = private_parts_of(it, index);
+	from, to := item_of(it.data, it.programs, index);
+	run_program(it, &pen, from, to, 0);
+	close(&pen);
+}
+
+close :: (pen: *Pen) {
+	if pen.is_drawing { add_straight(pen.shape, pen.place.x, pen.place.y, pen.start.x, pen.start.y); }
+	pen.is_drawing = false;
+}
+
+step :: (pen: *Pen, x: f64, y: f64) -> Point {
+	pen.x += x;
+	pen.y += y;
+	result: Point;
+	result.x = pen.x * pen.shape.scale;
+	result.y = -pen.y * pen.shape.scale;
+	return result;
+}
+move_to :: (pen: *Pen, x: f64, y: f64) {
+	close(pen);
+	pen.place = step(pen, x, y);
+	pen.start = pen.place;
+	pen.is_drawing = true;
+}
+//Damaged letter can draw without move, it must be closed too
+begin :: (pen: *Pen) {
+	if !pen.is_drawing { pen.start = pen.place; pen.is_drawing = true; }
+}
+line_to :: (pen: *Pen, x: f64, y: f64) {
+	begin(pen);
+	to := step(pen, x, y);
+	add_straight(pen.shape, pen.place.x, pen.place.y, to.x, to.y);
+	pen.place = to;
+}
+curve_to :: (pen: *Pen, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) {
+	begin(pen);
+	bend := step(pen, x1, y1);
+	other := step(pen, x2, y2);
+	to := step(pen, x3, y3);
+	add_curve(pen.shape, pen.place, bend, other, to);
+	pen.place = to;
+}
+
+//Number of part is moved, so the most used ones are short
+run_part :: (it: *Face, pen: *Pen, list: s64, depth: s64) -> bool {
+	if pen.count == 0 || depth >= 10 { return false; }
+	count := u16_at(it.data, list);
+	pen.count--;
+	number := cast(s64) pen.numbers[pen.count] + (if count < 1240 then 107 else if count < 33900 then 1131 else 32768);
+	from, to := item_of(it.data, list, number);
+	return run_program(it, pen, from, to, depth + 1);
+}
+
+//Returns false when the whole letter ended
+run_program :: (it: *Face, pen: *Pen, from: s64, to: s64, depth: s64) -> bool {
+	at := from;
+	n: f64[] = pen.numbers;
+	while at < to {
+		pen.steps++;
+		if pen.steps > MOST_STEPS { return false; }
+		byte := u8_at(it.data, at);
+		at++;
+		if byte >= 32 || byte == 28 {
+			value: f64 = 0.0;
+			if byte == 28 { value = cast(f64) s16_at(it.data, at); at += 2; }
+			else if byte <= 246 { value = cast(f64) (byte - 139); }
+			else if byte <= 250 { value = cast(f64) ((byte - 247) * 256 + u8_at(it.data, at) + 108); at++; }
+			else if byte <= 254 { value = cast(f64) (-(byte - 251) * 256 - u8_at(it.data, at) - 108); at++; }
+			else { value = cast(f64) cast(s32) u32_at(it.data, at) / 65536.0; at += 4; }
+			if pen.count == MOST_NUMBERS { return false; }
+			n[pen.count] = value;
+			pen.count++;
+			continue;
+		}
+		count := pen.count;
+		i := 0;
+		switch byte {
+			case 10 { if !run_part(it, pen, pen.private_parts, depth) { return false; } continue; }
+			case 29 { if !run_part(it, pen, it.parts, depth) { return false; } continue; }
+			case 11 { return true; }
+			case 14 { return false; }
+			case 1, 3, 18, 23 { pen.hints += count / 2; }		//for small sizes, they aren't used. Before them can be also width of the letter
+			case 19, 20 { pen.hints += count / 2; at += (pen.hints + 7) / 8; }
+			case 21 { if count >= 2 { move_to(pen, n[count - 2], n[count - 1]); } }
+			case 22 { if count >= 1 { move_to(pen, n[count - 1], 0.0); } }
+			case 4 { if count >= 1 { move_to(pen, 0.0, n[count - 1]); } }
+			case 5 { while i + 2 <= count { line_to(pen, n[i], n[i + 1]); i += 2; } }
+			case 6, 7 {
+				is_flat := byte == 6;
+				while i < count {
+					if is_flat { line_to(pen, n[i], 0.0); } else { line_to(pen, 0.0, n[i]); }
+					is_flat = !is_flat;
+					i++;
+				}
+			}
+			case 8, 24 {
+				while i + 6 <= count { curve_to(pen, n[i], n[i + 1], n[i + 2], n[i + 3], n[i + 4], n[i + 5]); i += 6; }
+				if byte == 24 && i + 2 <= count { line_to(pen, n[i], n[i + 1]); }
+			}
+			case 25 {
+				while i + 8 <= count { line_to(pen, n[i], n[i + 1]); i += 2; }
+				if i + 6 <= count { curve_to(pen, n[i], n[i + 1], n[i + 2], n[i + 3], n[i + 4], n[i + 5]); }
+			}
+			case 26, 27 {	//the ends go in the same direction
+				extra: f64 = 0.0;
+				if count % 4 == 1 { extra = n[0]; i = 1; }
+				while i + 4 <= count {
+					if byte == 26 { curve_to(pen, extra, n[i], n[i + 1], n[i + 2], 0.0, n[i + 3]); }
+					else { curve_to(pen, n[i], extra, n[i + 1], n[i + 2], n[i + 3], 0.0); }
+					extra = 0.0;
+					i += 4;
+				}
+			}
+			case 30, 31 {	//and here they take turns
+				is_flat := byte == 31;
+				while i + 4 <= count {
+					extra := if i + 5 == count then n[i + 4] else 0.0;
+					if is_flat { curve_to(pen, n[i], 0.0, n[i + 1], n[i + 2], extra, n[i + 3]); }
+					else { curve_to(pen, 0.0, n[i], n[i + 1], n[i + 2], n[i + 3], extra); }
+					is_flat = !is_flat;
+					i += 4;
+				}
+			}
+			case 12 {
+				kind := u8_at(it.data, at);
+				at++;
+				if kind == 35 && count >= 12 {
+					curve_to(pen, n[0], n[1], n[2], n[3], n[4], n[5]);
+					curve_to(pen, n[6], n[7], n[8], n[9], n[10], n[11]);
+				}
+				else if kind == 34 && count >= 7 {
+					curve_to(pen, n[0], 0.0, n[1], n[2], n[3], 0.0);
+					curve_to(pen, n[4], 0.0, n[5], -n[2], n[6], 0.0);
+				}
+				else if kind == 36 && count >= 9 {
+					curve_to(pen, n[0], n[1], n[2], n[3], n[4], 0.0);
+					curve_to(pen, n[5], 0.0, n[6], n[7], n[8], -(n[1] + n[3] + n[7]));
+				}
+				else if kind == 37 && count >= 11 {
+					x := n[0] + n[2] + n[4] + n[6] + n[8];
+					y := n[1] + n[3] + n[5] + n[7] + n[9];
+					curve_to(pen, n[0], n[1], n[2], n[3], n[4], n[5]);
+					if abs(x) > abs(y) { curve_to(pen, n[6], n[7], n[8], n[9], n[10], -y); }
+					else { curve_to(pen, n[6], n[7], n[8], n[9], -x, n[10]); }
+				}
+			}
+		}
+		pen.count = 0;
+	}
+	return true;
+}
+
+// ---------------------------------------- kerning
+//Lists of pairs for latin, or the ones for everything
+read_pair_lists :: (it: *Face, table: s64) {
+	scripts := table + u16_at(it.data, table + 4);
+	features := table + u16_at(it.data, table + 6);
+	lists := table + u16_at(it.data, table + 8);
+	script := 0;
+	best := 0;
+	for i: 0..u16_at(it.data, scripts) - 1 {
+		place := scripts + 2 + i * 6;
+		value := if is_name(it.data, place, "latn") then 3 else if is_name(it.data, place, "DFLT") then 2 else 1;
+		if value > best { best = value; script = scripts + u16_at(it.data, place + 4); }
+	}
+	if script == 0 { return; }
+	language := u16_at(it.data, script);
+	if language == 0 { language = u16_at(it.data, script + 8); }		//without the usual one, the first is used
+	if language == 0 { return; }
+	language += script;
+	count := 0;
+	for i: 0..u16_at(it.data, language + 4) - 1 {
+		record := features + 2 + u16_at(it.data, language + 6 + i * 2) * 6;
+		if !is_name(it.data, record, "kern") { continue; }
+		feature := features + u16_at(it.data, record + 4);
+		for q: 0..u16_at(it.data, feature + 2) - 1 {
+			if count == it.pair_lists.count { return; }
+			it.pair_lists[count] = lists + u16_at(it.data, lists + 2 + u16_at(it.data, feature + 4 + q * 2) * 2);
+			count++;
+		}
+	}
+}
+
+kerning_of_lists :: (it: *Face, a: s64, b: s64) -> s64 {
+	result := 0;
+	for list: it.pair_lists {
+		if list == 0 { break; }
+		kind := u16_at(it.data, list);
+		for i: 0..u16_at(it.data, list + 4) - 1 {
+			table := list + u16_at(it.data, list + 6 + i * 2);
+			real := kind;
+			if kind == 9 { real = u16_at(it.data, table + 2); table += u32_at(it.data, table + 4); }	//it's far away
+			if real != 2 { continue; }
+			value, is_found := find_pair(it.data, table, a, b);
+			if is_found { result += value; break; }
+		}
+	}
+	return result;
+}
+
+bits_of :: (value: s64) -> s64 {
+	count := 0;
+	for i: 0..7 { count += value >> i & 1; }
+	return count;
+}
+
+find_pair :: (data: u8[..], table: s64, a: s64, b: s64) -> s64, bool {
+	row := place_in_list(data, table + u16_at(data, table + 2), a);
+	if row == -1 { return 0, false; }
+	first := u16_at(data, table + 4);		//which numbers are there for the first letter and for the second one
+	size := (bits_of(first) + bits_of(u16_at(data, table + 6))) * 2;
+	move := bits_of(first & 3) * 2;			//only distance to the next letter is used
+	has_move := (first & 4) != 0;
+	if u16_at(data, table) == 1 {
+		if row >= u16_at(data, table + 8) { return 0, false; }
+		pairs := table + u16_at(data, table + 10 + row * 2);
+		low := 0;
+		high := u16_at(data, pairs) - 1;
+		while low <= high {
+			middle := (low + high) / 2;
+			place := pairs + 2 + middle * (size + 2);
+			letter := u16_at(data, place);
+			if letter == b { return (if has_move then s16_at(data, place + 2 + move) else 0), true; }
+			if letter < b { low = middle + 1; } else { high = middle - 1; }
+		}
+		return 0, false;
+	}
+	//Letters with the same shape are in one group
+	group := group_of(data, table + u16_at(data, table + 8), a);
+	other := group_of(data, table + u16_at(data, table + 10), b);
+	count := u16_at(data, table + 14);
+	if group >= u16_at(data, table + 12) || other >= count { return 0, false; }
+	return (if has_move then s16_at(data, table + 16 + (group * count + other) * size + move) else 0), true;
+}
+
+//Which one in the sorted list is the letter, or -1
+place_in_list :: (data: u8[..], list: s64, letter: s64) -> s64 {
+	is_ranges := u16_at(data, list) == 2;
+	low := 0;
+	high := u16_at(data, list + 2) - 1;
+	while low <= high {
+		middle := (low + high) / 2;
+		place := list + 4 + middle * (if is_ranges then 6 else 2);
+		start := u16_at(data, place);
+		end := if is_ranges then u16_at(data, place + 2) else start;
+		if letter < start { high = middle - 1; }
+		else if letter > end { low = middle + 1; }
+		else { return if is_ranges then u16_at(data, place + 4) + letter - start else middle; }
+	}
+	return -1;
+}
+
+group_of :: (data: u8[..], list: s64, letter: s64) -> s64 {
+	if u16_at(data, list) == 1 {
+		start := u16_at(data, list + 2);
+		return if letter >= start && letter < start + u16_at(data, list + 4) then u16_at(data, list + 6 + (letter - start) * 2) else 0;
+	}
+	low := 0;
+	high := u16_at(data, list + 2) - 1;
+	while low <= high {
+		middle := (low + high) / 2;
+		place := list + 4 + middle * 6;
+		if letter < u16_at(data, place) { high = middle - 1; }
+		else if letter > u16_at(data, place + 2) { low = middle + 1; }
+		else { return u16_at(data, place + 4); }
+	}
+	return 0;
+}
+
+kerning_of_table :: (it: *Face, a: s64, b: s64) -> s64 {
+	if u16_at(it.data, it.pairs) != 0 { return 0; }		//only from Windows, not from Mac
+	table := it.pairs + 4;
+	for i: 1..u16_at(it.data, it.pairs + 2) {
+		if (u16_at(it.data, table + 4) & 0xFF07) == 1 {		//normal list for text in rows
+			low := 0;
+			high := u16_at(it.data, table + 6) - 1;
+			while low <= high {
+				middle := (low + high) / 2;
+				place := table + 14 + middle * 6;
+				pair := u32_at(it.data, place);
+				if pair == (a << 16 | b) { return s16_at(it.data, place + 4); }
+				if pair < (a << 16 | b) { low = middle + 1; } else { high = middle - 1; }
+			}
+		}
+		table += u16_at(it.data, table + 2);
+	}
+	return 0;
 }
 
 // ---------------------------------------- drawing

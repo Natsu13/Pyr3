@@ -1,0 +1,1 @@
+operator_place.pyr:2,1 error: Operator [] * must have two parameters, the first one with pointer, and return pointer

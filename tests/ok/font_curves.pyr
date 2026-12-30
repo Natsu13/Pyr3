@@ -1,0 +1,55 @@
+//Letters of .otf with everything what can be in their programs, second font has more fonts inside, and kerning from new and old table
+Font :: #import "font";
+
+CURVES :: #embed "fonts/curves.otf";
+PARTS :: #embed "fonts/curves_parts.otf";
+OLD :: #embed "fonts/shapes_kern.ttf";
+PAIRS: string[5] = { "AO", "OA", "ÁO", "AÁ", "AA" };
+
+main :: () {
+	face := Font.load(CURVES);
+	parts := Font.load(PARTS);
+	old := Font.load(OLD);
+	for code: "AOÁC" {
+		it := face.draw(code, 200.0);
+		other := parts.draw(code, 200.0);
+		sum := 0;
+		is_same := it.alpha.count == other.alpha.count;
+		for alpha, i: it.alpha { sum += alpha; if is_same && other.alpha[i] != alpha { is_same = false; } }
+		print("%d: %d x %d at %d, %d, next %.1f, area %d %s\n", code, it.width, it.height, it.left, it.top, it.advance, sum / 1000, is_same);
+	}
+	it := face.draw('O', 12.0);
+	for y: 0..it.height - 1 {
+		for x: 0..it.width - 1 { print("%4d", it.alpha[y * it.width + x]); }
+		println();
+	}
+	for pair: PAIRS {
+		first, place := next_rune(pair, 0);
+		second, end := next_rune(pair, place);
+		print("%.0f %.0f %.0f\n", face.kerning(first, second, 1000.0), parts.kerning(first, second, 1000.0), old.kerning(first, second, 1000.0));
+	}
+	print("%.0f\n", face.kerning('A', 'X', 1000.0));
+
+	//No damaged byte may end the program
+	drawn := damage(CURVES) + damage(PARTS) + damage(OLD);
+	println(drawn > 1000);
+}
+
+damage :: (font: u8[..]) -> s64 {
+	data: u8[];
+	data.count = font.count;
+	data.data = malloc(data.count);
+	defer free(data.data);
+	drawn := 0;
+	for i: 0..data.count - 1 {
+		for value: 1..3 {
+			copy_memory(data.data, cast(ptr) font, data.count);
+			data[i] = cast(u8) (data[i] ^ value * 85);
+			wrong, error := Font.read(data);
+			if error != "" { continue; }
+			for code: "AOÁ" { it := wrong.draw(code, 20.0); free(it.alpha.data); wrong.kerning(code, 'O', 20.0); }
+			drawn++;
+		}
+	}
+	return drawn;
+}

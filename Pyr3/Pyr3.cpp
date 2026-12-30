@@ -13,13 +13,14 @@
 #include "NativeRunner.h"
 #include "Target.h"
 #include "WasmGenerator.h"
+#include "PeWriter.h"
 #include <chrono>
 #include <memory>
 
 static void print_help() {
 	printf("Usage: Pyr3 [options] file.pyr [arguments of the program]\n\n"
 		"  --build             create file.exe instead of run, --build=name.exe for other name\n"
-		"                      --build=name.dll or name.so is library with procedures marked by #export, name.h is for C\n"
+		"                      --build=name.dll or name.so is library with procedures marked by #export, name.h (and name.lib for .dll) is for C\n"
 		"                      --build=name.js is the same for JavaScript\n"
 		"  --test              run tests written as #test \"name\" { }, --test=name only this one\n"
 		"  --run               with --test, run the program when all tests passed. The same way works --build\n"
@@ -67,6 +68,15 @@ static int run_tests(const Program& program, const vector<wstring>& names, bool 
 	return code;
 }
 
+static bool save_file(const fs::path& file, const string& content) {
+	ofstream output(file, ios::binary | ios::trunc);
+	output.write(content.data(), (streamsize)content.size());
+	output.close();
+	if (output.fail()) printf("File '%s' can't be written\n", file.u8string().c_str());
+	else printf("%s created\n", file.u8string().c_str());
+	return !output.fail();
+}
+
 static int build_exe(const Program& program, const Target* target, const fs::path& source, const string& name, bool without_console) {
 	fs::path exe = name.empty() ? source.stem() : fs::path(name);
 	string extension = target->extension;
@@ -85,6 +95,14 @@ static int build_exe(const Program& program, const Target* target, const fs::pat
 		return 2;
 	}
 
+	bool has_lib = is_library && !is_script(exe) && !is_shared_object(exe);
+	fs::path lib = exe;
+	lib.replace_extension(".lib");
+	if (has_lib && Utils::load_file(lib, old) && old.find('\0' + exe.filename().u8string() + '\0') == string::npos) {
+		printf("File '%s' isn't for '%s', so the library can't be next to it\n", lib.u8string().c_str(), exe.filename().u8string().c_str());
+		return 2;
+	}
+
 	error_code error;
 	if (fs::equivalent(exe, Utils::exe_file(), error) || !target->build(program, exe, without_console)) {
 		printf("File '%s' can't be written\n", exe.u8string().c_str());
@@ -92,14 +110,11 @@ static int build_exe(const Program& program, const Target* target, const fs::pat
 	}
 	printf("%s created\n", exe.u8string().c_str());
 	if (is_library && !is_script(exe)) {
-		ofstream output(header, ios::binary | ios::trunc);
-		output.write(program.header.data(), (streamsize)program.header.size());
-		output.close();
-		if (output.fail()) {
-			printf("File '%s' can't be written\n", header.u8string().c_str());
-			return 2;
-		}
-		printf("%s created\n", header.u8string().c_str());
+		if (!save_file(header, program.header)) return 2;
+		vector<string> names;
+		for (auto& it : program.exports) names.push_back(it.name);
+		sort(names.begin(), names.end());
+		if (has_lib && !save_file(lib, PeWriter::import_library(names, exe.filename().u8string()))) return 2;
 	}
 	return 0;
 }

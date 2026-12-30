@@ -2464,7 +2464,7 @@ AST_Operator* TypeResolver::operator_for(AST_Operator* op, AST_Type* first, AST_
 	auto params = parameters(op->procedure);
 	vector<Binding> bindings;
 	auto pattern = params[0]->assigmet_type;
-	if (op->operation >= OPERATOR_FOR && op->operation <= OPERATOR_COPY) { //original variable or its copy
+	if (op->operation >= OPERATOR_FOR && op->operation <= OPERATOR_INDEX_PLACE) { //original variable or its copy
 		first = without_pointer(first);
 		if (pattern->type == AST_TYPE && ((AST_Type*)pattern)->kind == AST_TYPE_POINTER) pattern = ((AST_Pointer*)pattern)->point_to;
 	}
@@ -2526,7 +2526,7 @@ bool TypeResolver::is_owner(AST_Type* type, int operation) {
 	for (auto it : ((AST_Struct*)type)->members->expressions) if (has_value((AST_Declaration*)it, type) && is_owner(type_of_declaration((AST_Declaration*)it), operation)) return true;
 	return false;
 }
-AST_Procedure* TypeResolver::find_setter(AST_Expression* expression) {
+AST_Procedure* TypeResolver::find_setter(AST_Expression* expression, int operation) {
 	if (expression->type != AST_TYPE || !(expression->flags & ARRAY_IDENT)) return NULL;
 	auto index = (AST_Array*)expression;
 	if (index->size->type == AST_RANGE) return NULL;
@@ -2535,7 +2535,7 @@ AST_Procedure* TypeResolver::find_setter(AST_Expression* expression) {
 	AST_Procedure* best = NULL;
 	int best_match = CONVERSION_NONE;
 	for (auto it : all_operators()) {
-		if (it->operation != OPERATOR_INDEX_SET) continue;
+		if (it->operation != operation) continue;
 		it = operator_for(it, type, NULL);
 		if (it == NULL) continue;
 		auto params = parameters(it->procedure);

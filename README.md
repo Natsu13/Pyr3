@@ -186,7 +186,7 @@ sum :: (values: s64[..]) -> s64 #export("sum_all") { result := 0; for it: values
 ```
 Pyr3 --build=geometry.dll geometry.pyr
 ```
-It creates `geometry.dll` and `geometry.h` with declarations for C. `#export("name")` gives the procedure other name outside. `.dll` is for Windows, [`.so`](#library-for-linux) for Linux, for the browser and Node is [`.js`](#library-for-javascript).
+It creates `geometry.dll`, `geometry.h` with declarations for C and `geometry.lib` for the linker. `#export("name")` gives the procedure other name outside. `.dll` is for Windows, [`.so`](#library-for-linux) for Linux, for the browser and Node is [`.js`](#library-for-javascript).
 - Parameters and result can be numbers, `bool`, enum without values, pointers, `string` and arrays `T[]` and `T[..]` of numbers, pointers or `#c_struct`. Only one value can be returned.
   Struct is given by pointer, `#c_struct` is also in the header. Pointers to other things are `void*` there.
 - `string` is `const char*` and ends with zero, `values: s64[..]` is `const int64_t* values, int64_t values_count`. Nothing is copied, so they can be used only until the end of the call, what should stay needs own copy.
@@ -197,7 +197,8 @@ It creates `geometry.dll` and `geometry.h` with declarations for C. `#export("na
 - Constant `IS_LIBRARY` is `true` there.
 
 Pyr3 can use the library as any other: `greet :: (name: string) -> string #foreign "geometry.dll";`, but the returned text can't be freed then, for that is the result `ptr`.
-Visual Studio needs also `geometry.lib`, its `lib.exe /def:geometry.def /machine:x64` makes it from file with line `EXPORTS` and names of the procedures under it. `LoadLibrary` works without it.
+For `.dll` it creates also `geometry.lib`. In Visual Studio include `geometry.h`, add `geometry.lib` to Linker > Input > Additional Dependencies (or `cl main.cpp geometry.lib`) and have `geometry.dll` next to the exe.
+`LoadLibrary` works without it. File `geometry.lib` of other library isn't replaced.
 
 #### Library for Linux
 ```
@@ -474,6 +475,9 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   so it's fast also in loops: `add`, `add_line`, `remove_last`, `to_string`, `clear`, `reserve`, `free`.
   Others: `split`, `join`, `replace`, `repeat`, `trim`, `trim_start`, `trim_end`, `to_upper`, `to_lower`, `pad_left`, `pad_right`,
   `find_from`, `find_last`, `count_of`, `compare`, `is_space`
+  - `to_lower("ŽLUŤ")` is `"žluť"`, it works with letters of all languages and also with one `rune`.
+  - `count_letters("Žluť")` is 4, `sub_letters(text, start, count)` is `substring` counted in letters and `shorten("Příliš dlouhý", 8)` is `"Příliš …"`.
+    They never cut a letter, also the one made from more parts (accent written alone, emoji with color). `pad_left` and `pad_right` count letters too
 - `input` reads from keyboard: `read_line`, `ask`, `read_number`
 - `console` has colors and cursor: `color(red, green, blue)`, `background`, `reset`, `clear`, `move_to(column, row)`, `hide_cursor`, `show_cursor`.
   They write nothing when the output isn't console, `prepare()` says whether it is
@@ -520,8 +524,9 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `storage` keeps small texts for the next start of the program, for example settings or the best time: `Storage.open("my-game");`, `Storage.write("best", "19.8");`
   and `text, is_there := Storage.read("best");`. In Windows they are in `%APPDATA%`, on Linux in `~/.local/share` and in the browser in its storage
 - `draw` draws shapes, images and text without shaders, more is in [Drawing](#drawing). `png` reads PNG to pixels: `picture, error := Png.read(data);`
-- `font` reads fonts `.ttf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
-  Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.otf` and `.woff` aren't supported and the letters aren't moved closer to each other (kerning)
+- `font` reads fonts `.ttf` and `.otf` and draws their letters without the system: `face := Font.load(#embed "title.ttf");` and `letter := face.draw(352, 40.0);` has the pixels in `letter.alpha`.
+  Wrong file ends the program, for fonts from the user there is `face, error := Font.read(data);`. Files `.woff` aren't supported.
+  `face.kerning('A', 'V', 40.0)` says how much closer is the second letter to the first one, `Draw.text` and `Draw.text_width` use it with own font
 - `sound` plays sounds: `jump := Sound.load(#embed "jump.wav");` and `Sound.play(jump);`, more of them at once. `Sound.play(jump, volume = 0.5, pan = -1.0, speed = 1.2)` is quieter, on the left side and higher.
   - `music := Sound.play(song, loop = true);` returns the playing with `set_volume`, `set_pan`, `set_speed`, `pause`, `resume`, `stop`, `is_playing` and `wait`. `Sound.set_volume(0.5)` and `Sound.stop_all()` are for everything.
   - `Sound.tone(440.0, 0.2)` is tone without file and `Sound.make(samples, 48000)` is from own `float[..]`. Sound must exist until it's played, `clip.free()` stops it.
@@ -530,7 +535,7 @@ Files for import in folder `library/modules`, the build copies them to `modules`
   Blocks are copied to the clipboard as text, so they can be sent to someone.
   - `stream := Sound.stream();` is sound which the program counts while it plays. In every picture ask `count := stream.wanted();` how many pairs are missing and give them by `stream.add(samples);`, `float[..]` with left, right, left...
     Changes are heard after 0.08 seconds, `Sound.stream(0.04)` is faster, but slow picture makes gaps there. `stream.playing` has `set_volume`, `pause`, `resume` and `stop`, `stream.free()` ends it.
-  - Files are `.wav` with 8, 16, 24 or 32 bits or floats, mono or stereo. Wrong file ends the program, for files from the user is `clip, error := Sound.read(data);`. `.mp3` and `.ogg` aren't supported.
+  - Files are `.wav` with 8, 16, 24 or 32 bits or floats, or much smaller `.ogg` (Vorbis), mono or stereo. The whole `.ogg` is unpacked by `Sound.load`, song with three minutes takes about a second and 60 MB of memory. Wrong file ends the program, for files from the user is `clip, error := Sound.read(data);`. `.mp3` and `.ogg` with Opus aren't supported.
   - It needs no library on Linux, it talks with PulseAudio or PipeWire. Without them or without sound card is only nothing heard, `Sound.is_available()` says it. It can't be used in `#run` and with `--memory`.
   - The browser allows sound after the first click or key in the page. What should already play then continues from the right place.
   - The program doesn't wait for the end of sounds. `Sound.by_hand = true;` and `Sound.mix(samples);` give the mixed samples to the program instead of playing.
@@ -861,6 +866,8 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - The parameter can be `Range` (copy) or `*Range` (the original one), the loop is written the same way for both. Type with `operator free` needs `*Range` or `operator =`, also in `for value: &range`.
 - `operator []= :: (list: *List, index: s64, value: T) { }` is `list[0] = 5;`. With `operator []` it's also for `list[0] += 5;`, `list[0]++;`
   and `a[0], a[1] = a[1], a[0];`. The assigment has no value.
+- `operator [] * :: (list: *List, index: s64) -> *T { }` is address of the element. It's used for `list[0].x = 5;`, `&list[0]` and `list[0].items.add(5);`, because `operator []` gives only copy.
+  Without it is change of the copy error. `Array` has it, `Map` doesn't: read the value to variable, change it and write it back.
 - `operator + :: (a: Vector, b: Vector) -> Vector { }` defines operator, at least one side must be struct, union, array or string.
   Exact types are used first. Strings can be joined with `+` from prelude. `a + b + c` is one `join` with one block of memory
   and texts written next to each other (`"a" + "b"`) are joined already in compilation. `free(text.data)` frees the result. `+=` can't be defined.

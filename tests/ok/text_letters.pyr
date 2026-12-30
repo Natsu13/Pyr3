@@ -1,0 +1,67 @@
+//Big and small letters of all languages and work with whole letters
+String :: #import "string";
+Letters :: #import "letters";
+
+show :: (text: string) { print("[%s] ", text); }
+
+//Every letter goes there and back, only few have more letters with the same other size
+check_table :: (table: s32[..], is_lower: bool) {
+	count := 0;
+	other := 0;
+	last := 127;
+	is_sorted := true;
+	for row: 0..table.count / 4 - 1 {
+		if table[row * 4] <= last || table[row * 4 + 1] < table[row * 4] { is_sorted = false; }
+		last = table[row * 4 + 1];
+		letter := cast(s64) table[row * 4];
+		while letter <= last {
+			it := cast(rune) letter;
+			back := if is_lower then String.to_upper(String.to_lower(it)) else String.to_lower(String.to_upper(it));
+			if back != it { other++; }
+			count++;
+			letter += table[row * 4 + 2];
+		}
+	}
+	println("%s %d %d", is_sorted, count, other);
+}
+
+main :: () {
+	println(String.to_lower("PŘÍLIŠ ŽLUŤOUČKÝ KŮŇ, ÀÉÖÑ ΑΒΓΣ ПРИВЕТ ĲSSEL ẞ 日本 [@Z{`]"));
+	println(String.to_upper("příliš žluťoučký kůň, àéöñÿ αβγς привет straße 日本 [@z{`]"));
+	print("%c %c %c %c %c\n", String.to_upper('ž'), String.to_lower('Ž'), String.to_upper('a'), String.to_lower('7'), String.to_upper('ß'));
+	check_table(Letters.TO_LOWER, true);
+	check_table(Letters.TO_UPPER, false);
+
+	//Wrong bytes stay as they are, letters can have other count of bytes
+	wrong := substring("AŽ", 0, 2);
+	lower := String.to_lower(wrong);
+	println("%d %d %s", lower.count, cast(s64) lower[1] & 255, String.to_lower("") == "");
+	println("%d %d", "Ⱥı".count, String.to_lower("Ⱥ").count + String.to_upper("ı").count);
+
+	text := "Příliš žluťoučký kůň";
+	println("%d %d", text.count, String.count_letters(text));
+	for count: 0..4 { show(String.shorten(text, count)); }
+	show(String.shorten(text, 8));
+	show(String.shorten(text, 19));
+	show(String.shorten(text, 20));
+	show(String.shorten(text, 10, "..."));
+	show(String.shorten(text, 2, "..."));
+	println();
+	show(String.sub_letters(text, 1, 3));
+	show(String.sub_letters(text, 17, 10));
+	show(String.sub_letters(text, 50, 2));
+	show(String.sub_letters(text, 3, 0));
+	show(String.sub_letters(text, -5, 2));
+	println();
+
+	//e with accent written alone, thumb with color, family of three
+	joined := "é👍🏽👨‍👩‍👧x";
+	println("%d %d", joined.count, String.count_letters(joined));
+	show(String.shorten(joined, 3, ""));
+	show(String.sub_letters(joined, 1, 1));
+	println();
+	show(String.pad_left("žluť", 6));
+	show(String.pad_right("žluť", 6));
+	show(String.pad_left("žluťoučký", 3));
+	println();
+}

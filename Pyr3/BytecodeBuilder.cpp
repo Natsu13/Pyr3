@@ -2231,6 +2231,50 @@ BytecodeBuilder::Place BytecodeBuilder::place_of(AST_Expression* expression) {
 	interpret->fail(expression->token, "This is not variable");
 }
 
+//Value from operator [] is only copy, so for list[0].x = 5; is used address from operator [] *. Without it the change would be lost,
+//which is error when it's changed directly. Procedure which gets the address can only read it
+AST_Expression* BytecodeBuilder::with_place(AST_Expression* expression, bool is_changed) {
+	bool is_member = expression->type == AST_BINARY && ((AST_Binary*)expression)->operation == BINOP_DOT;
+	bool is_index = expression->type == AST_TYPE && (expression->flags & ARRAY_IDENT) && ((AST_Array*)expression)->size->type != AST_RANGE;
+	if (is_member || (is_index && types->type_of(((AST_Array*)expression)->point_to)->kind != AST_TYPE_STRUCT)) {
+		AST_Expression* inside = is_member ? ((AST_Binary*)expression)->left : ((AST_Array*)expression)->point_to;
+		AST_Expression* first = inside; //names of modules have no type
+		while (first->type == AST_BINARY && ((AST_Binary*)first)->operation == BINOP_DOT) first = ((AST_Binary*)first)->left;
+		if (first->type == AST_IDENT) return expression;
+		AST_Type* type = types->type_of(inside);
+		if (types->is_pointer(type) || !types->is_aggregate(type) || (is_index && types->is_view(type))) return expression;
+		auto changed = with_place(inside, is_changed);
+		if (changed == inside) return expression;
+		if (is_member) {
+			auto member = interpret->create<AST_Binary>(expression->token, expression->scope);
+			member->operation = BINOP_DOT;
+			member->left = changed;
+			member->right = ((AST_Binary*)expression)->right;
+			return member;
+		}
+		auto index = interpret->create<AST_Array>(expression->token, expression->scope);
+		index->flags |= ARRAY_IDENT;
+		index->point_to = changed;
+		index->size = ((AST_Array*)expression)->size;
+		return index;
+	}
+
+	if (is_index) {
+		auto index = (AST_Array*)expression;
+		auto procedure = types->find_setter(index, OPERATOR_INDEX_PLACE);
+		auto object = procedure != NULL ? with_place(index->point_to, is_changed) : NULL;
+		if (object != NULL && types->is_variable(object)) {
+			where = index->token;
+			int address = new_register();
+			emit(OP_MOVE, address, build_call_procedure(procedure, { make_unary(interpret, UNOP_REF, object, index->token), index->size }));
+			return make_unary(interpret, UNOP_DEF, hidden_variable(types->make_pointer(types->type_of(index)), address, index->token, index->scope), index->token);
+		}
+	}
+	bool is_call = expression->type == AST_UNARYOP && ((AST_Unary*)expression)->operation == UNOP_CALL;
+	if (is_changed && (is_index || is_call)) interpret->fail(expression->token, "This value is only copy, so the change would be lost");
+	return expression;
+}
+
 BytecodeBuilder::Place BytecodeBuilder::place_of_member(AST_Binary* binary) {
 	Place place;
 	place.type = types->type_of(binary);
@@ -3045,7 +3089,7 @@ int BytecodeBuilder::build_assigment(AST_Binary* binary) {
 				build_own_set((AST_Array*)targets[i], setter, hidden);
 				continue;
 			}
-			auto place = place_of(targets[i]);
+			auto place = place_of(with_place(targets[i], true));
 			if (types->needs_free(place.type)) build_free(load(place), place.type);
 			store(place, first + (int)i);
 		}
@@ -3062,7 +3106,7 @@ int BytecodeBuilder::build_assigment(AST_Binary* binary) {
 	if (binary->operation == BINOP_ASIGN) {
 		check_view(binary->right, type);
 		int value = keep_value(build_value(binary->right, type), binary->left);
-		auto place = place_of(binary->left);
+		auto place = place_of(with_place(binary->left, true));
 		if (types->needs_free(type)) build_free(load(place), type);
 		store(place, value);
 		return value;
@@ -3073,7 +3117,7 @@ int BytecodeBuilder::build_assigment(AST_Binary* binary) {
 	AST_Type* right_type = types->type_of(binary->right);
 	if (types->is_basic(type, AST_Type_f64) && types->can_convert(right_type, type, binary->right) != CONVERSION_NONE) right_type = type;
 	int right = keep_value(build_value(binary->right, right_type), binary->left);
-	auto place = place_of(binary->left);
+	auto place = place_of(with_place(binary->left, true));
 	where = binary->token;
 	int value = load(place);
 
@@ -3135,7 +3179,7 @@ int BytecodeBuilder::build_unary(AST_Unary* unary) {
 	case UNOP_VARIANT: return build_variant(type, types->find_variant(unary->left), unary->arguments->expressions[0]);
 	case UNOP_DEF:	return load(place_of(unary));
 	case UNOP_REF: {
-		auto place = place_of(unary->left);
+		auto place = place_of(with_place(unary->left, false));
 		if (place.offset == 0) return place.address;
 		int result = new_register();
 		emit(OP_OFFSET, result, place.address, constant(1), place.offset);
@@ -3169,7 +3213,7 @@ int BytecodeBuilder::build_unary(AST_Unary* unary) {
 		one->integer_value = 1;
 		return build_own_change((AST_Array*)unary->left, setter, unary->operation == UNOP_INCREMENT ? BINOP_PLUS : BINOP_MINUS, one, unary->token);
 	}
-	auto place = place_of(unary->left);
+	auto place = place_of(with_place(unary->left, true));
 	int value = load(place);
 	int old = value;
 	if (!unary->isPreppend && place.reg >= 0) {

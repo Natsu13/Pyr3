@@ -1767,7 +1767,7 @@ operator_for :: (node: *Node, first: *Node, second: *Node) -> *Node {
 	bindings: Array(*Binding);
 	pattern := params[0].type;
 	type := first;
-	if node.operation >= FOR_LOOP && node.operation <= COPY {	//original variable or its copy
+	if node.operation >= FOR_LOOP && node.operation <= INDEX_PLACE {	//original variable or its copy
 		type = without_pointer(type);
 		if pattern.kind == NodeKind.TYPE && pattern.type_kind == TypeKind.POINTER { pattern = pattern.type; }
 	}
@@ -1852,7 +1852,7 @@ is_owner :: (type: *Node, operation: s64) -> bool {
 	return false;
 }
 
-find_setter :: (index: *Node) -> *Node {
+find_setter :: (index: *Node, operation: s64 = INDEX_SET) -> *Node {
 	if is_failed || index.kind != NodeKind.TYPE || !has(index, IS_INDEX) || index.count_value.kind == NodeKind.RANGE { return 0; }
 	type := type_of(index.type);
 	if is_failed || type.type_kind != TypeKind.STRUCT { return 0; }
@@ -1860,7 +1860,7 @@ find_setter :: (index: *Node) -> *Node {
 	best_match := NO_CONVERSION;
 	find_operators();
 	for i: 0..operators.count - 1 {
-		if operators.data[i].operation != INDEX_SET { continue; }
+		if operators.data[i].operation != operation { continue; }
 		it := operator_for(operators.data[i], type, 0);
 		if it == 0 { continue; }
 		params := parameters(it.procedure);

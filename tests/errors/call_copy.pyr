@@ -1,0 +1,5 @@
+Point :: struct { x: s64; }
+make :: () -> Point { point: Point; return point; }
+main :: () {
+	make().x += 5;
+}

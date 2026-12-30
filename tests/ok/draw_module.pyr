@@ -162,6 +162,11 @@ main :: () {
 	read();
 	show("letter", 15, 45); show("hole", 26, 36); show("round", 58, 34); show("beside", 43, 19);
 	print("%.1f %.1f\n", Draw.text_width("AO A", 40), Draw.text_width("A", 1000));
+	//Pair AO is closer
+	kerned := Font.load(#embed "fonts/shapes_kern.ttf");
+	Draw.font(kerned);
+	print("%.1f %.1f\n", Draw.text_width("AO", 40), Draw.text_width("A\nO", 40));
+	Draw.font(shapes);
 	own := Draw.text_width("x", 40);
 	println(count_in(100, 10, 40, 40) > 30);
 	Draw.font();

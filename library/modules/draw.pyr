@@ -150,13 +150,16 @@ text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
 	left := start_x;
 	base := to_window_y(y) + real_size;
 	i := 0;
+	previous := 0;
 	while i < value.count {
 		start := i;
 		code: s64;
 		code, i = Font.next_letter(value, i);
-		if code == 10 { left = start_x; base += line_height(size) * camera_zoom; continue; }
+		if code == 10 { left = start_x; base += line_height(size) * camera_zoom; previous = 0; continue; }
 		if code < 32 { continue; }
 		it := find_letter(value, start, i - 1, code, number);
+		if previous != 0 { left += used_font.kerning(previous, code, real_size); }
+		previous = code;
 		if it.width > 0 {
 			side := cast(f64) ATLAS;
 			add_picture(atlas, round(left + it.left * scale), round(base + it.top * scale), it.width * scale, it.height * scale,
@@ -168,7 +171,7 @@ text :: (value: string, x: f64, y: f64, size: f64 = 20.0) {
 
 //Next texts have this font from module font, without it again the one from the system:
 //  title = Font.load(#embed "title.ttf");  Draw.font(title);
-//Letters which aren't in the font are from the system
+//Letters which aren't in the font are from the system, pairs as AV are closer to each other only with own font
 font :: () { system: Font.Face; used_font = system; }
 font :: (face: Font.Face) { used_font = face; }
 
@@ -180,12 +183,15 @@ text_width :: (value: string, size: f64 = 20.0) -> f64 {
 	result := cast(f64) 0.0;
 	width := cast(f64) 0.0;
 	i := 0;
+	previous := 0;
 	while i < value.count {
 		start := i;
 		code: s64;
 		code, i = Font.next_letter(value, i);
-		if code == 10 { width = 0.0; continue; }
+		if code == 10 { width = 0.0; previous = 0; continue; }
 		if code < 32 { continue; }
+		if previous != 0 { width += used_font.kerning(previous, code, size); }
+		previous = code;
 		width += find_letter(value, start, i - 1, code, number).advance * size / cast(f64) number;
 		result = max(result, width);
 	}

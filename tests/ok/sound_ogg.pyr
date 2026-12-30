@@ -1,0 +1,55 @@
+//Numbers of stereo.ogg are the same as from libvorbis. There are also pages of other thing and long packet on more pages, mono.ogg starts inside of a block and is compared with the sound before packing
+Sound :: #import "sound";
+
+STEREO :: #embed "sounds/stereo.ogg";
+MONO :: #embed "sounds/mono.ogg";
+
+show :: (clip: *Sound.Clip) {
+	loudest: f64 = 0.0;
+	sum: f64 = 0.0;
+	for value: clip.samples { loudest = max(loudest, abs(cast(f64) value)); sum += abs(cast(f64) value); }
+	print("%d x %d at %d, loudest %.3f, together %.1f:", clip.samples.count / clip.channels, clip.channels, clip.rate, loudest, sum);
+	for i: 0..7 { print(" %.3f", cast(f64) clip.samples[i * (clip.samples.count / 8)]); }
+	println();
+}
+
+main :: () {
+	stereo := Sound.load(STEREO);
+	show(&stereo);
+	mono := Sound.load(MONO);
+	show(&mono);
+	print("%.4f\n", mono.length());
+
+	Sound.by_hand = true;
+	playing := Sound.play(stereo);
+	samples: float[960];
+	blocks := 0;
+	while playing.is_playing() { Sound.mix(samples[0..959]); blocks++; }
+	println(blocks > 15 && blocks < 30);
+	stereo.free();
+
+	//The rest is missing, without the start is nothing there
+	half, half_error := Sound.read(STEREO[0..4999]);
+	println(half_error == "" && half.samples.count > 2000 && half.samples.count < 18000);
+	none, none_error := Sound.read(STEREO[0..999]);
+	println(none_error);
+	other, other_error := Sound.read(#embed "sounds/other.ogg");
+	println(other_error);
+
+	//No damaged byte may end the program
+	data: u8[];
+	data.count = MONO.count;
+	data.data = malloc(data.count);
+	defer free(data.data);
+	read := 0;
+	i := 0;
+	while i < data.count {
+		copy_memory(data.data, cast(ptr) MONO, data.count);
+		data[i] = cast(u8) (data[i] ^ 0x55);
+		if i % 3 == 0 { data.data[(i * 7) % data.count] = 0xFF; }
+		wrong, error := Sound.read(data);
+		if error == "" { read++; wrong.free(); }
+		i += 7;
+	}
+	println(read > 100);
+}

@@ -142,7 +142,7 @@ public:
 	bool needs_free(AST_Type* type) { return is_owner(type, OPERATOR_FREE); }
 	bool needs_copy(AST_Type* type) { return is_owner(type, OPERATOR_COPY) || is_owner(type, OPERATOR_FREE); }
 	bool has_owners = false;							//some type has operator free or =
-	AST_Procedure* find_setter(AST_Expression* index);	//operator []= for numbers[0] = 5, NULL for normal arrays
+	AST_Procedure* find_setter(AST_Expression* index, int operation = OPERATOR_INDEX_SET);	//operator []= for numbers[0] = 5, NULL for normal arrays. Also operator [] *
 	static bool is_typed_list(AST_Expression* expression);	//View { 1, 2 }
 	static bool is_list(AST_Expression* expression);			//{ 1, 2 }, its type is known only from the place where it's used
 	bool arrange_list(AST_Block* list, AST_Struct* type, vector<AST_Expression*>& values, bool with_error);	//to order of members, NULL is missing one

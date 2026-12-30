@@ -62,7 +62,7 @@ print_address :: (address: s64) -> bool {
 print_help :: () {
 	println("Usage: pyr [options] file.pyr [arguments of the program]");
 	println("  --build             create file.exe instead of run, --build=name.exe for other name");
-	println("                      --build=name.dll or name.so is library with procedures marked by #export, name.h is for C");
+	println("                      --build=name.dll or name.so is library with procedures marked by #export, name.h (and name.lib for .dll) is for C");
 	println("                      --build=name.js is the same for JavaScript");
 	println("  --test              run tests written as #test \"name\" { }, --test=name only this one");
 	println("  --run               with --test, run the program when all tests passed. The same way works --build");
@@ -265,7 +265,7 @@ main :: () {
 	}
 	else {
 		if !is_library && !ends_with(to_lower(exe), ".exe") { exe = concat(exe, ".exe"); }
-		if is_library { check_old_header(header_name(exe)); }
+		if is_library { check_old_header(header_name(exe)); check_old_lib(exe); }
 		written = full_path(exe) != full_path(exe_file()) && write_exe(exe, without_console);
 	}
 	if !written { print("File '"); print(exe); println("' can't be written"); exit(2); }
@@ -274,10 +274,23 @@ main :: () {
 		header := header_name(exe);
 		if !File.write(header, c_header) { println("File '%s' can't be written", header); exit(2); }
 		println("%s created", header);
+		if target_system == "Windows" {
+			lib := lib_name(exe);
+			if !File.write(lib, create_import_library(name_of(exe))) { println("File '%s' can't be written", lib); exit(2); }
+			println("%s created", lib);
+		}
 	}
 }
 
 header_name :: (library: string) -> string { return substring(library, 0, library.count - (if ends_with(to_lower(library), ".so") then 3 else 4)) + ".h"; }
+
+lib_name :: (library: string) -> string { return substring(library, 0, library.count - 4) + ".lib"; }
+check_old_lib :: (library: string) {
+	old, ok := File.read(lib_name(library));
+	if !ok || contains(old, "\0" + name_of(library) + "\0") { return; }
+	println("File '%s' isn't for '%s', so the library can't be next to it", lib_name(library), name_of(library));
+	exit(2);
+}
 
 //It isn't rewritten when somebody else made it
 check_old_header :: (name: string) {

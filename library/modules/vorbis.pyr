@@ -1,0 +1,924 @@
+//Reads sounds .ogg with Vorbis, Sound.load uses it:
+//  sound, error := Vorbis.read(#embed "music.ogg");
+//  sound.samples has numbers from -1 to 1, with two channels is it left, right, left...  free(sound.samples.data);
+//Other sounds which can be in .ogg (Opus, FLAC, Speex) aren't supported
+
+#import "math";
+#import "arrays";
+
+Decoded :: struct {
+	samples: float[];
+	channels: s64;		//1 or 2
+	rate: s64;
+}
+
+//Damaged part of the sound is silent or skipped, error is only when there is nothing to play
+read :: (data: u8[..]) -> Decoded, string #must {
+	empty: Decoded;
+	it: Decoder;
+	defer free_decoder(&it);
+	error := read_pages(&it, data);
+	if error == "" { error = read_first(&it); }
+	if error == "" && !read_setup(&it) { error = "Sound .ogg is damaged"; }
+	if error != "" { return empty, error; }
+	prepare(&it);
+	for i: 3..it.packets.count - 1 {
+		if read_block(&it, it.packets[i]) { add_output(&it); }
+		if it.packets[i].position >= 0 { set_position(&it, it.packets[i]); }
+	}
+
+	//Blocks have only some sizes, so the sound can start and end inside of them
+	count := it.output.count / it.channels;
+	end := if it.end >= 0 then min(it.end, count) else count;
+	start := min(it.start, end);
+	result: Decoded;
+	result.channels = it.channels;
+	result.rate = it.rate;
+	result.samples.count = (end - start) * it.channels;
+	it.output.reserve(1);
+	result.samples.data = it.output.data;
+	if start > 0 { for i: 0..result.samples.count - 1 { result.samples.data[i] = it.output.data[start * it.channels + i]; } }
+	it.output.data = 0;
+	it.output.count = 0;
+	return result, "";
+}
+
+
+MOST_CHANNELS :: 2;
+MOST_VALUES :: 0x400000;	//in all books together, damaged file could want all the memory
+FAST_BITS :: 10;
+
+Packet :: struct {
+	start: s64;			//in bytes
+	count: s64;
+	position: s64;		//how many samples should be at its end, -1 when it isn't known
+	is_last: bool;
+}
+
+//Codes with different lengths, every one is number or more numbers
+Book :: struct {
+	size: s64;			//of one group of numbers
+	entries: s64;
+	nodes: Array(s32);	//two for every place, 0 is nothing, positive is next place and negative is -1 - number
+	fast: Array(s32);	//for the first bits: number * 64 + length, or -1 - place in nodes
+	values: Array(float);
+}
+
+Floor :: struct {
+	part_count: s64;
+	parts: s64[32];		//which class
+	sizes: s64[16];
+	bits: s64[16];
+	main_books: s64[16];
+	books: s64[128];	//8 for every class, -1 is zero
+	multiplier: s64;
+	count: s64;
+	x: s64[256];
+	order: s64[256];	//from the left
+	low: s64[256];		//neighbours from the ones before
+	high: s64[256];
+}
+
+Residue :: struct {
+	kind: s64;
+	start: s64;
+	end: s64;
+	part_size: s64;
+	class_count: s64;
+	class_book: s64;
+	books: s64[512];	//8 for every class, -1 is nothing
+}
+
+Mapping :: struct {
+	part_count: s64;
+	step_count: s64;
+	loud: s64[256];		//two channels are stored as louder one and difference
+	other: s64[256];
+	parts: s64[2];		//of channels
+	floors: s64[16];
+	residues: s64[16];
+}
+
+Mode :: struct { is_long: bool; mapping: s64; }
+
+//Transform for one size of the block
+Transform :: struct {
+	size: s64;
+	turns: Array(f64);	//cos, sin
+	steps: Array(f64);
+	window: Array(f64);
+}
+
+Decoder :: struct {
+	bytes: Array(u8);	//of all packets
+	packets: Array(Packet);
+	at: s64;			//in bits
+	end_at: s64;
+	is_end: bool;		//more was read than there is
+	channels: s64;
+	rate: s64;
+	sizes: s64[2];
+	value_count: s64;
+	books: Array(Book);
+	floors: Array(Floor);
+	residues: Array(Residue);
+	mappings: Array(Mapping);
+	modes: Array(Mode);
+
+	transforms: Transform[2];
+	classes: Array(s64);
+	heights: s64[512];	//256 for every channel
+	is_used: bool[2];
+	lines: Array(f64);	//for every channel half of the longest block
+	blocks: Array(f64);	//and the whole one
+	last: Array(f64);	//second half of the previous block
+	work: Array(f64);
+	levels: f64[256];
+	size: s64;			//of this block and of the previous one
+	last_size: s64;
+	output: Array(float);
+	start: s64;
+	end: s64;
+	base: s64;
+	has_base: bool;
+}
+
+free_decoder :: (it: *Decoder) {
+	it.bytes.free();
+	it.packets.free();
+	for *book: it.books { book.nodes.free(); book.fast.free(); book.values.free(); }
+	it.books.free();
+	it.floors.free();
+	it.residues.free();
+	it.mappings.free();
+	it.modes.free();
+	for *transform: it.transforms { transform.turns.free(); transform.steps.free(); transform.window.free(); }
+	it.classes.free();
+	it.lines.free();
+	it.blocks.free();
+	it.last.free();
+	it.work.free();
+	it.output.free();
+}
+
+// ---------------------------------------- pages
+number_at :: (data: u8[..], place: s64, size: s64) -> s64 {
+	if place + size > data.count { return 0; }
+	result := 0;
+	for i: 0..size - 1 { result |= cast(s64) data[place + i] << (i * 8); }
+	return result;
+}
+
+is_text :: (data: u8[..], place: s64, text: string) -> bool {
+	if place + text.count > data.count { return false; }
+	for i: 0..text.count - 1 { if data[place + i] != cast(u8) text[i] { return false; } }
+	return true;
+}
+
+//Packets can continue on the next page, there can be also pages of other things
+read_pages :: (it: *Decoder, data: u8[..]) -> string {
+	if !is_text(data, 0, "OggS") { return "It isn't sound .ogg"; }
+	it.bytes.reserve(data.count + 8);
+	place := 0;
+	number := -1;
+	start := 0;
+	is_open := false;
+	while place + 27 <= data.count {
+		if !is_text(data, place, "OggS") { place++; continue; }
+		flags := cast(s64) data[place + 5];
+		position := number_at(data, place + 6, 8);
+		own := number_at(data, place + 14, 4);
+		count := cast(s64) data[place + 26];
+		sizes := place + 27;
+		at := sizes + count;
+		if at > data.count { break; }
+		if number == -1 && at + 7 <= data.count && data[at] == 1 && is_text(data, at + 1, "vorbis") { number = own; }
+		whole := 0;
+		for i: 0..count - 1 { whole += cast(s64) data[sizes + i]; }
+		if own != number { place = at + whole; continue; }
+
+		if (flags & 1) == 0 || !is_open { it.bytes.count = start; }		//the rest of the last one is lost
+		is_skipped := (flags & 1) != 0 && !is_open;
+		is_open = false;
+		last := -1;
+		for i: 0..count - 1 {
+			size := cast(s64) data[sizes + i];
+			part := min(size, data.count - at);
+			if part > 0 && !is_skipped {
+				copy_memory(it.bytes.data + it.bytes.count, cast(*u8) data + at, part);
+				it.bytes.count += part;
+			}
+			at += size;
+			if at > data.count { break; }
+			is_open = size == 255;
+			if is_open { continue; }
+			if !is_skipped {
+				packet: Packet = { start, it.bytes.count - start, -1, false };
+				last = it.packets.count;
+				it.packets.add(packet);
+				start = it.bytes.count;
+			}
+			is_skipped = false;
+		}
+		if is_skipped { is_open = false; }
+		if last >= 0 { it.packets.data[last].position = position; it.packets.data[last].is_last = (flags & 4) != 0; }
+		if (flags & 4) != 0 { break; }
+		place = at;
+	}
+	if number == -1 { return "This kind of .ogg isn't supported, it must be Vorbis"; }
+	if it.packets.count < 3 { return "Sound .ogg isn't whole"; }
+	it.bytes.count = start;
+	for 1..8 { it.bytes.add(0); }		//8 bytes are read at once
+	return "";
+}
+
+// ---------------------------------------- bits
+open :: (it: *Decoder, packet: Packet) {
+	it.at = packet.start * 8;
+	it.end_at = it.at + packet.count * 8;
+	it.is_end = false;
+}
+
+peek :: (it: *Decoder) -> s64 {
+	from: *s64 = cast(ptr) (it.bytes.data + (it.at >> 3));
+	return *from >> (it.at & 7);
+}
+
+//At most 32
+bits :: (it: *Decoder, count: s64) -> s64 {
+	if it.at + count > it.end_at { it.is_end = true; it.at = it.end_at; return 0; }
+	result := peek(it) & ((1 << count) - 1);
+	it.at += count;
+	return result;
+}
+flag :: (it: *Decoder) -> bool { return bits(it, 1) != 0; }
+
+//How many bits has the number
+size_of :: (value: s64) -> s64 {
+	result := 0;
+	while value > 0 { result++; value = value >> 1; }
+	return result;
+}
+
+//Returns -1 at the end or for wrong code
+code :: (it: *Decoder, book: *Book) -> s64 {
+	if it.at >= it.end_at { it.is_end = true; return -1; }
+	next := peek(it);
+	found := cast(s64) book.fast.data[next & ((1 << FAST_BITS) - 1)];
+	if found >= 0 {
+		it.at += found & 63;
+		if it.at > it.end_at { it.is_end = true; return -1; }
+		return found >> 6;
+	}
+	place := -1 - found;
+	it.at += FAST_BITS;
+	while it.at < it.end_at {
+		child := cast(s64) book.nodes.data[place * 2 + (peek(it) & 1)];
+		it.at++;
+		if child < 0 { return -1 - child; }
+		if child == 0 { break; }
+		place = child;
+	}
+	it.is_end = true;
+	return -1;
+}
+
+// ---------------------------------------- start of the file
+read_first :: (it: *Decoder) -> string {
+	open(it, it.packets[0]);
+	it.at += 56;
+	version := bits(it, 32);
+	it.channels = bits(it, 8);
+	it.rate = bits(it, 32);
+	it.at += 96;
+	it.sizes[0] = 1 << bits(it, 4);
+	it.sizes[1] = 1 << bits(it, 4);
+	if it.is_end || version != 0 || it.rate < 1 || it.sizes[0] < 64 || it.sizes[1] > 8192 || it.sizes[0] > it.sizes[1] { return "Sound .ogg is damaged"; }
+	if it.channels < 1 || it.channels > MOST_CHANNELS { return "Sound can have only one or two channels"; }
+	return "";
+}
+
+read_setup :: (it: *Decoder) -> bool {
+	packet := it.packets[2];		//the second one has only texts
+	if packet.count < 7 || it.bytes[packet.start] != 5 { return false; }
+	open(it, packet);
+	it.at += 56;
+	for 0..bits(it, 8) {
+		book: Book;
+		is_right := read_book(it, &book);
+		it.books.add(book);
+		if !is_right { return false; }
+	}
+	for 0..bits(it, 6) { if bits(it, 16) != 0 { return false; } }
+	for 0..bits(it, 6) {
+		floor: Floor;
+		if !read_floor(it, &floor) { return false; }
+		it.floors.add(floor);
+	}
+	for 0..bits(it, 6) {
+		residue: Residue;
+		if !read_residue(it, &residue) { return false; }
+		it.residues.add(residue);
+	}
+	for 0..bits(it, 6) {
+		mapping: Mapping;
+		if !read_mapping(it, &mapping) { return false; }
+		it.mappings.add(mapping);
+	}
+	for 0..bits(it, 6) {
+		mode: Mode;
+		mode.is_long = flag(it);
+		if bits(it, 32) != 0 { return false; }
+		mode.mapping = bits(it, 8);
+		if mode.mapping >= it.mappings.count { return false; }
+		it.modes.add(mode);
+	}
+	return flag(it) && !it.is_end;
+}
+
+read_book :: (it: *Decoder, book: *Book) -> bool {
+	if bits(it, 24) != 0x564342 { return false; }
+	book.size = bits(it, 16);
+	book.entries = bits(it, 24);
+	if book.entries == 0 { return false; }
+	it.value_count += book.entries * max(book.size, 1);
+	if it.value_count > MOST_VALUES { return false; }
+
+	lengths: Array(u8);
+	defer lengths.free();
+	lengths.reserve(book.entries);
+	if flag(it) {	//sorted from the shortest
+		length := bits(it, 5) + 1;
+		while lengths.count < book.entries {
+			count := bits(it, size_of(book.entries - lengths.count));
+			if it.is_end || length > 32 || lengths.count + count > book.entries { return false; }
+			for 1..count { lengths.add(cast(u8) length); }
+			length++;
+		}
+	}
+	else {
+		has_unused := flag(it);
+		for 1..book.entries {
+			is_used := !has_unused || flag(it);
+			lengths.add(cast(u8) (if is_used then bits(it, 5) + 1 else 0));
+			if it.is_end { return false; }
+		}
+	}
+	if !make_codes(book, lengths) { return false; }
+
+	kind := bits(it, 4);
+	if kind == 0 { return !it.is_end; }
+	if kind > 2 || book.size == 0 { return false; }
+	least := float_at(it);
+	step := float_at(it);
+	value_bits := bits(it, 4) + 1;
+	is_sum := flag(it);
+	count := book.entries * book.size;
+	if kind == 1 {		//all combinations of these numbers
+		count = 1;
+		while is_power_in(count + 1, book.size, book.entries) { count++; }
+	}
+	numbers: Array(f64);
+	defer numbers.free();
+	for 1..count {
+		numbers.add(cast(f64) bits(it, value_bits) * step + least);
+		if it.is_end { return false; }
+	}
+	book.values.reserve(book.entries * book.size);
+	for entry: 0..book.entries - 1 {
+		last: f64 = 0.0;
+		divisor := 1;
+		for i: 0..book.size - 1 {
+			value := numbers[if kind == 1 then entry / divisor % count else entry * book.size + i] + last;
+			if is_sum { last = value; }
+			if kind == 1 && divisor <= book.entries { divisor *= count; }
+			book.values.add(cast(float) value);
+		}
+	}
+	return true;
+}
+
+is_power_in :: (value: s64, power: s64, most: s64) -> bool {
+	result := 1;
+	for 1..power {
+		result *= value;
+		if result > most { return false; }
+	}
+	return true;
+}
+
+float_at :: (it: *Decoder) -> f64 {
+	value := bits(it, 32);
+	number := cast(f64) (value & 0x1FFFFF);
+	if (value >> 31 & 1) != 0 { number = -number; }
+	exponent := (value >> 21 & 1023) - 788;
+	while exponent > 0 { number *= 2.0; exponent--; }
+	while exponent < 0 { number /= 2.0; exponent++; }
+	return number;
+}
+
+//Every code is the first free one with this length
+make_codes :: (book: *Book, lengths: Array(u8)) -> bool {
+	free_codes: s64[33];		//-1 is none
+	for *it: free_codes { *it = -1; }
+	book.nodes.add(0);
+	book.nodes.add(0);
+	used := 0;
+	only := 0;
+	for i: 0..lengths.count - 1 {
+		length := cast(s64) lengths[i];
+		if length == 0 { continue; }
+		value := 0;
+		if used == 0 { for q: 1..length { free_codes[q] = 1 << (32 - q); } }
+		else {
+			from := length;
+			while from > 0 && free_codes[from] == -1 { from--; }
+			if from == 0 { return false; }		//there are too many of them
+			value = free_codes[from];
+			free_codes[from] = -1;
+			for q: from + 1..length { free_codes[q] = value + (1 << (32 - q)); }
+		}
+		used++;
+		only = i;
+		place := 0;
+		for q: 1..length {
+			at := place * 2 + (value >> (32 - q) & 1);
+			if q == length { book.nodes[at] = cast(s32) (-1 - i); break; }
+			if book.nodes[at] == 0 {
+				book.nodes[at] = cast(s32) (book.nodes.count / 2);
+				book.nodes.add(0);
+				book.nodes.add(0);
+			}
+			place = cast(s64) book.nodes[at];
+		}
+	}
+	if used == 1 { for *it: book.nodes { if *it == 0 { *it = cast(s32) (-1 - only); } } }		//one number doesn't need any code, but it has it
+
+	book.fast.reserve(1 << FAST_BITS);
+	for i: 0..(1 << FAST_BITS) - 1 {
+		place := 0;
+		result := -1;
+		for q: 0..FAST_BITS - 1 {
+			child := cast(s64) book.nodes[place * 2 + (i >> q & 1)];
+			if child < 0 { result = (-1 - child) * 64 + q + 1; break; }
+			if child == 0 { place = -1; break; }
+			place = child;
+		}
+		if result == -1 { result = -1 - (if place == -1 then add_wrong(book) else place); }
+		book.fast.add(cast(s32) result);
+	}
+	return true;
+}
+
+//Place where every way is wrong
+add_wrong :: (book: *Book) -> s64 {
+	count := book.nodes.count / 2;
+	if count > 1 && book.nodes[count * 2 - 1] == 0 && book.nodes[count * 2 - 2] == 0 { return count - 1; }
+	book.nodes.add(0);
+	book.nodes.add(0);
+	return count;
+}
+
+read_floor :: (it: *Decoder, floor: *Floor) -> bool {
+	if bits(it, 16) != 1 { return false; }		//the other kind was only in the first trials
+	floor.part_count = bits(it, 5);
+	most := -1;
+	for i: 0..floor.part_count - 1 {
+		floor.parts[i] = bits(it, 4);
+		most = max(most, floor.parts[i]);
+	}
+	for i: 0..most {
+		floor.sizes[i] = bits(it, 3) + 1;
+		floor.bits[i] = bits(it, 2);
+		if floor.bits[i] != 0 {
+			floor.main_books[i] = bits(it, 8);
+			if floor.main_books[i] >= it.books.count { return false; }
+		}
+		for q: 0..(1 << floor.bits[i]) - 1 {
+			floor.books[i * 8 + q] = bits(it, 8) - 1;
+			if floor.books[i * 8 + q] >= it.books.count { return false; }
+		}
+	}
+	floor.multiplier = bits(it, 2) + 1;
+	range := bits(it, 4);
+	floor.x[1] = 1 << range;
+	floor.count = 2;
+	for i: 0..floor.part_count - 1 {
+		for 1..floor.sizes[floor.parts[i]] {
+			if floor.count == 256 { return false; }
+			floor.x[floor.count] = bits(it, range);
+			floor.count++;
+		}
+	}
+	for i: 0..floor.count - 1 {
+		place := i;
+		while place > 0 && floor.x[floor.order[place - 1]] > floor.x[i] { floor.order[place] = floor.order[place - 1]; place--; }
+		floor.order[place] = i;
+		if place > 0 && floor.x[floor.order[place - 1]] == floor.x[i] { return false; }
+		if i < 2 { continue; }
+		floor.low[i] = floor.order[place - 1];
+		floor.high[i] = floor.order[place + 1];
+	}
+	return !it.is_end;
+}
+
+read_residue :: (it: *Decoder, residue: *Residue) -> bool {
+	residue.kind = bits(it, 16);
+	residue.start = bits(it, 24);
+	residue.end = bits(it, 24);
+	residue.part_size = bits(it, 24) + 1;
+	residue.class_count = bits(it, 6) + 1;
+	residue.class_book = bits(it, 8);
+	if residue.kind > 2 || residue.end < residue.start || residue.class_book >= it.books.count || it.books[residue.class_book].size == 0 { return false; }
+	used: s64[64];
+	for i: 0..residue.class_count - 1 {
+		used[i] = bits(it, 3);
+		if flag(it) { used[i] |= bits(it, 5) << 3; }
+	}
+	for i: 0..residue.class_count - 1 {
+		for q: 0..7 {
+			residue.books[i * 8 + q] = -1;
+			if (used[i] >> q & 1) == 0 { continue; }
+			book := bits(it, 8);
+			if book >= it.books.count || it.books[book].values.count == 0 { return false; }
+			residue.books[i * 8 + q] = book;
+		}
+	}
+	return !it.is_end;
+}
+
+read_mapping :: (it: *Decoder, mapping: *Mapping) -> bool {
+	if bits(it, 16) != 0 { return false; }
+	mapping.part_count = if flag(it) then bits(it, 4) + 1 else 1;
+	if flag(it) {
+		mapping.step_count = bits(it, 8) + 1;
+		size := size_of(it.channels - 1);
+		for i: 0..mapping.step_count - 1 {
+			mapping.loud[i] = bits(it, size);
+			mapping.other[i] = bits(it, size);
+			if mapping.loud[i] == mapping.other[i] || mapping.loud[i] >= it.channels || mapping.other[i] >= it.channels { return false; }
+		}
+	}
+	if bits(it, 2) != 0 { return false; }
+	if mapping.part_count > 1 {
+		for i: 0..it.channels - 1 {
+			mapping.parts[i] = bits(it, 4);
+			if mapping.parts[i] >= mapping.part_count { return false; }
+		}
+	}
+	for i: 0..mapping.part_count - 1 {
+		bits(it, 8);
+		mapping.floors[i] = bits(it, 8);
+		mapping.residues[i] = bits(it, 8);
+		if mapping.floors[i] >= it.floors.count || mapping.residues[i] >= it.residues.count { return false; }
+	}
+	return !it.is_end;
+}
+
+add_zeros :: (list: *Array(f64), count: s64) {
+	list.reserve(count);
+	for i: 0..count - 1 { list.add(0.0); }
+}
+
+prepare :: (it: *Decoder) {
+	half := it.sizes[1] / 2;
+	add_zeros(&it.lines, half * it.channels);
+	add_zeros(&it.blocks, half * 2 * it.channels);
+	add_zeros(&it.last, half * it.channels);
+	add_zeros(&it.work, half * 2);
+	for i: 0..255 { it.levels[i] = exp(cast(f64) (255 - i) * -0.0629613086891); }		//256 steps to the smallest one, 0.00000010649863
+	it.end = -1;
+	for *transform, i: it.transforms {
+		size := it.sizes[i];
+		transform.size = size;
+		for q: 0..size / 4 - 1 {
+			angle := -PI * cast(f64) (8 * q + 1) / cast(f64) (size * 4);
+			transform.turns.add(cos(angle));
+			transform.turns.add(sin(angle));
+		}
+		for q: 0..size / 8 - 1 {
+			angle := -TAU * cast(f64) q / cast(f64) (size / 4);
+			transform.steps.add(cos(angle));
+			transform.steps.add(sin(angle));
+		}
+		for q: 0..size / 2 - 1 {
+			value := sin(PI * (cast(f64) q + 0.5) / cast(f64) size);
+			transform.window.add(sin(PI / 2.0 * value * value));
+		}
+	}
+}
+
+// ---------------------------------------- sound
+//Result is in blocks, false when nothing is there
+read_block :: (it: *Decoder, packet: Packet) -> bool {
+	open(it, packet);
+	if flag(it) { return false; }
+	number := bits(it, size_of(it.modes.count - 1));
+	if it.is_end || number >= it.modes.count { return false; }
+	mode := it.modes[number];
+	mapping := it.mappings.data + mode.mapping;
+	size := it.sizes[if mode.is_long then 1 else 0];
+	half := size / 2;
+	most := it.sizes[1] / 2;
+	is_last_long := true;
+	is_next_long := true;
+	if mode.is_long { is_last_long = flag(it); is_next_long = flag(it); }
+
+	has_lines: bool[2];
+	for channel: 0..it.channels - 1 {
+		it.is_used[channel] = read_heights(it, it.floors.data + mapping.floors[mapping.parts[channel]], channel);
+		has_lines[channel] = it.is_used[channel];
+	}
+	for i: 0..mapping.step_count - 1 {
+		if has_lines[mapping.loud[i]] || has_lines[mapping.other[i]] { has_lines[mapping.loud[i]] = true; has_lines[mapping.other[i]] = true; }
+	}
+	for i: 0..it.lines.count - 1 { it.lines.data[i] = 0.0; }
+	it.is_end = false;
+	for part: 0..mapping.part_count - 1 {
+		channels: s64[2];
+		count := 0;
+		for channel: 0..it.channels - 1 { if mapping.parts[channel] == part { channels[count] = channel; count++; } }
+		if count > 0 { read_lines(it, it.residues.data + mapping.residues[part], channels, count, has_lines, half); }
+	}
+
+	for << i: 0..mapping.step_count - 1 {
+		loud := it.lines.data + mapping.loud[i] * most;
+		other := it.lines.data + mapping.other[i] * most;
+		for q: 0..half - 1 {
+			a := loud[q];
+			b := other[q];
+			if b > 0.0 { other[q] = if a > 0.0 then a - b else a + b; }
+			else { other[q] = a; loud[q] = if a > 0.0 then a + b else a - b; }
+		}
+	}
+
+	for channel: 0..it.channels - 1 {
+		block := it.blocks.data + channel * most * 2;
+		if !it.is_used[channel] { for i: 0..size - 1 { block[i] = 0.0; } continue; }
+		lines := it.lines.data + channel * most;
+		draw_floor(it, it.floors.data + mapping.floors[mapping.parts[channel]], channel, lines, half);
+		transform_block(it, &it.transforms[if mode.is_long then 1 else 0], lines, block);
+		put_window(it, block, size, if is_last_long then size else it.sizes[0], true);
+		put_window(it, block, size, if is_next_long then size else it.sizes[0], false);
+	}
+	it.size = size;
+	return true;
+}
+
+read_heights :: (it: *Decoder, floor: *Floor, channel: s64) -> bool {
+	if it.is_end || !flag(it) { return false; }
+	heights := &it.heights[channel * 256];
+	range := range_of(floor);
+	heights[0] = bits(it, size_of(range - 1));
+	heights[1] = bits(it, size_of(range - 1));
+	at := 2;
+	for i: 0..floor.part_count - 1 {
+		kind := floor.parts[i];
+		value := 0;
+		if floor.bits[kind] != 0 { value = code(it, it.books.data + floor.main_books[kind]); }
+		if it.is_end { return false; }
+		for 1..floor.sizes[kind] {
+			book := floor.books[kind * 8 + (value & ((1 << floor.bits[kind]) - 1))];
+			value = value >> floor.bits[kind];
+			heights[at] = if book >= 0 then code(it, it.books.data + book) else 0;
+			at++;
+		}
+		if it.is_end { return false; }
+	}
+	return !it.is_end;
+}
+
+range_of :: (floor: *Floor) -> s64 {
+	return if floor.multiplier == 1 then 256 else if floor.multiplier == 2 then 128 else if floor.multiplier == 3 then 86 else 64;
+}
+
+//The loudness goes by straight lines between points, their heights are only differences from the line which was there before
+draw_floor :: (it: *Decoder, floor: *Floor, channel: s64, lines: *f64, half: s64) {
+	heights := &it.heights[channel * 256];
+	range := range_of(floor);
+	is_point: bool[256];
+	is_point[0] = true;
+	is_point[1] = true;
+	for i: 2..floor.count - 1 {
+		low := floor.low[i];
+		high := floor.high[i];
+		move := (heights[high] - heights[low]);
+		moved := abs(move) * (floor.x[i] - floor.x[low]) / (floor.x[high] - floor.x[low]);
+		guess := heights[low] + (if move < 0 then -moved else moved);
+		value := heights[i];
+		if value == 0 { heights[i] = guess; continue; }
+		is_point[low] = true;
+		is_point[high] = true;
+		is_point[i] = true;
+		above := range - guess;
+		if value >= min(above, guess) * 2 { heights[i] = if above > guess then value else guess - value + above - 1; }
+		else { heights[i] = if (value & 1) != 0 then guess - (value + 1) / 2 else guess + value / 2; }
+	}
+	x := 0;
+	y := heights[0] * floor.multiplier;
+	for i: 1..floor.count - 1 {
+		point := floor.order[i];
+		if !is_point[point] { continue; }
+		next := heights[point] * floor.multiplier;
+		draw_level(it, lines, half, x, y, floor.x[point], next);
+		x = floor.x[point];
+		y = next;
+	}
+	draw_level(it, lines, half, x, y, max(half, x), y);
+}
+
+draw_level :: (it: *Decoder, lines: *f64, half: s64, x: s64, y: s64, end_x: s64, end_y: s64) {
+	width := end_x - x;
+	if width <= 0 { return; }
+	base := (end_y - y) / width;
+	step := if end_y < y then base - 1 else base + 1;
+	rest := abs(end_y - y) - abs(base) * width;
+	error := 0;
+	for i: x..min(end_x, half) - 1 {
+		lines[i] = lines[i] * it.levels[min(max(y, 0), 255)];
+		error += rest;
+		if error >= width { error -= width; y += step; } else { y += base; }
+	}
+}
+
+read_lines :: (it: *Decoder, residue: *Residue, channels: s64[2], count: s64, has_lines: bool[2], half: s64) {
+	is_mixed := residue.kind == 2;		//numbers of channels take turns
+	size := half;
+	lists := count;
+	if is_mixed {
+		is_any := false;
+		for i: 0..count - 1 { if has_lines[channels[i]] { is_any = true; } }
+		if !is_any { return; }
+		size = half * count;
+		lists = 1;
+	}
+	start := min(residue.start, size);
+	parts := (min(residue.end, size) - start) / residue.part_size;
+	class_book := it.books.data + residue.class_book;
+	row := parts + class_book.size;
+	it.classes.reserve(row * lists);
+	most := it.sizes[1] / 2;
+	for pass: 0..7 {
+		part := 0;
+		while part < parts {
+			if pass == 0 {
+				for i: 0..lists - 1 {
+					if !is_mixed && !has_lines[channels[i]] { continue; }
+					value := code(it, class_book);
+					if value < 0 { return; }
+					for << q: 0..class_book.size - 1 {
+						it.classes.data[i * row + part + q] = value % residue.class_count;
+						value /= residue.class_count;
+					}
+				}
+			}
+			for 1..min(class_book.size, parts - part) {
+				for i: 0..lists - 1 {
+					if !is_mixed && !has_lines[channels[i]] { continue; }
+					number := residue.books[it.classes.data[i * row + part] * 8 + pass];
+					if number < 0 { continue; }
+					place := start + part * residue.part_size;
+					lines := it.lines.data + channels[i] * most;
+					if !is_mixed || count == 1 { read_part(it, it.books.data + number, lines + place, residue.part_size, residue.kind == 0); }
+					else { read_mixed(it, it.books.data + number, place, residue.part_size); }
+					if it.is_end { return; }
+				}
+				part++;
+			}
+		}
+	}
+}
+
+read_part :: (it: *Decoder, book: *Book, lines: *f64, size: s64, is_spread: bool) {
+	count := size / book.size;
+	for i: 0..(if is_spread then count else (size + book.size - 1) / book.size) - 1 {
+		entry := code(it, book);
+		if entry < 0 { return; }
+		values := book.values.data + entry * book.size;
+		if is_spread { for q: 0..book.size - 1 { at := i + q * count; lines[at] = lines[at] + cast(f64) values[q]; } }
+		else {
+			at := i * book.size;
+			for q: 0..min(book.size, size - at) - 1 { lines[at + q] = lines[at + q] + cast(f64) values[q]; }
+		}
+	}
+}
+
+//The first number is for the left side, the second one for the right side
+read_mixed :: (it: *Decoder, book: *Book, place: s64, size: s64) {
+	most := it.sizes[1] / 2;
+	lines := it.lines.data;
+	end := place + size;
+	while place < end {
+		entry := code(it, book);
+		if entry < 0 { return; }
+		values := book.values.data + entry * book.size;
+		for q: 0..min(book.size, end - place) - 1 {
+			at := (place & 1) * most + (place >> 1);
+			lines[at] = lines[at] + cast(f64) values[q];
+			place++;
+		}
+	}
+}
+
+//From loudness of tones to the sound, by fast Fourier transform with a quarter of the size
+transform_block :: (it: *Decoder, transform: *Transform, lines: *f64, block: *f64) {
+	half := transform.size / 2;
+	count := half / 2;
+	turns := transform.turns.data;
+	steps := transform.steps.data;
+	work := it.work.data;
+	reversed := 0;
+	for i: 0..count - 1 {
+		a := lines[i * 2];
+		b := lines[half - 1 - i * 2];
+		work[reversed * 2] = a * turns[i * 2] - b * turns[i * 2 + 1];
+		work[reversed * 2 + 1] = a * turns[i * 2 + 1] + b * turns[i * 2];
+		bit := count >> 1;
+		while (reversed & bit) != 0 { reversed = reversed ^ bit; bit = bit >> 1; }
+		reversed = reversed | bit;
+	}
+	size := 1;
+	while size < count {
+		skip := count / size / 2;
+		for i: 0..size - 1 {
+			c := steps[i * skip * 2];
+			s := steps[i * skip * 2 + 1];
+			at := work + i * 2;
+			end := work + count * 2;
+			while at < end {
+				other := at + size * 2;
+				x := other[0] * c - other[1] * s;
+				y := other[0] * s + other[1] * c;
+				other[0] = at[0] - x;
+				other[1] = at[1] - y;
+				at[0] = at[0] + x;
+				at[1] = at[1] + y;
+				at = at + size * 4;
+			}
+		}
+		size *= 2;
+	}
+	//One half of the block is mirrored to the other one
+	for i: 0..count - 1 {
+		x := work[i * 2] * turns[i * 2] - work[i * 2 + 1] * turns[i * 2 + 1];
+		y := work[i * 2] * turns[i * 2 + 1] + work[i * 2 + 1] * turns[i * 2];
+		put_mirrored(block, half, i * 2, x);
+		put_mirrored(block, half, half - 1 - i * 2, -y);
+	}
+}
+
+put_mirrored :: (block: *f64, half: s64, place: s64, value: f64) {
+	quarter := half / 2;
+	if place >= quarter { block[place - quarter] = value; } else { block[place + half + quarter] = -value; }
+	block[half * 2 - 1 - place - quarter] = -value;
+}
+
+//Short neighbour of long block has also short passing
+put_window :: (it: *Decoder, block: *f64, size: s64, other: s64, is_left: bool) {
+	window := it.transforms[if other == it.sizes[1] then 1 else 0].window.data;
+	quarter := size / 4;
+	start := quarter - other / 4;
+	for i: 0..size / 2 - 1 {
+		value: f64 = if i < start then 0.0 else if i - start >= other / 2 then 1.0 else window[i - start];
+		at := if is_left then i else size - 1 - i;
+		block[at] = block[at] * value;
+	}
+}
+
+//Sound is from the middle of the previous block to the middle of this one
+add_output :: (it: *Decoder) {
+	most := it.sizes[1] / 2;
+	half := it.size / 2;
+	last := it.last_size / 2;
+	if last > 0 {
+		count := last / 2 + half / 2;
+		wanted_count := it.output.count + count * it.channels;
+		if wanted_count > it.output.capacity { it.output.reserve(wanted_count * 2); }
+		output := it.output.data + it.output.count;
+		for channel: 0..it.channels - 1 {
+			old := it.last.data + channel * most;
+			new_one := it.blocks.data + channel * most * 2 + half / 2 - last / 2;
+			start := max(last / 2 - half / 2, 0);
+			for i: 0..count - 1 {
+				value := if i < last then old[i] else 0.0;
+				if i >= start { value += new_one[i]; }
+				output[i * it.channels + channel] = cast(float) value;
+			}
+		}
+		it.output.count += count * it.channels;
+	}
+	for channel: 0..it.channels - 1 { copy_memory(it.last.data + channel * most, it.blocks.data + channel * most * 2 + half, half * sizeof(f64)); }
+	it.last_size = it.size;
+}
+
+set_position :: (it: *Decoder, packet: Packet) {
+	count := it.output.count / it.channels;
+	if !it.has_base {
+		it.has_base = true;
+		if !packet.is_last {
+			it.base = packet.position - count;
+			it.start = max(-it.base, 0);
+		}
+	}
+	if packet.is_last { it.end = max(packet.position - it.base, 0); }
+}

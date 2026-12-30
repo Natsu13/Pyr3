@@ -1,0 +1,92 @@
+//Member of an element is changed in the array, not in its copy
+#import "arrays";
+#import "maps";
+Owners :: #import "owners";
+
+Point :: struct { x: s64; y: f64; }
+Item :: struct { point: Point; sizes: s64[3]; children: Array(s64); next: *Item; view: s64[]; }
+Name :: struct { text: Owners.List(s64); number: s64; }
+
+calls := 0;
+index :: (value: s64) -> s64 { calls++; return value; }
+two :: () -> s64, f64 { return 70, 8.5; }
+move :: (point: *Point) { point.x += 100; }
+sum :: (point: *Point) -> s64 { return point.x + cast(s64) point.y; }
+Holder :: struct { items: Array(Item); }
+
+//Own type which counts from the end
+Ring :: struct { points: Point[4]; }
+operator [] * :: (ring: *Ring, index: s64) -> *Point { return &ring.points[3 - index]; }
+operator [] :: (ring: Ring, index: s64) -> Point { return ring.points[3 - index]; }
+
+change :: (list: Array(Point)) { list[1].x = 77; }
+
+main :: () {
+	points: Array(Point);
+	for i: 1..3 { points.add({ i, i * 0.5 }); }
+	points[0].x = 5;
+	points[index(1)].x += 10;
+	points[index(2)].y *= 4.0;
+	points[2].x++;
+	points[1].x--;
+	points[0].x, points[0].y = two();
+	points[2].x, points[2].y = 9, points[2].y + 1.0;
+	for point: points { print("%d %.1f, ", point.x, point.y); }
+	println(calls);
+	points[0].move();
+	move(&points[1]);
+	address := &points[2].y;
+	*address = 1.25;
+	print("%d %d %.2f %d\n", points[0].x, points[1].x, points[2].y, points[0].sum());
+	change(points);
+	println(points[1].x);
+
+	holder: Holder;
+	item: Item;
+	holder.items.add(item);
+	holder.items.add(item);
+	holder.items[1].point.x = 4;
+	holder.items[1].sizes[index(2)] = 6;
+	holder.items[1].children.add(8);
+	holder.items[1].children.add(9);
+	holder.items[1].children[0] = 7;
+	holder.items[1].children[1] += 2;
+	holder.items[1].next = &holder.items[0];
+	holder.items[1].next.point.x = 3;
+	holder.items[1].view = holder.items[1].children.list();
+	holder.items[1].view[0]++;
+	holder.items[1].view.count = 1;
+	it := holder.items[1];
+	print("%d %d %d %d %d %d %d\n", it.point.x, it.sizes[2], it.children.count, it.children[0], it.children[1], holder.items[0].point.x, it.view.count);
+
+	lists: Array(Array(Point));
+	for 1..2 { list: Array(Point); list.add({ 1, 1.0 }); lists.add(list); }
+	lists[1].add({ 2, 2.0 });
+	lists[1][1].x = 20;
+	lists[index(1)][0].y = 30.0;
+	lists[1][0] = { 40, lists[1][0].y };
+	print("%d %d %.1f %d %d\n", lists[0].count, lists[1].count, lists[1][0].y, lists[1][0].x, lists[1][1].x);
+
+	ring: Ring;
+	ring[0].x = 11;
+	ring[1].x -= 2;
+	print("%d %d %d\n", ring.points[3].x, ring[1].x, calls);
+
+	//Elements which own memory are changed without copy
+	names: Owners.List(Name);
+	name: Name;
+	names.add(take(&name));
+	names[0].number = 5;
+	names[0].text.add(6);
+	names[0].text[0] += 1;
+	print("%d %d\n", names.at(0).number, names.at(0).text[0]);
+
+	//Copy with address stays as it was
+	pointers: Array(*Point);
+	pointers.add(&points[0]);
+	pointers[0].x = 1;
+	by_name: Map(string, *Point);
+	by_name.set("a", &points[0]);
+	by_name["a"].x += 1;
+	println(points[0].x);
+}
