@@ -1,0 +1,513 @@
+//Small platform game: collect coins, jump on enemies and come to the cup. Arrows or A and D run, Space jumps and Escape stops it. With gamepad it's
+//the left stick or cross, South and Start. In Windows, in Linux and in the browser:
+//  Pyr3.exe --build=platformer.exe examples/platformer.pyr
+//  Pyr3.exe --build=platformer.html examples/platformer.pyr
+Window :: #import "window";
+Draw :: #import "draw";
+Keyboard :: #import "keyboard";
+Gamepad :: #import "gamepad";
+Sound :: #import "sound";
+Random :: #import "random";
+#import "math";
+#import "memory";
+#import "arrays";
+
+//# ground, = platform which can be jumped through from below, ^ spikes, P start, o coin, e enemy, K flag where the hero returns, F cup at the end
+LEVEL :: #text {
+	....................................................................................................................................
+	....................................................................................................................................
+	....................................................................................................................................
+	....................................................................................................................................
+	....................................................................................................................................
+	....................................................oo....oo........................................................................
+	...................................................====..====...............................o.............oo........................
+	...................oo...........ooo....................................o...................===...........====.................oo..F.
+	...............................=====...........oo.....................###...oo.........o.............................oo......#######
+	............................o.................====....................###.............===........K...^^....e.................#######
+	........ooo................###.....................................#########......o.............###############...........##########
+	...P..........####......e..###...^^^..e......K...e...............e.#########^^...===............###############......^^.e.##########
+	##################...####################...#########..........################.................###############..###################
+	##################...####################...#########..........################.................###############..###################
+};
+TILE :: 16.0;
+
+//Everything is in pixels of the level and in seconds, change it as you like
+RUN :: 115.0;				//the highest speed
+START :: 900.0;				//how fast it gets there
+STOP :: 1200.0;
+AIR :: 650.0;				//both of them in the air
+JUMP :: 280.0;				//three tiles high
+GRAVITY :: 720.0;
+SHORT_JUMP :: 2200.0;		//gravity when the button is released on the way up
+FALL :: 950.0;				//gravity on the way down
+FASTEST_FALL :: 320.0;
+LATE_JUMP :: 0.09;			//behind the edge of the ground
+EARLY_JUMP :: 0.12;			//before the ground
+CRAWL :: 26.0;				//speed of enemies
+BOUNCE :: 210.0;			//from the enemy
+STEP :: 1.0 / 120.0;		//the game counts in the same steps on all computers
+
+WIDTH :: 10.0;
+HEIGHT :: 14.0;
+Hero :: struct {
+	x: f64; y: f64;			//left upper corner
+	speed_x: f64; speed_y: f64;
+	is_on_ground: bool;
+	is_jumping: bool;		//up and the button is still held
+	is_left: bool;			//where it looks
+	since_ground: f64;
+	since_press: f64;
+}
+
+ENEMY_WIDTH :: 12.0;
+ENEMY_HEIGHT :: 11.0;
+Enemy :: struct { x: f64; y: f64; last_x: f64; is_left: bool; is_dead: bool; since_death: f64; }
+
+Mode :: enum { Playing; Dying; Lost; Won; }
+
+columns := 0;
+rows := 0;
+tiles: char[];				//copy of the level, taken coins disappear from it
+enemies: Array(Enemy);
+start_x: f64;				//or the last flag
+start_y: f64;
+flag_column := -1;
+hero: Hero;
+last: Hero;					//from the step before, the picture is somewhere between them
+rest: f64;					//time which wasn't counted yet
+camera_x: f64;
+camera_y: f64;
+mode := Mode.Playing;
+since_mode: f64;			//seconds from the change
+safe: f64;					//nothing hurts for a while after return
+is_stopped := false;
+lives := 3;
+coins := 0;
+all_coins := 0;
+time: f64;
+
+picture: Draw.Image;
+jump_sound: Sound.Clip;
+coin_sound: Sound.Clip;
+stomp_sound: Sound.Clip;
+hurt_sound: Sound.Clip;
+flag_sound: Sound.Clip;
+won_sound: Sound.Clip;
+
+main :: () {
+	Window.open("Plošinovka", 960, 540);
+	picture = Draw.load(#embed "images/platformer.png", false);
+	make_sounds();
+	new_game();
+	Window.run(draw);
+}
+
+new_game :: () {
+	read_level();
+	lives = 3;
+	coins = 0;
+	time = 0.0;
+	set_mode(.Playing);
+	restart();
+	safe = 0.0;
+}
+set_mode :: (it: Mode) { mode = it; since_mode = 0.0; }
+
+// ---------------------------------------- level
+//Every row ends with the end of line, also the last one
+read_level :: () {
+	if tiles.count == 0 { tiles.data = malloc(LEVEL.count); tiles.count = LEVEL.count; }
+	enemies.clear();
+	columns = 0;
+	rows = 0;
+	all_coins = 0;
+	flag_column = -1;
+	column := 0;
+	for i: 0..LEVEL.count - 1 {
+		letter := LEVEL[i];
+		tiles[i] = letter;
+		if letter == '\n' { rows++; column = 0; continue; }
+		switch letter {
+			case 'P' { set_start(column, rows); }
+			case 'o' { all_coins++; }
+			case 'e' {
+				enemy: Enemy;
+				enemy.x = column * TILE + (TILE - ENEMY_WIDTH) / 2.0;
+				enemy.y = (rows + 1) * TILE - ENEMY_HEIGHT;
+				enemy.last_x = enemy.x;
+				enemy.is_left = true;
+				enemies.add(enemy);
+			}
+		}
+		column++;
+		columns = max(columns, column);
+	}
+}
+
+set_start :: (column: s64, row: s64) {
+	start_x = column * TILE + (TILE - WIDTH) / 2.0;
+	start_y = (row + 1) * TILE - HEIGHT;
+}
+
+//Walls are on both sides, nothing is above and below
+tile_at :: (column: s64, row: s64) -> char {
+	if column < 0 || column >= columns { return '#'; }
+	if row < 0 || row >= rows { return '.'; }
+	return tiles[row * (columns + 1) + column];
+}
+
+place_of :: (value: f64) -> s64 { return cast(s64) floor(value / TILE); }
+
+restart :: () {
+	fresh: Hero;
+	fresh.x = start_x;
+	fresh.y = start_y;
+	fresh.since_ground = 1.0;
+	fresh.since_press = 1.0;
+	hero = fresh;
+	last = fresh;
+	safe = 1.5;
+}
+
+// ---------------------------------------- movement
+//move is from -1.0 to 1.0. Returns false when the hero fell or touched spikes
+step :: (it: *Hero, move: f64, is_jump_held: bool) -> bool {
+	wanted := move * RUN;
+	change := AIR;
+	if it.is_on_ground { change = if abs(wanted) > abs(it.speed_x) && wanted * it.speed_x >= 0.0 then START else STOP; }
+	if it.speed_x < wanted { it.speed_x = min(it.speed_x + change * STEP, wanted); }
+	else { it.speed_x = max(it.speed_x - change * STEP, wanted); }
+	if move != 0.0 { it.is_left = move < 0.0; }
+
+	it.since_ground = if it.is_on_ground then 0.0 else it.since_ground + STEP;
+	it.since_press += STEP;
+	if it.since_press < EARLY_JUMP && it.since_ground < LATE_JUMP {
+		it.speed_y = -JUMP;
+		it.is_jumping = true;
+		it.since_press = 1.0;
+		it.since_ground = 1.0;
+	}
+	if it.speed_y >= 0.0 || !is_jump_held { it.is_jumping = false; }
+	it.speed_y += STEP * (if it.speed_y >= 0.0 then FALL else if it.is_jumping then GRAVITY else SHORT_JUMP);
+	it.speed_y = min(it.speed_y, FASTEST_FALL);
+
+	move_x(it, it.speed_x * STEP);
+	move_y(it, it.speed_y * STEP);
+	return it.y < rows * TILE + 40.0 && !is_on_spikes(it);
+}
+
+//Every step is shorter than a tile, so nothing can be jumped over
+SMALL :: 0.001;
+move_x :: (it: *Hero, distance: f64) {
+	it.x += distance;
+	side := place_of(if distance > 0.0 then it.x + WIDTH - SMALL else it.x);
+	for row: place_of(it.y)..place_of(it.y + HEIGHT - SMALL) {
+		if tile_at(side, row) != '#' { continue; }
+		it.x = if distance > 0.0 then side * TILE - WIDTH else (side + 1) * TILE;
+		it.speed_x = 0.0;
+		return;
+	}
+}
+
+move_y :: (it: *Hero, distance: f64) {
+	feet := it.y + HEIGHT;
+	it.y += distance;
+	it.is_on_ground = false;
+	row := place_of(if distance > 0.0 then it.y + HEIGHT - SMALL else it.y);
+	for column: place_of(it.x)..place_of(it.x + WIDTH - SMALL) {
+		tile := tile_at(column, row);
+		//Platform holds only when the feet were above it
+		if tile != '#' && !(tile == '=' && distance > 0.0 && feet <= row * TILE + SMALL) { continue; }
+		it.y = if distance > 0.0 then row * TILE - HEIGHT else (row + 1) * TILE;
+		it.is_on_ground = distance > 0.0;
+		it.speed_y = 0.0;
+		return;
+	}
+}
+
+//They are smaller than their tile, so it isn't unfair
+is_on_spikes :: (it: *Hero) -> bool {
+	row := place_of(it.y + HEIGHT - SMALL);
+	if it.y + HEIGHT < row * TILE + 8.0 { return false; }
+	for column: place_of(it.x + 3.0)..place_of(it.x + WIDTH - 3.0) { if tile_at(column, row) == '^' { return true; } }
+	return false;
+}
+
+// ---------------------------------------- things around
+//Everything what the hero can touch is in tiles which are under him
+touch_tiles :: () {
+	for row: place_of(hero.y)..place_of(hero.y + HEIGHT - SMALL) {
+		for column: place_of(hero.x)..place_of(hero.x + WIDTH - SMALL) {
+			switch tile_at(column, row) {
+				case 'o' {
+					tiles[row * (columns + 1) + column] = '.';
+					coins++;
+					Sound.play(coin_sound, 0.6, speed = 1.0 + coins % 5 * 0.06);
+				}
+				case 'K' {
+					if column == flag_column { continue; }
+					flag_column = column;
+					set_start(column, row);
+					Sound.play(flag_sound);
+					Gamepad.rumble(0.2, 0.1);
+				}
+				case 'F' {
+					set_mode(.Won);
+					Sound.play(won_sound);
+					Gamepad.rumble(0.5, 0.4);
+				}
+			}
+		}
+	}
+}
+
+//They turn at walls, spikes and the end of the ground. Returns false when one of them caught the hero
+move_enemies :: (was: *Hero, is_jump_held: bool) -> bool {
+	for *it: enemies {
+		it.last_x = it.x;
+		if it.is_dead { it.since_death += STEP; continue; }
+		it.x += STEP * (if it.is_left then -CRAWL else CRAWL);
+		front := place_of(if it.is_left then it.x else it.x + ENEMY_WIDTH);
+		row := place_of(it.y);
+		tile := tile_at(front, row);
+		below := tile_at(front, row + 1);
+		if tile == '#' || tile == '^' || (below != '#' && below != '=') { it.is_left = !it.is_left; it.x = it.last_x; }
+
+		if hero.x + WIDTH <= it.x + 1.0 || hero.x >= it.x + ENEMY_WIDTH - 1.0 || hero.y + HEIGHT <= it.y || hero.y >= it.y + ENEMY_HEIGHT { continue; }
+		//From above when the feet were in the upper half
+		if was.speed_y > 0.0 && was.y + HEIGHT < it.y + ENEMY_HEIGHT / 2.0 {
+			it.is_dead = true;
+			hero.speed_y = if is_jump_held then -JUMP else -BOUNCE;
+			hero.is_jumping = is_jump_held;
+			hero.is_on_ground = false;
+			Sound.play(stomp_sound);
+			Gamepad.rumble(0.5, 0.12);
+			continue;
+		}
+		if safe <= 0.0 { return false; }
+	}
+	return true;
+}
+
+//The hero jumps up and falls through everything
+die :: () {
+	lives--;
+	set_mode(.Dying);
+	hero.speed_x = 0.0;
+	hero.speed_y = -240.0;
+	Sound.play(hurt_sound);
+	Gamepad.rumble(1.0, 0.3);
+}
+
+// ---------------------------------------- picture
+draw :: (seconds: f64) {
+	if Keyboard.is_pressed(.Escape) || Gamepad.is_pressed(.Start) { is_stopped = !is_stopped; }
+	if !is_stopped { play(seconds); }
+
+	//Whole number, so the pixels stay the same size
+	zoom: f64 = max(cast(s64) round(Window.height() / 180.0), 1);
+	part := rest / STEP;
+	x := last.x + (hero.x - last.x) * part;
+	y := last.y + (hero.y - last.y) * part;
+	if mode != .Dying { move_camera(x + WIDTH / 2.0, y + HEIGHT / 2.0, zoom, seconds); }
+
+	Draw.clear(126, 190, 232);
+	draw_background(zoom);
+	Draw.camera(camera_x, camera_y, zoom);
+	Draw.color(255, 255, 255);
+	draw_level();
+	draw_enemies(part, zoom);
+	draw_hero(round(x * zoom) / zoom, round(y * zoom) / zoom);
+	Draw.camera();
+	draw_texts();
+}
+
+play :: (seconds: f64) {
+	is_jump := Keyboard.is_pressed(.Space) || Gamepad.is_pressed(.South);
+	is_jump_held := Keyboard.is_down(.Space) || Gamepad.is_down(.South);
+	since_mode += seconds;
+	if mode == .Lost || mode == .Won {
+		if is_jump && since_mode > 0.7 { new_game(); }
+		return;
+	}
+	move := Gamepad.left().x;
+	if Keyboard.is_down(.Left) || Keyboard.is_down(.A) || Gamepad.is_down(.Left) { move = -1.0; }
+	if Keyboard.is_down(.Right) || Keyboard.is_down(.D) || Gamepad.is_down(.Right) { move = 1.0; }
+	if is_jump { hero.since_press = 0.0; }
+
+	rest += seconds;
+	while rest >= STEP {
+		rest -= STEP;
+		if !play_step(move, is_jump_held) { rest = 0.0; }
+	}
+}
+
+//Returns false when the game is in other mode
+play_step :: (move: f64, is_jump_held: bool) -> bool {
+	last = hero;
+	if mode == .Dying {
+		hero.speed_y += FALL * STEP;
+		hero.y += hero.speed_y * STEP;
+		if since_mode < 1.0 { return true; }
+		if lives == 0 { set_mode(.Lost); return false; }
+		set_mode(.Playing);
+		restart();
+		return true;
+	}
+	time += STEP;
+	safe -= STEP;
+	is_alive := step(&hero, move, is_jump_held);
+	if hero.speed_y < 0.0 && last.speed_y >= 0.0 { Sound.play(jump_sound, 0.5); }
+	if hero.is_on_ground && !last.is_on_ground && last.speed_y > 220.0 { Gamepad.rumble(0.15, 0.06); }
+	if is_alive { is_alive = move_enemies(&last, is_jump_held); }
+	if !is_alive { die(); return true; }
+	touch_tiles();
+	return mode == .Playing;
+}
+
+//It goes smoothly behind the hero and stays in the level
+move_camera :: (x: f64, y: f64, zoom: f64, seconds: f64) {
+	half_width := Window.width() / zoom / 2.0;
+	half_height := Window.height() / zoom / 2.0;
+	wanted_x := in_level(x, half_width, columns * TILE);
+	wanted_y := in_level(y, half_height, rows * TILE);
+	speed := if camera_x == 0.0 then 1.0 else 1.0 - exp(-seconds * 10.0);
+	camera_x += (wanted_x - camera_x) * speed;
+	camera_y += (wanted_y - camera_y) * speed;
+}
+in_level :: (value: f64, half: f64, size: f64) -> f64 { return if size < half * 2.0 then size - half else clamp(value, half, size - half); }
+
+//It's far, so it moves slower
+draw_background :: (zoom: f64) {
+	Draw.camera(camera_x * 0.15 + 100.0, camera_y * 0.5 + 60.0, zoom);
+	Draw.color(232, 244, 252);
+	for i: 0..6 {
+		x := i * 110.0;
+		y := 60.0 + i * 53 % 50;
+		Draw.circle(x, y, 9);
+		Draw.circle(x + 12.0, y - 4.0, 12);
+		Draw.circle(x + 26.0, y, 9);
+		Draw.rectangle(x, y, 26, 9);
+	}
+	Draw.camera(camera_x * 0.3 + 100.0, camera_y, zoom);
+	Draw.color(104, 170, 196);
+	for i: 0..12 { Draw.circle(i * 90.0, rows * TILE + 20.0, 70.0 + i * 37 % 50); }
+}
+
+//Pictures are 16 x 16 pixels, column and row in the file
+sprite :: (column: s64, row: s64, x: f64, y: f64, flip: bool = false) {
+	Draw.image(picture, x, y, part = { column * TILE, row * TILE, TILE, TILE }, flip = flip);
+}
+//Which of the pictures is now
+frame :: (speed: f64, count: s64) -> s64 { return cast(s64) (Window.last_time * speed) % count; }
+
+draw_level :: () {
+	view := Draw.view();
+	turning := frame(8.0, 4);
+	for row: place_of(view.y)..place_of(view.y + view.height) {
+		for column: max(place_of(view.x), 0)..min(place_of(view.x + view.width), columns - 1) {
+			x := column * TILE;
+			y := row * TILE;
+			switch tile_at(column, row) {
+				case '#' { sprite(if tile_at(column, row - 1) == '#' then 1 else 0, 1, x, y); }
+				case '=' { sprite(2, 1, x, y); }
+				case '^' { sprite(3, 1, x, y); }
+				case 'o' { sprite(if turning == 3 then 5 else 4 + turning, 1, x, y); }
+				case 'K' { sprite(if column == flag_column then 4 + frame(4.0, 2) else 3, 2, x, y); }
+				case 'F' { sprite(7, 1, x, y); }
+			}
+		}
+	}
+}
+
+draw_enemies :: (part: f64, zoom: f64) {
+	for it: enemies {
+		if it.is_dead && it.since_death > 0.5 { continue; }
+		x := round((it.last_x + (it.x - it.last_x) * part) * zoom) / zoom;
+		sprite(if it.is_dead then 2 else frame(4.0, 2), 2, x - 2.0, it.y - 5.0, it.is_left);
+	}
+}
+
+draw_hero :: (x: f64, y: f64) {
+	if mode == .Playing && safe > 0.0 && frame(12.0, 2) == 1 { return; }
+	RUNNING : s64[] : { 1, 0, 2, 0 };
+	step := 0;
+	if mode == .Dying || mode == .Lost { step = 4; }
+	else if !hero.is_on_ground { step = 3; }
+	else if abs(hero.speed_x) > 8.0 { step = RUNNING[(cast(s64) (hero.x / 9.0)) % 4]; }
+	sprite(step, 0, x - 3.0, y - 2.0, hero.is_left);
+}
+
+draw_texts :: () {
+	Draw.color(255, 255, 255);
+	for i: 0..2 { Draw.image(picture, 14.0 + i * 40.0, 4, 48, 48, { (if i < lives then 6.0 else 7.0) * TILE, 2.0 * TILE, TILE, TILE }); }
+	Draw.image(picture, 150, 4, 48, 48, { 4.0 * TILE, TILE, TILE, TILE });
+	Draw.color(24, 34, 52);
+	write_once(format("%d / %d", coins, all_coins), 200, 14, 24);
+	clock := format("%.1f s", time);
+	write_once(clock, Window.width() - Draw.text_width(clock, 24) - 20.0, 14, 24);
+
+	if mode == .Playing && time < 7.0 && !is_stopped {
+		write_middle(if Gamepad.is_connected() then "Páčka: běh   Dolní tlačítko: skok   Start: pauza" else "Šipky nebo A/D: běh   Mezerník: skok   Escape: pauza", Window.height() * 0.3, 20);
+	}
+	if is_stopped { write_big("Pauza", 0.0); }
+	else if mode == .Lost { write_big("Konec hry", since_mode); }
+	else if mode == .Won { write_big(if coins == all_coins then "Všechny mince!" else "Hotovo!", since_mode); }
+}
+
+//The second line comes when the game can be started again
+write_big :: (text: string, seconds: f64) {
+	middle := Window.height() / 2.0;
+	Draw.color(0, 0, 0, 140);
+	Draw.rectangle(0, 0, Window.width(), Window.height());
+	Draw.color(255, 255, 255);
+	write_middle(text, middle - 60.0, 60);
+	if seconds > 0.7 { write_middle("Skok začne znovu", middle + 30.0, 22); }
+}
+
+write_middle :: (text: string, y: f64, size: f64) { Draw.text(text, (Window.width() - Draw.text_width(text, size)) / 2.0, y, size); }
+
+//The text is new in every picture, so it must be freed
+write_once :: (text: string, x: f64, y: f64, size: f64) {
+	Draw.text(text, x, y, size);
+	free(text.data);
+}
+
+// ---------------------------------------- sounds
+//Parts of the sound go behind each other
+Tone :: struct { from: f64; to: f64; seconds: f64; }
+
+make_sounds :: () {
+	jump: Tone[] = { { 260.0, 620.0, 0.13 } };
+	coin: Tone[] = { { 988.0, 988.0, 0.07 }, { 1319.0, 1319.0, 0.22 } };
+	stomp: Tone[] = { { 420.0, 110.0, 0.12 } };
+	hurt: Tone[] = { { 520.0, 180.0, 0.18 }, { 300.0, 70.0, 0.4 } };
+	flag: Tone[] = { { 523.0, 523.0, 0.08 }, { 659.0, 659.0, 0.08 }, { 784.0, 784.0, 0.2 } };
+	won: Tone[] = { { 523.0, 523.0, 0.12 }, { 659.0, 659.0, 0.12 }, { 784.0, 784.0, 0.12 }, { 1047.0, 1047.0, 0.25 }, { 784.0, 784.0, 0.12 }, { 1047.0, 1047.0, 0.5 } };
+	jump_sound = make_sound(jump, 0.0);
+	coin_sound = make_sound(coin, 0.0);
+	stomp_sound = make_sound(stomp, 0.5);
+	hurt_sound = make_sound(hurt, 0.25);
+	flag_sound = make_sound(flag, 0.0);
+	won_sound = make_sound(won, 0.0);
+}
+
+//Square wave as from old computers, noise is from 0.0 to 1.0
+make_sound :: (tones: Tone[], noise: f64) -> Sound.Clip {
+	RATE :: 48000;
+	samples: Array(float);
+	angle: f64 = 0.0;
+	for tone: tones {
+		count := cast(s64) (tone.seconds * RATE);
+		for i: 0..count - 1 {
+			part := i / cast(f64) count;
+			angle += (tone.from + (tone.to - tone.from) * part) / RATE;
+			value: f64 = if angle - floor(angle) < 0.5 then 1.0 else -1.0;
+			value = value * (1.0 - noise) + noise * (Random.between(-1000, 1000) / 1000.0);
+			//Soft start and quiet end, otherwise it clicks
+			volume := min(i / 100.0, 1.0) * (1.0 - part) * 0.25;
+			samples.add(cast(float) (value * volume));
+		}
+	}
+	return Sound.make(samples.list(), RATE);
+}
