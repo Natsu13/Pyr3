@@ -47,6 +47,7 @@ list: s64[3]; change(list, (x: s64) -> Shape { return make(); })[0].~   name cen
 a: Shape; b: Shape; larger(a, b).center.~   x y
 first(5).~   pick
 first(nobody).~  
+unsaved fresh (size: s64)
 #import "~  9 true  lib/ library/ other-one document draw
 #import "~";  9 true  lib/ library/ other-one document draw
 Draw :: #import "d~";  17 true  document draw

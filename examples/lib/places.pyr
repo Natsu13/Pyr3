@@ -5,6 +5,7 @@
 #import "arrays";
 Folder :: #import "folder";
 File :: #import "file";
+String :: #import "string";
 
 Place :: struct { start: s64; end: s64; line: s64; column: s64; }		//name is from start to end
 
@@ -39,6 +40,54 @@ read_number :: (text: string, start: s64) -> s64, s64 {
 	i := start;
 	while i < text.count && text[i] >= '0' && text[i] <= '9' && number < 100000000 { number = number * 10 + text[i] - '0'; i++; }
 	return number, i;
+}
+
+//lib/../a.pyr is /home/me/a.pyr when it's asked in /home/me. The file doesn't have to exist
+full_path :: (path: string) -> string {
+	is_whole := path.count > 0 && Folder.is_separator(path[0]);
+	#if OS == Windows { is_whole = is_whole || (path.count > 1 && path[1] == ':'); }
+	all: String.Builder;
+	defer String.free(&all);
+	if !is_whole {
+		current := Folder.current();
+		String.add(&all, current);
+		free(current.data);
+		String.add(&all, "/");
+	}
+	String.add(&all, path);
+
+	result: String.Builder;
+	defer String.free(&result);
+	start := 0;
+	for i: 0..all.count {
+		if i < all.count && !Folder.is_separator(all.data[i]) { continue; }
+		count := i - start;
+		is_dot := count == 1 && all.data[start] == '.';
+		if count == 2 && all.data[start] == '.' && all.data[start + 1] == '.' {
+			while result.count > 0 && result.data[result.count - 1] != '/' { result.count--; }
+			if result.count > 0 { result.count--; }
+		} else if (count > 0 && !is_dot) || i == 0 {
+			if start > 0 { String.add(&result, "/"); }
+			for q: start..i - 1 { String.add(&result, all.data[q]); }
+		}
+		start = i + 1;
+	}
+	return to_string(result.data, result.count).substring(0, result.count);
+}
+
+//Also when one of them is written in other way
+is_same_file :: (a: string, b: string) -> bool {
+	if a == "" || b == "" { return a == b; }
+	if a == b { return true; }
+	first := full_path(a);
+	second := full_path(b);
+	defer { free(first.data); free(second.data); }
+	#if OS == Windows {		//big and small letters are the same there
+		small_first := String.to_lower(first);
+		small_second := String.to_lower(second);
+		return small_first == small_second;
+	}
+	else { return first == second; }
 }
 
 //Also in folders inside, depth says how many of them can be in each other

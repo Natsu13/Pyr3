@@ -59,6 +59,12 @@ try :: (code: string) {
 	println();
 }
 
+at_end :: (code: string) {
+	items: Array(Names.Item);
+	Names.complete("main.pyr", code, code.count, &items);
+	for *it: items { println("unsaved %s %s", to_string(it.name.data, it.name.count), to_string(it.detail.data, it.detail.count)); }
+}
+
 generic :: (code: string) {
 	text := "#import \"generic\";\nmain :: () { " + code;
 	position := find(text, "~");
@@ -163,6 +169,14 @@ main :: () {
 	generic("a: Shape; b: Shape; larger(a, b).center.~");
 	generic("first(5).~");
 	generic("first(nobody).~");
+
+	//File which isn't saved
+	Names.read_unsaved = (path: string) -> string, bool {
+		if path != "unsaved.pyr" { return "", false; }
+		text := "fresh :: (size: s64) { }";
+		return text.substring(0, text.count), true;
+	};
+	at_end("Unsaved :: #import \"unsaved\";\nmain :: () { Unsaved.");
 
 	//Files
 	Folder.delete_all("names_test");

@@ -6,3 +6,11 @@ nothing
 nothing
 nothing
 false ''
+a.pyr  HERE/a.pyr
+./lib//a.pyr  HERE/lib/a.pyr
+lib/../a.pyr  HERE/a.pyr
+lib/./b/../../a.pyr  HERE/a.pyr
+/home/me/../a.pyr  /home/a.pyr
+/../a.pyr  /a.pyr
+true true
+false false true

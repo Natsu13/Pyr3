@@ -1,5 +1,7 @@
 //Places of errors from examples/editor.pyr
 Places :: #import "../../examples/lib/places";
+Folder :: #import "folder";
+String :: #import "string";
 
 main :: () {
 	LINES: string[7] = {
@@ -12,4 +14,10 @@ main :: () {
 	}
 	path, is_there := Places.find_file("there_is_no_such_folder", "a.pyr", 3);
 	println("%s '%s'", is_there, path);
+
+	current := Folder.current();
+	PATHS: string[6] = { "a.pyr", "./lib//a.pyr", "lib/../a.pyr", "lib/./b/../../a.pyr", "/home/me/../a.pyr", "/../a.pyr" };
+	for it: PATHS { println("%s  %s", it, String.replace(Places.full_path(it), String.replace(current, "\\", "/"), "HERE")); }
+	println("%s %s", Places.is_same_file("lib/a.pyr", current + "/lib/a.pyr"), Places.is_same_file("a.pyr", "lib/../a.pyr"));
+	println("%s %s %s", Places.is_same_file("a.pyr", "lib/a.pyr"), Places.is_same_file("", "a.pyr"), Places.is_same_file("", ""));
 }

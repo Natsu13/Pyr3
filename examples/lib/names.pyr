@@ -90,6 +90,10 @@ free :: (it: *Source) {
 	memory: ptr = it;		//not this procedure again
 	free(memory);
 }
+//Text of file which is opened somewhere and isn't saved, false when it's only on the disk
+//  Names.read_unsaved = (path: string) -> string, bool { ... };		the text is freed here
+read_unsaved: (path: string) -> (string, bool);
+
 //Files can be changed, so they are read again
 forget :: () {
 	for it: sources { it.free(); }
@@ -121,6 +125,14 @@ add_source :: (path: string, text: string) -> *Source {
 load :: (path: string) -> *Source {
 	for it: sources { if it.path == path { return it; } }
 	for it: missing { if it == path { return 0; } }
+	if cast(ptr) read_unsaved != 0 {
+		written, is_unsaved := read_unsaved(path);
+		if is_unsaved {
+			it := add_source(path, written);
+			free(written.data);
+			return it;
+		}
+	}
 	if !File.exists(path) { missing.add(copy(path)); return 0; }
 	text, is_read := File.read(path);
 	if !is_read { return 0; }

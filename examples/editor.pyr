@@ -160,7 +160,7 @@ say :: (value: string, is_bad: bool = false) { message = value; is_error = is_ba
 
 //Without the file it's new one with this name
 open :: (path: string) {
-	for i: 0..tabs.count - 1 { if is_same_path(tab_name(i), path) { switch_to(i); return; } }
+	for i: 0..tabs.count - 1 { if Places.is_same_file(tab_name(i), path) { switch_to(i); return; } }
 	if !File.exists(path) {
 		new_tab();
 		name = path;
@@ -197,6 +197,17 @@ write_file :: (it: *Document.Document, path: string) -> bool {
 }
 
 // ---------------------------------------- offered names
+//What is written in other tabs is known without saving
+read_unsaved :: (path: string) -> string, bool {
+	for i: 0..tabs.count - 1 {
+		if !is_tab_changed(i) || !Places.is_same_file(tab_name(i), path) { continue; }
+		content := if i == active then text.content() else tabs.data[i].text.content();
+		defer String.free(&content);
+		return Document.view(&content).substring(0, content.count), true;
+	}
+	return "", false;
+}
+
 offer :: (is_wanted: bool) {
 	is_offered = false;
 	if mode != .Edit || is_writing() || text.has_selection() || !has_colors() { return; }
@@ -1925,6 +1936,7 @@ prepare :: () {
 	compiler = find_compiler();
 	modules_folder = Folder.join(Folder.folder_of(compiler), "modules");
 	Names.library = Folder.folder_of(compiler);
+	Names.read_unsaved = read_unsaved;
 }
 
 can_close :: () -> bool {
