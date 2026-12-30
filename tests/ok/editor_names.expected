@@ -37,6 +37,16 @@ list: List(Shape); list.pop().~   name center
 list: List(Shape); list.all()[0].~   name center
 list: List(Shape); for it: list.all() { it.~ }   name center
 list: List(Shape); list.data.~   name center
+map: Map(Shape, Point); for key, value: map { key.~ }   name center
+map: Map(Shape, Point); for key, value: map { value.~ }   x y
+map: Map(Shape, List(Point)); for key, value: map { value.pop().~ }   x y
+map: Map(string, Point); for *key, value: map { key.~ }   count data
+map: Named; for key, value: map { value.~ }   name center
+for key, value: named() { value.~ }   name center
+map: Map(Shape, Point); map[0].~   x y
+group: Group; for it, place: group { it.~ }   name center
+group: Group; for it, place: group { place.~ }   x y
+group: Group; for it, place, other: group { other.~ }  
 list: List(List(Shape)); list.pop().pop().~   name center
 shapes: Shapes; shapes[0].~   name center
 shapes: Shapes; shapes.pop().~   name center

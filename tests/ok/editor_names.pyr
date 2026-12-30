@@ -27,6 +27,12 @@ Shape :: struct { name: string; center: Point; }
 List :: struct ($T) { data: *T; count: s64; }
 Pair :: struct ($A, $B) { first: A; second: B; }
 Shapes :: List(Shape);
+Map :: struct ($K, $V) { keys: *K; values: *V; count: s64; }
+Named :: Map(string, Shape);
+named :: () -> Named, bool { map: Named; return map, true; }
+Group :: struct { all: Shape[2]; }
+operator for :: (map: *Map($K, $V), body: #block (key: K, value: V)) { for i: 0..map.count - 1 { body(map.keys[i], map.values[i]); } }
+operator for :: (group: Group, body: #block (value: Shape, place: Point)) { }
 pop :: (list: *List($T)) -> T { return *list.data; }
 all :: (list: List($T)) -> T[] { nothing: T[]; return nothing; }
 first :: (value: $T) -> T { return value; }
@@ -159,6 +165,16 @@ main :: () {
 	generic("list: List(Shape); list.all()[0].~");
 	generic("list: List(Shape); for it: list.all() { it.~ }");
 	generic("list: List(Shape); list.data.~");
+	generic("map: Map(Shape, Point); for key, value: map { key.~ }");
+	generic("map: Map(Shape, Point); for key, value: map { value.~ }");
+	generic("map: Map(Shape, List(Point)); for key, value: map { value.pop().~ }");
+	generic("map: Map(string, Point); for *key, value: map { key.~ }");
+	generic("map: Named; for key, value: map { value.~ }");
+	generic("for key, value: named() { value.~ }");
+	generic("map: Map(Shape, Point); map[0].~");
+	generic("group: Group; for it, place: group { it.~ }");
+	generic("group: Group; for it, place: group { place.~ }");
+	generic("group: Group; for it, place, other: group { other.~ }");
 	generic("list: List(List(Shape)); list.pop().pop().~");
 	generic("shapes: Shapes; shapes[0].~");
 	generic("shapes: Shapes; shapes.pop().~");

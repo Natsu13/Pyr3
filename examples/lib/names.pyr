@@ -731,6 +731,42 @@ module_of :: (it: *Source, symbol: *Symbol) -> *Source {
 	return find_import(it, symbol.value + 2);
 }
 
+//operator for :: (map: *Map($K, $V), body: #block (key: K, value: V)) says what is in for key, value: map { }
+//It's searched next to the type and then in the file with the loop
+own_loop :: (type: Type, from: *Source, index: s64) -> Type, bool {
+	if arrays_of(type) > 0 { return unknown_type, false; }
+	type = followed(type);
+	if arrays_of(type) > 0 { return unknown_type, false; }
+	source, symbol := find_type(type);
+	if symbol == 0 { return unknown_type, false; }
+	for 1..2 {
+		found, is_found := loop_in(source, type, index);
+		if is_found { return found, true; }
+		if source == from { break; }
+		source = from;
+	}
+	return unknown_type, false;
+}
+loop_in :: (it: *Source, type: Type, index: s64) -> Type, bool {
+	for i: 0..it.tokens.count - 5 {
+		if !is_at(it, i, "operator") || !is_at(it, i + 1, "for") || !is_at(it, i + 2, "::") || !is_at(it, i + 3, "(") { continue; }
+		procedure: Symbol;
+		procedure.value = i + 3;
+		if !is_method_of(it, &procedure, type) { continue; }
+		body := find_symbol(it, i + 4, ",", ")") + 1;		//body: #block (key: K, value: V)
+		open := body + 4;
+		if !is_at(it, body + 2, "#") || !is_at(it, body + 3, "block") || !is_at(it, open, "(") { continue; }
+		parameter := open + 1;
+		for 1..index { parameter = find_symbol(it, parameter, ",", ")") + 1; }
+		if parameter >= at(it, open).other || !is_at(it, parameter + 1, ":") { return unknown_type, true; }
+		bound := 0;
+		wanted: Type = { it, i + 6, 0, 0, 0 };
+		unify(&bound, wanted, type);
+		return { it, parameter + 2, 0, 0, bound }, true;
+	}
+	return unknown_type, false;
+}
+
 //Of numbers[0], also for Array and Map
 element_of :: (type: Type) -> Type {
 	if !is_known(type) { return type; }
@@ -771,10 +807,12 @@ type_of :: (it: *Source, symbol: *Symbol) -> Type {
 	if depth > MOST_DEEP { return unknown_type; }
 	depth++;
 	defer { depth--; }
-	value := evaluate(it, symbol.value, it.tokens.count, symbol.index);
+	value := evaluate(it, symbol.value, it.tokens.count, if symbol.is_loop then 0 else symbol.index);
 	if value.kind != .Object { return unknown_type; }
 	if !symbol.is_loop { return value.type; }
 	if is_at(it, value.next, "..") { return basic_type("s64"); }
+	own, is_own := own_loop(value.type, it, symbol.index);
+	if is_own { return own; }
 	return if symbol.index == 0 then element_of(value.type) else basic_type("s64");
 }
 
