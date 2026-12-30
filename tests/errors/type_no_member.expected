@@ -1,0 +1,2 @@
+type_no_member.pyr:3
+'Shape' is type and not its value, it has no 'add'

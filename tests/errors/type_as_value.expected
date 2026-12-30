@@ -1,0 +1,2 @@
+type_as_value.pyr:3
+'po' is type 'Array(string)' and not its value, write 'po: Array(string);'

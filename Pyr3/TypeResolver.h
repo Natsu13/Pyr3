@@ -102,6 +102,8 @@ public:
 
 	vector<AST_Declaration*> find_declarations(const string& name, AST_Block* scope);
 	AST_Declaration* find_declaration(const string& name, AST_Block* scope);
+	string written_type(AST_Type* type);						//as in the code: Point[3], without struct<>
+	void check_is_value(AST_Expression* expression, Token* name);
 	AST_Declaration* find_block(AST_Expression* expression);	//parameter with #block when it's call of block, otherwise NULL
 	AST_Declaration* find_member(AST_Type* type, const string& name);
 	AST_Declaration* find_enum_member(AST_Binary* binary);

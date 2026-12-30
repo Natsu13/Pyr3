@@ -1517,6 +1517,33 @@ AST_Type* TypeResolver::resolve_declaration(AST_Declaration* declaration) {
 	return type;
 }
 
+string TypeResolver::written_type(AST_Type* type) {
+	if (type->kind == AST_TYPE_POINTER) return "*" + written_type(pointed_type(type));
+	if (type->kind == AST_TYPE_ARRAY) {
+		AST_Type* element = type;
+		while (element->kind == AST_TYPE_ARRAY) element = pointed_type(element);
+		if (is_procedure(element)) return type_to_string(type);
+		return written_type(element) + type_to_string(type).substr(type_to_string(element).size());
+	}
+	bool has_name = type->kind == AST_TYPE_STRUCT || type->kind == AST_TYPE_UNION || type->kind == AST_TYPE_VARIANT || type->kind == AST_TYPE_ENUM;
+	return has_name && type->name != NULL ? type->name->name->value : type_to_string(type);
+}
+
+//list := Array(s64); is type, so list.add(5) can't be right
+void TypeResolver::check_is_value(AST_Expression* expression, Token* name) {
+	if (!is_basic(type_of(expression), AST_Type_definition)) return;
+	AST_Type* type = static_type(expression);
+	if (type != NULL) interpret->fail(name, "'%s' is type and not its value, it has no '%s'", written_type(type).c_str(), name->value.c_str());
+	if (expression->type != AST_IDENT) return;
+	auto variable = ((AST_Ident*)expression)->name;
+	auto declaration = find_declaration(variable->value, expression->scope);
+	if (declaration == NULL || declaration->assigmet_type != NULL || declaration->value == NULL) return;
+	type = static_type(declaration->value);
+	if (type == NULL) return;
+	string written = written_type(type);
+	interpret->fail(name, "'%s' is type '%s' and not its value, write '%s: %s;'", variable->value.c_str(), written.c_str(), variable->value.c_str(), written.c_str());
+}
+
 AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
 	if (binary->flags & BINOP_FLAG_PAYLOAD) return payload_type(binary);
 	long long count;
@@ -1555,6 +1582,7 @@ AST_Type* TypeResolver::resolve_member(AST_Binary* binary) {
 		if (name->value == "data") return make_pointer(pointed_type(type));
 		if (name->value == "count") return interpret->type_s64;
 	}
+	check_is_value(binary->left, name);
 	interpret->fail(name, "Type '%s' has no member '%s'", type_to_string(type).c_str(), name->value.c_str());
 }
 
@@ -2293,8 +2321,10 @@ AST_Procedure* TypeResolver::resolve_call(AST_Unary* call) {
 		candidates.erase(remove_if(candidates.begin(), candidates.end(), [&](const Candidate& it) { return it.level != module; }), candidates.end());
 	}
 	collect_procedures(name->value, call->left->scope, candidates);
-	if (candidates.empty() && is_method)
+	if (candidates.empty() && is_method) {
+		check_is_value(call->arguments->expressions.front(), name);
 		interpret->fail(name, "Type '%s' has no member or procedure '%s'", type_to_string(type_of(call->arguments->expressions.front())).c_str(), name->value.c_str());
+	}
 	if (candidates.empty()) interpret->fail(name, "Unknown procedure '%s'", name->value.c_str());
 	if (!is_method) {
 		auto only_method = [](const Candidate& it) { return (it.procedure->flags & AST_PROCEDURE_FLAG_METHOD) != 0; };

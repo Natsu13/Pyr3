@@ -1604,6 +1604,36 @@ resolve_declaration :: (declaration: *Node) -> *Node {
 	return type;
 }
 
+//As in the code: Point[3], without struct<>
+written_type :: (type: *Node) -> string {
+	if type.type_kind == TypeKind.POINTER { return "*" + written_type(type.element); }
+	if type.type_kind == TypeKind.ARRAY {
+		element := type;
+		while element.type_kind == TypeKind.ARRAY { element = element.element; }
+		all := type_to_string(type);
+		if is_procedure(element) { return all; }
+		used := type_to_string(element).count;
+		return written_type(element) + all.substring(used, all.count - used);
+	}
+	has_name := type.type_kind == TypeKind.STRUCT || type.type_kind == TypeKind.UNION || type.type_kind == TypeKind.VARIANT || type.type_kind == TypeKind.ENUM;
+	return if has_name && type.name != 0 then type.name.value else type_to_string(type);
+}
+
+//list := Array(s64); is type, so list.add(5) can't be right
+check_is_value :: (node: *Node, name: *Token) {
+	if !is_basic(type_of(node), Basic.TYPE) || is_failed { return; }
+	type := static_type(node);
+	if type != 0 { fail(name, "'%' is type and not its value, it has no '%'", written_type(type), name.value); return; }
+	if node.kind != NodeKind.IDENT { return; }
+	variable := node.name.value;
+	declaration := find_declaration(variable, node.scope);
+	if declaration == 0 || declaration.type != 0 || declaration.value == 0 { return; }
+	type = static_type(declaration.value);
+	if type == 0 { return; }
+	written := written_type(type);
+	fail(name, "'%' is type '%' and not its value, write '%;'", variable, written, variable + ": " + written);
+}
+
 resolve_member :: (binary: *Node) -> *Node {
 	if has(binary, IS_PAYLOAD) { return payload_type(binary); }
 	count, is_count := known_count(binary);
@@ -1648,6 +1678,8 @@ resolve_member :: (binary: *Node) -> *Node {
 		if name.value == "data" { return make_pointer(type.element); }
 		if name.value == "count" { return type_s64; }
 	}
+	check_is_value(binary.left, name);
+	if is_failed { return type_failed; }
 	fail(name, "Type '%' has no member '%'", type_to_string(type), name.value);
 	return type_failed;
 }
@@ -2593,6 +2625,8 @@ resolve_call :: (call: *Node) -> *Node {
 	}
 	collect_procedures(name.value, call.left.scope, &candidates, 0, 0);
 	if candidates.count == 0 && is_method {
+		check_is_value(call.arguments.items[0], name);
+		if is_failed { return procedure_failed; }
 		fail(name, "Type '%' has no member or procedure '%'", type_to_string(type_of(call.arguments.items[0])), name.value);
 		return procedure_failed;
 	}

@@ -1,0 +1,3 @@
+#import "arrays";
+Shape :: struct { name: string; }
+main :: () { po := Array(string); po.add("test"); }
