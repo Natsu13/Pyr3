@@ -70,7 +70,7 @@ remove_last :: (builder: *Builder, count: s64) {
 }
 
 //The result is copy, the builder can be used again
-to_string :: (builder: *Builder) -> string {
+to_string :: (builder: *Builder) -> string #must {
 	result := new_text(builder.count);
 	copy_memory(result.data, builder.data, builder.count);
 	return result;
@@ -143,7 +143,7 @@ compare :: (a: char[..], b: char[..]) -> s64 {
 }
 
 // ---------------------------------------- changes, the result is always new text
-replace :: (text: char[..], from: char[..], to: char[..]) -> string {
+replace :: (text: char[..], from: char[..], to: char[..]) -> string #must {
 	result := new_text(text.count + count_of(text, from) * (to.count - from.count));
 	target := result.data;
 	start := 0;
@@ -161,7 +161,7 @@ replace :: (text: char[..], from: char[..], to: char[..]) -> string {
 }
 
 //"a,,b" has three parts, the second one is empty. Memory of the array is returned by free(parts.data)
-split :: (text: char[..], separator: char[..]) -> string[] {
+split :: (text: char[..], separator: char[..]) -> string[] #must {
 	assert(separator.count > 0);
 	parts: Parts.Array(string);
 	start := 0;
@@ -175,7 +175,7 @@ split :: (text: char[..], separator: char[..]) -> string[] {
 	return parts.list();
 }
 
-join :: (parts: string[..], separator: char[..]) -> string {
+join :: (parts: string[..], separator: char[..]) -> string #must {
 	size := separator.count * max(parts.count - 1, 0);
 	for i: 0..parts.count - 1 { size += parts[i].count; }
 	result := new_text(size);
@@ -188,7 +188,7 @@ join :: (parts: string[..], separator: char[..]) -> string {
 	return result;
 }
 
-repeat :: (text: char[..], count: s64) -> string {
+repeat :: (text: char[..], count: s64) -> string #must {
 	times := max(count, 0);
 	result := new_text(text.count * times);
 	for i: 0..times - 1 { copy_memory(result.data + i * text.count, cast(ptr) text, text.count); }
@@ -198,10 +198,10 @@ repeat :: (text: char[..], count: s64) -> string {
 //Space, tab and ends of line
 is_space :: (letter: rune) -> bool #inline { return letter == 32 || (letter >= 9 && letter <= 13); }
 
-trim :: (text: char[..]) -> string { return trim(text, true, true); }
-trim_start :: (text: char[..]) -> string { return trim(text, true, false); }
-trim_end :: (text: char[..]) -> string { return trim(text, false, true); }
-trim :: (text: char[..], from_start: bool, from_end: bool) -> string {
+trim :: (text: char[..]) -> string #must { return trim(text, true, true); }
+trim_start :: (text: char[..]) -> string #must { return trim(text, true, false); }
+trim_end :: (text: char[..]) -> string #must { return trim(text, false, true); }
+trim :: (text: char[..], from_start: bool, from_end: bool) -> string #must {
 	start := 0;
 	end := text.count;
 	while from_start && start < end && is_space(text[start]) { start++; }
@@ -210,12 +210,12 @@ trim :: (text: char[..], from_start: bool, from_end: bool) -> string {
 }
 
 //Works with letters of all languages: to_lower("ŽLUŤ") is "žluť". ß has no big letter alone, so it stays
-to_upper :: (text: char[..]) -> string { return change_letters(text, true); }
-to_lower :: (text: char[..]) -> string { return change_letters(text, false); }
+to_upper :: (text: char[..]) -> string #must { return change_letters(text, true); }
+to_lower :: (text: char[..]) -> string #must { return change_letters(text, false); }
 to_upper :: (letter: rune) -> rune { return if letter >= 97 && letter <= 122 then letter - 32 else if letter < 128 then letter else other_size(letter, Letters.TO_UPPER); }
 to_lower :: (letter: rune) -> rune { return if letter >= 65 && letter <= 90 then letter + 32 else if letter < 128 then letter else other_size(letter, Letters.TO_LOWER); }
 
-change_letters :: (text: char[..], is_upper: bool) -> string {
+change_letters :: (text: char[..], is_upper: bool) -> string #must {
 	result: Builder;
 	reserve(&result, text.count);
 	place := 0;
@@ -266,7 +266,7 @@ count_letters :: (text: char[..]) -> s64 {
 }
 
 //The same as substring but start and count are in letters, so no letter is cut: sub_letters("Žluť", 1, 2) is "lu"
-sub_letters :: (text: char[..], start: s64, count: s64) -> string {
+sub_letters :: (text: char[..], start: s64, count: s64) -> string #must {
 	from := 0;
 	for 1..start { if from < text.count { from = next_letter(text, from); } }
 	to := from;
@@ -275,7 +275,7 @@ sub_letters :: (text: char[..], start: s64, count: s64) -> string {
 }
 
 //At most so many letters, also with the end: shorten("Příliš dlouhý", 8) is "Příliš …"
-shorten :: (text: char[..], count: s64, end: string = "…") -> string {
+shorten :: (text: char[..], count: s64, end: string = "…") -> string #must {
 	if count_letters(text) <= count { return substring(text, 0, text.count); }
 	rest := count - count_letters(end);
 	if rest < 0 { return sub_letters(text, 0, count); }
@@ -285,9 +285,9 @@ shorten :: (text: char[..], count: s64, end: string = "…") -> string {
 }
 
 //Adds spaces to have at least so many letters: pad_left("5", 3) is "  5"
-pad_left :: (text: char[..], width: s64) -> string { return pad(text, width, true); }
-pad_right :: (text: char[..], width: s64) -> string { return pad(text, width, false); }
-pad :: (text: char[..], width: s64, is_left: bool) -> string {
+pad_left :: (text: char[..], width: s64) -> string #must { return pad(text, width, true); }
+pad_right :: (text: char[..], width: s64) -> string #must { return pad(text, width, false); }
+pad :: (text: char[..], width: s64, is_left: bool) -> string #must {
 	missing := max(width - count_letters(text), 0);
 	result := new_text(text.count + missing);
 	spaces := result.data + (if is_left then 0 else text.count);

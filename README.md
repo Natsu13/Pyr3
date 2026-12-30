@@ -1013,6 +1013,7 @@ open :: (name: string) -> s64, bool #must { ... }
 file := open("a.txt");      //error, value 2 must be used
 file, ok := open("a.txt");
 ```
+Procedures which make new text have it too, so `text.copy();` or `String.trim(text);` alone is an error: the text itself isn't changed and nobody could free the new one.
 All values of other procedure can be returned at once, every one is converted as in `file, ok := open("a.txt");`
 ```
 open_text :: (name: string) -> s64, bool { return open(name); }

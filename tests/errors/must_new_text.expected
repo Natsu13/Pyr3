@@ -1,0 +1,4 @@
+must_new_text.pyr:4
+Value 1 of 'copy' must be used, it's marked by #must
+must_new_text.pyr:5
+Value 1 of 'trim' must be used, it's marked by #must

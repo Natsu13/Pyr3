@@ -45,7 +45,7 @@ println :: (format: string, args: $T...) #caller {
 }
 
 //The same but as new text: label := format("%d apples", count);  free(label.data) frees it
-format :: (text: string, args: $T...) -> string #caller {
+format :: (text: string, args: $T...) -> string #must #caller {
 	runtime.start_print();
 	runtime.start_text();
 	position := 0;
@@ -162,8 +162,12 @@ contains :: (text: char[..], part: char[..]) -> bool { return find(text, part) !
 
 //text[1..3] is char[..], it only shows part of the text and nothing is copied, so it can be used only as long as the text.
 //New text is from text[1..3].copy() or substring, free(copy.data) frees it. string changes to char[..] alone and back it's by copy()
-copy :: (text: char[..]) -> string #method { return substring(text, 0, text.count); }
-substring :: (text: char[..], start: s64, count: s64) -> string {
+copy :: (text: char[..]) -> string #must #method {
+	result := new_text(text.count);
+	copy_memory(result.data, cast(ptr) text, text.count);
+	return result;
+}
+substring :: (text: char[..], start: s64, count: s64) -> string #must {
 	from := clamp(start, 0, text.count);
 	size := clamp(count, 0, text.count - from);
 	result := new_text(size);
@@ -173,7 +177,7 @@ substring :: (text: char[..], start: s64, count: s64) -> string {
 starts_with :: (text: char[..], part: char[..]) -> bool { return text.count >= part.count && text[..part.count - 1] == part; }
 ends_with :: (text: char[..], part: char[..]) -> bool { return text.count >= part.count && text[text.count - part.count..] == part; }
 
-concat :: (a: string, b: string) -> string {
+concat :: (a: string, b: string) -> string #must {
 	result := new_text(a.count + b.count);
 	copy_memory(result.data, a.data, a.count);
 	copy_memory(result.data + a.count, b.data, b.count);
@@ -187,7 +191,7 @@ operator + :: (a: char[..], b: char[..]) -> string #caller {
 	copy_memory(result.data + a.count, cast(ptr) b, b.count);
 	return result;
 }
-join :: (parts: *string, count: s64) -> string {
+join :: (parts: *string, count: s64) -> string #must {
 	size := 0;
 	for i: 0..count - 1 { size += parts[i].count; }
 	result := new_text(size);
@@ -201,7 +205,7 @@ join :: (parts: *string, count: s64) -> string {
 
 //Text with zeros for the given count of characters. It's one block of memory, the string itself is behind the characters,
 //so free(text.data) frees everything
-new_text :: (count: s64) -> string {
+new_text :: (count: s64) -> string #must {
 	size := (count + 8) / 8 * 8;	//there is also zero at the end
 	data: *char = malloc(size + sizeof(Text));
 	text: *Text = cast(ptr) (data + size);
@@ -211,7 +215,7 @@ new_text :: (count: s64) -> string {
 	return *place;
 }
 
-to_string :: (number: s64) -> string {
+to_string :: (number: s64) -> string #must {
 	size := 1;
 	rest := number / 10;
 	while rest != 0 { size++; rest /= 10; }
@@ -231,7 +235,7 @@ to_string :: (number: s64) -> string {
 	return text;
 }
 //Doesn't copy the text, so the memory must not be freed
-to_string :: (data: *char, count: s64) -> string {
+to_string :: (data: *char, count: s64) -> string #must {
 	text: *Text = malloc(sizeof(Text));
 	text.data = data;
 	text.count = count;
@@ -326,7 +330,7 @@ write_rune :: (to: *char, letter: rune) -> s64 {
 	return size;
 }
 
-to_string :: (value: bool) -> string { if value { return "true"; } return "false"; }
+to_string :: (value: bool) -> string #must { if value { return "true"; } return "false"; }
 
 //Reads number from the start of the text, "-12 apples" is -12
 to_number :: (text: char[..]) -> s64 {

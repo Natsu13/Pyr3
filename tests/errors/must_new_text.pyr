@@ -1,0 +1,6 @@
+String :: #import "string";
+main :: () {
+	text := " a ";
+	text.copy();
+	String.trim(text);
+}
