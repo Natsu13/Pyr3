@@ -498,6 +498,10 @@ Files for import in folder `library/modules`, the build copies them to `modules`
 - `memory` has allocators for `use_memory`: `Arena` returns all memory at once, `MemoryCheck` finds what wasn't freed, what was changed after `free`
   and what was written behind the end. `arena: Arena; arena.use() { } arena.free();`, `check: MemoryCheck; check.use() { } check.report();`.
   The report has the line of your program, also when the memory is from `+`, `format`, `Array.add` or something else from the library
+  - `check.use(strict = true) { }` stops the program right at the wrong place: when freed memory is read or changed, freed again or when something is behind the end of the block.
+    The error says also the other place: `game.pyr:8,11 runtime error: This memory was already freed at game.pyr:7,3`. Without `--debug` is the first place only address in exe.
+    Only `malloc` and `free` are slower, but every block needs at least 4 kB, so it's only for testing. The end is rounded to 16 bytes, writing to the rest is only in `report`.
+    What is before the block, in local variables or far in other block isn't found. In `#run`, in WebAssembly and with `--memory` it's the same as without `strict`
   - `used_memory()` is how many bytes has the whole program from the system, `examples/coins.pyr` shows it. When it still grows, something isn't freed, for example text from `format` in every picture
   - `GarbageCollector` frees alone everything what can't be used anymore: `gc: GarbageCollector; gc.use() { } gc.free();`. Threads started inside of the block use it too.
     When the memory grows twice, all threads are stopped for a moment and it searches addresses in global variables, in stacks and in its own memory. `gc.collect()` does it now.

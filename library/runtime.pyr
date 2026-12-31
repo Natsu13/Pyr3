@@ -11,6 +11,7 @@
 //  wait_a_bit    :: ()                        other threads can run
 //  map_memory    :: (size: s64) -> s64        whole pages directly from the system, only for GarbageCollector
 //  unmap_memory  :: (address: s64, size: s64)
+//  map_guarded, open_guarded, hide_guarded, GUARD_SIZE   places which nobody can use, only for strict MemoryCheck
 //  prepare_threads, remember_thread, this_thread   fast way to Running_Thread, 0 for unknown thread
 //  prepare_stop, stop_thread, wait_for_stop, continue_thread, continue_all   for stop_threads
 //Compiler has its own versions of all of them for #run, there runs the bytecode directly in the compiler
@@ -398,7 +399,7 @@ Memory :: struct {
 	leave: (state: ptr);							//at the end of the thread, state is from its memory
 }
 current_memory: *Memory = 0;
-allocated_at: string;		//where was malloc called, for allocate from Memory
+allocated_at: string;		//where was malloc or free called, for allocate and release from Memory
 
 //Before the block is its size, its Memory and mark. So it's always released there where it was allocated
 OWN_HEADER_SIZE :: 32;
@@ -433,6 +434,7 @@ release_own :: (address: ptr) {
 	block[3] = 0;
 	if memory.release == 0 { return; }
 	place := called_at();
+	allocated_at = place;
 	current := memory_place();
 	saved: *Memory = 0;
 	if current != 0 { saved = *current; *current = 0; }
@@ -898,8 +900,22 @@ print_code :: (place: string) {
 fail_in_code :: (position: s64, stack: s64, message: string) {
 	if is_threaded { enter(); }
 	if is_failing { exit_program(1); }
-	fail(remember_failed(position, stack), message);
+	place := remember_failed(position, stack);
+	from := "";
+	reason := "";
+	if explain_address != 0 && failed_address != 0 { reason = explain_address(failed_address, &from); }
+	if reason.count == 0 { fail(place, message); }
+	start_error();
+	print_char(10);
+	print_string(place);
+	print_string("runtime error: ");
+	print_string(reason);
+	for i: 0..from.count - 2 { print_char(from[i]); }	//there is space at the end of it
+	end_error(place);
 }
+//Which address couldn't be used, 0 when it isn't known. Module memory can say what was there and from which place it is
+failed_address := 0;
+explain_address: (address: s64, place: *string) -> string = 0;
 
 //The calls are printed from this position, returns its line
 remember_failed :: (position: s64, stack: s64) -> string {

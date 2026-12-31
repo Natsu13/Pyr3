@@ -1,0 +1,10 @@
+4501540
+0 0
+memory_strict.pyr:25,29 6 bytes weren't freed
+memory_strict.pyr:21,16 something was written behind the end of 3 bytes
+memory_strict.pyr:20,11 5 bytes weren't freed
+3
+2450035000
+0
+0 0
+0

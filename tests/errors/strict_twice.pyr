@@ -1,0 +1,9 @@
+#import "memory";
+main :: () {
+	check: MemoryCheck;
+	check.use(strict = true) {
+		text := format("%d", 5);
+		free(cast(ptr) text);
+		free(cast(ptr) text);
+	}
+}

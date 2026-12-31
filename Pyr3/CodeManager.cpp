@@ -42,14 +42,16 @@ const char* CodeManager::debug_runtime() {
 		"end_memory :: (own: *Own_Memory) { current_memory = own.memory; }"
 		"start_print :: () { } end_print :: () { } start_threads :: () { }"
 		//GarbageCollector frees nothing there and threads can't be used, so it's here only for their modules
-		"code_size := 0; is_threaded := false; globals_start := 0; globals_end := 0; first_stack := 0;"
+		"HAS_STACK :: false; code_size := 0; is_threaded := false; globals_start := 0; globals_end := 0; first_stack := 0;"
 		"Running_Thread :: struct { id: s64; handle: ptr; top: s64; bottom: s64; value: ptr; next: *Running_Thread; registers: s64[1]; } threads: *Running_Thread = 0;"
 		"add_thread :: (it: *Running_Thread) { } begin_thread :: (it: *Running_Thread, top: s64) { } remove_thread :: (it: *Running_Thread) { }"
 		"memory_place :: () -> **Memory { return &current_memory; } memory_for_thread :: () -> *Memory { return 0; } change_number :: (word: *s64, value: s64) { }"
 		"swap :: (word: *s64, value: s64) -> s64 { return 0; } load :: (word: *s64) -> s64 { return *word; } wait_a_bit :: () { }"
 		" thread_id :: () -> s64 { return 1; } lock :: (word: *s64) { } unlock :: (word: *s64) { }"
 		"stop_threads :: () -> bool { return false; } continue_threads :: () { } save_registers :: (place: *s64) { }"
-		"map_memory :: (size: s64) -> s64 { return 0; } unmap_memory :: (address: s64, size: s64) { } reserve_memory :: (address: s64, size: s64) -> bool { return false; }";
+		"map_memory :: (size: s64) -> s64 { return 0; } unmap_memory :: (address: s64, size: s64) { } reserve_memory :: (address: s64, size: s64) -> bool { return false; }"
+		"GUARD_SIZE :: 4096; map_guarded :: (size: s64) -> s64 { return 0; } hide_guarded :: (address: s64, size: s64) { } open_guarded :: (address: s64, size: s64) -> bool { return false; }"
+		"explain_address: (address: s64, place: *string) -> string = 0;";
 }
 
 CodeManager::CodeManager(Interpret* interpret) {

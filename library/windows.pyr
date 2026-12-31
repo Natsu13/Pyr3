@@ -59,6 +59,13 @@ map_memory :: (size: s64) -> s64 { return cast(s64) VirtualAlloc(0, size, 0x3000
 reserve_memory :: (address: s64, size: s64) -> bool { return VirtualAlloc(cast(ptr) address, size, 0x2000, 1) != 0; }
 unmap_memory :: (address: s64, size: s64) { VirtualFree(cast(ptr) address, 0, 0x8000); }
 
+//Place for more blocks, nobody can use it before open_guarded. Sizes are in whole GUARD_SIZE, 0 when it isn't possible
+GUARD_SIZE :: 4096;
+map_guarded :: (size: s64) -> s64 { return cast(s64) VirtualAlloc(0, size, 0x2000, 1); }
+open_guarded :: (address: s64, size: s64) -> bool { return VirtualAlloc(cast(ptr) address, size, 0x1000, 4) != 0; }
+//Nobody can use it any more and it needs no memory
+hide_guarded :: (address: s64, size: s64) { VirtualFree(cast(ptr) address, size, 0x4000); }
+
 // ---------------------------------------- threads
 thread_place: u32 = 0;		//every thread has there its own value
 prepare_threads :: () { thread_place = TlsAlloc(); remember_thread(&main_thread); }
@@ -99,6 +106,7 @@ report :: (info: *ptr, is_unhandled: bool) -> s32 {
 	kind: *u32 = info[0];
 	registers: *s64 = info[1];
 	message := "Access to invalid memory";
+	if kind[0] == 0xC0000005 { record: *s64 = info[0]; failed_address = record[5]; }
 	if kind[0] == 0xC00000FD { message = "Stack overflow"; }
 	else if kind[0] != 0xC0000005 { return 0; }
 

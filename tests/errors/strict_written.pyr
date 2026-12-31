@@ -1,0 +1,11 @@
+#import "memory";
+main :: () {
+	check: MemoryCheck;
+	check.use(strict = true) {
+		p: *s64 = malloc(8);
+		free(p);
+		other: *s64 = malloc(8);	//it doesn't get the same place
+		*other = 1;
+		*p = 5;
+	}
+}

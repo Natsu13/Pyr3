@@ -267,6 +267,7 @@ on_signal :: (signal: s32, info: *s64, context: *s64, d: ptr) #c_call {
 	if address < stack_start && address > stack_start - STACK_SIZE * 2 { message = "Stack overflow"; }
 	if is_threaded && address > context[CONTEXT_STACK] - 1048576 && address < context[CONTEXT_STACK] + 1048576 { message = "Stack overflow"; }	//stack of other thread
 	#if ARCH == ARM64 { error_link = context[CONTEXT_LINK]; }
+	failed_address = address;
 	fail_in_code(context[CONTEXT_POSITION], context[CONTEXT_STACK], message);
 }
 
@@ -362,6 +363,18 @@ continue_all :: () {
 //Nobody gets this place, but it needs no memory
 reserve_memory :: (address: s64, size: s64) -> bool { return sys_mmap(cast(ptr) address, size, 0, 0x104022, -1, 0) == address; }
 unmap_memory :: (address: s64, size: s64) { sys_munmap(cast(ptr) address, size); }
+
+//Place for more blocks, nobody can use it before open_guarded. Sizes are in whole GUARD_SIZE, 0 when it isn't possible
+#if ARCH == ARM64 { GUARD_SIZE :: 65536; }		//system can have pages of 4, 16 or 64 kB
+else #if ARCH == X64 { GUARD_SIZE :: 4096; }
+map_guarded :: (size: s64) -> s64 {
+	address := sys_mmap(0, size, 0, 0x4022, -1, 0);
+	return if address < 0 && address > -4096 then 0 else address;
+}
+//System allows only some count of parts with other rights
+open_guarded :: (address: s64, size: s64) -> bool { return sys_mmap(cast(ptr) address, size, 3, 0x32, -1, 0) == address; }
+//Nobody can use it any more and it needs no memory
+hide_guarded :: (address: s64, size: s64) { sys_mmap(cast(ptr) address, size, 0, 0x4032, -1, 0); }
 
 //Compiler calls it when libc is somewhere in the program, it can have its own not printed text. When nothing uses it, exit isn't there and finish ends the program
 finish_libc :: () {

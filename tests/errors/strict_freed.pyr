@@ -1,0 +1,15 @@
+//Memory in library is used after its end, both places are in this file
+#import "memory";
+#import "arrays";
+sum :: (list: s64[]) -> s64 { result := 0; for it: list { result += it; } return result; }
+main :: () {
+	check: MemoryCheck;
+	check.use(strict = true) {
+		numbers: Array(s64);
+		numbers.add(5);
+		part := numbers.list();
+		println(sum(part));
+		numbers.free();
+		println(sum(part));
+	}
+}

@@ -1,0 +1,10 @@
+#import "memory";
+fill :: (p: *u8, count: s64) { for i: 0..count { p[i] = 1; } }
+main :: () {
+	check: MemoryCheck;
+	check.use(strict = true) {
+		p: *u8 = malloc(10000);
+		fill(p, 9999);
+		fill(p, 10000);
+	}
+}

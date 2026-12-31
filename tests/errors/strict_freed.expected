@@ -1,0 +1,3 @@
+strict_freed.pyr:4,52 runtime error: This memory was already freed at strict_freed.pyr:12,10
+  in sum
+  called from main, strict_freed.pyr:13,11

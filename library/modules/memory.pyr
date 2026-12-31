@@ -9,6 +9,8 @@
 //  check: MemoryCheck;
 //  check.use() { program(); }
 //  check.report();              prints what wasn't freed, what was changed after free and what was written behind the end
+//  check.use(strict = true) { program(); }     using of freed memory, the second free and access behind the end stop the program right there.
+//                               malloc and free are slower and every block needs at least one page. In #run and in WebAssembly it's the same as without it
 //
 //GarbageCollector frees alone everything what can't be used anymore, also when more threads work with it:
 //  gc: GarbageCollector;
@@ -131,46 +133,132 @@ MemoryCheck :: struct {
 	last: *CheckedBlock;
 	count: s64;				//how many blocks aren't freed
 	bytes: s64;
+	is_strict: bool;
+	places: *StrictPlace;
 }
-CheckedBlock :: struct {	//the memory is behind it
+StrictPlace :: struct {		//addresses are from system in big parts, returning of every block alone is slow
+	previous: *StrictPlace;
+	start: s64;
+	size: s64;
+	used: s64;
+}
+STRICT_PLACE :: 268435456;
+CheckedBlock :: struct {	//the memory is behind it, for strict it has own pages
 	previous: *CheckedBlock;
 	size: s64;				//without the space behind it
 	place: string;			//line of the program, also when malloc is called in some module
+	freed_at: string;		//only for strict
+	data: *u8;
 	is_free: s64;
+	is_behind: s64;			//something was written behind the end before it was freed, only for strict
+	pages: s64;				//where they start, 0 when it isn't strict
+	pages_size: s64;
+	previous_strict: *CheckedBlock;		//in all checks
+	next_strict: *CheckedBlock;
+	itself: *CheckedBlock;	//it's always 16 bytes before the memory
 }
+strict_blocks: *CheckedBlock = 0;
+strict_lock := 0;
 
-use :: (check: *MemoryCheck, body: #block) {
+//Strict one stops the program right at the wrong place
+use :: (check: *MemoryCheck, strict: bool = false, body: #block) {
 	check.memory.allocate = allocate_checked;
 	check.memory.release = release_checked;
 	check.memory.state = check;
+	check.is_strict = strict && runtime.code_size != 0;
+	if check.is_strict { runtime.explain_address = explain_strict; }
 	use_memory(&check.memory) { body(); }
 }
 
 allocate_checked :: (state: ptr, size: s64) -> ptr {
 	check: *MemoryCheck = state;
-	block: *CheckedBlock = malloc(sizeof(CheckedBlock) + size + BEHIND_SIZE);
+	block: *CheckedBlock = 0;
+	if check.is_strict { block = allocate_strict(check, size); }
+	if block == 0 {
+		block = malloc(sizeof(CheckedBlock) + 16 + size + BEHIND_SIZE);
+		block.data = cast(ptr) (cast(s64) block + sizeof(CheckedBlock) + 16);
+	}
+	itself: **CheckedBlock = cast(ptr) (block.data - 16);
+	*itself = block;
 	block.previous = check.last;
 	block.size = size;
 	block.place = runtime.user_place();
 	check.last = block;
 	check.count++;
 	check.bytes += size - runtime.OWN_HEADER_SIZE;
-	data := data_of(block);
-	for i: size..size + BEHIND_SIZE - 1 { data[i] = BEHIND; }
-	return data;
+	for i: size..size + behind_size(block) - 1 { block.data[i] = BEHIND; }
+	return block.data;
+}
+
+//The memory ends together with its pages, so the first address behind it can't be used. 0 when system has no place for it
+allocate_strict :: (check: *MemoryCheck, size: s64) -> *CheckedBlock {
+	needed := (size + 15) / 16 * 16;
+	pages_size := (needed + 16 + runtime.GUARD_SIZE - 1) / runtime.GUARD_SIZE * runtime.GUARD_SIZE;
+	place := check.places;
+	if place == 0 || place.used + pages_size + runtime.GUARD_SIZE > place.size {
+		place_size := max(STRICT_PLACE, pages_size + runtime.GUARD_SIZE);
+		start := runtime.map_guarded(place_size);
+		if start == 0 { return 0; }
+		place = malloc(sizeof(StrictPlace));
+		place.previous = check.places;
+		place.start = start;
+		place.size = place_size;
+		check.places = place;
+	}
+	pages := place.start + place.used;
+	if !runtime.open_guarded(pages, pages_size) { return 0; }
+	place.used += pages_size + runtime.GUARD_SIZE;
+	block: *CheckedBlock = malloc(sizeof(CheckedBlock));
+	block.pages = pages;
+	block.pages_size = pages_size;
+	block.data = cast(ptr) (pages + pages_size - needed);
+	runtime.lock(&strict_lock);
+	block.next_strict = strict_blocks;
+	if strict_blocks != 0 { strict_blocks.previous_strict = block; }
+	strict_blocks = block;
+	runtime.unlock(&strict_lock);
+	return block;
 }
 
 release_checked :: (state: ptr, address: ptr, size: s64) {
 	check: *MemoryCheck = state;
-	block: *CheckedBlock = address - sizeof(CheckedBlock);
-	block.is_free = 1;
+	itself: **CheckedBlock = address - 16;
+	block := *itself;
 	check.count--;
 	check.bytes -= size - runtime.OWN_HEADER_SIZE;
-	data := data_of(block);
-	for i: runtime.OWN_HEADER_SIZE..size - 1 { data[i] = FREED; }
+	if block.pages != 0 {
+		if is_written_behind(block) { block.is_behind = 1; }
+		block.freed_at = runtime.user_place();
+		block.is_free = 1;
+		runtime.hide_guarded(block.pages, block.pages_size);
+		return;
+	}
+	block.is_free = 1;
+	for i: runtime.OWN_HEADER_SIZE..size - 1 { block.data[i] = FREED; }
 }
 
-data_of :: (block: *CheckedBlock) -> *u8 { return cast(ptr) (cast(s64) block + sizeof(CheckedBlock)); }
+//Strict one has there only what is needed for the right address
+behind_size :: (block: *CheckedBlock) -> s64 { return if block.pages == 0 then BEHIND_SIZE else (block.size + 15) / 16 * 16 - block.size; }
+
+is_written_behind :: (block: *CheckedBlock) -> bool {
+	if block.is_free != 0 && block.pages != 0 { return block.is_behind != 0; }
+	for i: block.size..block.size + behind_size(block) - 1 { if block.data[i] != BEHIND { return true; } }
+	return false;
+}
+
+//The runtime asks when the processor can't use the address. The program ends, so nothing is locked
+explain_strict :: (address: s64, place: *string) -> string {
+	block := strict_blocks;
+	while block != 0 {
+		end := block.pages + block.pages_size;
+		if address >= block.pages && address < end + runtime.GUARD_SIZE {
+			if block.is_free != 0 { *place = block.freed_at; return "This memory was already freed at "; }
+			if address >= end { *place = block.place; return "Access behind the end of memory allocated at "; }
+		}
+		block = block.next_strict;
+	}
+	return "";
+}
 
 //Prints all mistakes and returns how many of them is there. The place is where was the memory allocated
 report :: (check: *MemoryCheck) -> s64 {
@@ -178,15 +266,12 @@ report :: (check: *MemoryCheck) -> s64 {
 	block := check.last;
 	while block != 0 {
 		size := block.size - runtime.OWN_HEADER_SIZE;
-		data := data_of(block);
 		is_changed := false;
-		if block.is_free != 0 { for i: runtime.OWN_HEADER_SIZE..block.size - 1 { if data[i] != FREED { is_changed = true; } } }
-		is_behind := false;
-		for i: block.size..block.size + BEHIND_SIZE - 1 { if data[i] != BEHIND { is_behind = true; } }
+		if block.is_free != 0 && block.pages == 0 { for i: runtime.OWN_HEADER_SIZE..block.size - 1 { if block.data[i] != FREED { is_changed = true; } } }
 
 		if block.is_free == 0 { println("%s%d bytes weren't freed", block.place, size); mistakes++; }
 		if is_changed { println("%s%d bytes were changed after free", block.place, size); mistakes++; }
-		if is_behind { println("%ssomething was written behind the end of %d bytes", block.place, size); mistakes++; }
+		if is_written_behind(block) { println("%ssomething was written behind the end of %d bytes", block.place, size); mistakes++; }
 		block = block.previous;
 	}
 	return mistakes;
@@ -197,8 +282,20 @@ free :: (check: *MemoryCheck) {
 	block := check.last;
 	while block != 0 {
 		previous := block.previous;
+		if block.pages != 0 {
+			runtime.lock(&strict_lock);
+			if block.previous_strict != 0 { block.previous_strict.next_strict = block.next_strict; } else { strict_blocks = block.next_strict; }
+			if block.next_strict != 0 { block.next_strict.previous_strict = block.previous_strict; }
+			runtime.unlock(&strict_lock);
+		}
 		free(cast(ptr) block);
 		block = previous;
+	}
+	while check.places != 0 {
+		place := check.places;
+		check.places = place.previous;
+		runtime.unmap_memory(place.start, place.size);
+		free(cast(ptr) place);
 	}
 	check.last = 0;
 	check.count = 0;

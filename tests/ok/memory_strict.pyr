@@ -1,0 +1,43 @@
+//Right program works the same way with strict check, the report knows what didn't stop it
+#import "memory";
+#import "arrays";
+program :: () -> s64 {
+	numbers: Array(s64);
+	for i: 1..3000 { numbers.add(i); }
+	text := "";
+	for i: 1..20 { longer := text + "ab"; if i > 1 { free(cast(ptr) text); } text = longer; }
+	sum := text.count;
+	free(cast(ptr) text);
+	for it: numbers { sum += it; }
+	numbers.free();
+	return sum;
+}
+main :: () {
+	check: MemoryCheck;
+	check.use(strict = true) {
+		println(program());
+		println("%d %d", check.count, check.bytes);
+		lost := malloc(5);
+		small: *u8 = malloc(3);
+		small[3] = 1;		//address must be divisible by 16, so there is still some place
+		free(small);
+	}
+	check.use() { also_lost := malloc(6); }
+	println(check.report());
+	check.free();
+
+	//System can have only some count of guarded places, others are without them
+	first: *Item = 0;
+	check.use(strict = true) {
+		for i: 1..70000 { it: *Item = malloc(sizeof(Item)); it.next = first; it.value = i; first = it; }
+		sum := 0;
+		while first != 0 { next := first.next; sum += first.value; free(first); first = next; }
+		println(sum);
+		for i: 1..70000 { it: *Item = malloc(sizeof(Item)); it.value = i; sum -= it.value; free(it); }
+		println(sum);
+	}
+	println("%d %d", check.count, check.report());
+	check.free();
+	println(check.report());
+}
+Item :: struct { next: *Item; value: s64; }
