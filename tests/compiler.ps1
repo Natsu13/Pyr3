@@ -62,7 +62,7 @@ try {
 
     # The compiler in Pyr has bigger stack, so it can build also this one
     $files = Get-ChildItem "$root\compiler", "$root\examples", "$root\tests" -Recurse -Filter *.pyr |
-        Where-Object { $_.Name -ne 'too_nested.pyr' }
+        Where-Object { $_.Name -ne 'too_nested.pyr' -and $_.FullName -ne "$root\examples\notes.pyr" } # antivirus blocks the built notes
     $index = 0
     foreach ($file in $files) {
         foreach ($target in 'windows-x64', 'linux-x64', 'windows-x64 --debug', 'windows-x64 --debug --no-optimize', 'linux-x64 --debug', 'linux-x64 --debug --no-optimize', 'linux-arm64', 'linux-arm64 --debug', 'linux-arm64 --debug --no-optimize', 'wasm', 'wasm --no-optimize', 'windows-x64 dll', 'windows-x64 dll --debug', 'windows-x64 dll --debug --no-optimize', 'linux-x64 so', 'linux-x64 so --debug', 'linux-x64 so --debug --no-optimize', 'linux-arm64 so', 'linux-arm64 so --debug', 'linux-arm64 so --debug --no-optimize', 'wasm js', 'wasm js --debug', 'wasm js --debug --no-optimize') {

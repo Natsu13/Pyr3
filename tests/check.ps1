@@ -115,7 +115,7 @@ else {
     foreach ($file in $imports.Keys) {
         $path = $file.Substring("$root\".Length).Replace('\', '/')
         $folder, $name = (Split-Path (Split-Path $file) -Leaf), [IO.Path]::GetFileNameWithoutExtension($file)
-        if ($path -like 'library/*' -or $path -like 'examples/lib/*' -or $path -like 'tests/gdb/*' -or $path -like 'tests/debugger/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
+        if ($path -eq 'examples/notes.pyr' -or $path -like 'library/*' -or $path -like 'examples/lib/*' -or $path -like 'tests/gdb/*' -or $path -like 'tests/debugger/*' -or -not (($changed -contains $path) -or ($imports[$file] | Where-Object { $modules[$_] }))) { continue }
         if ($path -like 'examples/*') { $examples += $file } else { $names["$folder\$name"] = $true }
     }
     foreach ($it in $changed) { if ($it -match '^tests/(?!gdb/|debugger/)([^/]+)/([^/]+)\.(expected|input|mjs|c|addresses)$') { $names["$($Matches[1])\$($Matches[2])"] = $true } }
