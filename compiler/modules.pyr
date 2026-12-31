@@ -101,12 +101,14 @@ load_prelude :: (path: string) -> *Node {
 	code = add_builtin(code, "assert", "assert :: (condition: $T) #caller { if !condition { runtime.fail_here(\"Assert failed\"); } }");
 	code = add_builtin(code, "malloc", "malloc :: (size: s64) -> ptr #caller { return runtime.allocate(size); }");
 	code = add_builtin(code, "free", "free :: (address: ptr) #caller { runtime.release(address); }");
-	code = add_builtin(code, "System", "System :: enum { Windows; Linux; }");
+	code = add_builtin(code, "System", "System :: enum { Windows; Linux; Web; }");
 	code = add_builtin(code, "Windows", "Windows :: System.Windows;");
 	code = add_builtin(code, "Linux", "Linux :: System.Linux;");
-	code = add_builtin(code, "Processor", "Processor :: enum { X64; ARM64; }");
+	code = add_builtin(code, "Web", "Web :: System.Web;");
+	code = add_builtin(code, "Processor", "Processor :: enum { X64; ARM64; WASM; }");
 	code = add_builtin(code, "X64", "X64 :: Processor.X64;");
 	code = add_builtin(code, "ARM64", "ARM64 :: Processor.ARM64;");
+	code = add_builtin(code, "WASM", "WASM :: Processor.WASM;");
 	code = add_builtin(code, "Type", "Type :: struct #compiler { name: string; kind: Type_Kind; size: s64; element: Type; count: s64; members: Member[..]; values: Enum_Value[..]; }");
 	code = add_builtin(code, "Type_Kind", "Type_Kind :: enum { BASIC; POINTER; STRUCT; ARRAY; ENUM; UNION; PROCEDURE; VARIANT; }");
 	code = add_builtin(code, "Member", "Member :: struct { name: string; type: Type; offset: s64; owner: Type; }");
