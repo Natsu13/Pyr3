@@ -324,10 +324,16 @@ arm_set_if :: (condition: s64, to: s64) { word(0x9A9F07E0 | (arm_conditions[cond
 
 // ---------------------------------------- float and f64
 arm_load_float :: (to: s64, from: Operand, is_double: bool) {
-	if is_register(from) { word((if is_double then 0x9E670000 else 0x1E270000) | arm_registers[from.reg] << 5 | to); }
+	if is_float_register(from) {
+		if from.reg - FLOATS != to { word(0x1E604000 | (from.reg - FLOATS) << 5 | to); }
+	}
+	else if is_register(from) { word((if is_double then 0x9E670000 else 0x1E270000) | arm_registers[from.reg] << 5 | to); }
 	else { arm_memory(ARM_LOAD | ARM_FLOAT, if is_double then 8 else 4, to, from); }
 }
-arm_store_float :: (to: s64, from: s64, is_double: bool) { word((if is_double then 0x9E660000 else 0x1E260000) | from << 5 | arm_registers[to]); }
+arm_store_float :: (to: Operand, from: s64, is_double: bool) {
+	if is_register(to) { word((if is_double then 0x9E660000 else 0x1E260000) | from << 5 | arm_registers[to.reg]); }
+	else { arm_memory(ARM_STORE | ARM_FLOAT, if is_double then 8 else 4, from, to); }
+}
 
 //Opcode is from x64
 arm_float_operation :: (opcode: s64, to: s64, from: s64, is_double: bool) {

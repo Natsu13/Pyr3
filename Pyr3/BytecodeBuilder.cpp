@@ -346,6 +346,7 @@ Program& BytecodeBuilder::build(const vector<AST_Block*>& modules) {
 	}
 
 	if (interpret->get_error_count() == 0) check_copied();
+	if (interpret->get_error_count() == 0) check_inlined();
 	find_text_procedures();
 	for (int line : memory_lines)
 		if (!used_lines.count(line) && !interpret->isError()) interpret->report_warning(NULL, "Memory can't be printed, there is no code on line %d\n", line);
@@ -491,6 +492,7 @@ void BytecodeBuilder::build_procedure(int index) {
 
 		for (int i = 0; i < code.parameter_count; i++) {
 			AST_Type* type = types->type_of_declaration(params[i]);
+			code.is_address.push_back(types->is_aggregate(type));
 			if (!types->is_aggregate(type) && !interpret->is_address_taken(params[i]->ident->name)) {
 				variables[params[i]] = { STORAGE_REGISTER, i, current };
 				add_variable_info(params[i], type, variables[params[i]]);
@@ -3351,6 +3353,28 @@ bool BytecodeBuilder::can_be_inlined(AST_Procedure* procedure) {
 	return true;
 }
 
+void BytecodeBuilder::add_inlined(AST_Procedure* procedure, int size) {
+	if (procedure->name == NULL || (procedure->flags & (AST_PROCEDURE_FLAG_CALLER | AST_PROCEDURE_FLAG_EXPAND | AST_PROCEDURE_FLAG_BLOCK))) return; //these must be placed
+	for (auto& it : inlined) {
+		if (it.procedure != procedure) continue;
+		it.count++;
+		it.size = max(it.size, size);
+		return;
+	}
+	inlined.push_back({ procedure, 1, size });
+}
+
+//Long procedure placed more times only makes the program bigger
+void BytecodeBuilder::check_inlined() {
+	const int LARGEST_INLINE = 60;
+	set<Token*> known; //copies of generic procedure
+	for (auto& it : inlined) {
+		if (it.count < 2 || it.size <= LARGEST_INLINE || program.library_files.count(it.procedure->token->file_name) || !known.insert(it.procedure->name).second) continue;
+		interpret->report_warning(it.procedure->name, "'%s' with #inline is big (%d instructions) and it's placed %d times, without #inline the program would be smaller",
+			it.procedure->name->value.c_str(), it.size, it.count);
+	}
+}
+
 //Body of the procedure is placed directly here, return jumps behind it
 int BytecodeBuilder::build_inline_call(AST_Procedure* original, const vector<AST_Expression*>& arguments, AST_Unary* call) {
 	Token* call_token = where;
@@ -3407,7 +3431,9 @@ int BytecodeBuilder::build_inline_call(AST_Procedure* original, const vector<AST
 	saved_loops.swap(loops); //break can't end loop of the caller
 	int errors = interpret->get_error_count();
 	owned_by_block = params;
+	size_t body_start = program.code.size();
 	build_block(procedure->body);
+	add_inlined(original, (int)(program.code.size() - body_start));
 	saved_loops.swap(loops);
 	expansion = inside.caller;
 	caller = saved_caller;

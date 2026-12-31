@@ -64,7 +64,10 @@ public:
 	void zero_block(Reg to, int size);
 
 	void load_float(int to, const Operand& from, bool is_double);
-	void store_float(Reg to, int from, bool is_double) { word((is_double ? 0x9E660000 : 0x1E260000) | from << 5 | register_number(to)); }
+	void store_float(const Operand& to, int from, bool is_double);
+	void zero_float(int reg) { word(0x9E6703E0 | reg); }
+	void save_float(int reg, int offset) { memory(false, 8, false, true, reg, Operand(RSP, offset)); }
+	void restore_float(int reg, int offset) { memory(true, 8, false, true, reg, Operand(RSP, offset)); }
 	void float_operation(int opcode, int to, int from, bool is_double);
 	void compare_float(int left, int right, bool is_double) { word((is_double ? 0x1E602000 : 0x1E202000) | right << 16 | left << 5); }
 	void float_to_int(Reg to, int from, bool is_double);

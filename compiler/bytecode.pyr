@@ -66,6 +66,7 @@ Instruction :: struct {
 	//Only for optimizer
 	origin: s64;		//index in the original procedure
 	is_removed: bool;
+	is_placed: bool;	//it's from procedure placed instead of the call
 	is_harmless: bool;	//it can be between two joins of texts
 	target: s64;		//variable where it writes and place in it, -1 for other memory
 	to: s64;
@@ -79,6 +80,8 @@ Instruction :: struct {
 
 	loaded: s64;		//for #run, address of the text or data
 }
+
+ASM_CHANGES_FLOATS :: 1 << 16;	//in used_registers, procedure called from the code doesn't return registers for floats in Linux
 
 //What is in CONST, it's in b
 CONSTANT_NUMBER :: -1;
@@ -147,6 +150,7 @@ ProcedureCode :: struct {
 	name: string;
 	address: s64;
 	parameter_count: s64;
+	is_address: Array(bool);	//parameter is address of struct or array, it's always right
 	register_count: s64;
 	memory_size: s64;
 	callback_kinds: Array(s64);		//parameters, only for procedures called by system
@@ -177,7 +181,7 @@ AsmCode :: struct {
 	kinds: Array(s64);		//of the variables
 	written: Array(s64);	//0 or 1 for them
 	result_count: s64;		//the changed ones are first
-	used_registers: s64;	//bit for every register
+	used_registers: s64;	//bit for every register and ASM_CHANGES_FLOATS
 	loaded: ptr;			//for #run, procedure with this code
 	loaded_start: s64;
 }

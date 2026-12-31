@@ -71,6 +71,7 @@ PLACE_RSP :: 0x77;
 PLACE_ARM_STACK :: 0x8F;
 PLACE_FRAME :: 0x91;
 PLACE_REGISTER :: 0x50;
+PLACE_FAR_REGISTER :: 0x90;
 PLACE_AT_REGISTER :: 0x70;
 PLACE_PART :: 0x93;
 PLACE_VALUE :: 0x9E;
@@ -283,7 +284,11 @@ add_dwarf_variable :: (kind: s64, name: string, type: *Node, place: *Array(u8)) 
 
 add_dwarf_place :: (bytes: *Array(u8), place: NativePlace, type: *Node) {
 	is_whole_text := place.size == 0 && is_text_type(type);
-	if place.kind == PlaceKind.REGISTER {
+	if place.kind == PlaceKind.REGISTER && debug_register(place.value) > 31 {
+		add_number(bytes, PLACE_FAR_REGISTER, 1);
+		add_unsigned(bytes, debug_register(place.value));
+	}
+	else if place.kind == PlaceKind.REGISTER {
 		add_number(bytes, (if is_whole_text then PLACE_AT_REGISTER else PLACE_REGISTER) + debug_register(place.value), 1);
 		if is_whole_text { add_number(bytes, 0, 1); }
 	}
@@ -486,6 +491,7 @@ add_dwarf_lines :: (function: *DebugFunction, address: s64) {
 FRAME_ADVANCE :: 0x40;
 FRAME_REGISTER :: 0x80;
 FRAME_ADVANCE_FAR :: 4;
+FRAME_FAR_REGISTER :: 5;
 FRAME_UNKNOWN :: 7;
 FRAME_START :: 12;
 FRAME_SIZE :: 14;
@@ -493,6 +499,7 @@ FRAME_RESTORE :: 0xC0;
 
 //Debugger has other numbers of registers
 debug_register :: (reg: s64) -> s64 {
+	if reg >= FLOATS { return reg - FLOATS + (if is_arm then 64 else 17); }
 	if is_arm { return arm_registers[reg]; }
 	registers: s64[8] = { 0, 2, 1, 3, 7, 6, 4, 5 };
 	return if reg < 8 then registers[reg] else reg;
@@ -537,9 +544,10 @@ add_dwarf_frame :: (function: *NativeFunction, address: s64) {
 		add_unsigned(&content, size / 8);
 	}
 	if function.stack_size > 0 {
-		add_frame_size(&content, function.prologue_size - position, size + function.stack_size);
-		position = function.prologue_size;
+		add_frame_size(&content, function.open_offset - position, size + function.stack_size);
+		position = function.open_offset;
 	}
+	position = add_saved_floats(function, &content, position);
 	for i: 0..function.change_offsets.count - 1 {
 		add_frame_size(&content, function.change_offsets[i] - position, function.change_sizes[i]);
 		position = function.change_offsets[i];
@@ -564,6 +572,7 @@ add_arm_frame :: (function: *NativeFunction, content: *Array(u8)) {
 		position = function.push_offsets[i];
 		add_saved_register(function, content, i);
 	}
+	position = add_saved_floats(function, content, position);
 	is_closed := false;
 	for i: 0..function.change_offsets.count - 1 {
 		size := function.change_sizes[i];
@@ -579,6 +588,17 @@ add_arm_frame :: (function: *NativeFunction, content: *Array(u8)) {
 		}
 		is_closed = size == 0;
 	}
+}
+add_saved_floats :: (function: *NativeFunction, content: *Array(u8), start: s64) -> s64 {
+	position := start;
+	for it: function.saved_floats {
+		add_number(content, FRAME_ADVANCE | (it.position - position), 1);
+		position = it.position;
+		add_number(content, FRAME_FAR_REGISTER, 1);
+		add_unsigned(content, debug_register(FLOATS + it.reg));
+		add_unsigned(content, (function.stack_size + 8 * function.push_offsets.count + 8 - it.offset) / 8);
+	}
+	return position;
 }
 add_saved_link :: (content: *Array(u8)) {
 	add_number(content, FRAME_REGISTER | ARM_RETURN_ADDRESS, 1);

@@ -176,6 +176,7 @@ struct ProcedureCode {
 	string name;
 	int address = -1;
 	int parameter_count = 0;
+	vector<bool> is_address;	//parameter is address of struct or array, it's always right
 	int register_count = 0;
 	int memory_size = 0;
 	vector<ValueKind> callback_parameters;	//only for procedures called by system
@@ -197,6 +198,8 @@ struct ForeignProcedure {
 	}
 };
 
+const int ASM_CHANGES_FLOATS = 1 << 16;	//procedure called from the code doesn't return their registers in Linux
+
 //Machine code from #asm, variables are in it on the stack
 struct AsmCode {
 	struct Place {
@@ -210,7 +213,7 @@ struct AsmCode {
 	vector<ValueKind> kinds;	//of the variables
 	vector<bool> written;
 	int result_count = 0;		//the changed ones are first
-	int used_registers = 0;		//bit for every register
+	int used_registers = 0;		//bit for every register and ASM_CHANGES_FLOATS
 };
 
 //Procedure with #export, only in library

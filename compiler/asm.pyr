@@ -354,7 +354,7 @@ encode_plain :: (rule: *AsmRule) {
 encode_jump :: (is_call: bool) {
 	a := asm_operands.data;
 	if asm_operands.count != 1 { wrong_operands(); return; }
-	if is_call { use_register(RSI); use_register(RDI); }	//called procedure can change them on Linux
+	if is_call { use_register(RSI); use_register(RDI); asm_result.used_registers = asm_result.used_registers | ASM_CHANGES_FLOATS; }	//called procedure can change them on Linux
 	if a.kind == AsmKind.LABEL {
 		label, is_known := label_of(a);
 		if is_known { jump(label); }

@@ -62,6 +62,7 @@ public:
 	vector<bool> is_target;				//something jumps here
 	vector<RegisterRange> ranges;		//for every register
 	int parameter_count;
+	vector<bool> find_floats() const;	//values which are only for counting with floats, so they can be in their registers
 	vector<bool> kept;					//registers with variables for debugger, they are always on the stack
 
 	//results are counts of returned values for all procedures

@@ -40,9 +40,11 @@ struct NativeFunction {
 	size_t start;
 	size_t end;
 	int prologue_size;
-	int open_offset = 0;	//only for ARM64, the frame is ready there, address of return is stored by the first instruction of the opening
+	int open_offset = 0;	//the frame is ready there, on ARM64 is address of return is stored by the first instruction of the opening
 	int link_offset = 0;	//behind this instruction
 	vector<pair<int, int>> pushes;	//offset behind the push and register, on ARM64 it's stored behind the opening
+	struct SavedFloat { int position, reg, offset; };	//behind which instruction and where on the stack
+	vector<SavedFloat> saved_floats;
 	int stack_size;
 	vector<pair<int, int>> stack_changes;	//behind the start: position and size of the frame with address of return
 	int body = 0;		//parameters are on their places from here

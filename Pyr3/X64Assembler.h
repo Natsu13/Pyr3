@@ -15,7 +15,10 @@ public:
 	X64Assembler(NativeImage& image) : Assembler(image) {}
 	void finish_labels();
 
-	void move(Reg to, const Operand& from) { if (!from.is(to)) instruction(0x8B, to, from); }
+	void move(Reg to, const Operand& from) {
+		if (to >= FLOATS || from.is_float()) move_float(to, from);
+		else if (!from.is(to)) instruction(0x8B, to, from);
+	}
 	void move32(Reg to, const Operand& from) { instruction(0x8B, to, from, 0); }
 	void store(const Operand& to, Reg from, int size = 8);
 	void store_constant(const Operand& to, long long value, int size = 8);
@@ -58,11 +61,20 @@ public:
 	void repeat_zero() { byte(0xF3); byte(0xAA); }
 
 	//float and double, xmm registers are only numbers
-	void load_float(int to, const Operand& from, bool is_double) { instruction(0x6E, to, from, PREFIX_66 | TWO_BYTES | (is_double ? WIDE : 0)); }
-	void store_float(Reg to, int from, bool is_double) { instruction(0x7E, from, to, PREFIX_66 | TWO_BYTES | (is_double ? WIDE : 0)); }
+	void load_float(int to, const Operand& from, bool is_double) {
+		if (!from.is_float()) instruction(0x6E, to, from, PREFIX_66 | TWO_BYTES | (is_double ? WIDE : 0));
+		else if (from.reg - FLOATS != to) instruction(0x28, to, (Reg)(from.reg - FLOATS), TWO_BYTES);
+	}
+	void store_float(const Operand& to, int from, bool is_double) { instruction(0x7E, from, to, PREFIX_66 | TWO_BYTES | (is_double ? WIDE : 0)); }
+	void zero_float(int reg) { instruction(0x57, reg, (Reg)reg, TWO_BYTES); }
+	void save_float(int reg, int offset) { instruction(0x11, reg, Operand(RSP, offset), TWO_BYTES); }
+	void restore_float(int reg, int offset) { instruction(0x10, reg, Operand(RSP, offset), TWO_BYTES); }
 	void float_operation(int opcode, int to, int from, bool is_double) { instruction(opcode, to, (Reg)from, float_prefix(is_double) | TWO_BYTES); }
 	void compare_float(int left, int right, bool is_double) { instruction(0x2E, left, (Reg)right, TWO_BYTES | (is_double ? PREFIX_66 : 0)); }
 	void float_to_int(Reg to, int from, bool is_double) { instruction(0x2C, to, (Reg)from, float_prefix(is_double) | TWO_BYTES | WIDE); }
 	void int_to_float(int to, Reg from, bool is_double);
-	void change_float(int to, int from, bool from_double) { instruction(0x5A, to, (Reg)from, float_prefix(from_double) | TWO_BYTES); }	//to the other size
+	void change_float(int to, int from, bool from_double) {
+		zero_float(to);	//without it the processor waits for the old value and its upper half would stay there
+		instruction(0x5A, to, (Reg)from, float_prefix(from_double) | TWO_BYTES);
+	}	//to the other size
 };

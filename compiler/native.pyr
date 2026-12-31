@@ -581,6 +581,51 @@ extend_range :: (reg: s64, place: s64) {
 	range.is_used = true;
 }
 
+//Values which are only for counting with floats, so they can be in their registers. Other instructions which only move the value work with both kinds
+with_floats: Array(bool);
+without_floats: Array(bool);
+find_floats :: () {
+	with_floats.clear();
+	without_floats.clear();
+	for 0..range_count - 1 { with_floats.add(false); without_floats.add(false); }
+	for i: 0..native.count - 2 {
+		it := native[i];
+		if it.is_removed { continue; }
+		is_float := is_float_kind(it.kind);
+		switch it.op {
+			case Op.LOAD {
+				mark_register(it.a, false);
+				if is_float { mark_register(it.r, true); }
+			}
+			case Op.STORE {
+				mark_register(it.r, false);
+				if is_float && !it.is_constant { mark_register(it.a, true); }
+			}
+			case Op.FROM_INT, Op.FROM_F32, Op.FROM_F64 {
+				mark_register(it.a, it.op != Op.FROM_INT);
+				mark_register(it.r, is_float);
+			}
+			case Op.U64_TO_F32, Op.U64_TO_F64 {
+				mark_register(it.a, false);
+				mark_register(it.r, true);
+			}
+			case Op.MOVE, Op.CALL, Op.CALL_VALUE, Op.CALL_FOREIGN, Op.ASM, Op.RETURN { }
+			case Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.EQ, Op.NE, Op.LT, Op.LE {
+				if !is_float { mark_registers(it); continue; }
+				mark_register(it.a, true);
+				mark_register(it.b, true);
+				if !it.is_fused { mark_register(it.r, it.op == Op.ADD || it.op == Op.SUB || it.op == Op.MUL || it.op == Op.DIV); }
+			}
+			else { if it.op != Op.CONST || it.b == CONSTANT_STRING || it.b == CONSTANT_DATA { mark_registers(it); } }
+		}
+	}
+}
+mark_register :: (reg: s64, is_float: bool) { if is_float { with_floats.data[reg] = true; } else { without_floats.data[reg] = true; } }
+mark_registers :: (it: *NativeInstruction) {
+	each_use(it) reg: { mark_register(*reg, false); }
+	each_result(it) reg: { mark_register(*reg, false); }
+}
+
 find_ranges :: () {
 	ranges = malloc(range_count * sizeof(Range));
 	for i: 0..range_count - 1 { ranges[i].last = -1; }

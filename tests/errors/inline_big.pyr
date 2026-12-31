@@ -1,0 +1,21 @@
+work :: (list: s64[], from: s64) -> s64 #inline {
+	result := 0;
+	for i: from..list.count - 1 { if list[i] > 5 { result += list[i] * 3; } else if list[i] < 0 { result -= list[i]; } else { result ^= i; } }
+	for << i: from..list.count - 1 { list[i] = list[i] + result; if result > 1000 { result /= 3; } }
+	while result > 50 { result -= list[result % list.count]; }
+	return result;
+}
+//Short one, one placed only once and #caller are without warning
+half :: (a: s64) -> s64 #inline { return a / 2; }
+once :: (list: s64[]) -> s64 #inline {
+	result := 0;
+	for it: list { if it > 5 { result += it * 3; } else if it < 0 { result -= it; } else { result ^= it; } }
+	for << it: list { if it > 5 { result += it * 3; } else if it < 0 { result -= it; } else { result ^= it; } }
+	for it, i: list { list[i] = it + result; if result > 1000 { result /= 3; } if list[i] > 100 { list[i] = 100; } }
+	return result;
+}
+main :: () {
+	a: s64[] = { 1, 2, 3 };
+	x := work(a, 0) + work(a, 1) + half(4) + half(6) + once(a);
+	assert(x < 0);
+}

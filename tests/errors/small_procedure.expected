@@ -1,0 +1,3 @@
+small_procedure.pyr:2,46 runtime error: Division by zero
+  in divide
+  called from main, small_procedure.pyr:6,2

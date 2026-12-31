@@ -31,7 +31,7 @@ void DebugText::add_function(const Function& function, size_t address) {
 	else {
 		int size = 8;
 		for (auto& it : native.pushes) add("frame", { it.first, size += 8 });
-		if (native.stack_size > 0) add("frame", { native.prologue_size, size + native.stack_size });
+		if (native.stack_size > 0) add("frame", { native.open_offset, size + native.stack_size });
 	}
 	for (auto& it : native.stack_changes) add("frame", { it.first, it.second });
 	for (auto& it : function.lines) add("line", { (long long)it.position, it.file, it.row, it.is_error });

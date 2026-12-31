@@ -7,6 +7,7 @@
 RAX :: 0; RCX :: 1; RDX :: 2; RBX :: 3; RSP :: 4; RBP :: 5; RSI :: 6; RDI :: 7;
 R8 :: 8; R9 :: 9; R10 :: 10; R11 :: 11; R12 :: 12; R13 :: 13; R14 :: 14; R15 :: 15;
 X6 :: 16; X7 :: 17;		//only ARM64 has these two, it has other registers for these names
+FLOATS :: 32;			//and behind it are registers for floats, xmm on x64
 NO_REGISTER :: -1;
 
 is_arm := false;			//for which processor is the code
@@ -62,14 +63,22 @@ NativeVariable :: struct {
 	places: Array(NativePlace);	//only with follows_variables, offset isn't used then
 }
 
+//Behind which instruction and where on the stack
+SavedFloat :: struct {
+	position: s64;
+	reg: s64;
+	offset: s64;
+}
+
 NativeFunction :: struct {
 	start: s64;
 	end: s64;
 	prologue_size: s64;
-	open_offset: s64;		//only for ARM64, the frame is ready there, address of return is stored by the first instruction of the opening
+	open_offset: s64;		//the frame is ready there, on ARM64 is address of return is stored by the first instruction of the opening
 	link_offset: s64;		//behind this instruction
 	push_offsets: Array(s64);		//behind the push, on ARM64 it's stored behind the opening
 	push_registers: Array(s64);
+	saved_floats: Array(SavedFloat);
 	stack_size: s64;
 	change_offsets: Array(s64);		//stack behind the start: position and size of the frame with address of return
 	change_sizes: Array(s64);
@@ -131,6 +140,7 @@ at :: (symbol: Symbol) -> Operand {
 	return operand;
 }
 is_register :: (operand: Operand) -> bool { return operand.reg != NO_REGISTER; }
+is_float_register :: (operand: Operand) -> bool { return operand.reg >= FLOATS; }
 
 // ---------------------------------------- bytes
 add_byte :: (value: s64) { image_code.add(cast(u8) value); }
@@ -231,17 +241,22 @@ finish_labels :: () {
 }
 
 // ---------------------------------------- moving
+//Also between both kinds of registers, all 64 bits
 move :: (to: s64, from: Operand) {
+	if to >= FLOATS { load_float(to - FLOATS, from, true); return; }
+	if from.reg >= FLOATS { store_float(at_register(to), from.reg - FLOATS, true); return; }
 	if is_arm { arm_move(to, from); return; }
 	if from.reg != to { instruction(0x8B, to, from, WIDE); }
 }
 move :: (to: s64, from: s64) {
+	if to >= FLOATS || from >= FLOATS { move(to, at_register(from)); return; }
 	if is_arm { arm_move(to, at_register(from)); return; }
 	if from != to { instruction(0x8B, to, from, WIDE); }
 }
 
 move_to_place :: (to: Operand, from: s64, size: s64) {
 	if is_register(to) { move(to.reg, from); return; }
+	if from >= FLOATS { store_float(to, from - FLOATS, size == 8); return; }
 	if is_arm { arm_memory(ARM_STORE, size, arm_registers[from], to); return; }
 	flags := 0;
 	opcode := 0x89;
@@ -440,11 +455,29 @@ transfer_flags :: (is_double: bool) -> s64 { if is_double { return PREFIX_66 | T
 
 load_float :: (to: s64, from: Operand, is_double: bool) {
 	if is_arm { arm_load_float(to, from, is_double); return; }
+	if is_float_register(from) {
+		if from.reg - FLOATS != to { instruction(0x28, to, from.reg - FLOATS, TWO_BYTES); }
+		return;
+	}
 	instruction(0x6E, to, from, transfer_flags(is_double));
 }
-store_float :: (to: s64, from: s64, is_double: bool) {
+store_float :: (to: s64, from: s64, is_double: bool) { store_float(at_register(to), from, is_double); }
+store_float :: (to: Operand, from: s64, is_double: bool) {
 	if is_arm { arm_store_float(to, from, is_double); return; }
 	instruction(0x7E, from, to, transfer_flags(is_double));
+}
+zero_float :: (reg: s64) {
+	if is_arm { word(0x9E6703E0 | reg); return; }
+	instruction(0x57, reg, reg, TWO_BYTES);
+}
+//On the stack for who called us, on x64 it has 16 bytes
+keep_float :: (reg: s64, offset: s64) {
+	if is_arm { arm_memory(ARM_STORE | ARM_FLOAT, 8, reg, at(RSP, offset)); return; }
+	instruction(0x11, reg, at(RSP, offset), TWO_BYTES);
+}
+return_float :: (reg: s64, offset: s64) {
+	if is_arm { arm_memory(ARM_LOAD | ARM_FLOAT, 8, reg, at(RSP, offset)); return; }
+	instruction(0x10, reg, at(RSP, offset), TWO_BYTES);
 }
 float_operation :: (opcode: s64, to: s64, from: s64, is_double: bool) {
 	if is_arm { arm_float_operation(opcode, to, from, is_double); return; }
@@ -462,11 +495,12 @@ float_to_int :: (to: s64, from: s64, is_double: bool) {
 }
 int_to_float :: (to: s64, from: s64, is_double: bool) {
 	if is_arm { arm_int_to_float(to, from, is_double); return; }
-	instruction(0x57, to, to, TWO_BYTES);	//without it the processor waits for the old value
+	zero_float(to);	//without it the processor waits for the old value
 	instruction(0x2A, to, from, float_flags(is_double) | WIDE);
 }
-//To the other size
+//To the other size, it must be other register
 change_float :: (to: s64, from: s64, from_double: bool) {
 	if is_arm { arm_change_float(to, from, from_double); return; }
+	zero_float(to);	//without it the processor waits for the old value and its upper half would stay there
 	instruction(0x5A, to, from, float_flags(from_double));
 }

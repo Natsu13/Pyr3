@@ -6,9 +6,10 @@
 // - the same computation, reading of memory or check of index isn't repeated when nothing could change it
 // - useless copies, computations without result and code which can't run are removed
 // - members of struct, slices and other small variables in memory are in registers when nobody needs their address
-// - constants are set only once before the loop
+// - constants and longer computations which are always the same are done only once before the loop, its condition is at the end
+// - small procedures which call nothing and can't end with error are placed instead of the call
 // - texts joined one after another are one join: text = text + "a"; text = text + b;
-//Every procedure is optimized alone. Compiler in Pyr has the same in optimizer.pyr, both must make the same code
+//Otherwise is every procedure optimized alone. Compiler in Pyr has the same in optimizer.pyr, both must make the same code
 class BytecodeOptimizer {
 private:
 	struct Instruction : ByteCode {
@@ -75,9 +76,14 @@ private:
 
 	Program& program;
 	bool is_exe;
+	bool is_web;
 	int pointer_size;
 	ValueKind pointer_kind;
 	vector<int> results;		//counts of returned values for all procedures
+
+	vector<vector<ByteCode>> small_codes;	//code of the procedures which can be placed instead of the call, empty for others
+	struct Area { int start, end; };
+	vector<Area> areas;			//memory of the placed ones
 
 	ProcedureCode* procedure = NULL;
 	vector<Instruction> code;	//of this procedure, imm of jumps is index here
@@ -102,6 +108,8 @@ private:
 	static void remove(Set& set, int reg) { set[reg / 64] &= ~(1ULL << (reg % 64)); }
 
 	void optimize(int index, int end, vector<ByteCode>& result);
+	bool can_be_placed(const ProcedureCode& called, int end);
+	void place_small();
 	void start_notes();
 	void save_notes(int start);
 	void add_note(int& row, int variable, NoteKind kind, int offset, int size, int reg);
@@ -138,12 +146,19 @@ private:
 	void check_copy(const Access& access, long long size);
 	int member_count();
 
+	vector<Loop> find_loops();
 	void move_constants();
+	void clean_loops();
+	bool can_leave_loop(const Loop& loop, const vector<bool>& changed, int first, int place, int depth);
+	int move_from_loop(const Loop& loop, const vector<bool>& changed, int first, int place);
+	int find_change(int reg, int first, int place);
+	void move_computations();
+	void turn_loops();
 
 	bool join_texts(const Block& block);
 	void find_joins(const Block& block, vector<Join>& joins, vector<int>& uses, vector<bool>& harmless);
 public:
-	BytecodeOptimizer(Program& program, int pointer_size, bool is_exe)
-		: program(program), is_exe(is_exe), pointer_size(pointer_size), pointer_kind(pointer_size == 8 ? KIND_U64 : KIND_U32) {}
+	BytecodeOptimizer(Program& program, int pointer_size, bool is_exe, bool is_web)
+		: program(program), is_exe(is_exe), is_web(is_web), pointer_size(pointer_size), pointer_kind(pointer_size == 8 ? KIND_U64 : KIND_U32) {}
 	void optimize();
 };

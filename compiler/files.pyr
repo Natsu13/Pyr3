@@ -151,15 +151,24 @@ create_imports :: (address: s64, places: *Array(s64)) -> Array(u8) {
 add_unwind_info :: (info: *Array(u8), function: *NativeFunction) {
 	codes: Array(s64);
 	defer codes.free();
+	last := function.saved_floats.count - 1;
+	while last >= 0 {
+		it := function.saved_floats[last];
+		is_far := it.offset / 16 > 0xFFFF;
+		codes.add(it.position | (if is_far then 9 else 8) << 8 | it.reg << 12);
+		codes.add(if is_far then it.offset else it.offset / 16);
+		if is_far { codes.add(it.offset >> 16); }
+		last--;
+	}
 	size := function.stack_size;
 	if size > 0 {
-		if size <= 128 { codes.add(function.prologue_size | 2 << 8 | (size / 8 - 1) << 12); }
+		if size <= 128 { codes.add(function.open_offset | 2 << 8 | (size / 8 - 1) << 12); }
 		else if size < 512 * 1024 {
-			codes.add(function.prologue_size | 1 << 8);
+			codes.add(function.open_offset | 1 << 8);
 			codes.add(size / 8);
 		}
 		else {
-			codes.add(function.prologue_size | 1 << 8 | 1 << 12);
+			codes.add(function.open_offset | 1 << 8 | 1 << 12);
 			codes.add(size);
 			codes.add(size >> 16);
 		}

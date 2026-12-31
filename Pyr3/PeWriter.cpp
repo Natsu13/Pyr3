@@ -72,15 +72,22 @@ string PeWriter::imports(const NativeImage& image, size_t address, vector<size_t
 string PeWriter::unwind_info(const NativeFunction& function) {
 	vector<uint16_t> codes;
 	auto add = [&](int offset, int operation, int info) { codes.push_back((uint16_t)(offset | operation << 8 | info << 12)); };
+	for (size_t i = function.saved_floats.size(); i > 0; i--) {
+		auto& it = function.saved_floats[i - 1];
+		bool is_far = it.offset / 16 > 0xFFFF;
+		add(it.position, is_far ? 9 : 8, it.reg);
+		codes.push_back((uint16_t)(is_far ? it.offset : it.offset / 16));
+		if (is_far) codes.push_back((uint16_t)(it.offset >> 16));
+	}
 	if (function.stack_size > 0) {
 		int size = function.stack_size;
-		if (size <= 128) add(function.prologue_size, 2, size / 8 - 1);
+		if (size <= 128) add(function.open_offset, 2, size / 8 - 1);
 		else if (size < 512 * 1024) {
-			add(function.prologue_size, 1, 0);
+			add(function.open_offset, 1, 0);
 			codes.push_back((uint16_t)(size / 8));
 		}
 		else {
-			add(function.prologue_size, 1, 1);
+			add(function.open_offset, 1, 1);
 			codes.push_back((uint16_t)size);
 			codes.push_back((uint16_t)(size >> 16));
 		}

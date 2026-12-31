@@ -119,6 +119,7 @@ void PdbWriter::add_globals() {
 //Every part of register has its own number: 1, 2, 4 and 8 bytes
 static int register_number(int reg, int size) {
 	static const int SMALL[] = { 1, 2, 3, 4, 327, 326, 324, 325 };	//al, cl, dl, bl, spl, bpl, sil, dil
+	if (reg >= FLOATS) return (reg < FLOATS + 8 ? 154 : 252 - 8) + reg - FLOATS;
 	if (reg >= R8) return (size == 1 ? 344 : size == 2 ? 352 : size == 4 ? 360 : 336) + reg - R8;
 	if (size == 1) return SMALL[reg];
 	static const int WHOLE[] = { 328, 330, 331, 329, 335, 334, 332, 333 };

@@ -473,7 +473,7 @@ int main(int argc, char* argv[])
 
 	program->follows_variables = build && is_debug && optimize && !test && !is_wasm(target);
 	//Memory is printed with all variables, optimizer would remove some of them
-	if (optimize && !with_memory) BytecodeOptimizer(*program, interpret.pointer_size, interpret.target != NULL).optimize();
+	if (optimize && !with_memory) BytecodeOptimizer(*program, interpret.pointer_size, interpret.target != NULL, is_wasm(target)).optimize();
 
 	program->types = &type_resolver;
 	program->debug_text = debug_text.u8string();

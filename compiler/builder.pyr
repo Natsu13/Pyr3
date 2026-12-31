@@ -324,6 +324,7 @@ build :: () {
 		build_procedures();
 	}
 	if error_count == 0 { check_copies(); }
+	if error_count == 0 { check_inlined(); }
 	if error_count > 0 { stop(); }
 	find_text_procedures();
 }
@@ -482,6 +483,7 @@ build_parameters :: (info: *ProcedureCode, procedure: *Node) {
 	new_registers(params.count);		//caller fills these
 	for i: 0..params.count - 1 {
 		type := type_of_declaration(params[i]);
+		info.is_address.add(is_aggregate(type));
 		if !is_aggregate(type) && !is_address_taken(params[i].name) { set_register(params[i], i); }
 		else { place := new_variable(params[i], type); store(&place, i); set_ready(params[i]); }	//procedure has its own copy
 	}
@@ -1560,6 +1562,33 @@ can_be_inlined :: (procedure: *Node) -> bool {
 	return true;
 }
 
+Inlined :: struct { procedure: *Node; count: s64; size: s64; }
+inlined: Array(Inlined);		//procedures with #inline and how many times they were placed
+LARGEST_INLINE :: 60;
+
+add_inlined :: (procedure: *Node, size: s64) {
+	if procedure.name == 0 || has(procedure, IS_CALLER) || has(procedure, IS_EXPAND) || has(procedure, HAS_BLOCK) { return; }	//these must be placed
+	for *it: inlined {
+		if it.procedure != procedure { continue; }
+		it.count++;
+		it.size = max(it.size, size);
+		return;
+	}
+	inlined.add({ procedure, 1, size });
+}
+
+//Long procedure placed more times only makes the program bigger
+check_inlined :: () {
+	for *it, i: inlined {
+		if it.count < 2 || it.size <= LARGEST_INLINE || is_in_library(it.procedure.token) { continue; }
+		is_known := false;		//copies of generic procedure
+		for q: 0..i - 1 { other := inlined.data + q; if other.procedure.name == it.procedure.name && other.count >= 2 && other.size > LARGEST_INLINE { is_known = true; } }
+		if is_known { continue; }
+		report_warning(it.procedure.name, format("'%' with #inline is big (% instructions) and it's placed % times, without #inline the program would be smaller",
+			it.procedure.name.value, to_string(it.size), to_string(it.count)));
+	}
+}
+
 //Return jumps behind the body
 build_inline_call :: (original: *Node, arguments: Array(*Node), call: *Node) -> s64 {
 	call_token := where;
@@ -1627,7 +1656,9 @@ build_inline_call :: (original: *Node, arguments: Array(*Node), call: *Node) -> 
 	saved_loops := close_loops();
 	errors := error_count;
 	owned_by_block = params;
+	body_start := code.count;
 	build_block(procedure.body);
+	add_inlined(original, code.count - body_start);
 	loops = saved_loops;
 	expansion = inside.caller;
 	caller = saved_caller;

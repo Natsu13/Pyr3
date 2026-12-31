@@ -8,7 +8,7 @@
       4:         call runtime.print_string(v4)
       5:      address v1 = memory + 0 (p)	//6: p: Point; read(&p);
       6:         zero [v1], 16 bytes
-      7:         call read:43(v1)
+      7:         call read:44(v1)
       8:          mov v3, [v1]	//7: p.y = p.x * p.x + p.x * p.x;
       9:          mov v5, v1
      10:        binop v7, v3 * v3
@@ -24,7 +24,7 @@
      20:     constant v5(i) = 0	//11: for i: 0..3 { list[i] = list[i] + a; if i > 1 && list[i] > 5 { print(i); } }
      21:     constant v7 = 3
      22:        binop v10, v5(i) <= v7
-     23:      jump_if v10 != 1, 42
+     23:      jump_if v10 != 1, 43
      24:      address v11 = memory + 32 (list)
      25:        check v5(i) < 4
      26:      address v12 = v11 + v5(i) * 8
@@ -42,16 +42,17 @@
      38:         call runtime.print_signed(v5(i))
      39:     constant v12 = 1
      40:        binop v5(i), v5(i) + v12
-     41:         jump 22
-     42:       return 
+     41:        binop v10, v5(i) <= v7
+     42:      jump_if v10 == 1, 24
+     43:       return 
 
          //Procedure read
-     43:     constant v2 = 3	//13: read :: (p: *Point) { p.x = 3; }
-     44:          mov [v0], v2
-     45:       return 
+     44:     constant v2 = 3	//13: read :: (p: *Point) { p.x = 3; }
+     45:          mov [v0], v2
+     46:       return 
 
          //Procedure start
-     46:         call main:2()
-     47:       return 
+     47:         call main:2()
+     48:       return 
 
 yes181923

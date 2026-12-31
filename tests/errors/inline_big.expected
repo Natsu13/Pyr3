@@ -1,0 +1,2 @@
+inline_big.pyr:1,1 warning: 'work' with #inline is big (107 instructions) and it's placed 2 times, without #inline the program would be smaller
+inline_big.pyr:20,2 runtime error: Assert failed

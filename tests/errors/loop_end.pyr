@@ -1,0 +1,6 @@
+//Condition is also at the end of the loop, error in it must show the right place
+main :: () {
+	list: s64[] = { 1, 2, 3 };
+	i := 0;
+	while list[i] != 0 { i++; }
+}

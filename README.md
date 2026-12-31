@@ -306,9 +306,11 @@ How it's made and what is needed for next platform:
 - `BytecodeOptimizer` changes finished bytecode: it computes known numbers (`2 * 10 * 3`), doesn't repeat the same
   computation, reading of memory and check of index, removes useless copies and code which can't run, and joins texts at once:
   `text = text + "a"; text = text + b;` is one `join`. Members of small structs and slices are in registers when nobody needs address of the variable,
-  and constants are set only once before the loop (only floats, other numbers are directly in the instructions). It works inside of one procedure. With `--memory` it's off, all variables must be there
+  and constants are set only once before the loop (only floats, other numbers are directly in the instructions).
+  Small procedures (to 12 instructions, without loops, calls and anything what can end with error) are placed instead of the call, only with `--debug` not, so debugger can stop in them.
+  Multiplying and counting with floats which has always the same result is done before the loop, and condition of the loop is at its end. Otherwise it works inside of one procedure. With `--memory` it's off, all variables must be there
 - `NativeCode` prepares it (removes useless instructions, finds which values are needed at the same time), it's same for all processors
-- `NativeGenerator` changes it to machine code, differences between systems are in `NativePlatform`. Instructions are written by `Assembler`: `X64Assembler` or `Arm64Assembler`, registers have names from x64 in both of them
+- `NativeGenerator` changes it to machine code, the most used values are in registers (floats in `xmm`, or `d` on ARM64), differences between systems are in `NativePlatform`. Instructions are written by `Assembler`: `X64Assembler` or `Arm64Assembler`, registers have names from x64 in both of them
 - `AsmEncoder` changes instructions from `#asm` to machine code, `Arm64Encoder` is for ARM64
 - `ImageGenerator` finds which procedures are used and prepares data of the program, it's same for machine code and WebAssembly
 - `WasmGenerator` changes the bytecode to WebAssembly and writes the whole file
@@ -677,7 +679,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
   at the end of the program. `free` needs the same address as `malloc` returned, for other it ends with error, `free(0)` does nothing.
 - `#inline` places the body of the procedure directly where it's called: `add :: (a: s64, b: s64) -> s64 #inline { return a + b; }`.
   Results are the same, it's only faster because nothing is called. It's good for short procedures which run very often,
-  long ones only make the program bigger. Call of itself inside of the body is normal call.
+  long ones only make the program bigger, so there is a warning when it has more than 60 instructions of bytecode and it's placed more times. Call of itself inside of the body is normal call.
 - `#caller` is `#inline` whose errors are reported on the line where it was called, so it's good for own checks:
   `check :: (value: s64) #caller { assert(value >= 0); }`.
 - `#method` is for procedure which can be called only with dot: `twice :: (a: s64) -> s64 #method { return a * 2; }` is `number.twice()` and `twice(number)` is error.

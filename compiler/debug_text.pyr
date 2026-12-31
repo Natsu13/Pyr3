@@ -38,7 +38,7 @@ add_function_text :: (function: *DebugFunction, address: s64) {
 	else {
 		size := 8;
 		for i: 0..native.push_offsets.count - 1 { size += 8; add_record("frame", { native.push_offsets[i], size }); }
-		if native.stack_size > 0 { add_record("frame", { native.prologue_size, size + native.stack_size }); }
+		if native.stack_size > 0 { add_record("frame", { native.open_offset, size + native.stack_size }); }
 	}
 	for i: 0..native.change_offsets.count - 1 { add_record("frame", { native.change_offsets[i], native.change_sizes[i] }); }
 	for i: 0..function.lines.count - 1 {

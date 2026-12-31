@@ -565,6 +565,48 @@ void NativeCode::fuse_jumps() {
 	}
 }
 
+//Other instructions which only move the value work with both kinds of registers
+vector<bool> NativeCode::find_floats() const {
+	vector<bool> floats(ranges.size(), false), others(ranges.size(), false);
+	auto mark = [&](int reg, bool is_float) { (is_float ? floats : others)[reg] = true; };
+	for (auto& it : code) {
+		if (it.removed) continue;
+		bool is_float = is_float_kind(it.kind);
+		if (it.typed == TYPED_LOAD) {
+			mark(it.a, false);
+			if (is_float) mark(it.r, true);
+		}
+		else if (it.typed == TYPED_STORE) {
+			mark(it.r, false);
+			if (is_float && !it.constant) mark(it.a, true);
+		}
+		else if (it.typed == TYPED_FROM_INT || it.typed == TYPED_FROM_F32 || it.typed == TYPED_FROM_F64) {
+			mark(it.a, it.typed != TYPED_FROM_INT);
+			mark(it.r, is_float);
+		}
+		else if (it.typed >= 0 && is_float) {
+			bool is_comparison = it.typed == TYPED_EQ || it.typed == TYPED_NE || it.typed == TYPED_LT || it.typed == TYPED_LE;
+			mark(it.a, true);
+			mark(it.b, true);
+			if (!it.fused) mark(it.r, !is_comparison);
+		}
+		else if (it.typed < 0 && (it.instruction == OP_U64_TO_F32 || it.instruction == OP_U64_TO_F64)) {
+			mark(it.a, false);
+			mark(it.r, true);
+		}
+		else {
+			bool is_moving = it.typed < 0 && (it.instruction == OP_MOVE || (it.instruction == OP_CONST && it.b != CONSTANT_STRING && it.b != CONSTANT_DATA)
+				|| it.instruction == OP_CALL || it.instruction == OP_CALL_VALUE || it.instruction == OP_CALL_FOREIGN || it.instruction == OP_ASM || it.instruction == OP_RETURN);
+			if (is_moving) continue;
+			auto visit = [&](int reg) { mark(reg, false); };
+			visit_uses(const_cast<NativeInstruction&>(it), visit);
+			visit_results(const_cast<NativeInstruction&>(it), visit);
+		}
+	}
+	for (size_t i = 0; i < floats.size(); i++) if (others[i]) floats[i] = false;
+	return floats;
+}
+
 void NativeCode::find_ranges() {
 	vector<int> depth(code.size() + 1, 0);
 	for (int i = 0; i < (int)code.size(); i++) {

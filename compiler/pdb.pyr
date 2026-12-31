@@ -167,6 +167,7 @@ close_pdb_block :: (address: s64) {
 pdb_register :: (reg: s64, size: s64) -> s64 {
 	small: s64[8] = { 1, 2, 3, 4, 327, 326, 324, 325 };	//al, cl, dl, bl, spl, bpl, sil, dil
 	whole: s64[8] = { 328, 330, 331, 329, 335, 334, 332, 333 };
+	if reg >= FLOATS { return (if reg < FLOATS + 8 then 154 else 252 - 8) + reg - FLOATS; }
 	if reg >= R8 { return (if size == 1 then 344 else if size == 2 then 352 else if size == 4 then 360 else 336) + reg - R8; }
 	return if size == 1 then small[reg] else if size == 2 then 9 + reg else if size == 4 then 17 + reg else whole[reg];
 }

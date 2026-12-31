@@ -237,7 +237,7 @@ void AsmEncoder::encode_rule(const Rule& rule, vector<AsmOperand>& operands) {
 	}
 	if (form == "jmp" || form == "call") {
 		if (count != 1) wrong();
-		if (form == "call") result.used_registers |= 1 << RSI | 1 << RDI; //called procedure can change them on Linux
+		if (form == "call") result.used_registers |= 1 << RSI | 1 << RDI | ASM_CHANGES_FLOATS; //called procedure can change them on Linux
 		if (operands[0].kind == ASM_LABEL) {
 			if (!labels.count(operands[0].name)) interpret->fail(operands[0].token, "Label '%s' not found", operands[0].name.c_str());
 			code.jump(labels[operands[0].name]);

@@ -64,6 +64,7 @@ void X64Assembler::address_of_label(Reg to, int label) {
 
 void X64Assembler::store(const Operand& to, Reg from, int size) {
 	if (to.is_register()) return move(to.reg, from);
+	if (from >= FLOATS) return store_float(to, from - FLOATS, size == 8);
 	instruction(size == 1 ? 0x88 : 0x89, from, to, size == 8 ? WIDE : size == 2 ? PREFIX_66 : size == 1 ? BYTE_REGISTERS : 0);
 }
 
@@ -135,6 +136,6 @@ void X64Assembler::repeat_copy(bool backward) {
 }
 
 void X64Assembler::int_to_float(int to, Reg from, bool is_double) {
-	instruction(0x57, to, (Reg)to, TWO_BYTES); //without it the processor waits for the old value
+	zero_float(to); //without it the processor waits for the old value
 	instruction(0x2A, to, from, float_prefix(is_double) | TWO_BYTES | WIDE);
 }

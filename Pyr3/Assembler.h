@@ -4,6 +4,7 @@
 //Names are from x64, ARM64 has other registers for them, see Arm64Assembler.cpp
 enum Reg { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15,
 	X6, X7,		//only ARM64 has these two
+	FLOATS = 32,	//and behind it are registers for floats, xmm on x64
 	NO_REG = -1 };
 
 //Register or place in memory
@@ -22,6 +23,7 @@ struct Operand {
 	Operand(Symbol symbol) : is_symbol(true), symbol(symbol) {}
 	bool is(Reg other) const { return reg == other && reg != NO_REG; }
 	bool is_register() const { return reg != NO_REG; }
+	bool is_float() const { return reg >= FLOATS; }
 };
 
 enum AluOperation { ALU_ADD, ALU_OR, ALU_AND = 4, ALU_SUB, ALU_XOR, ALU_CMP };
@@ -44,7 +46,7 @@ public:
 	void set_label(int label);
 	virtual void finish_labels() = 0;
 
-	virtual void move(Reg to, const Operand& from) = 0;
+	virtual void move(Reg to, const Operand& from) = 0;			//also between both kinds of registers, all 64 bits
 	virtual void store(const Operand& to, Reg from, int size = 8) = 0;
 	virtual void store_constant(const Operand& to, long long value, int size = 8) = 0;
 	virtual void constant(Reg to, long long value) = 0;
@@ -82,10 +84,17 @@ public:
 
 	//float and double, their registers are only numbers
 	virtual void load_float(int to, const Operand& from, bool is_double) = 0;
-	virtual void store_float(Reg to, int from, bool is_double) = 0;
+	virtual void store_float(const Operand& to, int from, bool is_double) = 0;
+	virtual void zero_float(int reg) = 0;
+	virtual void save_float(int reg, int offset) = 0;	//on the stack for who called us, on x64 it has 16 bytes
+	virtual void restore_float(int reg, int offset) = 0;
+	void move_float(Reg to, const Operand& from) {
+		if (to >= FLOATS) load_float(to - FLOATS, from, true);
+		else store_float(to, from.reg - FLOATS, true);
+	}
 	virtual void float_operation(int opcode, int to, int from, bool is_double) = 0;	//opcode is from x64
 	virtual void compare_float(int left, int right, bool is_double) = 0;
 	virtual void float_to_int(Reg to, int from, bool is_double) = 0;	//the smallest number when it doesn't fit
 	virtual void int_to_float(int to, Reg from, bool is_double) = 0;
-	virtual void change_float(int to, int from, bool from_double) = 0;	//to the other size
+	virtual void change_float(int to, int from, bool from_double) = 0;	//to the other size, it must be other register
 };

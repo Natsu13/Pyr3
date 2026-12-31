@@ -414,7 +414,7 @@ generate_procedure :: (index: s64) {
 	finish_function(function);
 }
 
-STACK_HOMES :: 32;		//homes with lower numbers are registers
+STACK_HOMES :: 64;		//homes with lower numbers are registers
 find_places :: (function: *NativeFunction) {
 	place_homes.clear();
 	for i: 0..range_count - 1 { place_homes.add(if !ranges[i].is_used then -1 else if homes[i].reg != NO_REGISTER then homes[i].reg else STACK_HOMES + homes[i].offset / 8); }
@@ -437,8 +437,66 @@ find_places :: (function: *NativeFunction) {
 	}
 }
 
-home_starts: Array(s64)[8];			//instructions where are the registers occupied, sorted
-home_ends: Array(s64)[8];
+home_starts: Array(s64)[20];			//instructions where are the registers occupied, sorted. From 8 are they for floats
+home_ends: Array(s64)[20];
+
+//These ones can be used only between calls, 0 and 1 are for work inside of one instruction. The others are returned back by every our procedure
+float_registers: s64[] = { 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15 };
+FAST_FLOATS :: 4;
+saved_floats: Array(s64);
+float_offset := 0;					//here are they on the stack
+calls_before: Array(s64);			//how many of them are before the instruction
+float_changes: Array(s64);			//and how many of the procedures which don't return registers for floats
+
+find_calls :: () {
+	calls_before.clear();
+	float_changes.clear();
+	calls := 0;
+	changes := 0;
+	for i: 0..native.count - 2 {
+		calls_before.add(calls);
+		float_changes.add(changes);
+		it := native[i];
+		if it.is_removed { continue; }
+		switch it.op {
+			case Op.CALL, Op.CALL_VALUE { calls++; }
+			case Op.CALL_FOREIGN {
+				calls++;
+				if changes_rsi_and_rdi && !is_system_call(foreigns[it.imm]) && import_indexes[it.imm] >= 0 { changes++; }
+			}
+			case Op.ASM {
+				calls++;
+				if changes_rsi_and_rdi && (asms[it.imm].used_registers & ASM_CHANGES_FLOATS) != 0 { changes++; }
+			}
+		}
+	}
+	calls_before.add(calls);
+	float_changes.add(changes);
+}
+
+is_inside :: (counts: Array(s64), range: *Range) -> bool { return range.last > range.first + 1 && counts[range.last] > counts[range.first + 1]; }
+
+find_float_home :: (reg: s64) -> bool {
+	range := ranges + reg;
+	if is_inside(float_changes, range) { return false; }
+	last := native[range.last];
+	is_argument := !last.is_removed && last.op == Op.CALL_FOREIGN;	//arguments for the system are written to them
+	first := if is_argument || is_inside(calls_before, range) then FAST_FLOATS else 0;
+	for i: first..float_registers.count - 1 {
+		home := float_registers[i];
+		is_new := i >= FAST_FLOATS;
+		for it: saved_floats { if it == home { is_new = false; } }
+		if is_new && range.weight < 2 { return false; }		//saving is not free
+		position := free_position(8 + i, range.first, range.last);
+		if position == -1 { continue; }
+		if is_new { saved_floats.add(home); }
+		home_starts[8 + i].insert(position, range.first);
+		home_ends[8 + i].insert(position, range.last);
+		homes.data[reg] = at_register(FLOATS + home);
+		return true;
+	}
+	return false;
+}
 
 //Position in home_starts where can be the range placed or -1
 free_position :: (home: s64, first: s64, last: s64) -> s64 {
@@ -470,13 +528,18 @@ choose_homes :: (has_calls: bool, has_foreign: bool, argument_count: s64, asm_re
 	if has_foreign && changes_rsi_and_rdi { saved.add(RSI); saved.add(RDI); }						//their old values belong to who called us
 	for i: 0..7 { if (asm_registers & 1 << home_registers[i]) != 0 && !is_saved(home_registers[i], saved.count) { saved.add(home_registers[i]); } }
 	forbidden_count := saved.count;
-	for i: 0..7 { home_starts[i].clear(); home_ends[i].clear(); }
+	for i: 0..home_starts.count - 1 { home_starts[i].clear(); home_ends[i].clear(); }
+	saved_floats.clear();
+	find_calls();
+	if float_changes[native.count - 1] > 0 { for i: FAST_FLOATS..float_registers.count - 1 { saved_floats.add(float_registers[i]); } }
+	find_floats();
 
 	order := sort_ranges();
 	defer order.free();
 	for i: 0..order.count - 1 {
 		reg := order[i];
 		range := ranges + reg;
+		if with_floats[reg] && !without_floats[reg] && !is_kept(reg) && find_float_home(reg) { continue; }
 		is_placed := false;
 		for home: 0..7 {
 			if is_kept(reg) { break; }
@@ -495,6 +558,10 @@ choose_homes :: (has_calls: bool, has_foreign: bool, argument_count: s64, asm_re
 		if is_placed { continue; }
 		homes.data[reg] = at(RSP, stack_size);
 		stack_size += 8;
+	}
+	if saved_floats.count > 0 {
+		float_offset = align(stack_size, 16);
+		stack_size = float_offset + 16 * saved_floats.count;
 	}
 }
 
@@ -555,7 +622,16 @@ generate_prologue :: (function: *NativeFunction) {
 			function.push_registers.add(saved[i]);
 		}
 	}
-	else if stack_size > 0 { open_frame(stack_size); }
+	else {
+		if stack_size > 0 { open_frame(stack_size); }
+		function.open_offset = image_code.count - start;
+	}
+	for i: 0..saved_floats.count - 1 {
+		offset := float_offset + 16 * i;
+		keep_float(saved_floats[i], offset);
+		saved_float: SavedFloat = { image_code.count - start, saved_floats[i], offset };
+		function.saved_floats.add(saved_float);
+	}
 	function.prologue_size = image_code.count - start;
 	function.stack_size = stack_size;
 
@@ -592,6 +668,7 @@ close_arm_frame :: (function: *NativeFunction, size: s64) {
 }
 
 generate_epilogue :: () {
+	for i: 0..saved_floats.count - 1 { return_float(saved_floats[i], float_offset + 16 * i); }
 	if is_arm {
 		for i: 0..saved.count - 1 { move(saved[i], at(RSP, stack_size + 8 * i)); }
 		close_arm_frame(current_function, line_frame);
@@ -657,6 +734,7 @@ generate_callback :: (index: s64, label: s64) {
 	function.stack_size = size;
 	if is_arm { open_arm_frame(function, size); } else { open_frame(size); }
 	function.prologue_size = image_code.count - function.start;
+	function.open_offset = function.prologue_size;
 
 	//Where are they, the same is in generate_foreign_call
 	positions: Array(s64);		//register or place on the stack
@@ -711,6 +789,7 @@ generate_entry :: () {
 	function.stack_size = entry_stack;
 	alu_constant(ALU_SUB, RSP, entry_stack);
 	function.prologue_size = image_code.count - function.start;
+	if !is_arm { function.open_offset = function.prologue_size; }
 	for i: 0..startup.count - 1 { call_label(procedure_labels[startup[i]]); }
 	trap();		//the last one never returns
 	finish_function(function);
@@ -720,15 +799,31 @@ generate_entry :: () {
 //Register of processor with the value
 value_in :: (reg: s64, temporary: s64) -> s64 {
 	home := homes.data + reg;
-	if home.reg != NO_REGISTER { return home.reg; }
+	if home.reg != NO_REGISTER && home.reg < FLOATS { return home.reg; }
 	move(temporary, *home);
 	return temporary;
 }
 //Register where should be the result counted
 result_in :: (reg: s64, temporary: s64) -> s64 {
 	home := homes.data + reg;
-	if home.reg != NO_REGISTER { return home.reg; }
+	if home.reg != NO_REGISTER && home.reg < FLOATS { return home.reg; }
 	return temporary;
+}
+//The same for floats
+float_in :: (reg: s64, temporary: s64, is_double: bool) -> s64 {
+	home := homes.data + reg;
+	if home.reg >= FLOATS { return home.reg - FLOATS; }
+	load_float(temporary, *home, is_double);
+	return temporary;
+}
+float_result_in :: (reg: s64, temporary: s64) -> s64 {
+	home := homes.data + reg;
+	return if home.reg >= FLOATS then home.reg - FLOATS else temporary;
+}
+save_float :: (reg: s64, from: s64, is_double: bool) {
+	home := homes[reg];
+	if is_float_register(home) { load_float(home.reg - FLOATS, at_register(FLOATS + from), true); }
+	else { store_float(home, from, is_double || !is_register(home)); }	//upper half of float is always zero
 }
 save_result :: (reg: s64, from: s64) { move_to_place(homes[reg], from); }
 
@@ -744,7 +839,8 @@ generate_instruction :: (it: *NativeInstruction) {
 		case Op.CONST { generate_constant(it); }
 		case Op.MOVE {
 			reg := homes[it.a].reg;
-			if reg == NO_REGISTER { reg = result_in(it.r, RAX); }
+			if reg == NO_REGISTER { reg = homes[it.r].reg; }
+			if reg == NO_REGISTER { reg = RAX; }
 			move(reg, homes[it.a]);
 			save_result(it.r, reg);
 		}
@@ -850,6 +946,10 @@ generate_constant :: (it: *NativeInstruction) {
 		move_constant_to_place(homes[it.r], it.imm, 8);
 		return;
 	}
+	else if is_float_register(homes[it.r]) && it.imm == 0 {
+		zero_float(homes[it.r].reg - FLOATS);
+		return;
+	}
 	else { move_constant(reg, it.imm); }
 	save_result(it.r, reg);
 }
@@ -872,8 +972,7 @@ generate_unsigned_to_float :: (it: *NativeInstruction) {
 	int_to_float(0, RAX, is_double);
 	float_operation(0x58, 0, 0, is_double);
 	set_label(end);
-	store_float(RAX, 0, is_double);
-	save_result(it.r, RAX);
+	save_float(it.r, 0, is_double);
 }
 
 generate_offset :: (it: *NativeInstruction) {
@@ -1076,6 +1175,10 @@ generate_zero :: (it: *NativeInstruction) {
 generate_typed :: (it: *NativeInstruction) {
 	switch it.op {
 		case Op.LOAD {
+			if is_float_register(homes[it.r]) && is_float_kind(it.kind) {
+				load_float(homes[it.r].reg - FLOATS, at(value_in(it.a, RAX), it.imm), it.kind == Kind.F64);
+				return;
+			}
 			reg := result_in(it.r, RAX);
 			extend(reg, at(value_in(it.a, RAX), it.imm), it.kind);
 			save_result(it.r, reg);
@@ -1083,6 +1186,7 @@ generate_typed :: (it: *NativeInstruction) {
 		case Op.STORE {
 			to := at(value_in(it.r, RAX), it.imm);
 			if it.is_constant { move_constant_to_place(to, it.value, kind_size(it.kind)); }
+			else if is_float_register(homes[it.a]) && is_float_kind(it.kind) { store_float(to, homes[it.a].reg - FLOATS, it.kind == Kind.F64); }
 			else { move_to_place(to, value_in(it.a, RCX), kind_size(it.kind)); }
 		}
 		case Op.FROM_INT {
@@ -1303,18 +1407,18 @@ generate_division :: (it: *NativeInstruction) {
 generate_comparison :: (it: *NativeInstruction) {
 	if is_float_kind(it.kind) {
 		is_double := it.kind == Kind.F64;
-		load_float(0, homes[it.a], is_double);
-		load_float(1, homes[it.b], is_double);
+		left := float_in(it.a, 0, is_double);
+		right := float_in(it.b, 1, is_double);
 		if it.op == Op.EQ || it.op == Op.NE {
-			compare_float(0, 1, is_double);
+			compare_float(left, right, is_double);
 			if it.op == Op.EQ { set_if(IF_NOT_PARITY, RCX); } else { set_if(IF_PARITY, RCX); }
-			compare_float(0, 1, is_double);
+			compare_float(left, right, is_double);
 			if it.op == Op.EQ { set_if(IF_EQUAL, RAX); alu(ALU_AND, RAX, RCX); }
 			else { set_if(IF_NOT_EQUAL, RAX); alu(ALU_OR, RAX, RCX); }
 			save_result(it.r, RAX);
 			return;
 		}
-		compare_float(1, 0, is_double);		//in this order is comparison with NaN false
+		compare_float(right, left, is_double);		//in this order is comparison with NaN false
 		condition = IF_NOT_BELOW;
 		if it.op == Op.LT { condition = IF_ABOVE; }
 		if is_arm { condition = if it.op == Op.LT then IF_GREATER else IF_NOT_LESS; }
@@ -1336,34 +1440,41 @@ generate_comparison :: (it: *NativeInstruction) {
 
 generate_float :: (it: *NativeInstruction) {
 	is_double := it.kind == Kind.F64;
-	if it.op == Op.FROM_INT { int_to_float(0, value_in(it.a, RAX), is_double); }
+	to := float_result_in(it.r, 0);
+	if it.op == Op.FROM_INT { int_to_float(to, value_in(it.a, RAX), is_double); }
 	else {
 		opcode := 0x5E;
 		if it.op == Op.ADD { opcode = 0x58; }
 		if it.op == Op.SUB { opcode = 0x5C; }
 		if it.op == Op.MUL { opcode = 0x59; }
-		load_float(0, homes[it.a], is_double);
-		load_float(1, homes[it.b], is_double);
-		float_operation(opcode, 0, 1, is_double);
+		right := float_in(it.b, 1, is_double);
+		if to == right && homes[it.a].reg != homes[it.b].reg { //the second value can't be overwritten before it's read
+			if it.op == Op.ADD || it.op == Op.MUL { right = float_in(it.a, 0, is_double); }
+			else { to = 0; load_float(to, homes[it.a], is_double); }
+		}
+		else { load_float(to, homes[it.a], is_double); }
+		float_operation(opcode, to, right, is_double);
 	}
-	reg := result_in(it.r, RAX);
-	store_float(reg, 0, is_double);
-	save_result(it.r, reg);
+	save_float(it.r, to, is_double);
 }
 
 generate_from_float :: (it: *NativeInstruction) {
 	is_double := it.op == Op.FROM_F64;
-	load_float(0, homes[it.a], is_double);
+	from := float_in(it.a, 1, is_double);
 	if is_float_kind(it.kind) {
-		if is_double != (it.kind == Kind.F64) { change_float(0, 0, is_double); }
-		reg := result_in(it.r, RAX);
-		store_float(reg, 0, it.kind == Kind.F64);
-		save_result(it.r, reg);
+		if is_double != (it.kind == Kind.F64) {
+			to := float_result_in(it.r, 0);
+			if to == from { to = 0; }
+			change_float(to, from, is_double);
+			from = to;
+		}
+		save_float(it.r, from, it.kind == Kind.F64);
 		return;
 	}
-	float_to_int(RAX, 0, is_double);
+	float_to_int(RAX, from, is_double);
 	if it.kind == Kind.U64 { //instruction is only for signed numbers
 		end := new_label();
+		load_float(0, at_register(FLOATS + from), true);
 		if is_double { move_constant(RCX, 0x43E0000000000000); } else { move_constant(RCX, 0x5F000000); }	//2^63
 		load_float(1, at_register(RCX), is_double);
 		compare_float(0, 1, is_double);

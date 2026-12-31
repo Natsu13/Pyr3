@@ -5,6 +5,11 @@ const int MAX_DISTANCE = 16;
 const int MAX_ROUNDS = 3;
 const int MAX_MEMBERS = 12;		//bigger variables stay in memory
 const int MAX_COPIED = 4;		//copy of more members at once is faster from memory
+const int MAX_MOVED = 6;		//computations before one loop, there are few registers
+const int MAX_DEPTH = 4;		//of one computation
+const int MAX_CONDITION = 5;	//longer one isn't copied to the end of the loop
+const int MAX_PLACED = 12;		//bigger procedures are called, moving of values isn't counted
+const int MAX_PLACED_CODE = 48;	//all instructions
 
 // ---------------------------------------------------------------- registers of instructions
 
@@ -101,6 +106,14 @@ void BytecodeOptimizer::optimize() {
 			if (program.code[q].instruction == OP_RETURN) returned = max(returned, program.code[q].b);
 		results.push_back(returned);
 	}
+	small_codes.resize(count);
+	if (!program.follows_variables) //debugger would not see them
+		for (int i = 0; i < count; i++) {
+			if (i == program.join_procedure || i == program.concat_procedure || program.text_procedures.count(i)) continue; //join_texts must see their calls
+			auto& called = program.procedures[i];
+			if (can_be_placed(called, ends[i])) small_codes[i].assign(program.code.begin() + called.address, program.code.begin() + ends[i]);
+			for (auto& it : small_codes[i]) if (is_jump(it)) it.imm._s64 -= called.address;
+		}
 
 	vector<ByteCode> result;
 	result.reserve(program.code.size());
@@ -119,6 +132,9 @@ void BytecodeOptimizer::optimize(int index, int end, vector<ByteCode>& result) {
 		if (is_jump(it)) it.imm._s64 -= start;
 		code.push_back(it);
 	}
+	int memory_size = procedure->memory_size;
+	place_small();
+	int bigger_size = procedure->memory_size;
 
 	if (program.follows_variables) start_notes();
 	clean_jumps();
@@ -143,6 +159,13 @@ void BytecodeOptimizer::optimize(int index, int end, vector<ByteCode>& result) {
 		if (!changed) break; //blocks are the same, there is nothing new to find
 	}
 	move_constants();
+	move_computations();
+	turn_loops();
+	if (procedure->memory_size == bigger_size) procedure->memory_size = memory_size; //without places which are only in registers
+	for (auto& it : code) {
+		if (it.instruction != OP_LOCAL_ADDRESS) continue;
+		for (auto& area : areas) if (it.imm._s64 >= area.start && it.imm._s64 < area.end) procedure->memory_size = max(procedure->memory_size, area.end);
+	}
 
 	//Variables have places in the original code
 	vector<int> places(end - start + 1, (int)code.size());
@@ -158,6 +181,148 @@ void BytecodeOptimizer::optimize(int index, int end, vector<ByteCode>& result) {
 		if (is_jump(it)) it.imm._s64 += new_start;
 		result.push_back(it);
 	}
+}
+
+// ---------------------------------------------------------------- small procedures
+
+//Error must show also who called the procedure, so nothing in it can fail
+bool BytecodeOptimizer::can_be_placed(const ProcedureCode& called, int end) {
+	int count = end - called.address;
+	if (count > MAX_PLACED_CODE) return false;
+	enum Kind { ANY, ADDRESS, NOT_ZERO };	//only for registers which are set once
+	vector<int> sets(called.register_count, 0);
+	vector<Kind> kinds(called.register_count, ANY);
+	for (int i = 0; i < called.parameter_count; i++) {
+		sets[i]++;
+		if (i < (int)called.is_address.size() && called.is_address[i]) kinds[i] = ADDRESS;
+	}
+	vector<bool> is_target(count + 1, false);
+	for (int i = 0; i < count; i++) {
+		auto it = program.code[called.address + i];
+		if (is_jump(it)) {
+			if (it.imm._s64 <= called.address + i) return false; //loop
+			is_target[(size_t)(it.imm._s64 - called.address)] = true;
+		}
+		if (it.instruction >= OP_CALL && it.instruction <= OP_ASM) return false;
+		visit_results(it, [&](int& reg) { sets[reg]++; });
+	}
+
+	auto is_kind = [&](int reg, Kind kind) { return sets[reg] == 1 && kinds[reg] == kind; };
+	int size = 0;
+	for (int i = 0; i < count; i++) {
+		auto& it = program.code[called.address + i];
+		int type = typed(it);
+		if (type >= 0) {
+			size++;
+			if (type == TYPED_PRINT || (type == TYPED_LOAD && !is_kind(it.a, ADDRESS)) || (type == TYPED_STORE && !is_kind(it.r, ADDRESS))) return false;
+			if ((type == TYPED_DIV || type == TYPED_MOD) && !is_float_kind(kind(it)) && !is_kind(it.b, NOT_ZERO)) return false;
+			continue;
+		}
+		switch (it.instruction) {
+		case OP_CONST:
+			if (it.b == CONSTANT_NUMBER && it.imm._s64 != 0) kinds[it.r] = NOT_ZERO;
+			break;
+		case OP_MOVE:
+			if (sets[it.a] == 1) kinds[it.r] = kinds[it.a];
+			break;
+		case OP_LOCAL_ADDRESS: case OP_GLOBAL_ADDRESS:
+			kinds[it.r] = ADDRESS;
+			break;
+		case OP_COPY:
+			if (!is_kind(it.r, ADDRESS) || !is_kind(it.a, ADDRESS)) return false;
+			break;
+		case OP_ZERO:
+			if (!is_kind(it.r, ADDRESS)) return false;
+			break;
+		case OP_NO_RETURN: {
+			if (i == 0 || is_target[i]) return false;
+			auto last = program.code[called.address + i - 1].instruction;
+			if (last != OP_RETURN && last != OP_JUMP) return false;
+			break;
+		}
+		case OP_JUMP: case OP_RETURN:
+			break;
+		case OP_NOT: case OP_JUMP_IF: case OP_JUMP_IF_NOT: case OP_U64_TO_F32: case OP_U64_TO_F64: case OP_OFFSET:
+			size++;
+			break;
+		default:
+			return false;
+		}
+	}
+	return size <= MAX_PLACED && !is_target[count];
+}
+
+//Every procedure has only one place for registers and memory of the called one, it doesn't need them after the call
+void BytecodeOptimizer::place_small() {
+	areas.clear();
+	struct Place { int registers, memory; };
+	map<int, Place> used;
+	vector<Instruction> changed;
+	vector<int> places;
+	vector<int> jumps;		//the ones which were there
+	for (auto& it : code) {
+		places.push_back((int)changed.size());
+		if (is_jump(it)) jumps.push_back((int)changed.size());
+		int index = it.instruction == OP_CALL ? (int)it.imm._s64 : -1;
+		if (index < 0 || small_codes[index].empty() || program.procedures[index].is_runtime != procedure->is_runtime || it.b != program.procedures[index].parameter_count) {
+			changed.push_back(it);
+			continue;
+		}
+		auto& called = program.procedures[index];
+		auto& body = small_codes[index];
+		if (!used.count(index)) {
+			int memory = (procedure->memory_size + 15) / 16 * 16;
+			used[index] = { procedure->register_count, memory };
+			procedure->register_count += called.register_count;
+			if (called.memory_size > 0) {
+				procedure->memory_size = memory + called.memory_size;
+				areas.push_back({ memory, procedure->memory_size });
+			}
+		}
+		auto place = used[index];
+
+		int last = (int)body.size() - 1;
+		if (body[last].instruction == OP_NO_RETURN) last--;
+		vector<int> positions;
+		int next = (int)changed.size() + it.b;
+		for (int i = 0; i <= last; i++) {
+			positions.push_back(next);
+			next += body[i].instruction == OP_RETURN ? body[i].b + (i < last) : body[i].instruction != OP_NO_RETURN;
+		}
+		auto add = [&](const ByteCode& from) {
+			Instruction added;
+			(ByteCode&)added = from;
+			added.token = it.token;
+			added.origin = it.origin;
+			changed.push_back(added);
+		};
+		auto add_move = [&](int to, int from) { add({ OP_MOVE, to, from, -1 }); };
+		for (int i = 0; i < it.b; i++) add_move(place.registers + i, it.a + i);
+		for (int i = 0; i <= last; i++) {
+			auto from = body[i];
+			if (from.instruction == OP_NO_RETURN) continue;
+			if (from.instruction == OP_RETURN) {
+				for (int q = 0; q < from.b; q++) add_move(it.r + q, place.registers + from.a + q);
+				if (i == last) continue;
+				from = { OP_JUMP, -1, -1, -1 };
+				from.imm._s64 = next;
+			}
+			else {
+				int type = typed(from);
+				bool has_a = type >= 0 || (from.instruction != OP_CONST && from.instruction != OP_LOCAL_ADDRESS && from.instruction != OP_GLOBAL_ADDRESS && from.instruction != OP_ZERO && from.instruction != OP_JUMP);
+				if (has_a) from.a += place.registers;
+				if ((type >= 0 && type <= TYPED_LE) || from.instruction == OP_OFFSET) from.b += place.registers;
+				if (is_jump(from)) from.imm._s64 = positions[(size_t)from.imm._s64];
+				else from.r += place.registers;
+				if (from.instruction == OP_LOCAL_ADDRESS) from.imm._s64 += place.memory;
+			}
+			add(from);
+		}
+	}
+	places.push_back((int)changed.size());
+	if (used.empty()) return;
+	for (int i : jumps) changed[i].imm._s64 = places[(size_t)changed[i].imm._s64];
+	code = move(changed);
 }
 
 // ---------------------------------------------------------------- variables for debugger
@@ -935,14 +1100,12 @@ bool BytecodeOptimizer::move_to_registers() {
 
 // ---------------------------------------------------------------- loops
 
-//Constant in loop is set only once before it. Numbers in exe are directly in the instructions, so only floats are moved there
-void BytecodeOptimizer::move_constants() {
+//From the outer ones, all have only one entry
+vector<BytecodeOptimizer::Loop> BytecodeOptimizer::find_loops() {
 	map<int, int> ends;
 	for (int i = 0; i < (int)code.size(); i++)
 		if (is_jump(code[i]) && code[i].imm._s64 <= i) ends[(int)code[i].imm._s64] = i;
-	if (ends.empty()) return;
-
-	vector<Loop> loops; //from the outer ones, all must have only one entry
+	vector<Loop> loops;
 	for (auto& it : ends) {
 		bool is_right = true;
 		for (int i = 0; i < (int)code.size(); i++) {
@@ -951,7 +1114,12 @@ void BytecodeOptimizer::move_constants() {
 		}
 		if (is_right) loops.push_back({ it.first, it.second });
 	}
+	return loops;
+}
 
+//Constant in loop is set only once before it. Numbers in exe are directly in the instructions, so only floats are moved there
+void BytecodeOptimizer::move_constants() {
+	auto loops = find_loops();
 	bool changed = false;
 	for (int i = 0; i < (int)code.size(); i++) {
 		auto& it = code[i];
@@ -978,13 +1146,121 @@ void BytecodeOptimizer::move_constants() {
 			break;
 		}
 	}
-	if (!changed) return;
+	if (changed) clean_loops();
+}
+
+void BytecodeOptimizer::clean_loops() {
 	compact();
 	find_blocks();
 	find_live();
 	for (auto& block : blocks) number_values(block);
 	compact();
 	while (remove_useless());
+}
+
+//Instruction of the block which set the register, -1 when it was before the block
+int BytecodeOptimizer::find_change(int reg, int first, int place) {
+	for (int i = place - 1; i >= first; i--) {
+		bool is_found = false;
+		visit_results(code[i], [&](int& other) { is_found |= other == reg; });
+		if (is_found) return i;
+	}
+	return -1;
+}
+
+//Its values are the same all the time and it can't end with error
+bool BytecodeOptimizer::can_leave_loop(const Loop& loop, const vector<bool>& changed, int first, int place, int depth) {
+	auto& it = code[place];
+	if (!is_pure(it) || depth > MAX_DEPTH) return false;
+	if (it.instruction == OP_CONST) return it.b == CONSTANT_NUMBER || it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE;
+	if (typed(it) < 0 && it.instruction != OP_MOVE && it.instruction != OP_OFFSET && it.instruction != OP_U64_TO_F32 && it.instruction != OP_U64_TO_F64) return false;
+	bool result = true;
+	visit_uses(it, [&](int& reg) {
+		if (!result || reg >= (int)changed.size() || !changed[reg]) return; //new registers are set before the loop
+		int from = find_change(reg, first, place);
+		result = from >= 0 && can_leave_loop(loop, changed, first, from, depth + 1);
+	});
+	return result;
+}
+
+//Returns new register with the value
+int BytecodeOptimizer::move_from_loop(const Loop& loop, const vector<bool>& changed, int first, int place) {
+	ByteCode moved = code[place];
+	visit_uses(moved, [&](int& reg) {
+		if (reg < (int)changed.size() && changed[reg]) reg = move_from_loop(loop, changed, first, find_change(reg, first, place));
+	});
+	if (moved.instruction == OP_MOVE) return moved.a;
+	int result = procedure->register_count++;
+	add_before(loop.start, moved.instruction, result, moved.a, moved.b, moved.imm._s64);
+	return result;
+}
+
+// for ... { x[i * N + k] ... }   ->   t = i * N; for ... { x[t + k] ... }
+void BytecodeOptimizer::move_computations() {
+	bool has_moved = false;
+	auto loops = find_loops();
+	if (loops.empty()) return;
+	find_blocks();
+	for (auto& loop : loops) {
+		vector<bool> changed(procedure->register_count, false);
+		for (int i = loop.start; i <= loop.end; i++) visit_results(code[i], [&](int& reg) { changed[reg] = true; });
+		int count = 0;
+		for (auto& block : blocks) {
+			if (block.start < loop.start || block.start > loop.end) continue;
+			for (int i = block.start; i < block.end && count < MAX_MOVED; i++) {
+				auto& it = code[i];
+				int type = typed(it);
+				bool is_float = type >= 0 && is_float_kind(kind(it));
+				bool is_long = type == TYPED_MUL || (is_float && type <= TYPED_DIV) || (is_float && type == TYPED_FROM_INT) || type == TYPED_FROM_F32 || type == TYPED_FROM_F64
+					|| it.instruction == OP_U64_TO_F32 || it.instruction == OP_U64_TO_F64;
+				if (!is_long || !can_leave_loop(loop, changed, block.start, i, 0)) continue;
+				it.a = move_from_loop(loop, changed, block.start, i);
+				it.instruction = OP_MOVE;
+				it.b = -1;
+				it.imm._s64 = 0;
+				loop_ends[loop.start] = loop.end;
+				count++;
+				has_moved = true;
+			}
+		}
+	}
+	if (has_moved) clean_loops();
+}
+
+//Condition is copied to the end of the loop, so there is only one jump in every step. The first one stays before the loop
+void BytecodeOptimizer::turn_loops() {
+	if (is_web) return; //it has own loops
+	map<int, int> conditions;	//jump on it by the jump at the end
+	for (int i = 0; i < (int)code.size(); i++) {
+		if (code[i].instruction != OP_JUMP || code[i].imm._s64 >= i) continue;
+		int start = (int)code[i].imm._s64, place = start;
+		while (place < i && place < start + MAX_CONDITION && !is_jump(code[place]) && !(code[place].instruction >= OP_CALL && code[place].instruction <= OP_NO_RETURN)) place++;
+		if (place < i && (code[place].instruction == OP_JUMP_IF || code[place].instruction == OP_JUMP_IF_NOT) && code[place].imm._s64 == i + 1) conditions[i] = place;
+	}
+	if (conditions.empty()) return;
+
+	vector<Instruction> changed;
+	vector<int> places;
+	for (int i = 0; i < (int)code.size(); i++) {
+		places.push_back((int)changed.size());
+		auto found = conditions.find(i);
+		if (found == conditions.end()) {
+			changed.push_back(code[i]);
+			continue;
+		}
+		for (int q = (int)code[i].imm._s64; q <= found->second; q++) {
+			changed.push_back(code[q]);
+			changed.back().origin = code[i].origin;
+		}
+		auto& first = changed[places.back()];
+		first.before = notes.join(code[i].before, first.before);
+		auto& last = changed.back();
+		last.instruction = last.instruction == OP_JUMP_IF ? OP_JUMP_IF_NOT : OP_JUMP_IF;
+		last.imm._s64 = found->second + 1;
+	}
+	places.push_back((int)changed.size());
+	for (auto& it : changed) if (is_jump(it)) it.imm._s64 = places[(size_t)it.imm._s64];
+	code = move(changed);
 }
 
 // ---------------------------------------------------------------- texts

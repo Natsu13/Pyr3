@@ -3,9 +3,10 @@
 // - the same computation, reading of memory or check of index isn't repeated when nothing could change it
 // - useless copies, computations without result and code which can't run are removed
 // - members of struct, slices and other small variables in memory are in registers when nobody needs their address
-// - constants are set only once before the loop
+// - constants and longer computations which are always the same are done only once before the loop, its condition is at the end
+// - small procedures which call nothing and can't end with error are placed instead of the call
 // - texts joined one after another are one join: text = text + "a"; text = text + b;
-//Every procedure is optimized alone
+//Otherwise is every procedure optimized alone
 
 #import "builder";
 #import "native";
@@ -17,6 +18,11 @@ MAX_DISTANCE :: 16;
 MAX_ROUNDS :: 3;
 MAX_MEMBERS :: 12;		//bigger variables stay in memory
 MAX_COPIED :: 4;		//copy of more members at once is faster from memory
+MAX_MOVED :: 6;			//computations before one loop, there are few registers
+MAX_DEPTH :: 4;			//of one computation
+MAX_CONDITION :: 5;		//longer one isn't copied to the end of the loop
+MAX_PLACED :: 12;		//bigger procedures are called, moving of values isn't counted
+MAX_PLACED_CODE :: 48;	//all instructions
 
 CodeBlock :: struct {
 	start: s64;
@@ -156,6 +162,18 @@ optimize :: () {
 		for q: procedures[i].address..end_of_procedure(i) - 1 { if code[q].op == Op.RETURN { returned = max(returned, code[q].b); } }
 		returned_counts.add(returned);
 	}
+	for i: 0..count - 1 {
+		body: Array(Instruction);
+		called := procedures[i];
+		is_for_texts := i == join_procedure || i == concat_procedure || called.makes_text;	//join_texts must see their calls
+		if !follows_variables && !is_for_texts && can_be_placed(called, end_of_procedure(i)) { //debugger would not see it
+			for q: called.address..end_of_procedure(i) - 1 {
+				body.add(*code[q]);
+				if is_jump(code[q].op) { body.data[body.count - 1].imm -= called.address; }
+			}
+		}
+		small.add(body);
+	}
 	result: Array(*Instruction);
 	result.reserve(code.count);
 	for i: 0..count - 1 { optimize(i, end_of_procedure(i), &result); }
@@ -179,6 +197,9 @@ optimize :: (index: s64, end: s64, result: *Array(*Instruction)) {
 		if is_jump(it.op) { it.imm -= start; }
 		part.add(it);
 	}
+	memory_size := optimized.memory_size;
+	place_small();
+	bigger_size := optimized.memory_size;
 
 	if follows_variables { start_notes(); }
 	clean_jumps();
@@ -203,6 +224,14 @@ optimize :: (index: s64, end: s64, result: *Array(*Instruction)) {
 		if !changed { break; }	//blocks are the same, there is nothing new to find
 	}
 	move_constants();
+	move_computations();
+	turn_loops();
+	if optimized.memory_size == bigger_size { optimized.memory_size = memory_size; }	//without places which are only in registers
+	for i: 0..part.count - 1 {
+		it := part[i];
+		if it.op != Op.LOCAL_ADDRESS { continue; }
+		for area: areas { if it.imm >= area.start && it.imm < area.end { optimized.memory_size = max(optimized.memory_size, area.end); } }
+	}
 
 	//Variables have places in the original code
 	places: *s64 = malloc((end - start + 1) * 8);
@@ -230,6 +259,168 @@ optimize :: (index: s64, end: s64, result: *Array(*Instruction)) {
 		if is_jump(it.op) { it.imm += new_start; }
 		result.add(it);
 	}
+}
+
+// ---------------------------------------- small procedures
+small: Array(Array(Instruction));	//code of the procedures which can be placed instead of the call, empty for others
+MemoryArea :: struct { start: s64; end: s64; }
+areas: Array(MemoryArea);			//memory of the placed ones
+
+//What is known about register which is set only once
+SetKind :: enum { ANY; ADDRESS; NOT_ZERO; }
+register_sets_count: Array(s64);
+register_kinds: Array(SetKind);
+is_set_as :: (reg: s64, kind: SetKind) -> bool { return register_sets_count[reg] == 1 && register_kinds[reg] == kind; }
+
+//Error must show also who called the procedure, so nothing in it can fail
+can_be_placed :: (called: *ProcedureCode, end: s64) -> bool {
+	count := end - called.address;
+	if count > MAX_PLACED_CODE { return false; }
+	register_sets_count.clear();
+	register_kinds.clear();
+	for i: 0..called.register_count - 1 {
+		register_sets_count.add(if i < called.parameter_count then 1 else 0);
+		register_kinds.add(if i < called.is_address.count && called.is_address[i] then SetKind.ADDRESS else SetKind.ANY);
+	}
+	is_target: Array(bool);
+	defer is_target.free();
+	for 0..count { is_target.add(false); }
+	for i: 0..count - 1 {
+		it := code[called.address + i];
+		if is_jump(it.op) {
+			if it.imm <= called.address + i { return false; }	//loop
+			is_target.data[it.imm - called.address] = true;
+		}
+		if it.op == Op.CALL || it.op == Op.CALL_FOREIGN || it.op == Op.CALL_VALUE || it.op == Op.ASM { return false; }
+		each_written(it) reg: { register_sets_count.data[*reg]++; }
+	}
+
+	size := 0;
+	for i: 0..count - 1 {
+		it := code[called.address + i];
+		switch it.op {
+			case Op.CONST { if it.b == CONSTANT_NUMBER && it.imm != 0 { register_kinds.data[it.r] = SetKind.NOT_ZERO; } }
+			case Op.MOVE { if register_sets_count[it.a] == 1 { register_kinds.data[it.r] = register_kinds[it.a]; } }
+			case Op.LOCAL_ADDRESS, Op.GLOBAL_ADDRESS { register_kinds.data[it.r] = SetKind.ADDRESS; }
+			case Op.COPY { if !is_set_as(it.r, SetKind.ADDRESS) || !is_set_as(it.a, SetKind.ADDRESS) { return false; } }
+			case Op.ZERO { if !is_set_as(it.r, SetKind.ADDRESS) { return false; } }
+			case Op.NO_RETURN {
+				if i == 0 || is_target[i] { return false; }
+				last := code[called.address + i - 1].op;
+				if last != Op.RETURN && last != Op.JUMP { return false; }
+			}
+			case Op.JUMP, Op.RETURN { }
+			case Op.CHECK_INDEX, Op.CALLBACK, Op.NATIVE { return false; }
+			case Op.LOAD {
+				if !is_set_as(it.a, SetKind.ADDRESS) { return false; }
+				size++;
+			}
+			case Op.STORE {
+				if !is_set_as(it.r, SetKind.ADDRESS) { return false; }
+				size++;
+			}
+			case Op.DIV, Op.MOD {
+				if !is_float_kind(it.kind) && !is_set_as(it.b, SetKind.NOT_ZERO) { return false; }
+				size++;
+			}
+			else { size++; }
+		}
+	}
+	return size <= MAX_PLACED && !is_target[count];
+}
+
+place_moves :: (it: *Instruction, to: s64, from: s64, count: s64, changed: *Array(*Instruction)) {
+	for i: 0..count - 1 {
+		added := new_instruction(Op.MOVE, Kind.NONE, to + i, from + i, -1, 0);
+		added.token = it.token;
+		added.origin = it.origin;
+		changed.add(added);
+	}
+}
+
+//Every procedure has only one place for registers and memory of the called one, it doesn't need them after the call
+place_small :: () {
+	areas.clear();
+	used: Array(s64);
+	used_registers: Array(s64);
+	used_memory: Array(s64);
+	changed: Array(*Instruction);
+	places: Array(s64);
+	positions: Array(s64);
+	defer { used.free(); used_registers.free(); used_memory.free(); places.free(); positions.free(); }
+
+	for i: 0..part.count - 1 {
+		it := part[i];
+		places.add(changed.count);
+		called: *ProcedureCode = if it.op == Op.CALL then procedures[it.imm] else 0;
+		if called == 0 || small[it.imm].count == 0 || called.is_runtime != optimized.is_runtime || it.b != called.parameter_count {
+			it.is_placed = false;
+			changed.add(it);
+			continue;
+		}
+		body := small[it.imm];
+		found := 0;
+		while found < used.count && used[found] != it.imm { found++; }
+		if found == used.count {
+			area: MemoryArea = { align(optimized.memory_size, 16), align(optimized.memory_size, 16) + called.memory_size };
+			used.add(it.imm);
+			used_registers.add(optimized.register_count);
+			used_memory.add(area.start);
+			optimized.register_count += called.register_count;
+			if called.memory_size > 0 {
+				optimized.memory_size = area.end;
+				areas.add(area);
+			}
+		}
+		first := used_registers[found];
+
+		last := body.count - 1;
+		if body[last].op == Op.NO_RETURN { last--; }
+		positions.clear();
+		next := changed.count + it.b;
+		for q: 0..last {
+			positions.add(next);
+			if body[q].op == Op.RETURN { next += body[q].b + (if q < last then 1 else 0); }
+			else if body[q].op != Op.NO_RETURN { next++; }
+		}
+		place_moves(it, first, it.a, it.b, &changed);
+		for q: 0..last {
+			from := body[q];
+			if from.op == Op.NO_RETURN { continue; }
+			if from.op == Op.RETURN {
+				place_moves(it, it.r, first + from.a, from.b, &changed);
+				if q == last { continue; }
+			}
+			added: *Instruction = malloc(sizeof(Instruction));
+			*added = from;
+			added.token = it.token;
+			added.origin = it.origin;
+			added.is_placed = true;
+			changed.add(added);
+			if from.op == Op.RETURN {
+				added.op = Op.JUMP;
+				added.a = -1;
+				added.b = -1;
+				added.imm = next;
+				continue;
+			}
+			switch from.op {
+				case Op.CONST, Op.LOCAL_ADDRESS, Op.GLOBAL_ADDRESS, Op.ZERO, Op.JUMP { }
+				else { added.a += first; }
+			}
+			switch from.op {
+				case Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.BIT_AND, Op.BIT_OR, Op.BIT_XOR, Op.SHIFT_LEFT, Op.SHIFT_RIGHT, Op.EQ, Op.NE, Op.LT, Op.LE, Op.OFFSET { added.b += first; }
+			}
+			if is_jump(from.op) { added.imm = positions[from.imm]; } else { added.r += first; }
+			if from.op == Op.LOCAL_ADDRESS { added.imm += used_memory[found]; }
+		}
+	}
+	places.add(changed.count);
+	if used.count == 0 { changed.free(); return; }
+	for it: changed { if is_jump(it.op) && !it.is_placed { it.imm = places[it.imm]; } }
+	part.clear();
+	for it: changed { part.add(it); }
+	changed.free();
 }
 
 // ---------------------------------------- variables for debugger
@@ -1237,13 +1428,150 @@ move_constants :: () {
 	}
 	for i: 0..loops.count - 1 { loops[i].constants.free(); free(loops[i]); }
 	loops.free();
-	if !changed { return; }
+	if changed { clean_loops(); }
+}
+
+clean_loops :: () {
 	compact();
 	find_code_blocks();
 	find_live_registers();
 	for i: 0..code_blocks.count - 1 { number_values(code_blocks[i]); }
 	compact();
 	while remove_useless_code() { }
+}
+
+changed_in_loop: Array(bool);		//registers
+
+//Instruction of the block which set the register, -1 when it was before the block
+find_change :: (reg: s64, first: s64, place: s64) -> s64 {
+	i := place - 1;
+	while i >= first {
+		is_found := false;
+		each_written(part[i]) other: { if *other == reg { is_found = true; } }
+		if is_found { return i; }
+		i--;
+	}
+	return -1;
+}
+
+//Its values are the same all the time and it can't end with error
+can_leave_loop :: (first: s64, place: s64, depth: s64) -> bool {
+	it := part[place];
+	if !is_useless_without_result(it) || depth > MAX_DEPTH { return false; }
+	switch it.op {
+		case Op.CONST { return it.b == CONSTANT_NUMBER || is_float_constant(it); }
+		case Op.NOT, Op.LOCAL_ADDRESS, Op.GLOBAL_ADDRESS, Op.CALLBACK, Op.NATIVE { return false; }
+	}
+	result := true;
+	each_read(it) reg: {
+		if result && *reg < changed_in_loop.count && changed_in_loop[*reg] {	//new registers are set before the loop
+			from := find_change(*reg, first, place);
+			result = from >= 0 && can_leave_loop(first, from, depth + 1);
+		}
+	}
+	return result;
+}
+
+//Returns new register with the value
+move_from_loop :: (loop: *CodeLoop, first: s64, place: s64) -> s64 {
+	it := part[place];
+	moved := new_instruction(it.op, it.kind, -1, it.a, it.b, it.imm);
+	each_read(moved) reg: { if *reg < changed_in_loop.count && changed_in_loop[*reg] { *reg = move_from_loop(loop, first, find_change(*reg, first, place)); } }
+	if it.op == Op.MOVE { return moved.a; }
+	moved.r = optimized.register_count;
+	optimized.register_count++;
+	add_before(part[loop.start], moved);
+	return moved.r;
+}
+
+is_long_computation :: (it: *Instruction) -> bool {
+	switch it.op {
+		case Op.MUL, Op.FROM_F32, Op.FROM_F64, Op.U64_TO_F32, Op.U64_TO_F64 { return true; }
+		case Op.ADD, Op.SUB, Op.DIV, Op.FROM_INT { return is_float_kind(it.kind); }
+	}
+	return false;
+}
+
+// for ... { x[i * N + k] ... }   ->   t = i * N; for ... { x[t + k] ... }
+move_computations :: () {
+	loops: Array(*CodeLoop);
+	defer loops.free();
+	find_loops(&loops);
+	if loops.count == 0 { return; }
+	has_moved := false;
+	find_code_blocks();
+	for loop: loops {
+		changed_in_loop.clear();
+		for 1..optimized.register_count { changed_in_loop.add(false); }
+		for i: loop.start..loop.end { each_written(part[i]) reg: { changed_in_loop.data[*reg] = true; } }
+		count := 0;
+		for block: code_blocks {
+			if block.start < loop.start || block.start > loop.end { continue; }
+			for i: block.start..block.end - 1 {
+				it := part[i];
+				if count >= MAX_MOVED { break; }
+				if !is_long_computation(it) || !can_leave_loop(block.start, i, 0) { continue; }
+				it.a = move_from_loop(loop, block.start, i);
+				it.op = Op.MOVE;
+				it.kind = Kind.NONE;
+				it.b = -1;
+				it.imm = 0;
+				part[loop.start].loop_end = loop.end + 1;
+				count++;
+				has_moved = true;
+			}
+		}
+		free(loop);
+	}
+	if has_moved { clean_loops(); }
+}
+
+//Jump on the condition at the start of the loop which ends by this jump, -1 when it can't be copied
+find_condition :: (index: s64) -> s64 {
+	it := part[index];
+	if it.op != Op.JUMP || it.imm >= index { return -1; }
+	place := it.imm;
+	while place < index && place < it.imm + MAX_CONDITION {
+		switch part[place].op {
+			case Op.JUMP_IF, Op.JUMP_IF_NOT { return if part[place].imm == index + 1 then place else -1; }
+			case Op.JUMP, Op.CALL, Op.CALL_FOREIGN, Op.CALL_VALUE, Op.ASM, Op.RETURN, Op.NO_RETURN { return -1; }
+		}
+		place++;
+	}
+	if place == index || (part[place].op != Op.JUMP_IF && part[place].op != Op.JUMP_IF_NOT) || part[place].imm != index + 1 { return -1; }
+	return place;
+}
+
+//Condition is copied to the end of the loop, so there is only one jump in every step. The first one stays before the loop
+turn_loops :: () {
+	if target_system == "Web" { return; }	//it has own loops
+	changed: Array(*Instruction);
+	places: Array(s64);
+	defer places.free();
+	is_changed := false;
+	for i: 0..part.count - 1 {
+		it := part[i];
+		places.add(changed.count);
+		condition := find_condition(i);
+		if condition < 0 { changed.add(it); continue; }
+		is_changed = true;
+		for q: it.imm..condition {
+			copied: *Instruction = malloc(sizeof(Instruction));
+			*copied = *part[q];
+			copied.origin = it.origin;
+			changed.add(copied);
+		}
+		first := changed[places[i]];
+		first.before = join_notes(it.before, first.before);
+		last := changed[changed.count - 1];
+		last.op = if last.op == Op.JUMP_IF then Op.JUMP_IF_NOT else Op.JUMP_IF;
+		last.imm = condition + 1;
+	}
+	places.add(changed.count);
+	if !is_changed { changed.free(); return; }
+	for it: changed { if is_jump(it.op) { it.imm = places[it.imm]; } }
+	part.free();
+	part = changed;
 }
 
 is_float_constant :: (it: *Instruction) -> bool { return it.op == Op.CONST && (it.b == CONSTANT_FLOAT || it.b == CONSTANT_DOUBLE); }

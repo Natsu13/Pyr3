@@ -113,7 +113,7 @@ $functions = {
         $problem = $null
         if ($result.Code -ne $code) { $problem = "exit code $($result.Code), expected $code" }
         elseif ($isError) {
-            $missing = $expected.Split("`n") | Where-Object { -not $output.Contains($_) }
+            $missing = $expected.Split("`n") | Where-Object { -not $output.Contains($_) -and -not ($Build -and $_ -match ' warning: ') } #built program doesn't print warnings of the compiler
             if ($missing) { $problem = "missing in output: $($missing -join ' | ')" }
         }
         elseif ($output -cne $expected) { $problem = "expected:`n$expected" }

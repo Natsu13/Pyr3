@@ -282,6 +282,10 @@ private:
 	int copy_results(int first, const vector<AST_Type*>& returned);
 	int build_call(AST_Procedure* procedure, int first, int count);	//arguments are already in registers
 	bool can_be_inlined(AST_Procedure* procedure);
+	struct Inlined { AST_Procedure* procedure; int count, size; };
+	vector<Inlined> inlined;	//procedures with #inline and how many times they were placed
+	void add_inlined(AST_Procedure* procedure, int size);
+	void check_inlined();
 	int build_inline_call(AST_Procedure* original, const vector<AST_Expression*>& arguments, AST_Unary* call);
 	int build_intrinsic(AST_Procedure* procedure, AST_Expression* argument);
 	void print_text(const string& text);

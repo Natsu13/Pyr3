@@ -1,0 +1,90 @@
+//Floats are in their own registers of processor, there are few of them and calls can change some
+C :: #import "math";
+
+many :: (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> f64 {
+	g := a + b; h := b * c; i := c - d; j := d / e; k := e + f; l := f * a; m := a - c; n := b + d;
+	o := g * h; p := i - j; q := k / l; r := m + n;
+	for x: 1..3 {
+		g += h; h -= i; i *= 1.5; j += k; k -= l * 0.25; l += m; m = n - m; n += o * 0.001; o -= p; p += q; q = r - q; r *= 0.5;
+		a += cast(f64) x;
+	}
+	return a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r;
+}
+
+half :: (x: float) -> float { return x * 0.5; }
+
+//Values must stay the same over calls
+over_calls :: (count: s64) -> f64, float {
+	sum: f64 = 0.0;
+	small: float = 1.0;
+	step: f64 = 0.125;
+	for i: 1..count {
+		small += half(cast(float) i);
+		sum += many(sum * step + 1.0, 1.0, 2.0, 3.0, 4.0, 5.0) * step;
+		if sum > 1000.0 { sum -= 1000.0; }
+	}
+	return sum, small;
+}
+
+tree :: (depth: s64, x: f64) -> f64 {
+	if depth == 0 { return x; }
+	left := tree(depth - 1, x * 0.5);
+	right := tree(depth - 1, x + 1.0);
+	return left * x - right;
+}
+
+//The result is in the same register as the second value
+second :: (list: f64[]) -> f64 {
+	x := list[0];
+	for i: 1..list.count - 1 { x = list[i] - x; x = list[i] / (x + 3.0); x = list[i] + x; }
+	return x;
+}
+
+change :: (x: f64) -> f64, s64, u64, float {
+	small := cast(float) x;
+	back := cast(f64) small;
+	small = small * small;
+	return back, cast(s64) x, cast(u64) (x * 400000000000000.0), small;
+}
+
+swap :: (a: f64, b: f64, count: s64) -> f64, f64 {
+	x := a;
+	y := b;
+	for 1..count { old := x; x = y; y = old * 2.0; }
+	return x, y;
+}
+
+apply :: (action: (x: f64, y: float) -> f64, x: f64) -> f64 {
+	other := x * 3.0;
+	return action(x, 0.5) + other;
+}
+
+Point :: struct { x: float; y: f64; }
+
+main :: () {
+	println(many(1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
+	sum, small := over_calls(20);
+	println("%.6f %v", sum, small);
+	println(tree(6, 1.25));
+	list: f64[] = { 1.0, 2.5, -3.0, 4.25, 100.0 };
+	println(second(list));
+	for it: { 30000.7, -2.5 } {
+		back, whole, big, squared := change(it);
+		println("%v %v %v %v", back, whole, big, squared);
+	}
+	a, b := swap(1.0, 5.0, 7);
+	println("%v %v", a, b);
+	println(apply((x: f64, y: float) -> f64 { return x + cast(f64) y; }, 2.0));
+
+	nan := 0.0 / (list[0] - 1.0);
+	println("%v %v %v %v %v %v", nan == nan, nan != nan, nan < 1.0, nan > 1.0, nan <= nan, list[1] >= 2.5);
+
+	points: Point[4];
+	for << i: 0..3 { points[i].x = cast(float) i * 0.1; points[i].y = cast(f64) points[i].x + 0.5; }
+	total: f64 = 0.0;
+	for it: points { total += it.y * cast(f64) it.x; }
+	println("%.6f", total);
+	x := 0.0;
+	for i: 1..1000 { x += C.sin(cast(f64) i) * C.sqrt(cast(f64) i); }
+	println("%.6f", x);
+}

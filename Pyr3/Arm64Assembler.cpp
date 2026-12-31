@@ -125,6 +125,7 @@ void Arm64Assembler::address_of_label(Reg to, int label) {
 // ---------------------------------------------------------------- moving
 
 void Arm64Assembler::move(Reg to, const Operand& from) {
+	if (to >= FLOATS || from.is_float()) return move_float(to, from);
 	if (from.is(to)) return;
 	int reg = register_number(to);
 	if (!from.is_register()) memory(true, 8, false, false, reg, from);
@@ -134,6 +135,7 @@ void Arm64Assembler::move(Reg to, const Operand& from) {
 
 void Arm64Assembler::store(const Operand& to, Reg from, int size) {
 	if (to.is_register()) return move(to.reg, from);
+	if (from >= FLOATS) return store_float(to, from - FLOATS, size == 8);
 	memory(false, size, false, false, register_number(from), to);
 }
 
@@ -315,8 +317,16 @@ void Arm64Assembler::set_if(Condition condition, Reg to) {
 // ---------------------------------------------------------------- float and double
 
 void Arm64Assembler::load_float(int to, const Operand& from, bool is_double) {
-	if (from.is_register()) word((is_double ? 0x9E670000 : 0x1E270000) | register_number(from.reg) << 5 | to);
+	if (from.is_float()) {
+		if (from.reg - FLOATS != to) word(0x1E604000 | (from.reg - FLOATS) << 5 | to);
+	}
+	else if (from.is_register()) word((is_double ? 0x9E670000 : 0x1E270000) | register_number(from.reg) << 5 | to);
 	else memory(true, is_double ? 8 : 4, false, true, to, from);
+}
+
+void Arm64Assembler::store_float(const Operand& to, int from, bool is_double) {
+	if (to.is_register()) word((is_double ? 0x9E660000 : 0x1E260000) | from << 5 | register_number(to.reg));
+	else memory(false, is_double ? 8 : 4, false, true, from, to);
 }
 
 void Arm64Assembler::float_operation(int opcode, int to, int from, bool is_double) {

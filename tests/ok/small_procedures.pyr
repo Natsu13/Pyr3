@@ -1,0 +1,59 @@
+//Small procedures are placed instead of the call, everything must be the same as with the call
+Vec :: struct { x: f64; y: f64; }
+Pair :: struct { a: s32; b: s64; small: u8; }
+Shape :: enum { Circle: f64; Square: s64; Empty; }
+
+operator + :: (a: Vec, b: Vec) -> Vec { return { a.x + b.x, a.y + b.y }; }
+scale :: (a: Vec, by: f64) -> Vec { return { a.x * by, a.y * by }; }
+turn :: (a: Vec) -> Vec { a.x, a.y = -a.y, a.x; return a; }		//only its copy is changed
+clamp :: (x: s64, low: s64, high: s64) -> s64 { if x < low { return low; } if x > high { return high; } return x; }
+sign :: (x: s64) -> s64 { if x == 0 { return 0; } return if x < 0 then -1 else 1; }
+swap :: (a: s64, b: s64) -> s64, s64 { return b, a; }
+grow :: (x: s64) -> s64 { x += 1; x *= 2; return x; }		//so x of the caller stays
+cut :: (x: s64) -> u8 { return cast(u8) x; }
+make :: (a: s64) -> Pair { result: Pair; if a > 2 { result.a = cast(s32) a; } result.small = 7; return result; }	//memory must be zero every time
+total := 0;
+add :: (x: s64) { if x < 0 { return; } total += x; }
+nothing :: () { }
+rest :: (x: s64) -> s64 { return x % 10 + x / 7; }
+is_empty :: (it: Shape) -> bool { return it == .Empty; }
+
+//These ones can end with error or need to be called
+divide :: (a: s64, b: s64) -> s64 { return a / b; }
+value :: (p: *s64) -> s64 { return *p; }
+count_down :: (x: s64) -> s64 { while x > 3 { x -= 3; } return x; }
+
+apply :: (action: (x: s64) -> s64, x: s64) -> s64 { return action(x); }
+
+main :: () {
+	a: Vec = { 1.0, 2.0 };
+	b := a + scale(a, 3.0) + turn(turn(a)) + scale(scale(a, 2.0), 0.25);
+	println("%v %v %v %v", a.x, a.y, b.x, b.y);
+	c := turn(a);
+	a = turn(c) + a;
+	println("%v %v %v %v", a.x, a.y, c.x, c.y);
+
+	for i: -2..3 { print("%d %d %d, ", clamp(i, -1, 2), sign(i), rest(i * 25)); }
+	println("");
+	x, y := swap(1, 2);
+	x, y = swap(x, y);
+	x, y = swap(grow(x), grow(grow(y)));
+	println("%d %d %d", x, y, cut(1000));
+	n := 5;
+	println("%d %d %d", grow(n), n, grow(n) + grow(n + 1) * grow(grow(n)));
+
+	for i: 1..4 {
+		pair := make(i);
+		other := make(5 - i);
+		print("%d %d %d %d, ", pair.a, pair.b, pair.small, other.a);
+		pair.b = 100;
+		pair.small = 1;
+	}
+	println("");
+	for i: -5..5 { add(i); nothing(); }
+	println("%d %v %v", total, is_empty(.Empty), is_empty(.Circle(1.0)));
+	println("%d %d %d", divide(20, 6), value(&n), count_down(20));
+	println("%d %d", apply(grow, 10), apply(sign, -10));
+	values: s64[3] = { grow(1), clamp(50, 0, 9), sign(-3) };
+	println("%d %d %d", values[0], values[1], values[grow(0)]);
+}

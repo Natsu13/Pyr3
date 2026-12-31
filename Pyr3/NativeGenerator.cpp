@@ -5,6 +5,9 @@
 
 //rax, rcx, rdx and r8 - r11 are only for work inside of one instruction, every call can change them
 static const Reg HOME_REGISTERS[] = { RBX, RSI, RDI, R12, R13, R14, R15, RBP };
+//These ones can be used only between calls, 0 and 1 are for work inside of one instruction. The others are returned back by every our procedure
+static const int FAST_FLOATS[] = { 2, 3, 4, 5 };
+static const int KEPT_FLOATS[] = { 8, 9, 10, 11, 12, 13, 14, 15 };
 static const Reg ARGUMENT_REGISTERS[] = { RCX, RDX, R8, R9 };
 static const Reg RESULT_REGISTERS[] = { RAX, RDX, R8, R9 };
 static const int PAGE_SIZE = 4096;
@@ -165,7 +168,7 @@ void NativeGenerator::generate_procedure(int index, int end) {
 }
 
 void NativeGenerator::find_places(NativeFunction& function, const vector<CodeRange>& ranges) {
-	const int STACK = 32;	//homes with lower numbers are registers
+	const int STACK = 64;	//homes with lower numbers are registers
 	vector<int> places;
 	for (size_t i = 0; i < homes.size(); i++)
 		places.push_back(!procedure->ranges[i].is_used() ? -1 : homes[i].is_register() ? homes[i].reg : STACK + homes[i].offset / 8);
@@ -193,6 +196,11 @@ void NativeGenerator::choose_homes(bool has_calls, bool has_foreign, int argumen
 	stack_size += asm_variables * 8;
 	homes.assign(ranges.size(), Operand(RSP, 0));
 	saved.clear();
+	saved_floats.clear();
+	find_calls();
+	if (float_changes.back() > 0) saved_floats.assign(begin(KEPT_FLOATS), end(KEPT_FLOATS));
+	auto floats = procedure->find_floats();
+	map<int, map<int, int>> used_floats;
 	if (has_foreign) saved = platform.changed; //their old values belong to who called us
 	for (Reg reg : HOME_REGISTERS)
 		if ((asm_registers & 1 << reg) && find(saved.begin(), saved.end(), reg) == saved.end()) saved.push_back(reg);
@@ -204,6 +212,7 @@ void NativeGenerator::choose_homes(bool has_calls, bool has_foreign, int argumen
 
 	map<Reg, map<int, int>> used; //the last instruction by the first one, these ranges don't overlap
 	for (int reg : order) {
+		if (floats[reg] && !procedure->kept[reg] && find_float_home(reg, used_floats)) continue;
 		bool placed = false;
 		for (Reg home : HOME_REGISTERS) {
 			if (procedure->kept[reg]) break;
@@ -222,6 +231,54 @@ void NativeGenerator::choose_homes(bool has_calls, bool has_foreign, int argumen
 		homes[reg] = Operand(RSP, stack_size);
 		stack_size += 8;
 	}
+	if (saved_floats.empty()) return;
+	float_offset = (stack_size + 15) / 16 * 16;
+	stack_size = float_offset + 16 * (int)saved_floats.size();
+}
+
+void NativeGenerator::find_calls() {
+	calls.assign(1, 0);
+	float_changes.assign(1, 0);
+	for (auto& it : procedure->code) {
+		bool is_call = !it.removed && it.typed < 0 && (it.instruction == OP_CALL || it.instruction == OP_CALL_VALUE || it.instruction == OP_CALL_FOREIGN || it.instruction == OP_ASM);
+		bool is_changing = false;
+		if (is_call && !platform.changed.empty()) {
+			size_t index = (size_t)it.imm._s64;
+			if (it.instruction == OP_CALL_FOREIGN) is_changing = !is_system_call(program.foreigns[index]) && imports[index] >= 0;
+			else if (it.instruction == OP_ASM) is_changing = (program.asms[index].used_registers & ASM_CHANGES_FLOATS) != 0;
+		}
+		calls.push_back(calls.back() + is_call);
+		float_changes.push_back(float_changes.back() + is_changing);
+	}
+}
+
+bool NativeGenerator::find_float_home(int reg, map<int, map<int, int>>& used) {
+	auto& range = procedure->ranges[reg];
+	auto is_inside = [&](const vector<int>& counts) { return range.last > range.first + 1 && counts[range.last] > counts[range.first + 1]; };
+	auto place = [&](int home) {
+		auto& others = used[home];
+		auto next = others.upper_bound(range.last);
+		if (next != others.begin() && prev(next)->second >= range.first) return false;
+		others[range.first] = range.last;
+		homes[reg] = Operand((Reg)(FLOATS + home));
+		return true;
+	};
+	if (is_inside(float_changes)) return false;
+	bool is_argument = false;	//arguments for the system are written to them
+	if (range.last < (int)procedure->code.size()) { //variable for debugger can live to the end
+		auto& last = procedure->code[range.last];
+		is_argument = !last.removed && last.typed < 0 && last.instruction == OP_CALL_FOREIGN;
+	}
+	if (!is_inside(calls) && !is_argument)
+		for (int home : FAST_FLOATS) if (place(home)) return true;
+	for (int home : KEPT_FLOATS) {
+		bool is_saved = find(saved_floats.begin(), saved_floats.end(), home) != saved_floats.end();
+		if (!is_saved && range.weight < 2) return false; //saving is not free
+		if (!place(home)) continue;
+		if (!is_saved) saved_floats.push_back(home);
+		return true;
+	}
+	return false;
 }
 
 void NativeGenerator::open_arm_frame(NativeFunction& function, int size) {
@@ -262,7 +319,15 @@ void NativeGenerator::generate_prologue(NativeFunction& function) {
 			function.pushes.push_back({ (int)(code.position() - start), saved[i] });
 		}
 	}
-	else if (stack_size > 0) code.open_frame(stack_size);
+	else {
+		if (stack_size > 0) code.open_frame(stack_size);
+		function.open_offset = (int)(code.position() - start);
+	}
+	for (size_t i = 0; i < saved_floats.size(); i++) {
+		int offset = float_offset + 16 * (int)i;
+		code.save_float(saved_floats[i], offset);
+		function.saved_floats.push_back({ (int)(code.position() - start), saved_floats[i], offset });
+	}
 	function.prologue_size = (int)(code.position() - start);
 	function.stack_size = stack_size;
 
@@ -279,6 +344,7 @@ void NativeGenerator::generate_prologue(NativeFunction& function) {
 
 void NativeGenerator::generate_epilogue(NativeFunction& function) {
 	int size = frame + 8;
+	for (size_t i = 0; i < saved_floats.size(); i++) code.restore_float(saved_floats[i], float_offset + 16 * (int)i);
 	if (platform.is_arm) {
 		for (size_t i = 0; i < saved.size(); i++) code.move(saved[i], Operand(RSP, stack_size + 8 * (int)i));
 		close_arm_frame(function, frame);
@@ -335,7 +401,7 @@ void NativeGenerator::generate_callbacks() {
 		function.stack_size = size;
 		if (platform.is_arm) open_arm_frame(function, size);
 		else code.open_frame(size);
-		function.prologue_size = (int)(code.position() - function.start);
+		function.open_offset = function.prologue_size = (int)(code.position() - function.start);
 
 		//Where are they, the same is in generate_foreign_call
 		vector<int> positions;	//register or place on the stack
@@ -389,6 +455,7 @@ void NativeGenerator::generate_entry() {
 	lines.push_back({ function.start, add_string(""), LINE_OUTSIDE });
 	function.stack_size = platform.entry_stack;
 	code.alu_constant(ALU_SUB, RSP, platform.entry_stack);
+	if (!platform.is_arm) function.open_offset = (int)(code.position() - function.start);
 	function.prologue_size = (int)(code.position() - function.start);
 	for (int it : program.startup) code.call(labels[it]);
 	code.trap(); //the last one never returns
@@ -399,9 +466,21 @@ void NativeGenerator::generate_entry() {
 // ---------------------------------------------------------------- instructions
 
 Reg NativeGenerator::load(int reg, Reg temporary) {
-	if (homes[reg].is_register()) return homes[reg].reg;
+	if (homes[reg].is_register() && !homes[reg].is_float()) return homes[reg].reg;
 	code.move(temporary, homes[reg]);
 	return temporary;
+}
+
+int NativeGenerator::load_float(int reg, int temporary, bool is_double) {
+	if (homes[reg].is_float()) return homes[reg].reg - FLOATS;
+	code.load_float(temporary, homes[reg], is_double);
+	return temporary;
+}
+
+void NativeGenerator::save_float(int reg, int from, bool is_double) {
+	auto& home = homes[reg];
+	if (home.is_float()) code.load_float(home.reg - FLOATS, (Reg)(FLOATS + from), true);
+	else code.store_float(home, from, is_double || !home.is_register()); //upper half of float is always zero
 }
 
 //Is there any code before the target
@@ -432,12 +511,16 @@ void NativeGenerator::generate_instruction(const NativeInstruction& it) {
 			code.store_constant(homes[it.r], imm);
 			break;
 		}
+		else if (homes[it.r].is_float() && imm == 0) {
+			code.zero_float(homes[it.r].reg - FLOATS);
+			break;
+		}
 		else code.constant(reg, imm);
 		save(it.r, reg);
 		break;
 	}
 	case OP_MOVE: {
-		Reg reg = homes[it.a].is_register() ? homes[it.a].reg : target(it.r, RAX);
+		Reg reg = homes[it.a].is_register() ? homes[it.a].reg : homes[it.r].is_register() ? homes[it.r].reg : RAX;
 		code.move(reg, homes[it.a]);
 		save(it.r, reg);
 		break;
@@ -465,8 +548,7 @@ void NativeGenerator::generate_instruction(const NativeInstruction& it) {
 		code.int_to_float(0, RAX, is_double);
 		code.float_operation(0x58, 0, 0, is_double);
 		code.set_label(end);
-		code.store_float(RAX, 0, is_double);
-		save(it.r, RAX);
+		save_float(it.r, 0, is_double);
 		break;
 	}
 	case OP_LOCAL_ADDRESS:
@@ -735,6 +817,10 @@ void NativeGenerator::generate_typed(const NativeInstruction& it) {
 	int offset = (int)it.imm._s64;
 	switch (it.typed) {
 	case TYPED_LOAD: {
+		if (homes[it.r].is_float() && is_float_kind(it.kind)) {
+			code.load_float(homes[it.r].reg - FLOATS, Operand(load(it.a, RAX), offset), it.kind == KIND_F64);
+			break;
+		}
 		Reg reg = target(it.r, RAX);
 		code.extend(reg, Operand(load(it.a, RAX), offset), it.kind);
 		save(it.r, reg);
@@ -743,6 +829,7 @@ void NativeGenerator::generate_typed(const NativeInstruction& it) {
 	case TYPED_STORE: {
 		Operand to(load(it.r, RAX), offset);
 		if (it.constant) code.store_constant(to, it.value, kind_size(it.kind));
+		else if (homes[it.a].is_float() && is_float_kind(it.kind)) code.store_float(to, homes[it.a].reg - FLOATS, it.kind == KIND_F64);
 		else code.store(to, load(it.a, RCX), kind_size(it.kind));
 		break;
 	}
@@ -967,18 +1054,17 @@ void NativeGenerator::generate_division(const NativeInstruction& it) {
 void NativeGenerator::generate_comparison(const NativeInstruction& it) {
 	if (is_float_kind(it.kind)) {
 		bool is_double = it.kind == KIND_F64;
-		code.load_float(0, homes[it.a], is_double);
-		code.load_float(1, homes[it.b], is_double);
+		int left = load_float(it.a, 0, is_double), right = load_float(it.b, 1, is_double);
 		if (it.typed == TYPED_LT || it.typed == TYPED_LE) {
-			code.compare_float(1, 0, is_double); //in this order is comparison with NaN false
+			code.compare_float(right, left, is_double); //in this order is comparison with NaN false
 			if (platform.is_arm) condition = it.typed == TYPED_LT ? IF_GREATER : IF_NOT_LESS;
 			else condition = it.typed == TYPED_LT ? IF_ABOVE : IF_NOT_BELOW;
 		}
 		else {
 			bool is_equal = it.typed == TYPED_EQ;
-			code.compare_float(0, 1, is_double);
+			code.compare_float(left, right, is_double);
 			code.set_if(is_equal ? IF_NOT_PARITY : IF_PARITY, RCX);
-			code.compare_float(0, 1, is_double);
+			code.compare_float(left, right, is_double);
 			code.set_if(is_equal ? IF_EQUAL : IF_NOT_EQUAL, RAX);
 			code.alu(is_equal ? ALU_AND : ALU_OR, RAX, RCX);
 			save(it.r, RAX);
@@ -999,31 +1085,38 @@ void NativeGenerator::generate_comparison(const NativeInstruction& it) {
 
 void NativeGenerator::generate_float(const NativeInstruction& it) {
 	bool is_double = it.kind == KIND_F64;
-	if (it.typed == TYPED_FROM_INT) code.int_to_float(0, load(it.a, RAX), is_double);
+	int to = target_float(it.r, 0);
+	if (it.typed == TYPED_FROM_INT) code.int_to_float(to, load(it.a, RAX), is_double);
 	else {
 		int opcode = it.typed == TYPED_ADD ? 0x58 : it.typed == TYPED_SUB ? 0x5C : it.typed == TYPED_MUL ? 0x59 : 0x5E;
-		code.load_float(0, homes[it.a], is_double);
-		code.load_float(1, homes[it.b], is_double);
-		code.float_operation(opcode, 0, 1, is_double);
+		int right = load_float(it.b, 1, is_double);
+		if (to == right && !homes[it.a].is(homes[it.b].reg)) { //the second value can't be overwritten before it's read
+			if (it.typed == TYPED_ADD || it.typed == TYPED_MUL) right = load_float(it.a, 0, is_double);
+			else code.load_float(to = 0, homes[it.a], is_double);
+		}
+		else code.load_float(to, homes[it.a], is_double);
+		code.float_operation(opcode, to, right, is_double);
 	}
-	Reg reg = target(it.r, RAX);
-	code.store_float(reg, 0, is_double);
-	save(it.r, reg);
+	save_float(it.r, to, is_double);
 }
 
 void NativeGenerator::generate_from_float(const NativeInstruction& it) {
 	bool is_double = it.typed == TYPED_FROM_F64;
-	code.load_float(0, homes[it.a], is_double);
+	int from = load_float(it.a, 1, is_double);
 	if (is_float_kind(it.kind)) {
-		if (is_double != (it.kind == KIND_F64)) code.change_float(0, 0, is_double);
-		Reg reg = target(it.r, RAX);
-		code.store_float(reg, 0, it.kind == KIND_F64);
-		save(it.r, reg);
+		if (is_double != (it.kind == KIND_F64)) {
+			int to = target_float(it.r, 0);
+			if (to == from) to = 0;
+			code.change_float(to, from, is_double);
+			from = to;
+		}
+		save_float(it.r, from, it.kind == KIND_F64);
 		return;
 	}
-	code.float_to_int(RAX, 0, is_double);
+	code.float_to_int(RAX, from, is_double);
 	if (it.kind == KIND_U64) { //instruction is only for signed numbers
 		int end = code.new_label();
+		code.load_float(0, (Reg)(FLOATS + from), true);
 		code.constant(RCX, is_double ? 0x43E0000000000000 : 0x5F000000); //2^63
 		code.load_float(1, RCX, is_double);
 		code.compare_float(0, 1, is_double);

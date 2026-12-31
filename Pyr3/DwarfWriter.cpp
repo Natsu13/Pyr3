@@ -34,10 +34,14 @@ static const unsigned char NODES[] = {
 //Types which are always there
 enum { TYPE_S64, TYPE_CHAR, TYPE_CHARS, TYPE_TEXT };
 enum { ENCODING_BOOL = 2, ENCODING_FLOAT = 4, ENCODING_SIGNED = 5, ENCODING_CHAR = 6, ENCODING_UNSIGNED = 7 };
-enum { PLACE_ADDRESS = 0x03, PLACE_POINTED = 0x06, PLACE_RSP = 0x77, PLACE_ARM_STACK = 0x8F, PLACE_FRAME = 0x91, PLACE_REGISTER = 0x50, PLACE_AT_REGISTER = 0x70, PLACE_PART = 0x93, PLACE_VALUE = 0x9E };
+enum { PLACE_ADDRESS = 0x03, PLACE_POINTED = 0x06, PLACE_RSP = 0x77, PLACE_ARM_STACK = 0x8F, PLACE_FRAME = 0x91, PLACE_REGISTER = 0x50, PLACE_AT_REGISTER = 0x70, PLACE_FAR_REGISTER = 0x90, PLACE_PART = 0x93, PLACE_VALUE = 0x9E };
 //Debugger has other numbers of registers
 static const int REGISTERS[] = { 0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15 };
 static const int RETURN_ADDRESS = 16;
+static int debug_register(int reg, bool is_arm) {
+	if (reg >= FLOATS) return reg - FLOATS + (is_arm ? 64 : 17);
+	return is_arm ? Arm64Assembler::register_number((Reg)reg) : REGISTERS[reg];
+}
 static const int ARM_RETURN_ADDRESS = 30;
 //Only with this start of the name uses gdb our lines to find where are parameters ready
 static const string PRODUCER = "clang lines, Pyr";
@@ -231,7 +235,12 @@ string DwarfWriter::place_of(const NativePlace& place, const NativeVariable& var
 	string result;
 	bool is_whole_text = place.size == 0 && is_text(variable.info->type);
 	if (place.kind == PLACE_IN_REGISTER) {
-		int reg = image.is_arm ? Arm64Assembler::register_number((Reg)place.value) : REGISTERS[place.value];
+		int reg = debug_register((int)place.value, image.is_arm);
+		if (reg > 31) {
+			result += (char)PLACE_FAR_REGISTER;
+			add_unsigned(result, reg);
+			return result;
+		}
 		result += (char)((is_whole_text ? PLACE_AT_REGISTER : PLACE_REGISTER) + reg);
 		if (is_whole_text) result += '\0';
 	}
@@ -382,7 +391,7 @@ void DwarfWriter::add_lines(const Function& function, size_t address) {
 
 // ---------------------------------------------------------------- frames
 
-enum { FRAME_ADVANCE = 0x40, FRAME_REGISTER = 0x80, FRAME_ADVANCE_FAR = 4, FRAME_UNKNOWN = 7, FRAME_START = 12, FRAME_SIZE = 14, FRAME_RESTORE = 0xC0 };
+enum { FRAME_ADVANCE = 0x40, FRAME_REGISTER = 0x80, FRAME_ADVANCE_FAR = 4, FRAME_FAR_REGISTER = 5, FRAME_UNKNOWN = 7, FRAME_START = 12, FRAME_SIZE = 14, FRAME_RESTORE = 0xC0 };
 
 //Size is at the start and everything is aligned to 8
 static string frame_record(string content) {
@@ -406,6 +415,15 @@ void DwarfWriter::add_frame(const NativeFunction& function, size_t address) {
 		add_unsigned(content, size);
 		position = next;
 	};
+	auto save_floats = [&]() {
+		for (auto& it : function.saved_floats) {
+			content += (char)(FRAME_ADVANCE | (it.position - position));
+			position = it.position;
+			content += (char)FRAME_FAR_REGISTER;
+			add_unsigned(content, debug_register(FLOATS + it.reg, image.is_arm));
+			add_unsigned(content, (function.stack_size + 8 * function.pushes.size() + 8 - it.offset) / 8);
+		}
+	};
 	if (function.start == image.entry) { //nobody called it
 		content += (char)FRAME_UNKNOWN;
 		add_unsigned(content, image.is_arm ? ARM_RETURN_ADDRESS : RETURN_ADDRESS);
@@ -427,6 +445,7 @@ void DwarfWriter::add_frame(const NativeFunction& function, size_t address) {
 			position = function.pushes[i].first;
 			save(i);
 		}
+		save_floats();
 		bool is_closed = false;
 		for (auto& it : function.stack_changes) {
 			set_size(it.first, it.second);
@@ -450,7 +469,8 @@ void DwarfWriter::add_frame(const NativeFunction& function, size_t address) {
 		content += (char)(FRAME_REGISTER | REGISTERS[it.second]);
 		add_unsigned(content, size / 8);
 	}
-	if (function.stack_size > 0) set_size(function.prologue_size, size + function.stack_size);
+	if (function.stack_size > 0) set_size(function.open_offset, size + function.stack_size);
+	save_floats();
 	for (auto& it : function.stack_changes) set_size(it.first, it.second);
 	frames += frame_record(content);
 }
