@@ -1718,7 +1718,7 @@ build_return :: (node: *Node) {
 	for i: 0..count - 1 {
 		value := 0;
 		variable := if returned.count == 0 then owned_variable(values[i], first_scope) else cast(*Node) 0;
-		if returned.count == 0 { check_view(values[i], wanted[i], true); }
+		if returned.count == 0 { check_view(values[i], wanted[i], true); check_returned_address(values[i], wanted[i]); }
 		if returned.count > 0 { value = convert_returned(given + i, returned[i], wanted[i], values[0].token); }
 		else if variable != 0 && same_type(type_of(values[i]), wanted[i]) && !is_in_nodes(&moved, variable) {	//the caller will own it
 			moved.add(variable);

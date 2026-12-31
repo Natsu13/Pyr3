@@ -1,0 +1,11 @@
+return_address.pyr:4,39 error: 'x' ends with the procedure, so its address can't be returned
+return_address.pyr:5,40 error: 'x' ends with the procedure, so its address can't be returned
+return_address.pyr:6,39 error: 'p' ends with the procedure, so its address can't be returned
+return_address.pyr:7,50 error: 'data' ends with the procedure, so its address can't be returned
+return_address.pyr:8,41 error: 'a' ends with the procedure, so its address can't be returned
+return_address.pyr:9,48 error: 'x' ends with the procedure, so its address can't be returned
+return_address.pyr:10,88 error: 'x' ends with the procedure, so its address can't be returned
+return_address.pyr:11,45 error: 'x' ends with the procedure, so its address can't be returned
+return_address.pyr:12,47 error: 'x' ends with the procedure, so its address can't be returned
+return_address.pyr:14,58 error: 'i' ends with the procedure, so its address can't be returned
+return_address.pyr:13,39 error: 'value' ends with the procedure, so its address can't be returned

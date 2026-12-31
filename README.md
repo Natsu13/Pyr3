@@ -840,7 +840,7 @@ pyr --build=pyr2 compiler/pyr3.pyr
   - `s64[3]` changes to `s64[]` alone and nothing is copied, change of the element is visible in both. Without value it has no elements.
   - From pointer it must be made by hand: `list: s64[]; list.data = address; list.count = 10;`. `s64[]` can be given to `*s64`.
   - It doesn't own the memory, so it can't be used longer than the original array. Returning of local array as `s64[]` is error,
-    but only when it's written directly in `return`.
+    but only when it's written directly in `return`. It's the same with address of local variable, `return &x;`.
   - `Array` from module `arrays` changes to `T[]` and `T[..]` alone, for generic procedures there is `numbers.list()`.
     It's valid until the next change of the count.
 - `s64[..]` is `s64[]` only for reading: `sum :: (list: s64[..]) -> s64`. `list[0] = 5`, `list[0].x = 5`, `&list[0]` and `for *it: list` are errors in compilation, in the program it costs nothing.

@@ -1687,6 +1687,7 @@ void BytecodeBuilder::build_return(AST_Return* ast_return) {
 		int value;
 		auto variable = returned.empty() ? owned_variable(values[i], first_scope) : NULL;
 		if (returned.empty()) check_view(values[i], wanted[i], true);
+		if (returned.empty()) check_returned_address(values[i], wanted[i]);
 		if (!returned.empty()) value = convert_returned(given + (int)i, returned[i], wanted[i], values[0]->token);
 		else if (variable != NULL && types->same_type(types->type_of(values[i]), wanted[i]) && find(moved.begin(), moved.end(), variable) == moved.end()) { //the caller will own it
 			moved.push_back(variable);
@@ -2436,6 +2437,39 @@ void BytecodeBuilder::check_view(AST_Expression* value, AST_Type* type, bool is_
 	if (!types->is_fixed_array(types->type_of(value)) || !is_short_lived(value, is_return)) return;
 	interpret->fail(value->token, is_return ? "This array ends with the procedure, so it can't be returned as '%s'"
 		: "This array is only temporary, save it to variable before it's used as '%s'", types->type_to_string(type).c_str());
+}
+
+//Variable of the procedure where the place is, NULL when it's elsewhere
+AST_Ident* BytecodeBuilder::local_variable(AST_Expression* place) {
+	while (place->type != AST_IDENT) {
+		AST_Expression* inside = NULL;
+		if (place->type == AST_BINARY && ((AST_Binary*)place)->operation == BINOP_DOT) inside = ((AST_Binary*)place)->left;
+		else if (place->type == AST_TYPE && (place->flags & ARRAY_IDENT)) inside = ((AST_Array*)place)->point_to;
+		if (inside == NULL) return NULL;
+		AST_Type* type = types->type_of(inside);
+		if (place->type == AST_TYPE ? !types->is_fixed_array(type) : (!types->is_aggregate(type) || types->is_view(type))) return NULL;
+		place = inside;
+	}
+	if (place->flags & AST_IDENT_FLAG_MODULE) return NULL; //also @name, it's from the procedure which called this one
+	auto declaration = types->find_declaration(((AST_Ident*)place)->name->value, place->scope);
+	if (declaration == NULL || (declaration->flags & AST_DECLARATION_FLAG_CONSTANT) || (declaration->scope->flags & AST_BLOCK_FLAG_MAIN_BLOCK)) return NULL;
+	return (AST_Ident*)place;
+}
+
+//return &x; only when it's written directly there, nobody follows where the address goes
+void BytecodeBuilder::check_returned_address(AST_Expression* value, AST_Type* type) {
+	if (!types->is_pointer(type)) return;
+	if (value->type == AST_CONDITION) {
+		check_returned_address(((AST_Condition*)value)->body_pass, type);
+		check_returned_address(((AST_Condition*)value)->body_fail, type);
+		return;
+	}
+	while (value->type == AST_CAST && !types->is_typed_list(value)) value = ((AST_Cast*)value)->cast_expression;
+	AST_Expression* place = value;
+	if (value->type == AST_UNARYOP && ((AST_Unary*)value)->operation == UNOP_REF) place = ((AST_Unary*)value)->left;
+	else if (types->is_list(value) || !types->is_fixed_array(types->type_of(value))) return;
+	auto variable = local_variable(place);
+	if (variable != NULL) interpret->fail(value->token, "'%s' ends with the procedure, so its address can't be returned", variable->name->value.c_str());
 }
 
 //Count is in register for string (known_count is 0) and s64[] (known_count is 1), for s64[3] it's always known

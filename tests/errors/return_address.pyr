@@ -1,0 +1,17 @@
+//Local variables end with the procedure, so nobody can use their addresses behind it
+Point :: struct { x: s64; y: s64; }
+Data :: struct { points: Point[3]; }
+number :: () -> *s64 { x := 5; return &x; }
+parameter :: (x: s64) -> *s64 { return &x; }
+member :: (p: Point) -> *s64 { return &p.y; }
+element :: (i: s64) -> *s64 { data: Data; return &data.points[i].y; }
+array :: () -> *s64 { a: s64[3]; return a; }
+casted :: () -> ptr { x := 5; return cast(ptr) &x; }
+chosen :: (is_first: bool) -> *s64 { x := 5; return if is_first then cast(*s64) 0 else &x; }
+more :: () -> s64, *s64 { x := 5; return 1, &x; }
+placed :: () -> *s64 #inline { x := 5; return &x; }
+generic :: (value: $T) -> *T { return &value; }
+in_loop :: () -> *s64 { for i: 0..3 { if i == 2 { return &i; } } return 0; }
+main :: () {
+	number(); parameter(1); member({ 1, 2 }); element(1); array(); casted(); chosen(true); more(); placed(); generic(5); in_loop();
+}

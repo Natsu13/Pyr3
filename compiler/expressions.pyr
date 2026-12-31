@@ -320,6 +320,48 @@ check_view :: (checked: *Node, type: *Node, is_return: bool) {
 	else { fail(value.token, "This array is only temporary, save it to variable before it's used as '%'", type_to_string(type)); }
 }
 
+//Variable of the procedure where the place is, 0 when it's elsewhere
+local_variable :: (place: *Node) -> *Node {
+	node := place;
+	while node.kind != NodeKind.IDENT {
+		is_index := node.kind == NodeKind.TYPE && has(node, IS_INDEX);
+		inside: *Node = 0;
+		if node.kind == NodeKind.BINARY && node.operation == MEMBER { inside = node.left; }
+		else if is_index { inside = node.type; }
+		if inside == 0 { return 0; }
+		type := type_of(inside);
+		if is_failed { return 0; }
+		if is_index { if !is_fixed_array(type) { return 0; } }
+		else if !is_aggregate(type) || is_view(type) { return 0; }
+		node = inside;
+	}
+	if has(node, IS_FROM_MODULE) { return 0; }	//also @name, it's from the procedure which called this one
+	declaration := find_declaration(node.name.value, node.scope);
+	if declaration == 0 || has(declaration, IS_CONSTANT) || has(declaration.scope, IS_MAIN_BLOCK) { return 0; }
+	return node;
+}
+
+//return &x; only when it's written directly there, nobody follows where the address goes
+check_returned_address :: (checked: *Node, type: *Node) {
+	if is_failed || !is_pointer(type) { return; }
+	if checked.kind == NodeKind.CONDITION {
+		check_returned_address(checked.pass, type);
+		check_returned_address(checked.failed, type);
+		return;
+	}
+	value := checked;
+	while value.kind == NodeKind.CAST && !is_typed_list(value) { value = value.left; }
+	place := value;
+	if is_unary(value, REFERENCE) { place = value.left; }
+	else {
+		if is_list(value) { return; }
+		from := type_of(value);
+		if is_failed || !is_fixed_array(from) { return; }
+	}
+	variable := local_variable(place);
+	if variable != 0 { fail(value.token, "'%' ends with the procedure, so its address can't be returned", variable.name.value); }
+}
+
 //Count is in register for string (known_count is 0) and s64[] (known_count is 1), for s64[3] it's always known
 check_index :: (index: s64, count: s64, known_count: s64) {
 	if check_indexes && !is_in_runtime(where) { emit(Op.CHECK_INDEX, -1, index, count, known_count); }

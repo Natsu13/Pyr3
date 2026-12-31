@@ -1,0 +1,53 @@
+//Addresses which stay valid also behind the end of the procedure can be returned
+Point :: struct { x: s64; y: s64; }
+Node :: struct { value: s64; next: *Node; points: Point[2]; list: s64[]; }
+Ring :: struct { points: *Point; }
+operator [] :: (ring: Ring, index: s64) -> Point { return ring.points[index]; }
+operator [] * :: (ring: *Ring, index: s64) -> *Point { return &ring.points[index]; }
+
+counter := 1;
+table: Point[3];
+
+global :: () -> *s64 { return &counter; }
+global_element :: (i: s64) -> *s64 { return &table[i].y; }
+global_array :: () -> *Point { return table; }
+member :: (node: *Node) -> *s64 { return &node.value; }
+inside :: (node: *Node, i: s64) -> *s64 { return &node.next.points[i].y; }
+part :: (list: s64[], i: s64) -> *s64 { return &list[i]; }
+part_of_copy :: (node: Node, i: s64) -> *s64 { return &node.list[i]; }
+from_pointer :: (p: *s64, i: s64) -> *s64 { q := p + 1; return &q[i]; }
+same :: (p: *s64) -> *s64 { return &*p; }
+ring_place :: (ring: *Ring) -> *Point { return &(*ring)[1]; }
+copied_ring :: (ring: Ring) -> *Point { copy := ring; return &copy[2]; }
+outer :: () -> *s64 #expand { return &@number; }
+number_of :: () -> s64 { x := 5; return cast(s64) &x & 7; }
+find :: (points: Point[], x: s64) -> *Point { for *it: points { if it.x == x { return it; } } return 0; }
+
+main :: () {
+	*global() = 5;
+	*global_element(2) = 7;
+	println("%d %d %d", counter, table[2].y, global_array()[2].y);
+	numbers: s64[] = { 10, 20, 30, 40 };
+	second: Node;
+	node: Node;
+	node.next = &second;
+	node.list = numbers;
+	*member(&node) = 3;
+	*inside(&node, 1) = 4;
+	*part(numbers, 1) = 21;
+	*part_of_copy(node, 2) = 31;
+	*from_pointer(numbers, 2) = 41;
+	*same(&numbers[0]) = 11;
+	println("%d %d", node.value, second.points[1].y);
+	for it: numbers { print("%d ", it); }
+	println("");
+	ring: Ring;
+	ring.points = table;
+	ring_place(&ring).x = 8;
+	copied_ring(ring).x = 9;
+	println("%d %d", table[1].x, table[2].x);
+	number := 1;
+	*outer() = 2;
+	println("%d %d", number, number_of());
+	println(find(table, 9).y);
+}

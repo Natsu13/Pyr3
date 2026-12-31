@@ -237,6 +237,8 @@ private:
 	int build_view(int address, AST_Type* array);						//s64[3] to s64[]
 	bool is_short_lived(AST_Expression* expression, bool with_locals);	//its memory is used again after the statement or the procedure
 	void check_view(AST_Expression* value, AST_Type* type, bool is_return = false);
+	AST_Ident* local_variable(AST_Expression* place);
+	void check_returned_address(AST_Expression* value, AST_Type* type);
 	void check_index(int index, int count, long long known_count = 0);
 	int load(const Place& place);
 	void store(const Place& place, int value);
