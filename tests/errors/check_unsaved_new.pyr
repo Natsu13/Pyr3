@@ -1,0 +1,7 @@
+//run: --check --unsaved=tests/errors/import/not_saved_yet.pyr=tests/errors/check_unsaved.txt
+//The imported file isn't on the disk at all
+Lib :: #import "import/not_saved_yet";
+main :: () {
+	Lib.new_one();
+	Lib.double_of(5);
+}

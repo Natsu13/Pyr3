@@ -1,4 +1,5 @@
 #include "DebugText.h"
+#include "Arm64Assembler.h"
 
 DebugText::DebugText(const Program& program, const NativeImage& image) : DebugWriter(program, image), types(program.types), names(program.types) {}
 
@@ -20,6 +21,9 @@ long long DebugText::use_type(AST_Type* type) {
 	return (long long)found->second;
 }
 
+//As the processor calls them, floats are from FLOATS
+int DebugText::number_of(int reg) const { return reg >= FLOATS || !image.is_arm ? reg : Arm64Assembler::register_number((Reg)reg); }
+
 //Size of the frame is with the address of return, so it says from every place where the procedure was called. On ARM64 it's 0 when the address is only in register
 void DebugText::add_function(const Function& function, size_t address) {
 	auto& native = *function.native;
@@ -34,10 +38,18 @@ void DebugText::add_function(const Function& function, size_t address) {
 		if (native.stack_size > 0) add("frame", { native.open_offset, size + native.stack_size });
 	}
 	for (auto& it : native.stack_changes) add("frame", { it.first, it.second });
+	if (program.follows_variables) { //behind which instruction is the register stored and how far under the end of the frame
+		int count = (int)native.pushes.size();
+		for (int i = 0; i < count; i++) add("saved", { native.pushes[i].first, number_of(native.pushes[i].second), 8 * (image.is_arm ? count - i + 1 : i + 2) });
+		for (auto& it : native.saved_floats) add("saved", { it.position, FLOATS + it.reg, native.stack_size + 8 * count + 8 - it.offset });
+	}
 	for (auto& it : function.lines) add("line", { (long long)it.position, it.file, it.row, it.is_error });
 	for (bool is_parameter : { true, false }) {
-		for (auto& it : is_parameter ? function.parameters : function.variables)
+		for (auto& it : is_parameter ? function.parameters : function.variables) {
 			add("variable", { it.offset, (long long)it.from, (long long)it.to, use_type(it.info->type), is_parameter }, it.info->name->value);
+			for (auto& place : it.places)
+				add("place", { place.offset, place.size, place.kind, place.kind == PLACE_IN_REGISTER ? number_of((int)place.value) : place.value, (long long)place.from, (long long)place.to });
+		}
 	}
 }
 

@@ -1,7 +1,9 @@
 //Paths and other things what the compiler needs from the system besides files
 
 #import "system";
+#import "arrays";
 File :: #import "file";
+Folder :: #import "folder";
 Process :: #import "process";
 Arguments :: #import "arguments";		//has procedures for texts in UTF-16
 
@@ -33,6 +35,25 @@ join :: (folder: string, file: string) -> string {
 	if is_separator(folder[folder.count - 1]) { return concat(folder, file); }
 	#if OS == Windows { return concat(concat(folder, SEPARATOR), file); }
 	else { return concat(concat(folder, "/"), file); }
+}
+
+//Also for file which isn't saved yet, it's the same for every way how can be its name written
+new_path :: (path: string) -> string {
+	found := full_path(path);
+	if found != "" || path == "" { return found; }
+	all := if is_absolute(path) then path else concat(concat(Folder.current(), "/"), path);
+	parts: Array(string);
+	start := 0;
+	for i: 0..all.count {
+		if i < all.count && !is_separator(all[i]) { continue; }
+		part := substring(all, start, i - start);
+		start = i + 1;
+		if part == ".." && parts.count > 1 { parts.pop(); }
+		else if (part != "" || i == 0) && part != "." { parts.add(part); }
+	}
+	result := "";
+	for part, i: parts { result = if i == 0 then part else concat(concat(result, "/"), part); }
+	return result;
 }
 
 #if OS == Windows {

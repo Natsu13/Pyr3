@@ -27,6 +27,9 @@ debug_type_index :: (written: *Node) -> s64 {
 	return index;
 }
 
+//As the processor calls them, floats are from FLOATS
+number_of :: (reg: s64) -> s64 { return if reg >= FLOATS || !is_arm then reg else arm_registers[reg]; }
+
 //Size of the frame is with the address of return, so it says from every place where the procedure was called. On ARM64 it's 0 when the address is only in register
 add_function_text :: (function: *DebugFunction, address: s64) {
 	native := function.native;
@@ -41,6 +44,11 @@ add_function_text :: (function: *DebugFunction, address: s64) {
 		if native.stack_size > 0 { add_record("frame", { native.open_offset, size + native.stack_size }); }
 	}
 	for i: 0..native.change_offsets.count - 1 { add_record("frame", { native.change_offsets[i], native.change_sizes[i] }); }
+	if follows_variables { //behind which instruction is the register stored and how far under the end of the frame
+		count := native.push_offsets.count;
+		for i: 0..count - 1 { add_record("saved", { native.push_offsets[i], number_of(native.push_registers[i]), 8 * (if is_arm then count - i + 1 else i + 2) }); }
+		for it: native.saved_floats { add_record("saved", { it.position, FLOATS + it.reg, native.stack_size + 8 * count + 8 - it.offset }); }
+	}
 	for i: 0..function.lines.count - 1 {
 		it := function.lines[i];
 		add_record("line", { it.position, it.file, it.row, if it.is_error then 1 else 0 });
@@ -50,6 +58,9 @@ add_function_text :: (function: *DebugFunction, address: s64) {
 }
 add_variable_text :: (it: NativeVariable, is_parameter: s64) {
 	add_record("variable", { it.offset, it.from, it.to, debug_type_index(type_of_declaration(it.info.declaration)), is_parameter }, it.info.name);
+	for place: it.places {
+		add_record("place", { place.offset, place.size, cast(s64) place.kind, if place.kind == PlaceKind.REGISTER then number_of(place.value) else place.value, place.from, place.to });
+	}
 }
 
 add_type_text :: (kind: string, size: s64, inside: s64, count: s64, name: string) { add_record("type " + kind, { size, inside, count }, name); }

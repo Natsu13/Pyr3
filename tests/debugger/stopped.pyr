@@ -1,0 +1,39 @@
+//Program for stopping.pyr, numbers of lines are used there
+#import "arrays";
+Time :: #import "time";
+Color :: enum { Red; Green; Blue; }
+Person :: struct { name: string; age: s64; color: Color; }
+total := 0;
+people: Array(Person);
+
+add_up :: (values: s64[], limit: float) -> s64 {
+	sum := 0;
+	for value, i: values {
+		sum += value * i;
+		if cast(float) sum > limit { total++; }
+	}
+	return sum;
+}
+oldest :: (list: *Array(Person)) -> *Person {
+	best := list.data;
+	for *it: *list {
+		if it.age > best.age { best = it; }
+	}
+	return best;
+}
+wait :: (step: s64) {
+	while total >= 0 {
+		Time.sleep(5);
+	}
+	println("%d", step);
+}
+main :: () {
+	people.add({ "Eva", 30, .Red });
+	people.add({ "Adam", 41, .Blue });
+	values: s64[2000];
+	for i: 0..values.count - 1 { values[i] = i % 10; }
+	sum := add_up(values, 100.5);
+	person := oldest(&people);
+	println("%s %d", person.name, sum);
+	wait(3);
+}

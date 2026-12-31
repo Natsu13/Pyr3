@@ -1,0 +1,83 @@
+//Conditions, running to line and pausing of stopped.pyr by examples/lib/debugger.pyr, arguments are the program, its text for debugger and its source
+Debugger :: #import "../../examples/lib/debugger";
+Watch :: #import "../../examples/lib/watch";
+Process :: #import "process";
+String :: #import "string";
+Time :: #import "time";
+Arguments :: #import "arguments";
+#import "arrays";
+running: Process.Running;
+printed: String.Builder;
+
+wait :: (what: string) {
+	start := Time.clock();
+	while Debugger.state == .Running && Time.clock() - start < 5.0 { Debugger.poll(); running.read(&printed); }
+	print("%s: ", what);
+	if Debugger.state != .Stopped { println("%s", Debugger.state); return; }
+	if Debugger.problem != "" { print("%s, ", Debugger.problem); }
+	for *it, i: Debugger.calls { if i >= Debugger.selected && it.procedure.is_ours && it.line > 0 { print("%s:%d ", it.procedure.name, it.line); } }
+	println();
+}
+show :: (codes: string[..]) {
+	for code: codes {
+		value, ok := Watch.value_of(code);
+		println("  %s = %s", code, if ok then value else Watch.problem);
+	}
+}
+stop_at :: (line: s64, condition: string) {
+	Debugger.breakpoints.clear();
+	Debugger.breakpoints.add({ Arguments.get(2), line, condition });
+	if Debugger.state == .Stopped { Debugger.go(.Continue); }
+}
+//Continues from the start, so every condition is alone
+check :: (condition: string) {
+	value, problem := Watch.is_true(condition);
+	println("  %s: %s %s", condition, value, problem);
+}
+
+main :: () {
+	if !Debugger.read_info(Arguments.get(1)) { println("Text can't be read"); return; }
+	Debugger.check_condition = Watch.is_true;
+	source := Arguments.get(2);
+	stop_at(12, "i == 1500 && value == 0");
+	running = Debugger.start(Arguments.get(0), false);
+	wait("condition");
+	show({ "i", "value", "sum", "values.count", "values[13]", "limit", "total" });
+	check("sum > 1000 && values[i + 1] == 1");
+	check("total * 2 - 1 < 0 || limit >= 100.25");
+	check("values[2000] == 1");
+	check("i == 1 && values[2000] == 1");
+	check("i == ");
+	check("(i + 4) % 10 == 4 && !(i < 5)");
+	check("people[1].name == \"Adam\" && people[1].color == .Blue && people[0].color != Color.Blue");
+	check("people[0].name[0] == 'E' && people[0].name.count == 3");
+	stop_at(20, "it.name == \"Adam\"");
+	wait("text");
+	show({ "it.age", "best.name", "*best", "list.count", "wrong" });
+	Debugger.breakpoints.clear();
+	println("  %s %s", Debugger.can_stop(source, 37), Debugger.can_stop(source, 500));
+	Debugger.run_to(source, 37);
+	wait("line");
+	show({ "person.name", "sum", "people.count" });
+	Debugger.go(.Continue);
+	start := Time.clock();
+	while Time.clock() - start < 0.3 { Debugger.poll(); running.read(&printed); }
+	Debugger.pause();
+	wait("pause");
+	Debugger.go(.Out);
+	start = Time.clock();
+	while Time.clock() - start < 0.1 { Debugger.poll(); }
+	Debugger.pause();
+	wait("other pause");
+	Debugger.go(.Over);
+	wait("over");
+	Debugger.run_to(source, 26);
+	wait("loop");
+	Debugger.go(.Over);
+	wait("over");
+	stop_at(26, "nothing == 1");
+	wait("wrong condition");
+	Debugger.stop();
+	running.stop();
+	println("%s", Debugger.state);
+}

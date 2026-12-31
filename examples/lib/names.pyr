@@ -7,6 +7,7 @@
 String :: #import "string";
 Folder :: #import "folder";
 File :: #import "file";
+Places :: #import "places";
 
 library := "";		//folder with prelude.pyr and modules
 
@@ -93,6 +94,7 @@ free :: (it: *Source) {
 //Text of file which is opened somewhere and isn't saved, false when it's only on the disk
 //  Names.read_unsaved = (path: string) -> string, bool { ... };		the text is freed here
 read_unsaved: (path: string) -> (string, bool);
+new_files: Array(string);		//which aren't on the disk yet, they are offered behind #import too
 
 //Files can be changed, so they are read again
 forget :: () {
@@ -1340,6 +1342,18 @@ complete_file :: (it: *Source, token: s64, position: s64, items: *Array(Item)) -
 }
 
 add_files :: (items: *Array(Item), written: Word, folder: string, is_import: bool, except: string, order: s64) {
+	for path: new_files {
+		name := Folder.name_of(path);
+		if !is_import || !ends_with(name, ".pyr") || name == except { continue; }
+		place := Folder.folder_of(path);
+		is_there := Places.is_same_file(if place == "" then "." else place, folder);
+		free(place.data);
+		if !is_there { continue; }
+		shown := name.substring(0, name.count - 4);
+		listed.add(shown);
+		nothing: Word;
+		add_item(items, written, { .File, { shown.data, shown.count }, nothing, order, 0, 0 });
+	}
 	entries, is_read := Folder.list(folder);
 	defer Folder.free_list(entries);
 	if !is_read { return; }

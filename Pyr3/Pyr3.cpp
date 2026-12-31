@@ -28,7 +28,7 @@ static void print_help() {
 		"  --unsaved=lib.pyr=other.txt  with --check, the same for imported file. It can be there more times\n"
 		"  --target=name       platform for --build, windows-x64 (default), linux-x64, linux-arm64 or wasm. --build=name.html is page with it\n"
 		"  --debug             exe has lines and names of procedures for errors, without it are there only addresses\n"
-		"  --debug-text=file   with --debug --no-optimize, the same as text for own debugger\n"
+		"  --debug-text=file   with --build and --debug, the same as text for own debugger\n"
 		"  --address=0x1A3F    print the line for address from error of exe, other options must be the same as for --build\n"
 		"  --no-console        built exe is without console window\n"
 		"  --prelude=file.pyr  start with this file, it runs the program, default is prelude.pyr next to the exe\n"
@@ -329,8 +329,8 @@ int main(int argc, char* argv[])
 		printf("--check can't be used with --build, --test, --address and --memory\n");
 		return 2;
 	}
-	if (!debug_text.empty() && (!build || !is_debug || optimize || test || is_wasm(target))) {
-		printf("--debug-text can be used only with --build, --debug and --no-optimize for Windows and Linux\n");
+	if (!debug_text.empty() && (!build || !is_debug || test || is_wasm(target))) {
+		printf("--debug-text can be used only with --build and --debug for Windows and Linux\n");
 		return 2;
 	}
 	if (!unsaved.empty() && !check) {
@@ -370,7 +370,8 @@ int main(int argc, char* argv[])
 
 	auto path = Utils::find_file(fs::path(file_name)); //arguments are in system encoding
 	string code;
-	if (path.empty() || !Utils::load_file(path, code)) {
+	if (path.empty() && !checked_text.empty()) path = fs::path(file_name);	//it isn't saved yet, but imports are next to it
+	else if (path.empty() || !Utils::load_file(path, code)) {
 		printf("File '%s' can't be opened\n", file_name);
 		return 2;
 	}
@@ -388,7 +389,7 @@ int main(int argc, char* argv[])
 			return 2;
 		}
 		error_code error;
-		auto file = fs::canonical(fs::path(it.substr(0, middle)), error);
+		auto file = fs::weakly_canonical(fs::absolute(fs::path(it.substr(0, middle)), error), error);	//new file doesn't have to be saved yet
 		auto other = fs::path(it.substr(middle + 1));
 		string text;
 		if (error || !Utils::load_file(other, text)) {

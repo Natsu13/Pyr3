@@ -1,0 +1,454 @@
+//Reads what is written like in the program from its stopped state, for conditions of breakpoints and values below the mouse in examples/editor.pyr
+//  is_true, problem := Watch.is_true("i == 50 && person.name != \"Eva\"");		problem is empty when everything is known
+//  shown, ok := Watch.value_of("list[2].name");
+//It knows variables of the selected call, globals, members, [ ], *pointer, numbers, texts, .Enum, + - * / %, comparing, && || and !
+#import "arrays";
+Debugger :: #import "debugger";
+String :: #import "string";
+
+Kind :: enum { Wrong; Number; Real; Text; Name; Place; }		//Name is value of enum without its type, Place is in memory of the program
+Value :: struct { kind: Kind; number: s64; real: f64; text: string; type: s64; }		//for Place is number its address
+
+code := "";
+at := 0;
+problem := "";
+are_locals_known := true;
+used: Array(string);		//texts which are freed at the end
+
+number_value :: (number: s64) -> Value { it: Value; it.kind = .Number; it.number = number; it.type = -1; return it; }
+bool_value :: (is_it: bool) -> Value { return number_value(if is_it then 1 else 0); }
+real_value :: (real: f64) -> Value { it: Value; it.kind = .Real; it.real = real; return it; }
+text_value :: (text: string) -> Value { it: Value; it.kind = .Text; it.text = keep(text); return it; }
+place_value :: (type: s64, address: s64) -> Value { it: Value; it.kind = .Place; it.type = type; it.number = address; return it; }
+keep :: (text: string) -> string { used.add(text); return text; }
+part :: (from: s64, to: s64) -> string { return keep(code.substring(from, to - from)); }
+
+//Only the first problem is interesting
+fail :: (text: string) -> Value {
+	if problem == "" { problem = text.substring(0, text.count); }
+	nothing: Value;
+	return nothing;
+}
+fail :: (start: string, name: string, end: string) -> Value { first := keep(start + name); return fail(keep(first + end)); }
+
+start :: (text: string) {
+	code = text;
+	at = 0;
+	problem = "";
+	are_locals_known = true;
+}
+finish :: () {
+	for it: used { free(it.data); }
+	used.clear();
+}
+
+is_true :: (text: string) -> bool, string {
+	start(text);
+	defer finish();
+	it := load(read_or());
+	skip_spaces();
+	if problem == "" && at < code.count { fail("it isn't clear from '", part(at, code.count), "'"); }
+	if problem == "" && it.kind != .Number { fail("it isn't true or false"); }
+	if problem == "" { return it.number != 0, ""; }
+	first := keep("Condition " + text);
+	second := keep(first + ": ");
+	return false, second + problem;
+}
+
+//Only something with place in memory. Without locals are known only global variables
+value_of :: (text: string, with_locals: bool = true) -> string, bool {
+	start(text);
+	defer finish();
+	are_locals_known = with_locals;
+	it := read_one();
+	skip_spaces();
+	if problem != "" || at < code.count || it.kind == .Name { return "", false; }
+	shown: String.Builder;
+	defer String.free(&shown);
+	if it.kind == .Number { String.add(&shown, it.number); }
+	else if it.kind == .Place { Debugger.add_value(&shown, it.type, it.number, 0); }
+	else { return "", false; }
+	return String.to_string(&shown), true;
+}
+
+// ---------------------------------------- values
+//From the memory, structs and lists stay as places
+load :: (it: Value) -> Value {
+	if it.kind != .Place { return it; }
+	type := Debugger.types.data + it.type;
+	switch type.kind {
+		case .Struct, .Array, .View { return it; }
+	}
+	number, is_read := Debugger.read_number(it.number, type.size);
+	if !is_read { return fail(if Debugger.is_lost(it.number, type.size) then "the optimizer removed the value" else "the value can't be read"); }
+	shift := 64 - type.size * 8;
+	result := number_value(number);
+	result.type = it.type;
+	switch type.kind {
+		case .Signed, .Enum { result.number = number << shift >> shift; }
+		case .Bool { result.number = if number & 255 != 0 then 1 else 0; }
+		case .Float {
+			if type.size == 4 { small: *float = cast(ptr) &number; return real_value(*small); }
+			big: *f64 = cast(ptr) &number;
+			return real_value(*big);
+		}
+		case .Text {
+			if number == 0 { return text_value("".substring(0, 0)); }
+			data, is_right := Debugger.read_number(number, 8);
+			count, is_known := Debugger.read_number(number + 8, 8);
+			if !is_right || !is_known || count < 0 { return fail("the text can't be read"); }
+			return read_letters(data, count);
+		}
+	}
+	return result;
+}
+read_letters :: (address: s64, count: s64) -> Value {
+	size := min(count, MOST_LETTERS);
+	data: *char = malloc(size + 1);
+	defer free(data);
+	if size > 0 && !Debugger.read_value(address, data, size) { return fail("the text can't be read"); }
+	return text_value(to_string(data, size).substring(0, size));
+}
+MOST_LETTERS :: 65536;
+
+type_of :: (it: Value) -> *Debugger.Type { return if it.kind == .Place then Debugger.types.data + it.type else 0; }
+
+//Structs are read through pointer without *
+behind_pointer :: (it: Value) -> Value {
+	type := type_of(it);
+	if type == 0 || type.kind != .Pointer { return it; }
+	address, is_read := Debugger.read_number(it.number, 8);
+	if !is_read { return fail("the pointer can't be read"); }
+	if address == 0 { return fail("the pointer is 0"); }
+	return place_value(type.inside, address);
+}
+
+//Start, count and type of what is inside
+Items :: struct { start: s64; count: s64; type: s64; is_list: bool; }
+items_of :: (it: Value) -> Items {
+	result: Items;
+	type := type_of(it);
+	if type == 0 { return result; }
+	if type.kind == .Array { return { it.number, type.count, type.inside, true }; }
+	data := it.number;
+	count := it.number + 8;
+	result.type = type.inside;
+	if type.kind == .Struct {
+		member := Debugger.list_member(type);
+		if member == -1 { return result; }
+		data += type.members[member].offset;
+		count = it.number + Debugger.count_member(type);
+		result.type = Debugger.types[type.members[member].type].inside;
+	}
+	else if type.kind != .View { return result; }
+	is_read: bool;
+	result.start, is_read = Debugger.read_number(data, 8);
+	is_known: bool;
+	result.count, is_known = Debugger.read_number(count, 8);
+	result.is_list = is_read && is_known;
+	return result;
+}
+
+variable :: (name: string) -> Value {
+	parts: Array(Debugger.Part);
+	defer { for it: parts { free(it.name.data); } parts.free(); }
+	if are_locals_known { Debugger.add_variables(&parts); }
+	Debugger.add_globals(&parts);
+	for it: parts { if it.name == name { return place_value(it.type, it.address); } }
+	for *type, i: Debugger.types { //Color.Red
+		if type.kind != .Enum || type.name != name || !take(".") { continue; }
+		member := word();
+		for *it: type.members { if it.name == member { result := number_value(it.offset); result.type = i; return result; } }
+		return fail("'", member, "' isn't in the enum");
+	}
+	return fail("'", name, "' isn't known there");
+}
+
+member :: (from: Value, name: string) -> Value {
+	it := behind_pointer(from);
+	if problem != "" { return it; }
+	type := type_of(it);
+	if type != 0 && type.kind == .Struct { for *one: type.members { if one.name == name { return place_value(one.type, it.number + one.offset); } } }
+	if name == "count" {
+		items := items_of(it);
+		if items.is_list { return number_value(items.count); }
+		text := load(it);
+		if text.kind == .Text { return number_value(text.text.count); }
+	}
+	return fail("there isn't any '", name, "'");
+}
+
+item :: (from: Value, index: Value) -> Value {
+	wanted := load(index);
+	if problem != "" { return wanted; }
+	if wanted.kind != .Number { return fail("index isn't a number"); }
+	items := items_of(from);
+	if !items.is_list { items = items_of(behind_pointer(from)); }
+	type := type_of(from);
+	if !items.is_list && type != 0 && type.kind == .Pointer { //more values behind each other
+		inside := behind_pointer(from);
+		return if problem != "" then inside else place_value(inside.type, inside.number + wanted.number * Debugger.types[inside.type].size);
+	}
+	if !items.is_list {
+		text := load(from);
+		if text.kind != .Text { return fail("[ ] can't be used there"); }
+		if wanted.number < 0 || wanted.number >= text.text.count { return fail("index is out of the text"); }
+		return number_value(cast(s64) text.text[wanted.number]);
+	}
+	if wanted.number < 0 || wanted.number >= items.count { return fail("index is out of the array"); }
+	return place_value(items.type, items.start + wanted.number * Debugger.types[items.type].size);
+}
+
+// ---------------------------------------- reading of the code
+skip_spaces :: () { while at < code.count && (code[at] == ' ' || code[at] == '\t') { at++; } }
+take :: (sign: string) -> bool {
+	skip_spaces();
+	if at + sign.count > code.count { return false; }
+	for i: 0..sign.count - 1 { if code[at + i] != sign[i] { return false; } }
+	at += sign.count;
+	return true;
+}
+is_letter :: (it: char) -> bool { return (it >= 'a' && it <= 'z') || (it >= 'A' && it <= 'Z') || it == '_'; }
+is_digit :: (it: char) -> bool { return it >= '0' && it <= '9'; }
+word :: () -> string {
+	skip_spaces();
+	from := at;
+	while at < code.count && (is_letter(code[at]) || is_digit(code[at])) { at++; }
+	return part(from, at);
+}
+
+//What is behind && and || isn't a problem when it isn't needed
+read_or :: () -> Value {
+	left := read_and();
+	while take("||") {
+		left = truth(left);
+		is_known := problem != "" || left.number != 0;
+		before := problem;
+		right := truth(read_and());
+		if is_known { problem = before; } else { left = right; }
+	}
+	return left;
+}
+read_and :: () -> Value {
+	left := read_comparison();
+	while take("&&") {
+		left = truth(left);
+		is_known := problem != "" || left.number == 0;
+		before := problem;
+		right := truth(read_comparison());
+		if is_known { problem = before; } else { left = right; }
+	}
+	return left;
+}
+truth :: (it: Value) -> Value {
+	loaded := load(it);
+	if problem == "" && loaded.kind != .Number { return fail("it isn't true or false"); }
+	return loaded;
+}
+
+read_comparison :: () -> Value {
+	left := read_sum();
+	signs: string[6] = { "==", "!=", "<=", ">=", "<", ">" };
+	for sign, i: signs {
+		if !take(sign) { continue; }
+		right := load(read_sum());
+		left = load(left);
+		if problem != "" { return left; }
+		return compare(left, right, i);
+	}
+	return left;
+}
+
+compare :: (left: Value, right: Value, sign: s64) -> Value {
+	if left.kind == .Text && right.kind == .Text && sign < 2 { return bool_value((left.text == right.text) == (sign == 0)); }
+	if left.kind == .Name { left = named(left, right); }
+	if right.kind == .Name { right = named(right, left); }
+	if problem != "" { return left; }
+	difference := 0;
+	if left.kind == .Number && right.kind == .Number {
+		is_less := left.number < right.number;
+		if is_unsigned(left) || is_unsigned(right) { is_less = cast(u64) left.number < cast(u64) right.number; }
+		difference = if left.number == right.number then 0 else if is_less then -1 else 1;
+	}
+	else {
+		if !is_numeric(left) || !is_numeric(right) { return fail("these values can't be compared"); }
+		a := real_of(left);
+		b := real_of(right);
+		if a != a || b != b { return bool_value(sign == 1); }
+		difference = if a == b then 0 else if a < b then -1 else 1;
+	}
+	switch sign {
+		case 0 { return bool_value(difference == 0); }
+		case 1 { return bool_value(difference != 0); }
+		case 2 { return bool_value(difference <= 0); }
+		case 3 { return bool_value(difference >= 0); }
+		case 4 { return bool_value(difference < 0); }
+	}
+	return bool_value(difference > 0);
+}
+is_numeric :: (it: Value) -> bool { return it.kind == .Number || it.kind == .Real; }
+real_of :: (it: Value) -> f64 { return if it.kind == .Real then it.real else cast(f64) it.number; }
+is_unsigned :: (it: Value) -> bool {
+	if it.kind != .Number || it.type < 0 { return false; }
+	type := Debugger.types.data + it.type;
+	return type.kind == .Unsigned && type.size == 8;
+}
+//.Red gets its number from the other side
+named :: (it: Value, other: Value) -> Value {
+	if other.kind == .Number && other.type >= 0 {
+		for *one: Debugger.types[other.type].members { if one.name == it.text { return number_value(one.offset); } }
+	}
+	return fail("value '", it.text, "' isn't known");
+}
+
+read_sum :: () -> Value {
+	left := read_product();
+	while true {
+		is_plus := take("+");
+		if !is_plus && !take("-") { return left; }
+		left = count(left, read_product(), if is_plus then '+' else '-');
+	}
+	return left;
+}
+read_product :: () -> Value {
+	left := read_one();
+	while true {
+		sign := if take("*") then '*' else if take("/") then '/' else if take("%") then '%' else ' ';
+		if sign == ' ' { return left; }
+		left = count(left, read_one(), sign);
+	}
+	return left;
+}
+count :: (first: Value, second: Value, sign: char) -> Value {
+	left := load(first);
+	right := load(second);
+	if problem != "" { return left; }
+	if !is_numeric(left) || !is_numeric(right) { return fail("only numbers can be counted"); }
+	if left.kind == .Number && right.kind == .Number {
+		a := left.number;
+		b := right.number;
+		switch sign {
+			case '+' { return number_value(a + b); }
+			case '-' { return number_value(a - b); }
+			case '*' { return number_value(a * b); }
+		}
+		if b == 0 { return fail("division by zero"); }
+		if b == -1 { return number_value(if sign == '/' then -a else 0); }
+		return number_value(if sign == '/' then a / b else a % b);
+	}
+	a := real_of(left);
+	b := real_of(right);
+	switch sign {
+		case '+' { return real_value(a + b); }
+		case '-' { return real_value(a - b); }
+		case '*' { return real_value(a * b); }
+		case '/' { return real_value(a / b); }
+	}
+	return fail("% is only for whole numbers");
+}
+
+read_one :: () -> Value {
+	skip_spaces();
+	if at < code.count && code[at] == '!' && !(at + 1 < code.count && code[at + 1] == '=') {
+		at++;
+		it := truth(read_one());
+		return if problem != "" then it else bool_value(it.number == 0);
+	}
+	if take("-") {
+		it := load(read_one());
+		if problem != "" { return it; }
+		if it.kind == .Real { return real_value(-it.real); }
+		return if it.kind == .Number then number_value(-it.number) else fail("only number can be behind -");
+	}
+	if take("*") {
+		it := read_one();
+		type := type_of(it);
+		if problem == "" && (type == 0 || type.kind != .Pointer) { return fail("only pointer can be behind *"); }
+		return behind_pointer(it);
+	}
+	it := read_start();
+	while problem == "" {
+		if at < code.count && code[at] == '.' && at + 1 < code.count && is_letter(code[at + 1]) { at++; it = member(it, word()); }
+		else if at < code.count && code[at] == '[' {
+			at++;
+			index := read_or();
+			if !take("]") { return fail("] is missing"); }
+			it = item(it, index);
+		}
+		else { break; }
+	}
+	return it;
+}
+
+read_start :: () -> Value {
+	skip_spaces();
+	if at >= code.count { return fail("something is missing at the end"); }
+	letter := code[at];
+	if take("(") {
+		it := read_or();
+		return if take(")") then it else fail(") is missing");
+	}
+	if letter == '.' {
+		at++;
+		it: Value;
+		it.kind = .Name;
+		it.text = word();
+		return it;
+	}
+	if letter == '"' || letter == '\'' { return read_text(letter); }
+	if is_digit(letter) { return read_digits(); }
+	if !is_letter(letter) { return fail("it isn't clear from '", part(at, code.count), "'"); }
+	name := word();
+	if name == "true" { return number_value(1); }
+	if name == "false" { return number_value(0); }
+	return variable(name);
+}
+
+read_text :: (end: char) -> Value {
+	at++;
+	letters: String.Builder;
+	defer String.free(&letters);
+	while at < code.count && code[at] != end {
+		letter := code[at];
+		at++;
+		if letter == '\\' && at < code.count {
+			letter = code[at];
+			at++;
+			switch letter {
+				case 'n' { letter = '\n'; }
+				case 't' { letter = '\t'; }
+				case 'r' { letter = '\r'; }
+				case '0' { letter = '\0'; }
+			}
+		}
+		String.add(&letters, letter);
+	}
+	if at >= code.count { return fail("the end of the text is missing"); }
+	at++;
+	if end == '"' { return text_value(String.to_string(&letters).substring(0, letters.count)); }
+	if letters.count == 0 { return fail("there isn't any letter"); }
+	letter, next := next_rune(to_string(letters.data, letters.count), 0);
+	return if next == letters.count then number_value(cast(s64) letter) else fail("only one letter can be in '");
+}
+
+read_digits :: () -> Value {
+	number := 0;
+	if code[at] == '0' && at + 1 < code.count && code[at + 1] == 'x' {
+		at += 2;
+		while at < code.count {
+			letter := code[at];
+			digit := if is_digit(letter) then letter - '0' else if letter >= 'a' && letter <= 'f' then letter - 'a' + 10 else if letter >= 'A' && letter <= 'F' then letter - 'A' + 10 else -1;
+			if digit < 0 { break; }
+			number = number * 16 + digit;
+			at++;
+		}
+		return number_value(number);
+	}
+	while at < code.count && (is_digit(code[at]) || code[at] == '_') { if code[at] != '_' { number = number * 10 + code[at] - '0'; } at++; }
+	if at + 1 >= code.count || code[at] != '.' || !is_digit(code[at + 1]) { return number_value(number); }
+	at++;
+	real := cast(f64) number;
+	size := 1.0;
+	while at < code.count && is_digit(code[at]) { size *= 10.0; real = real * 10.0 + cast(f64) (code[at] - '0'); at++; }
+	return real_value(real / size);
+}

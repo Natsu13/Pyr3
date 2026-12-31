@@ -93,7 +93,7 @@ else {
         Wait-Tasks
     }
 
-    if ($changed -match '^((Pyr3|compiler)/.*(debug|PeWriter|ElfWriter|files|pdb_types|PdbTypes)|examples/lib/debugger\.|library/modules/process\.|tests/debugger)') { Add-Task 'debugger' 'debugger.ps1' ''; Wait-Tasks }
+    if ($changed -match '^((Pyr3|compiler)/.*(debug|PeWriter|ElfWriter|files|pdb_types|PdbTypes)|examples/lib/(debugger|watch)\.|library/modules/process\.|tests/debugger)') { Add-Task 'debugger' 'debugger.ps1' ''; Wait-Tasks }
 
     # Other targets only for their own files, or for tests of the changed modules
     $modules = @{}

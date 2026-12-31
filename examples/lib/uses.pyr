@@ -7,7 +7,6 @@
 #import "names";
 #import "arrays";
 #import "sort";
-Places :: #import "places";
 
 //Name in the file, token is -1 when it isn't known
 Found :: struct {

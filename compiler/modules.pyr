@@ -39,7 +39,7 @@ load_modules :: (main_block: *Node, main_file: string, prelude_file: string) {
 	program.scope = load_prelude(prelude_file);
 
 	if is_testing { parse_code(tests_file(), "__testing :: #import \"testing\";", program); }
-	path := full_path(main_file);
+	path := new_path(main_file);
 	mark_imported(program, path);
 	add_module(path, set_params(program, 0), program);
 	add_module(full_path(prelude_file), "prelude", prelude);	//arguments are different from any import, so it can be imported as normal file too
@@ -255,7 +255,7 @@ resolve_directives :: (block: *Node) {
 // #import "math";
 import_content :: (directive: *Node, block: *Node) {
 	path, code := find_import(directive);
-	if !mark_imported(block, full_path(path)) {
+	if !mark_imported(block, new_path(path)) {
 		if directive.items.count > 0 {
 			fail(directive.token, "File '%' is already imported here, use 'name :: #import' for different arguments", name_of(path));
 		}
@@ -271,7 +271,7 @@ import_module :: (directive: *Node) {
 	path, code := find_import(directive);
 	block := parse_code(path, code, 0);
 	arguments := set_params(block, directive);
-	path = full_path(path);
+	path = new_path(path);
 
 	for i: 0..loaded.count - 1 {
 		if loaded[i].path == path && loaded[i].arguments == arguments {
@@ -290,12 +290,12 @@ import_module :: (directive: *Node) {
 Unsaved :: struct { path: string; text: string; }
 unsaved: Array(Unsaved);	//--unsaved, texts for whole paths of imported files
 
-//Text from --unsaved when it's there for this file
-unsaved_text :: (path: string, code: string) -> string {
-	if unsaved.count == 0 { return code; }
-	path = full_path(path);
-	for <<it: unsaved { if it.path == path { return it.text; } }
-	return code;
+//Text from --unsaved, false when it isn't there for this file
+unsaved_text :: (path: string) -> string, bool {
+	if unsaved.count == 0 { return "", false; }
+	path = new_path(path);
+	for <<it: unsaved { if it.path == path { return it.text, true; } }
+	return "", false;
 }
 
 //Next to the file with #import, then in same places as the main file and then in folder with modules. Extension .pyr is optional
@@ -310,7 +310,11 @@ find_import :: (directive: *Node) -> string, string {
 			if place == 2 { path = join(folder_of(exe_file()), file); }
 			if place == 3 { path = join(join(folder_of(exe_file()), "modules"), file); }
 			code, ok := File.read(path);
-			if ok { return path, unsaved_text(path, code); }
+			if ok || place == 0 { //the file next to it doesn't have to exist yet
+				text, is_unsaved := unsaved_text(path);
+				if is_unsaved { return path, text; }
+			}
+			if ok { return path, code; }
 		}
 	}
 	fail(directive.value.token, "File '%' for import not found", name);

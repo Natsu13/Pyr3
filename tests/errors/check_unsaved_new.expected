@@ -1,0 +1,8 @@
+
+check_unsaved_new.pyr:6,6 error: No procedure 'double_of' matches arguments (s64)
+    6 |     Lib.double_of(5);
+      |         ^~~~~~~~~
+
+not_saved_yet.pyr:2,14 info: double_of :: (text: string)
+
+Can't run because error occured

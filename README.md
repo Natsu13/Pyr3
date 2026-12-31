@@ -58,13 +58,13 @@ Pyr3 [options] file.pyr [arguments of the program]
 The file is searched in the current folder and then next to the exe. Options must be before it, everything behind it belongs to the program.
 
 - `--build` creates `file.exe` in the current folder instead of run, `--build=name.exe` uses other name and `--build=name.dll`, `--build=name.so` or `--build=name.js` makes [library](#library) for other programs
-- `--check` only prints errors, the program and `#run` don't run and `main` can be missing. `--check=other.txt` reads the code from this file instead, so editor can check text which isn't saved yet.
+- `--check` only prints errors, the program and `#run` don't run and `main` can be missing. `--check=other.txt` reads the code from this file instead, so editor can check text which isn't saved yet. The file itself and those from `--unsaved` don't have to exist.
   `--unsaved=lib.pyr=other.txt` does the same for imported file `lib.pyr` and can be there more times.
 - `--target=name` is for `--build`, the exe is for other system or processor: `windows-x64`, `linux-x64`, `linux-arm64` or `wasm`, see [targets](#targets). `--build=name.html` and `--build=name.js` use `wasm` also without it, `--build=name.so` uses `linux-x64`
 - `--debug` is for `--build`, errors in the exe show lines and names of procedures. Without it the exe is much smaller and there are only addresses. For Windows it also creates `file.pdb` for [Visual Studio](#debugging-in-visual-studio), for Linux is everything for [gdb](#debugging-in-gdb) in the file itself
 - `--test` runs [tests](#tests-in-the-program) instead of the program, `--test=name` only one of them and it can be used more times
 - `--test --build` creates the exe only when all tests passed and prints only the failed ones. `--test --run` runs the program then
-- `--debug-text=file.txt` is for `--build --debug --no-optimize`, it writes lines, procedures, variables and types also as text, so you can write own debugger. The editor in examples uses it
+- `--debug-text=file.txt` is for `--build --debug`, it writes lines, procedures, variables and types also as text, without `--no-optimize` also registers where the variables are, so you can write own debugger. The editor in examples uses it
 - `--address=0x1A3F` prints the line for address from error of exe without `--debug`, it can be used more times. It needs the same source code, compiler and options as `--build` had
 - `--no-console` is for `--build`, the exe opens no console window. On Linux it changes nothing
 - `--prelude=file.pyr` starts with this file instead of `prelude.pyr` next to the exe
@@ -927,7 +927,7 @@ Folder `examples` has programs which can be run directly, `Pyr3 examples/01_vari
 - `09_generics`, `10_operators`, `11_blocks_and_defer`, `12_modules`, `13_compile_time`, `14_files`, `15_input`, `16_foreign`,
   `17_map`, `18_arguments`, `19_assembler`, `21_memory`, `22_library`, `23_threads`
 - `calculator` counts expressions from text, `life` is Game of Life, `guess` is game with numbers, `donut` is 3D animation in console,
-  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `editor` is editor of code in own window with colors, finding, tabs, running by F5, offered names and arguments, going to declaration by F12, renaming by F2, replacing, files of the folder, errors underlined while you write, menu with all of it and debugging with breakpoints, steps and variables (`Pyr3 examples\editor.pyr file.pyr`), `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
+  `triangle` is OpenGL in window or in the browser, `coins` is game drawn by module `draw`, `platformer` is a whole small game with level written as text, animation, enemies, best times and sounds made by the program, `editor` is editor of code in own window with colors, finding, tabs, running by F5, offered names and arguments, going to declaration by F12, renaming by F2, replacing, files of the folder and finding in all of them, wrapping of long lines, errors underlined while you write, menu with all of it and debugging with breakpoints (also with condition), steps, pausing and variables, also in optimized program. It opens the same files after the next start (`Pyr3 examples\editor.pyr file.pyr`), `notes` is web server with notes, `letters` draws text to the console by font from file, `window_system` opens window only by procedures of Windows,
   `geometry` is library for programs in C
 
 Example of Factorial!

@@ -33,7 +33,7 @@ show :: () {
 main :: () {
 	if !Debugger.read_info(Arguments.get(1)) { println("Text can't be read"); return; }
 	source := Arguments.get(2);
-	Debugger.breakpoints.add({ source, 26 });
+	Debugger.breakpoints.add({ source, 26, "" });
 	running = Debugger.start(Arguments.get(0), true);
 	wait("start");
 	go(.Over);
@@ -62,7 +62,7 @@ main :: () {
 	println("code %d, %s", running.code, String.to_string(&printed));
 
 	Debugger.breakpoints.clear();
-	Debugger.breakpoints.add({ source, 8 });
+	Debugger.breakpoints.add({ source, 8, "" });
 	running = Debugger.start(Arguments.get(0), false);
 	wait("other start");
 	go(.Continue);

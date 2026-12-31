@@ -1,9 +1,13 @@
 //Runs program line by line and reads its variables, used by examples/editor.pyr. The program is built with
 //  --build=game.exe --debug --no-optimize --debug-text=game.txt
+//Optimized program can be debugged too, without --no-optimize. Some of its variables aren't anywhere then
 //  Debugger.read_info("game.txt");  Debugger.breakpoints.add({ "game.pyr", 12 });
 //  program := Debugger.start("game.exe", false);
 //  Debugger.poll();				in every picture, then is state .Stopped with line and calls
 //  Debugger.go(.Over);
+//  Debugger.pause();				the running one, the next poll says where it stands
+//  Debugger.run_to("game.pyr", 20);	it stops there only once
+//Breakpoint with condition stops only when it's true: Debugger.breakpoints.add({ "game.pyr", 12, "i == 50" }), lib/watch.pyr reads them
 //Everything what was changed in the code of the program is returned when it stops, so memory is always as it should be
 #import "arrays";
 #import "maps";
@@ -25,7 +29,11 @@ Step :: enum { Continue; Over; Into; Out; }
 
 Line :: struct { position: s64; file: s64; row: s64; is_error: bool; }		//position is from the start of the procedure
 Frame :: struct { position: s64; size: s64; }		//with the address of return, on ARM64 it can be 0 and then the address is only in register
-Variable :: struct { name: string; type: s64; place: s64; from: s64; to: s64; }
+Variable :: struct { name: string; type: s64; place: s64; from: s64; to: s64; parts: Array(Place); }
+//Only in optimized program, there place of the variable isn't used
+Place_Kind :: enum { Register; Stack; Number; }
+Place :: struct { offset: s64; size: s64; kind: Place_Kind; value: s64; from: s64; to: s64; }		//size is 0 for the whole variable
+Saved :: struct { position: s64; number: s64; depth: s64; }		//register is stored so far under the end of the frame
 Procedure :: struct {
 	name: string;
 	start: s64;
@@ -35,6 +43,7 @@ Procedure :: struct {
 	lines: Array(Line);
 	frames: Array(Frame);
 	variables: Array(Variable);
+	saved: Array(Saved);
 }
 Kind :: enum { Signed; Unsigned; Float; Bool; Text; Address; Pointer; Array; View; Struct; Enum; }
 Member :: struct { name: string; type: s64; offset: s64; }		//for enum is offset its value
@@ -56,8 +65,12 @@ memory_used := 0;
 memory_console := 0;				//true there means that nothing waits in the memory
 views: Array(*Text);
 
-Breakpoint :: struct { file: string; line: s64; }		//from 1
+Breakpoint :: struct { file: string; line: s64; condition: string; }		//line is from 1, empty condition is always true
 breakpoints: Array(Breakpoint);
+cursor: Breakpoint;					//the program stops there only once
+has_cursor := false;
+//Says if the condition is true for the selected call, the text is why it isn't known
+check_condition: (condition: string) -> (bool, string);
 
 //One called procedure, the first one is where the program stands
 Call :: struct {
@@ -65,6 +78,9 @@ Call :: struct {
 	position: s64;
 	stack: s64;				//variables are from here
 	scope: s64;				//their position, error is reported from other place than its line
+	scope_end: s64;
+	registers: s64[64];		//only in optimized program, as the processor calls them. Those for floats are from FLOATS
+	known: u64;				//bit for every one
 	file: string;
 	line: s64;
 }
@@ -75,7 +91,14 @@ problem := "";				//why it stopped, empty for breakpoint and step
 
 // ---------------------------------------- informations
 free_info :: () {
-	for *it: procedures { it.lines.free(); it.frames.free(); it.variables.free(); }
+	for *it: procedures {
+		it.lines.free();
+		it.frames.free();
+		for *variable: it.variables { variable.parts.free(); }
+		it.variables.free();
+		it.saved.free();
+	}
+	is_optimized = false;
 	for *it: types { it.members.free(); }
 	for it: views { free(it); }
 	views.clear();
@@ -125,7 +148,7 @@ read_record :: (start: s64, end: s64) {
 	if first == 'f' && second == 'i' { files.add(info.substring(at + 1, end - at - 1)); return; }		//the system needs zero at the end of it
 	kind_at := at + 1;
 	if first == 't' { at++; while at < end && info[at] != ' ' { at++; } }
-	numbers: s64[5];
+	numbers: s64[6];
 	wanted := 0;
 	switch first {
 		case 'f' { wanted = if second == 'r' then 2 else 4; }
@@ -133,6 +156,8 @@ read_record :: (start: s64, end: s64) {
 		case 'v' { wanted = if start + 5 < end && info[start + 5] == 'b' then 5 else 1; }		//variable or value
 		case 'g', 't' { wanted = 3; }
 		case 'm' { wanted = 2; }
+		case 'p' { wanted = 6; }
+		case 's' { wanted = 3; }
 	}
 	for i: 0..wanted - 1 {
 		at++;
@@ -155,13 +180,18 @@ read_record :: (start: s64, end: s64) {
 			it.is_ours = numbers[3] != 0;
 			procedures.add(it);
 		}
+		case 'p' {
+			last.variables.data[last.variables.count - 1].parts.add({ numbers[0], numbers[1], cast(Place_Kind) numbers[2], numbers[3], numbers[4], numbers[5] });
+			is_optimized = true;
+		}
+		case 's' { last.saved.add({ numbers[0], numbers[1], numbers[2] }); is_optimized = true; }
 		case 'l' { last.lines.add({ numbers[0], numbers[1], numbers[2], numbers[3] != 0 }); }
 		case 'v' {
-			if wanted == 5 { last.variables.add({ name, numbers[3], numbers[0], numbers[1], numbers[2] }); }
+			if wanted == 5 { add_variable(&last.variables, name, numbers[3], numbers[0], numbers[1], numbers[2]); }
 			else { types.data[types.count - 1].members.add({ name, 0, numbers[0] }); }
 		}
 		case 'g' {
-			if numbers[2] != 0 { globals.add({ name, numbers[1], numbers[0], 0, 0 }); }
+			if numbers[2] != 0 { add_variable(&globals, name, numbers[1], numbers[0], 0, 0); }
 			else if name == "buffer" && memory_buffer == 0 { memory_buffer = numbers[0]; }
 			else if name == "used" && memory_used == 0 { memory_used = numbers[0]; }
 			else if name == "is_console" && memory_console == 0 { memory_console = numbers[0]; }
@@ -187,6 +217,16 @@ read_record :: (start: s64, end: s64) {
 			types.add(it);
 		}
 	}
+}
+
+add_variable :: (to: *Array(Variable), name: string, type: s64, place: s64, from: s64, end: s64) {
+	it: Variable;
+	it.name = name;
+	it.type = type;
+	it.place = place;
+	it.from = from;
+	it.to = end;
+	to.add(it);
 }
 
 //Address is from the start of the exe, 0 when it's in other program
@@ -288,7 +328,7 @@ count_member :: (it: *Type) -> s64 { for *member: it.members { if member.name ==
 read_number :: (address: s64, size: s64) -> s64, bool {
 	value := 0;
 	if size < 1 || size > 8 { return 0, false; }
-	is_read := read_memory(address, cast(ptr) &value, size);
+	is_read := read_value(address, cast(ptr) &value, size);
 	return value, is_read;
 }
 
@@ -297,7 +337,7 @@ is_letter_type :: (it: *Type) -> bool { return it.name == "char" || it.name == "
 add_letters :: (to: *String.Builder, address: s64, count: s64) {
 	data: char[MOST_LETTERS];
 	size := min(count, MOST_LETTERS);
-	if size > 0 && !read_memory(address, cast(ptr) data.data, size) { String.add(to, "?"); return; }
+	if size > 0 && !read_value(address, cast(ptr) data.data, size) { String.add(to, "?"); return; }
 	String.add(to, "\"");
 	for i: 0..size - 1 {
 		letter := data[i];
@@ -341,6 +381,7 @@ add_real :: (to: *String.Builder, value: f64) {
 //Short text, what is inside of struct is there too when there is place for it
 add_value :: (to: *String.Builder, index: s64, address: s64, depth: s64) {
 	it := types.data + index;
+	if depth == 0 && is_lost(address, it.size) { String.add(to, "optimized away"); return; }
 	switch it.kind {
 		case .Struct {
 			data := list_member(it);
@@ -460,6 +501,16 @@ has_parts :: (index: s64) -> bool {
 	return kind == .Struct || kind == .Array || kind == .View || kind == .Pointer;
 }
 
+//Is the line in the procedure of the call?
+is_inside :: (call: *Call, file: string, line: s64) -> bool {
+	if call.line == 0 || !is_same_name(call.file, file) { return false; }
+	here := line_of(call.procedure, call.position);
+	first := call.line;
+	last := call.line;
+	for *it: call.procedure.lines { if it.file == here.file { first = min(first, it.row); last = max(last, it.row); } }
+	return line >= first && line <= last;
+}
+
 //Variables which have their value in the selected call
 add_variables :: (parts: *Array(Part)) {
 	if selected >= calls.count { return; }
@@ -471,12 +522,87 @@ add_variables :: (parts: *Array(Part)) {
 			other := call.procedure.variables.data + q;
 			if other.name == it.name && call.scope >= other.from && call.scope < other.to { is_hidden = true; }
 		}
-		if !is_hidden { parts.add({ it.name.substring(0, it.name.count), it.type, call.stack + it.place }); }
+		if !is_hidden { parts.add({ it.name.substring(0, it.name.count), it.type, address_of(call, i) }); }
 	}
 }
 add_globals :: (parts: *Array(Part)) { for *it: globals { parts.add({ it.name.substring(0, it.name.count), it.type, base + it.place }); } }
 
 base := 0;			//where is the exe in memory
+
+// ---------------------------------------- variables of optimized program
+is_optimized := false;
+FLOATS :: 32;
+//Variables which are in registers or their parts are in more places are put together here. They have addresses which can't be in the program
+KEPT :: 1 << 62;
+kept: Array(u8);
+kept_known: Array(bool);	//for every byte
+kept_places: Array(s64);	//address of every variable of the call, 0 when it wasn't wanted yet
+kept_call := -1;
+forget_kept :: () { kept.clear(); kept_known.clear(); kept_places.clear(); kept_call = -1; }
+
+read_value :: (address: s64, to: ptr, size: s64) -> bool {
+	if address < KEPT || address + size > KEPT + kept.count { return read_memory(address, to, size); }
+	bytes: *u8 = to;
+	for i: 0..size - 1 {
+		if !kept_known[address - KEPT + i] { return false; }
+		bytes[i] = kept[address - KEPT + i];
+	}
+	return true;
+}
+is_lost :: (address: s64, size: s64) -> bool {
+	if address < KEPT || size == 0 || address + size > KEPT + kept.count { return false; }
+	for i: 0..size - 1 { if kept_known[address - KEPT + i] { return false; } }
+	return true;
+}
+
+address_of :: (call: *Call, index: s64) -> s64 {
+	it := call.procedure.variables.data + index;
+	if !is_optimized { return call.stack + it.place; }
+	if kept_call != selected { forget_kept(); kept_call = selected; for 1..call.procedure.variables.count { kept_places.add(0); } }
+	if kept_places[index] != 0 { return kept_places[index]; }
+	for *part: it.parts {
+		if part.size == 0 && part.kind == .Stack && is_part_there(call, part) { kept_places.data[index] = call.stack + part.value; return call.stack + part.value; }
+	}
+	size := types.data[it.type].size;
+	start := kept.count;
+	for 1..size { kept.add(0); kept_known.add(false); }
+	for *part: it.parts {
+		if !is_part_there(call, part) { continue; }
+		count := if part.size == 0 then size else part.size;
+		if part.offset + count > size { continue; }
+		value := part.value;
+		bytes: *u8 = cast(ptr) &value;
+		if part.kind == .Stack { if !read_memory(call.stack + part.value, cast(ptr) (kept.data + start + part.offset), count) { continue; } }
+		else {
+			if part.kind == .Register {
+				if call.known >> cast(u64) part.value & 1 == 0 { continue; }
+				value = call.registers[part.value];
+			}
+			if count > 8 { continue; }
+			for i: 0..count - 1 { kept.data[start + part.offset + i] = bytes[i]; }
+		}
+		for i: 0..count - 1 { kept_known.data[start + part.offset + i] = true; }
+	}
+	kept_places.data[index] = KEPT + start;
+	return KEPT + start;
+}
+//Error is reported from other place, so the part has to be there the whole line
+is_part_there :: (call: *Call, it: *Place) -> bool { return it.from <= call.scope && it.to >= call.scope_end; }
+
+//Other procedures return only some registers, so the rest isn't known in those which called them
+#if ARCH == ARM64 { RETURNED :: 0x0000FF0000000000 | 0x3FF80000; }		//x19 to x29 and d8 to d15
+else #if ARCH == X64 { RETURNED :: 0x0000FF0000000000 | 0xF0E8; }			//rbx, rbp, rsi, rdi, r12 to r15 and xmm8 to xmm15
+
+//Registers before the procedure was called, end is the end of its frame
+return_registers :: (it: *Procedure, position: s64, end: s64, registers: *s64, known: u64) -> u64 {
+	result := known & cast(u64) RETURNED;
+	for *saved: it.saved {
+		if saved.position > position { continue; }
+		bit := cast(u64) 1 << cast(u64) saved.number;
+		if read_memory(end - saved.depth, cast(ptr) (registers + saved.number), 8) { result = result | bit; } else { result = result & ~bit; }
+	}
+	return result;
+}
 
 // ---------------------------------------- stopping, the same for all systems
 is_ready := false;			//the system prepared the program
@@ -485,13 +611,16 @@ is_reported := false;		//the program already knows about its error
 
 Change :: struct { address: s64; old: u32; }
 changes: Array(Change);
-user_places: Array(s64);
+User_Place :: struct { address: s64; breakpoint: s64; }		//-1 without condition
+user_places: Array(User_Place);
+has_conditions := false;
 //Where the step ends, stack says in which call. Address can be there more times
 //Main and Message are only for output: it's printed at once, but text of error is read from the memory
 Goal_Kind :: enum { Line; Call; Return; Error; Main; Message; }
 Goal :: struct { address: s64; kind: Goal_Kind; stack: s64; }
 goals: Array(Goal);
 is_entering := false;		//stops on the first line of main
+MOST_TIME :: 0.01;			//in one picture, for breakpoints with condition
 
 
 prepare :: (is_from_main: bool) {
@@ -513,7 +642,7 @@ hit :: (thread: s64, address: s64) {
 	stack := it[STACK];
 	place := address - base;
 	is_wanted := false;
-	for one: user_places { if one == place { is_wanted = true; } }
+	for one: user_places { if one.address == place && one.breakpoint == -1 { is_wanted = true; } }
 	is_error := false;
 	for *goal: goals {
 		if goal.address != place { continue; }
@@ -531,18 +660,39 @@ hit :: (thread: s64, address: s64) {
 		stop_here(thread, last_error());
 		return;
 	}
-	if is_wanted { stop_here(thread, ""); }
+	if is_wanted { stop_here(thread, ""); return; }
+	for one: user_places {
+		if one.address != place || one.breakpoint == -1 || one.breakpoint >= breakpoints.count { continue; }
+		stepped := stopped_thread;
+		stopped_thread = thread;
+		find_calls(1);
+		is_true, unknown := check_condition(breakpoints[one.breakpoint].condition);
+		calls.clear();
+		forget_kept();
+		stopped_thread = stepped;
+		if is_true || unknown != "" { stop_here(thread, unknown); return; }
+	}
 }
 
+//Without the thread it's the first one which runs something from us
 stop_here :: (thread: s64, text: string) {
 	stand();
 	remove_changes();
 	problem = text;
-	stopped_thread = thread;
+	stopped_thread = if thread != 0 then thread else find_our_thread();
 	state = .Stopped;
 	goals.clear();
 	is_entering = false;
+	has_cursor = false;
 	find_calls();
+}
+find_our_thread :: () -> s64 {
+	for i: 0..threads.count - 1 {
+		stopped_thread = threads[i].id;
+		find_calls();
+		for *call: calls { if call.procedure.is_ours && call.line > 0 { return stopped_thread; } }
+	}
+	return threads[0].id;
 }
 
 //Text of the error is ready to be printed
@@ -580,7 +730,7 @@ add_change :: (place: s64) {
 	changes.add({ address, old });
 }
 write_changes :: () {
-	for it: user_places { add_change(it); }
+	for it: user_places { add_change(it.address); }
 	for *it: goals { add_change(it.address); }
 	for *it: procedures {
 		if it.is_ours { if it.name == "main" { add_own_goal(it, .Main); } }
@@ -605,8 +755,34 @@ remove_changes :: () {
 //They can be changed also when the program runs
 find_places :: () {
 	user_places.clear();
-	for *it: breakpoints { add_line_places(it.file, it.line, &user_places); }
-	if is_entering { for *it: procedures { if it.is_ours && it.name == "main" { user_places.add(it.start + it.body); } } }
+	has_conditions = false;
+	for *it, i: breakpoints {
+		has_condition := it.condition != "" && cast(ptr) check_condition != 0;
+		if has_condition { has_conditions = true; }
+		add_user_places(it, if has_condition then i else -1);
+	}
+	if has_cursor { add_user_places(&cursor, -1); }
+	if is_entering { for *it: procedures { if it.is_ours && it.name == "main" { user_places.add({ it.start + it.body, -1 }); } } }
+}
+add_user_places :: (it: *Breakpoint, index: s64) {
+	places: Array(s64);
+	defer places.free();
+	add_line_places(it.file, it.line, &places);
+	for place: places { user_places.add({ place, index }); }
+}
+//False when there is no code
+can_stop :: (file: string, line: s64) -> bool {
+	places: Array(s64);
+	defer places.free();
+	add_line_places(file, line, &places);
+	return places.count > 0;
+}
+//Goes on until the line, breakpoints stop it too
+run_to :: (file: string, line: s64) {
+	if state != .Stopped { return; }
+	cursor = { file, line, "" };
+	has_cursor = true;
+	go(.Continue);
 }
 breakpoints_changed :: () {
 	if state == .Nothing || !is_ready { return; }
@@ -616,13 +792,28 @@ breakpoints_changed :: () {
 	write_changes();
 }
 
-find_calls :: () {
+find_calls :: (most: s64 = MOST_CALLS) {
 	calls.clear();
+	forget_kept();
+	selected = 0;
 	it := read_registers(stopped_thread);
 	address := it[PLACE] - base;
 	stack := it[STACK];
 	link := if ARCH == ARM64 then it[30] else 0;
-	for i: 0..MOST_CALLS {
+	registers: s64[64];
+	known: u64 = 0;
+	if find_procedure(address) != 0 {
+		if is_optimized {
+			for number: 0..63 { registers[number] = register_of(stopped_thread, number); }
+			known = 0xFFFFFFFFFFFFFFFF;
+		}
+	}
+	else { //paused in the system or in other library, the stack says from where was it called
+		address, stack = find_our_call(stack);
+		if address == 0 { return; }
+		link = 0;
+	}
+	for i: 0..most - 1 {
 		procedure := find_procedure(address);
 		if procedure == 0 { break; }
 		position := address - procedure.start;
@@ -633,17 +824,76 @@ find_calls :: () {
 		line := line_of(procedure, position);
 		if line != 0 { call.file = files[line.file]; call.line = line.row; }
 		call.scope = scope_of(procedure, line, position);
+		call.scope_end = call.scope + 1;
+		if line != 0 && line.is_error { //the whole part of code for its line
+			call.scope_end = procedure.end - procedure.start;
+			for << *one: procedure.lines { if one.position > call.scope { call.scope_end = one.position; } }
+			last := 0;		//no variable is needed when the procedure only returns
+			for *one: procedure.variables { for *part: one.parts { last = max(last, part.to); } }
+			if last > call.scope { call.scope_end = min(call.scope_end, last); }
+		}
+		if is_optimized { call.registers = registers; call.known = known; }
 		calls.add(call);
 		size := frame_of(procedure, position);
 		stack += size;
 		back := if size == 0 && i == 0 then link else 0;
 		if size > 0 && !read_memory(stack - 8, cast(ptr) &back, 8) { break; }
+		if is_optimized { known = return_registers(procedure, position, stack, registers.data, known); }
 		address = back - base - 1;		//the call is before it
 	}
-	selected = 0;
 	for *one, i: calls { if one.procedure.is_ours && one.line > 0 { selected = i; break; } }
 }
 MOST_CALLS :: 200;
+
+//Goes up through the stack of the system. Old addresses stay there too, so every procedure on the way up must be really called by the next one
+//Returns the place in the procedure and its stack
+find_our_call :: (stack: s64) -> s64, s64 {
+	PART :: 512;
+	values: s64[PART];
+	for part: 0..63 {
+		start := stack + part * PART * 8;
+		count := PART;
+		while count > 0 && !read_memory(start, cast(ptr) values.data, count * 8) { count /= 2; }		//behind the end of it
+		for i: 0..count - 1 {
+			address := values[i] - base - 1;
+			if find_procedure(address) != 0 && is_called(values[i], 0) && is_right_stack(address, start + i * 8 + 8) { return address, start + i * 8 + 8; }
+		}
+		if count < PART { break; }
+	}
+	return 0, 0;
+}
+is_right_stack :: (address: s64, stack: s64) -> bool {
+	for 1..100000 {
+		it := find_procedure(address);
+		if it == 0 { return false; }
+		if it.name == "entry" || it.name == "callback" { return true; }
+		stack += frame_of(it, address - it.start);
+		back := 0;
+		if !read_memory(stack - 8, cast(ptr) &back, 8) || find_procedure(back - base - 1) == 0 || !is_called(back, it.start + base) { return false; }
+		address = back - base - 1;
+	}
+	return false;
+}
+//Is there call of the procedure before the address? Without the procedure it's call of something from other library
+is_called :: (back: s64, procedure: s64) -> bool {
+	#if ARCH == ARM64 {
+		code: u32 = 0;
+		if !read_memory(back - 4, cast(ptr) &code, 4) { return false; }
+		if cast(s64) code & 0xFFFFFC1F == 0xD63F0000 { return true; }		//by address in register
+		if cast(s64) code & 0xFC000000 != 0x94000000 { return false; }
+		distance := (cast(s64) code & 0x3FFFFFF) << 38 >> 36;
+		return procedure != 0 && back - 4 + distance == procedure;
+	}
+	else {
+		code: u8[6];
+		if !read_memory(back - 6, cast(ptr) code.data, 6) { return false; }
+		if code[4] == 0xFF && code[5] >= 0xD0 && code[5] <= 0xD7 { return true; }		//by address in register
+		if procedure == 0 { return code[0] == 0xFF && code[1] == 0x15; }
+		distance: s32 = 0;
+		read_memory(back - 4, cast(ptr) &distance, 4);
+		return code[1] == 0xE8 && back + distance == procedure;
+	}
+}
 
 go :: (step: Step) {
 	if state != .Stopped { return; }
@@ -657,7 +907,9 @@ go :: (step: Step) {
 }
 
 add_goals :: (step: Step) {
-	here := calls.data;
+	first := 0;		//paused program can stand in library
+	while first < calls.count - 1 && (!calls[first].procedure.is_ours || calls[first].line == 0) { first++; }
+	here := calls.data + first;
 	it := here.procedure;
 	if step != .Out {
 		line := line_of(it, here.position);
@@ -669,7 +921,7 @@ add_goals :: (step: Step) {
 	if step == .Into {
 		for *one: procedures { if one.is_ours && one.lines.count > 0 { goals.add({ one.start + one.body, .Call, here.stack }); } }
 	}
-	for i: 1..calls.count - 1 { //the first our procedure which called it
+	for i: first + 1..calls.count - 1 { //the first our procedure which called it
 		call := calls.data + i;
 		if !call.procedure.is_ours || call.line == 0 { continue; }
 		goals.add({ call.procedure.start + call.position + 1, .Return, call.stack - 1 });
@@ -682,6 +934,7 @@ add_goals :: (step: Step) {
 	WaitForDebugEvent :: (event: ptr, time: u32) -> s32 #foreign "kernel32.dll";
 	ContinueDebugEvent :: (process: u32, thread: u32, status: u32) -> s32 #foreign "kernel32.dll";
 	ReadProcessMemory :: (process: ptr, from: s64, to: ptr, size: s64, count: *s64) -> s32 #foreign "kernel32.dll";
+	DebugBreakProcess :: (process: ptr) -> s32 #foreign "kernel32.dll";
 	WriteProcessMemory :: (process: ptr, to: s64, from: ptr, size: s64, count: *s64) -> s32 #foreign "kernel32.dll";
 	FlushInstructionCache :: (process: ptr, from: s64, size: s64) -> s32 #foreign "kernel32.dll";
 	GetThreadContext :: (thread: ptr, context: ptr) -> s32 #foreign "kernel32.dll";
@@ -700,6 +953,9 @@ add_goals :: (step: Step) {
 	is_passing := false;		//one instruction runs without breakpoints
 	passing_thread := 0;
 	is_exception := false;		//it has to be given to the program
+	is_pausing := false;		//its breakpoint comes from the system
+	is_pause_wanted := false;
+	is_pause_late := false;
 	context: s64[160];			//CONTEXT, it has to be on address which can be divided by 16
 	registers :: () -> *s64 {
 		address := cast(s64) context.data;
@@ -714,6 +970,7 @@ add_goals :: (step: Step) {
 	}
 	STACK :: 19;		//their places in it
 	PLACE :: 31;
+	register_of :: (thread: s64, number: s64) -> s64 { return registers()[if number >= FLOATS then (if number < FLOATS + 16 then 52 + (number - FLOATS) * 2 else 0) else if number < 16 then 15 + number else 0]; }
 	write_registers :: (thread: s64) { SetThreadContext(handle_of(thread), registers()); }
 	set_trap :: (it: *s64) { flags: *u32 = cast(ptr) it; flags[17] = flags[17] | 0x100; }
 	handle_of :: (thread: s64) -> ptr {
@@ -731,12 +988,21 @@ add_goals :: (step: Step) {
 		WriteProcessMemory(process, address, from, size, &count);
 	}
 	code_changed :: () { FlushInstructionCache(process, 0, 0); }
-	stand :: () { }		//all threads already do
+	stand :: () { is_pause_wanted = false; is_pause_late = false; }		//all threads already do
 	is_busy :: () -> bool { return is_passing; }
 	resume :: () {
 		if is_exception { is_exception = false; write_changes(); continue_event(NOT_HANDLED); return; }
-		pass(stopped_thread);
+		write_changes();
+		place := read_registers(stopped_thread)[PLACE];
+		for *it: changes { if it.address == place { pass(stopped_thread); break; } }		//paused thread can wait in the system, then it would stop the others
 		continue_event(CONTINUE);
+	}
+
+	//The system starts there a thread with breakpoint
+	pause :: () {
+		if state != .Running || !is_ready || process == 0 { return; }
+		is_pause_wanted = true;
+		if !is_pausing { is_pausing = DebugBreakProcess(process) != 0; }
 	}
 
 	//Everything else has to be called from the same thread. Output is read as from any other program
@@ -744,6 +1010,9 @@ add_goals :: (step: Step) {
 		prepare(is_from_main);
 		is_passing = false;
 		is_exception = false;
+		is_pausing = false;
+		is_pause_wanted = false;
+		is_pause_late = false;
 		threads.clear();
 		Process.creation_flags = 2;		//DEBUG_ONLY_THIS_PROCESS
 		nothing: string[];
@@ -757,9 +1026,10 @@ add_goals :: (step: Step) {
 
 	//Reads what happened, the program goes on until it has to stop
 	poll :: () {
+		start := Time.clock();
 		for 1..MOST_EVENTS {
-			if state != .Running { return; }
-			if WaitForDebugEvent(event.data, if goals.count > 0 || is_passing then 1 else 0) == 0 { return; }
+			if state != .Running || (has_conditions && Time.clock() - start > MOST_TIME) { return; }
+			if WaitForDebugEvent(event.data, if goals.count > 0 || is_passing || has_conditions then 1 else 0) == 0 { return; }
 			thread := number_at(event.data, 8);
 			status := CONTINUE;
 			switch number_at(event.data, 0) {
@@ -785,7 +1055,7 @@ add_goals :: (step: Step) {
 			continue_event(status);
 		}
 	}
-	MOST_EVENTS :: 500;		//in one picture
+	MOST_EVENTS :: 5000;		//in one picture
 
 	continue_event :: (status: s64) { ContinueDebugEvent(cast(u32) number_at(event.data, 4), cast(u32) number_at(event.data, 8), cast(u32) status); }
 
@@ -802,7 +1072,14 @@ add_goals :: (step: Step) {
 				return CONTINUE;
 			}
 			for *change: changes { if change.address == address { hit(thread, address); if state == .Running { pass(thread); } return CONTINUE; } }
-			if find_procedure(address - base) == 0 { return CONTINUE; }
+			if find_procedure(address - base) == 0 {
+				if !is_pausing { return CONTINUE; }
+				is_pausing = false;
+				if !is_pause_wanted { return CONTINUE; }		//it stopped somewhere else in the meantime
+				is_pause_wanted = false;
+				if is_passing { is_pause_late = true; } else { stop_here(0, ""); }
+				return CONTINUE;
+			}
 			now: u32 = 0;
 			if !read_memory(address, cast(ptr) &now, STOP_SIZE) || now == STOP { return NOT_HANDLED; }		//it's written in the program
 			it := read_registers(thread);		//other thread was here before the change was removed
@@ -812,6 +1089,7 @@ add_goals :: (step: Step) {
 		}
 		if code == SINGLE_STEP && is_passing && thread == passing_thread {
 			end_passing();
+			if is_pause_late { is_pause_late = false; stop_here(thread, ""); return CONTINUE; }
 			remove_changes();		//somebody could change them in the meantime
 			write_changes();
 			return CONTINUE;
@@ -923,6 +1201,22 @@ else #if OS == Linux {
 		sys_ptrace(PTRACE_SETREGSET, thread, 1, cast(s64) cast(ptr) &part);
 	}
 
+	#if ARCH == ARM64 { register_of :: (thread: s64, number: s64) -> s64 { return if number >= FLOATS then float_of(thread, (number - FLOATS) * 2) else values[number]; } }
+	else #if ARCH == X64 {
+		register_places: s64[16] = { 10, 11, 12, 5, 19, 4, 13, 14, 9, 8, 7, 6, 3, 2, 1, 0 };
+		register_of :: (thread: s64, number: s64) -> s64 {
+			if number >= FLOATS { return if number < FLOATS + 16 then float_of(thread, 20 + (number - FLOATS) * 2) else 0; }
+			return if number < 16 then values[register_places[number]] else 0;
+		}
+	}
+	float_values: s64[70];
+	float_of :: (thread: s64, place: s64) -> s64 {
+		part: Part_Of_Memory = { float_values.data, sizeof(float_values) };
+		if place == FIRST_FLOAT { sys_ptrace(PTRACE_GETREGSET, thread, 2, cast(s64) cast(ptr) &part); }		//all of them are read by the first one
+		return float_values[place];
+	}
+	FIRST_FLOAT :: if ARCH == ARM64 then 0 else 20;
+
 	read_memory :: (address: s64, to: ptr, size: s64) -> bool { return memory >= 0 && sys_pread(memory, to, size, address) == size; }
 	write_memory :: (address: s64, from: ptr, size: s64) { if memory >= 0 { sys_pwrite(memory, from, size, address); } }		//also where the program can't write
 	code_changed :: () { }
@@ -975,7 +1269,7 @@ else #if OS == Linux {
 	poll :: () {
 		start := Time.clock();
 		count := 0;
-		while state == .Running && count < MOST_EVENTS {
+		while state == .Running && count < MOST_EVENTS && !(has_conditions && Time.clock() - start > MOST_TIME) {
 			is_something := false;
 			i := 0;
 			while i < threads.count && state == .Running {
@@ -1002,7 +1296,7 @@ else #if OS == Linux {
 			}
 		}
 	}
-	MOST_EVENTS :: 500;		//in one picture
+	MOST_EVENTS :: 5000;		//in one picture
 
 	end :: () {
 		state = .Nothing;
@@ -1130,6 +1424,13 @@ else #if OS == Linux {
 
 	stand :: () { freeze(0); }
 	is_busy :: () -> bool { return false; }
+	pause :: () {
+		if state != .Running || !is_ready { return; }
+		stand();
+		main := find_thread(process);
+		if main == 0 || main.waiting == ENDED { continue_threads(); return; }
+		stop_here(0, "");
+	}
 	resume :: () {
 		write_changes();
 		step_over(stopped_thread);

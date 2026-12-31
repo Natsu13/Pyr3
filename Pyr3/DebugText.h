@@ -14,6 +14,7 @@ private:
 
 	void add(const char* kind, const vector<long long>& numbers, const string& name = "");
 	long long use_type(AST_Type* type);
+	int number_of(int reg) const;
 	void add_function(const Function& function, size_t address);
 	void add_type(const string& name, AST_Type* type);
 public:

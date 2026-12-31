@@ -13,7 +13,7 @@ LETTERS :: 16.0;		//size of them
 BUTTONS :: 34.0;		//height of the place for them above the rows
 BUTTON :: 40.0;
 
-Button :: enum { Continue; Over; Into; Out; Stop; None; }
+Button :: enum { Continue; Over; Into; Out; Stop; None; }		//Continue pauses the running program
 
 Kind :: enum { Title; Value; Call; }
 Row :: struct {
@@ -141,25 +141,26 @@ button_at :: (x: f64, y: f64) -> Button {
 	return if x < SPACE / 2.0 || y < 0.0 || y >= BUTTONS || index > cast(s64) Button.Stop then .None else cast(Button) index;
 }
 
-//Mouse is from the left side of the panel. Only stopping works when the program runs
+//Mouse is from the left side of the panel. Only stopping and pausing work when the program runs
 draw_buttons :: (left: f64, width: f64, is_stopped: bool, mouse_x: f64, mouse_y: f64) {
 	Draw.color(32, 35, 42);
 	Draw.rectangle(left, 0.0, width, BUTTONS);
 	hovered := button_at(mouse_x, mouse_y);
 	for i: 0..cast(s64) Button.Stop {
 		it := cast(Button) i;
-		is_enabled := is_stopped || it == .Stop;
+		is_enabled := is_stopped || it == .Stop || it == .Continue;
 		x := left + SPACE / 2.0 + cast(f64) i * BUTTON;
 		if it == hovered && is_enabled { Draw.color(56, 62, 75); Draw.rectangle(x, 3.0, BUTTON, BUTTONS - 6.0); }
 		if !is_enabled { Draw.color(84, 90, 104); }
 		else if it == .Continue { Draw.color(120, 205, 120); }
 		else if it == .Stop { Draw.color(255, 105, 97); }
 		else { Draw.color(130, 180, 240); }
+		if it == .Continue && !is_stopped { Draw.rectangle(x + BUTTON / 2.0 - 6.0, BUTTONS / 2.0 - 7.0, 4.0, 14.0); Draw.rectangle(x + BUTTON / 2.0 + 2.0, BUTTONS / 2.0 - 7.0, 4.0, 14.0); continue; }
 		draw_picture(it, x + BUTTON / 2.0, BUTTONS / 2.0);
 	}
 	if hovered == .None { return; }
 	names: string[5] = { "Continue  F5", "Next line  F10", "Into procedure  F11", "Out of procedure  Shift+F11", "Stop  Shift+F5" };
-	name := names[cast(s64) hovered];
+	name := if hovered == .Continue && !is_stopped then "Pause  F6" else names[cast(s64) hovered];
 	size := Draw.text_width(name, LETTERS) + 2.0 * SPACE;
 	Draw.color(60, 66, 80);
 	Draw.rectangle(left + SPACE / 2.0, BUTTONS, size, ROW + 4.0);

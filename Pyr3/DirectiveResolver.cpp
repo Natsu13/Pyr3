@@ -10,8 +10,9 @@ DirectiveResolver::DirectiveResolver(Interpret* interpret) {
 }
 
 static fs::path full_path(const fs::path& path) {
+	if (path.empty()) return path;
 	error_code error;
-	return fs::canonical(path, error);
+	return fs::weakly_canonical(fs::absolute(path, error), error);	//with --unsaved the file doesn't have to exist
 }
 
 //Module testing is searched next to it and it isn't shown in errors
@@ -288,6 +289,7 @@ fs::path DirectiveResolver::find_import(AST_Directive* directive) {
 
 	for (auto& file : { fs::u8path(name), fs::u8path(name + ".pyr") }) {
 		if (fs::is_regular_file(folder / file, error)) return folder / file;
+		if (!interpret->unsaved.empty() && interpret->unsaved.count(full_path(folder / file).u8string())) return folder / file;
 		auto path = Utils::find_file(file);
 		if (!path.empty()) return path;
 		path = Utils::exe_path() / "modules" / file;
